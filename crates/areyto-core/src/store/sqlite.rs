@@ -1,0 +1,669 @@
+//! The store in SQLite: typed columns for facet values, FTS5 for text, an R*Tree for places.
+//!
+//! Each model is kept whole beside its indexed columns, as Guatiao's wire encoding, so what is read back is what
+//! was written. A query compiles to one compound `SELECT` of item ids (`INTERSECT` for `all`, `UNION` within `any`,
+//! `EXCEPT` for `not`), which the counts, views, clusters, histogram and graph reuse as a subquery.
+
+use alloc::collections::BTreeSet;
+use std::path::Path;
+
+use areyto_api::facets::{Entity, FacetDef, FacetValue, Relation};
+use areyto_api::guatiao::value::wire;
+use areyto_api::guatiao::{FromValue, ToValue, Value};
+use areyto_api::kinds::enricher::Enrichment;
+use areyto_api::models::Notice;
+use areyto_api::shape::Shape;
+use rusqlite::types::Value as Sql;
+use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
+
+use crate::collections::Collection;
+use crate::entities::Graph;
+use crate::facets::{filed_as, indexed, under_pattern};
+use crate::model::Item;
+use crate::places::{Bounds, Cluster, cell};
+use crate::query::{Query, Term, field, op};
+use crate::store::{FacetCount, QueryResult, Store};
+use crate::times::{Bucket, histogram, span};
+use crate::{Error, Result, Settings, views};
+
+const SCHEMA: &str = r"
+CREATE TABLE IF NOT EXISTS items (
+    id TEXT PRIMARY KEY, content_type TEXT NOT NULL, item_kind TEXT NOT NULL,
+    temporality TEXT NOT NULL, structure TEXT NOT NULL, title TEXT, shape BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS facet_defs (
+    id TEXT PRIMARY KEY, type_id TEXT NOT NULL, value_kind TEXT NOT NULL, def BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS facet_values (
+    item TEXT NOT NULL, facet TEXT NOT NULL, source TEXT NOT NULL, text TEXT NOT NULL, num REAL,
+    rejected INTEGER NOT NULL DEFAULT 0, value BLOB NOT NULL);
+CREATE INDEX IF NOT EXISTS facet_values_item ON facet_values (item, source);
+CREATE INDEX IF NOT EXISTS facet_values_text ON facet_values (facet, text);
+CREATE INDEX IF NOT EXISTS facet_values_num ON facet_values (facet, num);
+CREATE VIEW IF NOT EXISTS effective AS
+    SELECT v.* FROM facet_values v WHERE v.rejected = 0 AND NOT EXISTS (
+        SELECT 1 FROM facet_values r
+        WHERE r.rejected = 1 AND r.item = v.item AND r.facet = v.facet AND r.text = v.text);
+CREATE VIRTUAL TABLE IF NOT EXISTS texts USING fts5 (item UNINDEXED, facet UNINDEXED, source UNINDEXED, body);
+CREATE TABLE IF NOT EXISTS entities (id TEXT PRIMARY KEY, kind TEXT NOT NULL, label TEXT NOT NULL, entity BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS relations (
+    item TEXT NOT NULL, source TEXT NOT NULL, from_id TEXT NOT NULL, to_id TEXT NOT NULL, kind TEXT NOT NULL,
+    relation BLOB NOT NULL);
+CREATE INDEX IF NOT EXISTS relations_item ON relations (item, source);
+CREATE TABLE IF NOT EXISTS times (
+    item TEXT NOT NULL, source TEXT NOT NULL, reason TEXT NOT NULL, start INTEGER NOT NULL, stop INTEGER,
+    value BLOB NOT NULL);
+CREATE INDEX IF NOT EXISTS times_item ON times (item, source);
+CREATE INDEX IF NOT EXISTS times_start ON times (start);
+CREATE TABLE IF NOT EXISTS places (
+    id INTEGER PRIMARY KEY, item TEXT NOT NULL, source TEXT NOT NULL, reason TEXT NOT NULL,
+    min_lat REAL NOT NULL, max_lat REAL NOT NULL, min_lon REAL NOT NULL, max_lon REAL NOT NULL, value BLOB NOT NULL);
+CREATE INDEX IF NOT EXISTS places_item ON places (item, source);
+CREATE VIRTUAL TABLE IF NOT EXISTS place_index USING rtree (id, min_lon, max_lon, min_lat, max_lat);
+CREATE TABLE IF NOT EXISTS collections (id TEXT PRIMARY KEY, collection BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS members (
+    collection TEXT NOT NULL, position INTEGER NOT NULL, item TEXT NOT NULL, PRIMARY KEY (collection, position));
+";
+
+/// The store, in one SQLite database.
+#[derive(Debug)]
+pub struct SqliteStore {
+    conn: Connection,
+    settings: Settings,
+}
+
+fn encode<T: ToValue>(model: &T) -> Result<Vec<u8>> {
+    Ok(wire::to_bytes(&model.to_value()?)?)
+}
+
+fn decode<T: FromValue>(bytes: &[u8]) -> Result<T> {
+    let value = wire::decode(bytes).map_err(|e| Error::Value(format!("{e:?}")))?;
+    Ok(T::from_value(&value)?)
+}
+
+fn text(value: &str) -> Sql {
+    Sql::Text(value.to_string())
+}
+
+/// A compiled query: a `SELECT` of item ids and its parameters, in order.
+struct Compiled {
+    sql: String,
+    params: Vec<Sql>,
+}
+
+impl SqliteStore {
+    /// The store in the database file at `path`, created if missing.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Database`] when the file cannot be opened or its schema made.
+    pub fn open(path: &Path, settings: Settings) -> Result<SqliteStore> {
+        SqliteStore::with(Connection::open(path)?, settings)
+    }
+
+    /// A store in memory, gone when dropped.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Database`] when SQLite cannot start.
+    pub fn in_memory(settings: Settings) -> Result<SqliteStore> {
+        SqliteStore::with(Connection::open_in_memory()?, settings)
+    }
+
+    fn with(conn: Connection, settings: Settings) -> Result<SqliteStore> {
+        conn.execute_batch(SCHEMA)?;
+        Ok(SqliteStore { conn, settings })
+    }
+
+    /// The options SQLite was compiled with (`ENABLE_FTS5`, `ENABLE_RTREE`, ...).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Database`] when the pragma fails.
+    pub fn compile_options(&self) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare("PRAGMA compile_options")?;
+        let options = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        Ok(options.collect::<core::result::Result<_, _>>()?)
+    }
+
+    /// The `SELECT` of item ids one term matches.
+    fn term(&self, t: &Term, params: &mut Vec<Sql>) -> Result<String> {
+        let column = match t.facet.as_str() {
+            field::TYPE => Some("content_type"),
+            field::KIND => Some("item_kind"),
+            field::TEMPORALITY => Some("temporality"),
+            field::STRUCTURE => Some("structure"),
+            _ => None,
+        };
+        if let Some(column) = column {
+            return self.item_term(column, t, params);
+        }
+        let facet = text(&t.facet);
+        let sql = match t.op.as_str() {
+            op::EQ => {
+                params.extend([facet, text(&t.value)]);
+                "SELECT item FROM effective WHERE facet = ? AND text = ?".to_string()
+            }
+            op::NE => {
+                params.extend([facet, text(&t.value)]);
+                "SELECT id FROM items EXCEPT SELECT item FROM effective WHERE facet = ? AND text = ?".to_string()
+            }
+            op::LT | op::LE | op::GT | op::GE => {
+                let number: f64 = t
+                    .value
+                    .trim()
+                    .parse()
+                    .map_err(|_| Error::Invalid(format!("'{}' is not a number", t.value)))?;
+                params.extend([facet, Sql::Real(number)]);
+                format!(
+                    "SELECT item FROM effective WHERE facet = ? AND num {} ?",
+                    t.op
+                )
+            }
+            op::IN => {
+                let values: Vec<&str> = t.value.split(',').map(str::trim).collect();
+                params.push(facet);
+                params.extend(values.iter().map(|v| text(v)));
+                format!(
+                    "SELECT item FROM effective WHERE facet = ? AND text IN ({})",
+                    vec!["?"; values.len()].join(", ")
+                )
+            }
+            op::UNDER => {
+                params.extend([facet, text(&t.value), Sql::Text(under_pattern(&t.value))]);
+                r"SELECT item FROM effective WHERE facet = ? AND (text = ? OR text LIKE ? ESCAPE '\')".to_string()
+            }
+            op::TEXT => {
+                params.push(Sql::Text(format!("\"{}\"", t.value.replace('"', "\"\""))));
+                let mut sql = "SELECT item FROM texts WHERE texts MATCH ? AND EXISTS (SELECT 1 FROM effective e \
+                               WHERE e.item = texts.item AND e.facet = texts.facet AND e.text = texts.body)"
+                    .to_string();
+                if t.facet != field::ANY_TEXT {
+                    params.push(facet);
+                    sql.push_str(" AND texts.facet = ?");
+                }
+                sql
+            }
+            op::DURING => {
+                let (from, to) = span(&t.value)?;
+                params.extend([Sql::Integer(to), Sql::Integer(from)]);
+                let mut sql =
+                    "SELECT item FROM times WHERE start < ? AND COALESCE(stop, start) >= ?"
+                        .to_string();
+                if t.facet != field::ANY_TIME {
+                    params.push(facet);
+                    sql.push_str(" AND reason = ?");
+                }
+                sql
+            }
+            op::WITHIN => {
+                let b = Bounds::parse(&t.value)?;
+                params.extend(
+                    [
+                        b.west, b.east, b.south, b.north, b.west, b.east, b.south, b.north,
+                    ]
+                    .map(Sql::Real),
+                );
+                // The R*Tree keeps 32-bit bounds rounded outwards: it narrows, the columns decide.
+                let mut sql = "SELECT item FROM places WHERE id IN (SELECT id FROM place_index \
+                               WHERE max_lon >= ? AND min_lon <= ? AND max_lat >= ? AND min_lat <= ?) \
+                               AND min_lon >= ? AND max_lon <= ? AND min_lat >= ? AND max_lat <= ?"
+                    .to_string();
+                if t.facet != field::ANY_PLACE {
+                    params.push(facet);
+                    sql.push_str(" AND reason = ?");
+                }
+                sql
+            }
+            op::EXISTS => match t.facet.as_str() {
+                field::ANY_TIME => "SELECT item FROM times".to_string(),
+                field::ANY_PLACE => "SELECT item FROM places".to_string(),
+                _ => {
+                    params.extend([facet.clone(), facet.clone(), facet]);
+                    "SELECT item FROM effective WHERE facet = ? UNION SELECT item FROM times WHERE reason = ? \
+                     UNION SELECT item FROM places WHERE reason = ?"
+                        .to_string()
+                }
+            },
+            other => return Err(Error::Invalid(format!("'{other}' is not an operator"))),
+        };
+        Ok(sql)
+    }
+
+    /// A term on one of the item's own columns.
+    fn item_term(&self, column: &str, t: &Term, params: &mut Vec<Sql>) -> Result<String> {
+        Ok(match t.op.as_str() {
+            op::EQ | op::NE => {
+                params.push(text(&t.value));
+                format!("SELECT id FROM items WHERE {column} {} ?", t.op)
+            }
+            op::IN => {
+                let values: Vec<&str> = t.value.split(',').map(str::trim).collect();
+                params.extend(values.iter().map(|v| text(v)));
+                format!(
+                    "SELECT id FROM items WHERE {column} IN ({})",
+                    vec!["?"; values.len()].join(", ")
+                )
+            }
+            op::EXISTS => "SELECT id FROM items".to_string(),
+            other => {
+                return Err(Error::Invalid(format!(
+                    "'{other}' does not apply to '{}'",
+                    t.facet
+                )));
+            }
+        })
+    }
+
+    fn compile(&self, q: &Query) -> Result<Compiled> {
+        let mut params = Vec::new();
+        let mut sql = String::from("SELECT id FROM items");
+        for t in &q.all {
+            let sub = self.term(t, &mut params)?;
+            sql.push_str(&format!(" INTERSECT SELECT * FROM ({sub})"));
+        }
+        if !q.any.is_empty() {
+            let mut subs = Vec::new();
+            for t in &q.any {
+                subs.push(format!("SELECT * FROM ({})", self.term(t, &mut params)?));
+            }
+            sql.push_str(&format!(
+                " INTERSECT SELECT * FROM ({})",
+                subs.join(" UNION ")
+            ));
+        }
+        for t in &q.not {
+            let sub = self.term(t, &mut params)?;
+            sql.push_str(&format!(" EXCEPT SELECT * FROM ({sub})"));
+        }
+        Ok(Compiled { sql, params })
+    }
+
+    fn exists(&self, sql: &str, params: &[Sql]) -> Result<bool> {
+        let mut stmt = self.conn.prepare_cached(sql)?;
+        Ok(stmt.query_row(params_from_iter(params), |row| row.get(0))?)
+    }
+}
+
+impl Store for SqliteStore {
+    fn put_item(&mut self, item: &Item) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO items (id, content_type, item_kind, temporality, structure, title, shape) \
+             VALUES (?, ?, ?, ?, ?, ?, ?)",
+            params![
+                item.id,
+                item.content_type,
+                item.item_kind,
+                item.shape.temporality,
+                item.shape.structure,
+                item.title,
+                encode(&item.shape)?
+            ],
+        )?;
+        Ok(())
+    }
+
+    fn item(&self, id: &str) -> Result<Option<Item>> {
+        let row = self
+            .conn
+            .query_row(
+                "SELECT content_type, item_kind, title, shape FROM items WHERE id = ?",
+                [id],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                        row.get::<_, Vec<u8>>(3)?,
+                    ))
+                },
+            )
+            .optional()?;
+        row.map(|(content_type, item_kind, title, shape)| {
+            Ok(Item {
+                id: id.to_string(),
+                content_type,
+                item_kind,
+                shape: decode::<Shape>(&shape)?,
+                title,
+            })
+        })
+        .transpose()
+    }
+
+    fn declare_facets(&mut self, type_id: &str, defs: &[FacetDef]) -> Result<Vec<Notice>> {
+        let mut notices = Vec::new();
+        for def in defs {
+            let existing = self.facet_def(&def.id)?;
+            let (filed, notice) = filed_as(type_id, def, existing.as_ref());
+            if existing.is_some() && notice.is_none() {
+                continue;
+            }
+            notices.extend(notice);
+            let stored = FacetDef {
+                id: filed.clone(),
+                ..def.clone()
+            };
+            self.conn.execute(
+                "INSERT OR REPLACE INTO facet_defs (id, type_id, value_kind, def) VALUES (?, ?, ?, ?)",
+                params![filed, type_id, def.value, encode(&stored)?],
+            )?;
+        }
+        Ok(notices)
+    }
+
+    fn facet_def(&self, id: &str) -> Result<Option<FacetDef>> {
+        let bytes: Option<Vec<u8>> = self
+            .conn
+            .query_row("SELECT def FROM facet_defs WHERE id = ?", [id], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        bytes.map(|b| decode(&b)).transpose()
+    }
+
+    fn write_layer(&mut self, item: &str, source: &str, layer: &Enrichment) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        tx.execute(
+            "DELETE FROM facet_values WHERE item = ? AND source = ? AND rejected = 0",
+            [item, source],
+        )?;
+        tx.execute(
+            "DELETE FROM texts WHERE item = ? AND source = ?",
+            [item, source],
+        )?;
+        for value in &layer.facets {
+            let (indexed_text, number) = indexed(&value.value)?;
+            let stored = FacetValue {
+                source: source.to_string(),
+                ..value.clone()
+            };
+            tx.execute(
+                "INSERT INTO facet_values (item, facet, source, text, num, rejected, value) \
+                 VALUES (?, ?, ?, ?, ?, 0, ?)",
+                params![
+                    item,
+                    value.facet,
+                    source,
+                    indexed_text,
+                    number,
+                    encode(&stored)?
+                ],
+            )?;
+            if number.is_none() {
+                tx.execute(
+                    "INSERT INTO texts (item, facet, source, body) VALUES (?, ?, ?, ?)",
+                    params![item, value.facet, source, indexed_text],
+                )?;
+            }
+        }
+        for entity in &layer.entities {
+            tx.execute(
+                "INSERT OR REPLACE INTO entities (id, kind, label, entity) VALUES (?, ?, ?, ?)",
+                params![entity.id, entity.kind, entity.label, encode(entity)?],
+            )?;
+        }
+        tx.execute(
+            "DELETE FROM relations WHERE item = ? AND source = ?",
+            [item, source],
+        )?;
+        for relation in &layer.relations {
+            tx.execute(
+                "INSERT INTO relations (item, source, from_id, to_id, kind, relation) VALUES (?, ?, ?, ?, ?, ?)",
+                params![item, source, relation.from, relation.to, relation.kind, encode(relation)?],
+            )?;
+        }
+        tx.execute(
+            "DELETE FROM times WHERE item = ? AND source = ?",
+            [item, source],
+        )?;
+        for time in &layer.times {
+            let stored = areyto_api::time::TimeValue {
+                source: source.to_string(),
+                ..time.clone()
+            };
+            tx.execute(
+                "INSERT INTO times (item, source, reason, start, stop, value) VALUES (?, ?, ?, ?, ?, ?)",
+                params![
+                    item,
+                    source,
+                    time.reason,
+                    time.start.seconds(),
+                    time.end.map(|e| e.seconds()),
+                    encode(&stored)?
+                ],
+            )?;
+        }
+        tx.execute(
+            "DELETE FROM place_index WHERE id IN (SELECT id FROM places WHERE item = ? AND source = ?)",
+            [item, source],
+        )?;
+        tx.execute(
+            "DELETE FROM places WHERE item = ? AND source = ?",
+            [item, source],
+        )?;
+        for place in &layer.places {
+            let b = Bounds::of(&place.geometry)?;
+            tx.execute(
+                "INSERT INTO places (item, source, reason, min_lat, max_lat, min_lon, max_lon, value) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                params![item, source, place.reason, b.south, b.north, b.west, b.east, encode(place)?],
+            )?;
+            tx.execute(
+                "INSERT INTO place_index (id, min_lon, max_lon, min_lat, max_lat) VALUES (?, ?, ?, ?, ?)",
+                params![tx.last_insert_rowid(), b.west, b.east, b.south, b.north],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn reject(&mut self, item: &str, facet: &str, value: &str, source: &str) -> Result<()> {
+        let rejection = FacetValue {
+            facet: facet.to_string(),
+            value: Value::from(value),
+            source: source.to_string(),
+            ..FacetValue::default()
+        };
+        let tx = self.conn.transaction()?;
+        tx.execute(
+            "DELETE FROM facet_values WHERE item = ? AND facet = ? AND text = ? AND source = ? AND rejected = 1",
+            [item, facet, value, source],
+        )?;
+        tx.execute(
+            "INSERT INTO facet_values (item, facet, source, text, num, rejected, value) VALUES (?, ?, ?, ?, NULL, 1, ?)",
+            params![item, facet, source, value, encode(&rejection)?],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn values(&self, item: &str) -> Result<Vec<FacetValue>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT value FROM effective WHERE item = ? ORDER BY facet, text, source",
+        )?;
+        let rows = stmt.query_map([item], |row| row.get::<_, Vec<u8>>(0))?;
+        rows.map(|bytes| decode(&bytes?)).collect()
+    }
+
+    fn query(&self, query: &Query) -> Result<QueryResult> {
+        let q = self.compile(query)?;
+        let ids: Vec<String> = {
+            let mut stmt = self
+                .conn
+                .prepare_cached(&format!("SELECT id FROM ({}) ORDER BY id", q.sql))?;
+            let rows = stmt.query_map(params_from_iter(&q.params), |row| row.get(0))?;
+            rows.collect::<core::result::Result<_, _>>()?
+        };
+        let counts: Vec<FacetCount> = {
+            let mut stmt = self.conn.prepare_cached(&format!(
+                "SELECT facet, text, COUNT(DISTINCT item) FROM effective WHERE item IN ({}) \
+                 GROUP BY facet, text ORDER BY facet, text",
+                q.sql
+            ))?;
+            let rows = stmt.query_map(params_from_iter(&q.params), |row| {
+                Ok(FacetCount {
+                    facet: row.get(0)?,
+                    value: row.get(1)?,
+                    count: row.get::<_, i64>(2)?.unsigned_abs(),
+                })
+            })?;
+            rows.collect::<core::result::Result<_, _>>()?
+        };
+        let has = |table: &str| {
+            self.exists(
+                &format!(
+                    "SELECT EXISTS (SELECT 1 FROM {table} WHERE item IN ({}))",
+                    q.sql
+                ),
+                &q.params,
+            )
+        };
+        Ok(QueryResult {
+            ids,
+            counts,
+            views: views::applicable(has("places")?, has("times")?, has("relations")?),
+        })
+    }
+
+    fn clusters(&self, query: &Query, zoom: u8) -> Result<Vec<Cluster>> {
+        if zoom > self.settings.max_zoom {
+            return Err(Error::Invalid(format!(
+                "zoom {zoom} is past the store's max_zoom of {}",
+                self.settings.max_zoom
+            )));
+        }
+        let q = self.compile(query)?;
+        let (width, height) = cell(zoom);
+        let last = i64::from((1u32 << zoom) - 1);
+        let mut params = vec![
+            Sql::Real(width),
+            Sql::Integer(last),
+            Sql::Real(height),
+            Sql::Integer(last),
+        ];
+        params.extend(q.params);
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "SELECT MIN(CAST((lon + 180.0) / ? AS INTEGER), ?) AS x, MIN(CAST((lat + 90.0) / ? AS INTEGER), ?) AS y, \
+             COUNT(*), AVG(lat), AVG(lon) FROM (SELECT (min_lat + max_lat) / 2 AS lat, (min_lon + max_lon) / 2 AS lon \
+             FROM places WHERE item IN ({})) GROUP BY x, y ORDER BY x, y",
+            q.sql
+        ))?;
+        let rows = stmt.query_map(params_from_iter(&params), |row| {
+            Ok(Cluster {
+                x: u32::try_from(row.get::<_, i64>(0)?).unwrap_or_default(),
+                y: u32::try_from(row.get::<_, i64>(1)?).unwrap_or_default(),
+                count: row.get::<_, i64>(2)?.unsigned_abs(),
+                lat: row.get(3)?,
+                lon: row.get(4)?,
+            })
+        })?;
+        Ok(rows.collect::<core::result::Result<_, _>>()?)
+    }
+
+    fn histogram(&self, query: &Query, unit: &str, reason: Option<&str>) -> Result<Vec<Bucket>> {
+        let mut q = self.compile(query)?;
+        let mut sql = format!(
+            "SELECT item, start, COALESCE(stop, start) FROM times WHERE item IN ({})",
+            q.sql
+        );
+        if let Some(reason) = reason {
+            sql.push_str(" AND reason = ?");
+            q.params.push(text(reason));
+        }
+        let spans: Vec<(String, i64, i64)> = {
+            let mut stmt = self.conn.prepare_cached(&sql)?;
+            let rows = stmt.query_map(params_from_iter(&q.params), |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })?;
+            rows.collect::<core::result::Result<_, _>>()?
+        };
+        histogram(&spans, unit, self.settings.max_buckets)
+    }
+
+    fn graph(&self, query: &Query) -> Result<Graph> {
+        let q = self.compile(query)?;
+        let edges: Vec<Relation> = {
+            let mut stmt = self.conn.prepare_cached(&format!(
+                "SELECT relation FROM relations WHERE item IN ({}) ORDER BY item, source, rowid",
+                q.sql
+            ))?;
+            let rows =
+                stmt.query_map(params_from_iter(&q.params), |row| row.get::<_, Vec<u8>>(0))?;
+            rows.map(|bytes| decode(&bytes?)).collect::<Result<_>>()?
+        };
+        let ids: BTreeSet<&str> = edges
+            .iter()
+            .flat_map(|e| [e.from.as_str(), e.to.as_str()])
+            .collect();
+        let mut nodes = Vec::new();
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT entity FROM entities WHERE id = ?")?;
+        for id in ids {
+            let bytes: Option<Vec<u8>> = stmt.query_row([id], |row| row.get(0)).optional()?;
+            if let Some(bytes) = bytes {
+                nodes.push(decode::<Entity>(&bytes)?);
+            }
+        }
+        Ok(Graph { nodes, edges })
+    }
+
+    fn put_collection(&mut self, collection: &Collection) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO collections (id, collection) VALUES (?, ?)",
+            params![collection.id, encode(collection)?],
+        )?;
+        Ok(())
+    }
+
+    fn collection(&self, id: &str) -> Result<Option<Collection>> {
+        let bytes: Option<Vec<u8>> = self
+            .conn
+            .query_row(
+                "SELECT collection FROM collections WHERE id = ?",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        bytes.map(|b| decode(&b)).transpose()
+    }
+
+    fn set_members(&mut self, id: &str, items: &[String]) -> Result<()> {
+        let collection = self
+            .collection(id)?
+            .ok_or_else(|| Error::NotFound(format!("collection '{id}'")))?;
+        if collection.query.is_some() {
+            return Err(Error::Invalid(format!(
+                "'{id}' is a smart collection: its query chooses its members"
+            )));
+        }
+        let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM members WHERE collection = ?", [id])?;
+        for (position, item) in items.iter().enumerate() {
+            tx.execute(
+                "INSERT INTO members (collection, position, item) VALUES (?, ?, ?)",
+                params![id, i64::try_from(position).unwrap_or(i64::MAX), item],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn collection_items(&self, id: &str) -> Result<Vec<String>> {
+        let collection = self
+            .collection(id)?
+            .ok_or_else(|| Error::NotFound(format!("collection '{id}'")))?;
+        if let Some(query) = &collection.query {
+            return Ok(self.query(query)?.ids);
+        }
+        let order = if collection.ordered {
+            "position"
+        } else {
+            "item"
+        };
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "SELECT item FROM members WHERE collection = ? ORDER BY {order}"
+        ))?;
+        let rows = stmt.query_map([id], |row| row.get(0))?;
+        Ok(rows.collect::<core::result::Result<_, _>>()?)
+    }
+}

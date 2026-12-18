@@ -24,6 +24,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   suite per kind and a mock provider of each. `include/areyto_api.kinds.json` describes every kind for other
   languages.
 - The documentation site's "Extension kinds" page and the Rust API reference under `/rust/`.
+- `areyto-core`, the catalog's store: items and the facet values, entities, relations, times and places each source
+  says about them, kept in layers so a rerun replaces only its own and a person's rejection outlasts it; one query
+  model (`all`, `any`, `not`; hierarchies, boxes, spans, full text) with facet counts, the views a result fills, map
+  clusters, timeline histograms and the graph; smart and manual collections. SQLite, built from source with FTS5 and
+  R*Tree. It names no content type.
 
 ### Changed
 

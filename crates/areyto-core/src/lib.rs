@@ -1,0 +1,109 @@
+//! The areyto catalog core: items, and what is said about them, stored and queried without knowing any content type.
+//!
+//! Every fact about an item is a facet value written in a layer by its source (an enricher, a metadata provider, a
+//! person), or an entity, relation, time or place in such a layer. The [`Store`] keeps the layers apart, so a rerun
+//! replaces only its own and a person's rejection hides a value whoever wrote it, and answers one [`Query`](query::Query)
+//! model for search, filters, smart collections, the map, the timeline and the graph.
+//!
+//! [`SqliteStore`] is the store: SQLite with full-text search for text values and an R*Tree for places.
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+
+pub mod collections;
+pub mod entities;
+pub mod facets;
+pub mod model;
+pub mod places;
+pub mod query;
+pub mod store;
+pub mod times;
+pub mod views;
+
+use areyto_api::guatiao::{FromValue, Schema, ToValue};
+
+pub use model::Item;
+pub use store::sqlite::SqliteStore;
+pub use store::{FacetCount, QueryResult, Store};
+
+/// What went wrong in the store.
+#[derive(Debug)]
+pub enum Error {
+    /// The database refused.
+    Database(rusqlite::Error),
+    /// A value could not be written or read as a Guatiao value.
+    Value(String),
+    /// An argument the store does not accept: an unknown operator, a malformed range, a zoom past the setting.
+    Invalid(String),
+    /// What was asked for does not exist.
+    NotFound(String),
+}
+
+impl core::fmt::Display for Error {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Error::Database(e) => write!(f, "the database refused: {e}"),
+            Error::Value(e) => write!(f, "a value could not be converted: {e}"),
+            Error::Invalid(e) => write!(f, "not accepted: {e}"),
+            Error::NotFound(e) => write!(f, "not found: {e}"),
+        }
+    }
+}
+
+impl core::error::Error for Error {
+    fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
+        match self {
+            Error::Database(e) => Some(e),
+            _ => None,
+        }
+    }
+}
+
+impl From<rusqlite::Error> for Error {
+    fn from(e: rusqlite::Error) -> Error {
+        Error::Database(e)
+    }
+}
+
+impl From<areyto_api::guatiao::ValueError> for Error {
+    fn from(e: areyto_api::guatiao::ValueError) -> Error {
+        Error::Value(e.to_string())
+    }
+}
+
+impl From<areyto_api::guatiao::MapError> for Error {
+    fn from(e: areyto_api::guatiao::MapError) -> Error {
+        Error::Value(format!("{e:?}"))
+    }
+}
+
+/// The store's result type.
+pub type Result<T, E = Error> = core::result::Result<T, E>;
+
+/// The store's limits.
+#[derive(Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(crate = ::areyto_api::guatiao)]
+pub struct Settings {
+    /// The deepest zoom the map's clusters are computed for: the grid has `2^zoom` cells a side.
+    #[map(default = Settings::MAX_ZOOM)]
+    pub max_zoom: u8,
+    /// The most buckets one histogram answers; a finer unit over a longer span is refused.
+    #[map(default = Settings::MAX_BUCKETS)]
+    pub max_buckets: u32,
+}
+
+impl Settings {
+    /// The default [`max_zoom`](Settings::max_zoom): cells of about 40 m at the equator.
+    pub const MAX_ZOOM: u8 = 20;
+    /// The default [`max_buckets`](Settings::max_buckets): over 27 years of days.
+    pub const MAX_BUCKETS: u32 = 10_000;
+}
+
+impl Default for Settings {
+    fn default() -> Settings {
+        Settings {
+            max_zoom: Settings::MAX_ZOOM,
+            max_buckets: Settings::MAX_BUCKETS,
+        }
+    }
+}

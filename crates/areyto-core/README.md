@@ -1,0 +1,79 @@
+# areyto-core
+
+[![Version](https://img.shields.io/badge/version-planned-lightgrey.svg)](https://github.com/Boriken-Dev/areyto/blob/main/CHANGELOG.md#unreleased)
+[![Rust version](https://img.shields.io/badge/rust-1.100%2B-blue.svg)](https://github.com/Boriken-Dev/areyto/blob/main/Cargo.toml)
+[![Docs](https://img.shields.io/badge/docs-site-blue.svg)](https://boriken-dev.github.io/areyto/rust/areyto_core/)
+[![CI](https://img.shields.io/github/actions/workflow/status/Boriken-Dev/areyto/test.yml)](https://github.com/Boriken-Dev/areyto/actions/workflows/test.yml)
+
+The areyto catalog core: items, and everything said about them, stored and queried **without knowing any content
+type**. Facet values are kept in layers by source, so a rerun replaces only its own and a person's rejection outlasts
+it; one query model serves search, filters, smart collections, the map, the timeline and the graph. Documentation:
+<https://boriken-dev.github.io/areyto/>.
+
+## Features
+
+- **Layers by source**: an enricher, a metadata provider and a person each write their own layer of an item's facet
+  values, entities, relations, times and places.
+- **One query model**: `all`, `any` and `not` over `{facet, op, value}` terms, with hierarchies (`under`), places
+  (`within`) and times (`during`), and a text form for the search box.
+- **Facet counts and views**: a result carries how many items have each value, and which views (list, card, map,
+  timeline, graph) its items can fill.
+- **Map and timeline**: clusters on a grid per zoom, histograms per year, month or day, both limited by settings.
+- **Collections**: smart (a saved query) or manual (members in order).
+- **SQLite**: built from source, with FTS5 for text and an R*Tree for places.
+
+## Installation
+
+```toml
+[dependencies]
+areyto-core = { git = "https://github.com/Boriken-Dev/areyto" }
+```
+
+No Cargo features.
+
+## Quick start
+
+```rust
+use areyto_api::facets::FacetValue;
+use areyto_api::kinds::enricher::Enrichment;
+use areyto_api::shape::{Shape, structure, temporality};
+use areyto_core::query::text;
+use areyto_core::{Item, Settings, SqliteStore, Store};
+
+let mut store = SqliteStore::in_memory(Settings::default())?;
+store.put_item(&Item::new("a", "note", "note", Shape::new(temporality::STATIC, structure::SINGLE)))?;
+let labels = Enrichment {
+    facets: vec![FacetValue { facet: "label".into(), value: "dog".into(), ..FacetValue::default() }],
+    ..Enrichment::default()
+};
+store.write_layer("a", "enricher:labels", &labels)?;
+assert_eq!(store.query(&text::parse("type:note label:dog")?)?.ids, ["a"]);
+# Ok::<(), areyto_core::Error>(())
+```
+
+## API overview
+
+| module | holds |
+| --- | --- |
+| `store` | the `Store` trait, `QueryResult`, `FacetCount`; `store::sqlite::SqliteStore` |
+| `model` | `Item` |
+| `query` | `Query`, `Term`, the operators and fields; `query::text` parses the text form |
+| `facets` | how values are indexed, and where a second meaning of a facet id is filed |
+| `places`, `times`, `entities` | clusters and boxes, buckets and spans, the graph |
+| `collections`, `views` | collections; which views a result fills |
+
+The full surface is in `AGENTS.md` beside this file.
+
+## Development
+
+```sh
+cargo test -p areyto-core
+```
+
+### Releasing
+
+Not released: no licence has been chosen, and the crate is `publish = false`.
+
+## License
+
+No licence has been chosen; all rights are reserved.
