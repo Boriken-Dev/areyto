@@ -72,3 +72,21 @@ fn what_is_not_a_date_is_none() {
         assert_eq!(parse(text), None, "{text:?}");
     }
 }
+
+#[test]
+fn a_timestamp_is_written_as_its_day() {
+    use areyto_kit::dates::day;
+    for text in [
+        "1970-01-01",
+        "2000-02-29",
+        "2010-07-16",
+        "2012-12-31",
+        "1969-12-31",
+        "9999-12-30",
+    ] {
+        let span = parse(text).expect("a date");
+        assert_eq!(day(span.start), text);
+    }
+    let noon = parse("2010-07-16T12:00").expect("a time");
+    assert_eq!(day(noon.start), "2010-07-16");
+}

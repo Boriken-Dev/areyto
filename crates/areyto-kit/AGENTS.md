@@ -44,14 +44,16 @@ pub fn from_io(e: &io::Error) -> ProviderError;
 pub struct Span { pub start: Timestamp, pub end: Timestamp, pub precision: &'static str }   // Copy, Eq
 pub fn date(year: i32, month: Option<u32>, day: Option<u32>) -> Option<Span>;
 pub fn parse(text: &str) -> Option<Span>;
+pub fn day(at: Timestamp) -> String;
 ```
 
 - `date`: a year (1–9999), a month of it, or a day of that month; `end` is the first second after it, and `precision`
   is `names::precision::{YEAR, MONTH, DAY}`. An impossible date (2011-02-29, month 13, a day without a month) is
-  `None`.
+  `None`, and so is a span ending past the last `Timestamp` (9999-12-31, December 9999, the year 9999).
 - `parse`: `YYYY`, `YYYY-MM` or `YYYY-MM-DD`, `:` also accepted between the parts, after trimming; a full date may be
   followed by `T` or a space and `HH:MM` or `HH:MM:SS`, which makes a one-second span of precision `second`. The time
   is read as UTC: a zone or fraction after it is ignored. Anything else is `None`.
+- `day`: the UTC day `at` falls on, `YYYY-MM-DD` (four digits of year up to 9999).
 
 ## Gotchas
 

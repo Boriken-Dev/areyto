@@ -49,7 +49,7 @@ assert_eq!(tail, "789");
 | --- | --- |
 | `Reader` | a lent `ByteStream` as `Read + Seek`: `new`, `at`, `position`, `size` |
 | `from_io` | an `io::Error` as a `ProviderError` |
-| `dates::parse`, `dates::date`, `dates::Span` | a written date as the span it names: start, end, precision |
+| `dates::parse`, `dates::date`, `dates::Span`, `dates::day` | a written date as the span it names: start, end, precision; a time as its day |
 
 The full surface is in `AGENTS.md` beside this file.
 
