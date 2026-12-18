@@ -38,6 +38,8 @@ nav:
   - API Reference:
       - areyto-api: https://boriken-dev.github.io/areyto/rust/areyto_api/index.html
       - areyto-core: https://boriken-dev.github.io/areyto/rust/areyto_core/index.html
+      - areyto-kit: https://boriken-dev.github.io/areyto/rust/areyto_kit/index.html
+      - areyto-content-pcap: https://boriken-dev.github.io/areyto/rust/areyto_content_pcap/index.html
       - Shared crates:
           - Guatiao: https://boriken-dev.github.io/guatiao/
   - Changelog: changelog.md
