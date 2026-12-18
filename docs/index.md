@@ -28,4 +28,5 @@ plays whatever they describe.
 ## Where to go next
 
 - [Architecture](architecture.md): the core, the extensions and the boundary between them.
+- [Extension kinds](kinds.md): what an extension implements, and the shape every item has.
 - [Changelog](changelog.md).

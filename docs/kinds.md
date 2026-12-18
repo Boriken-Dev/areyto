@@ -1,0 +1,62 @@
+# Extension kinds
+
+Every extension point of areyto is a [Guatiao](https://boriken-dev.github.io/guatiao/) kind declared in the
+`areyto-api` crate. An extension implements one or more of them and is loaded at run time; the core holds no content
+type of its own. The full reference, with every signature and model, is the
+[`areyto_api` Rust documentation](https://boriken-dev.github.io/areyto/rust/areyto_api/index.html).
+
+## The kinds
+
+| kind | what it is | required slots |
+| --- | --- | --- |
+| `areyto_content_type` | what an item is: its item kinds and their shape, recognising entries by name, its icon | `describe`, `recognise`, `icon` |
+| `areyto_metadata` | reading and writing what is said about an item, at one location: embedded, a sidecar, extended attributes, online | `describe`, `find`, `read` |
+| `areyto_source` | where bytes live: a disk, an object store, a share, another server | `describe`, `list`, `open` |
+| `areyto_vocabulary` | the terms a facet takes, when several types share them or there are too many to describe | `describe`, `terms` |
+| `areyto_enricher` | facets added as a job: labels, faces, text, protocols, places | `describe`, `enrich` |
+| `areyto_converter` | conversion edges between formats, which the core chains | `describe`, `open` |
+| `areyto_geocoder` | coordinates to place names | `describe`, `reverse` |
+| `areyto_tiles` | map tiles for the map view | `describe`, `tile` |
+| `areyto_play_target` | somewhere an item can be played to: drawn in the app, cast, replayed onto a network, streamed, exported | `describe`, `destinations`, `fit`, `open` |
+
+Six object kinds carry what crosses during a call: `areyto_byte_stream` and `areyto_byte_sink` (bytes),
+`areyto_source_access` (an item's source, lent to a metadata provider), `areyto_enrich_input` (an item, lent to an
+enricher), `areyto_play_session` and `areyto_play_events` (a session and what it reports).
+
+## The shape of an item
+
+A content type gives each of its item kinds a default shape, which recognising and probing refine per item. The core
+presents and plays any item from its shape alone.
+
+| temporality | means |
+| --- | --- |
+| `live` | unbounded and happening now |
+| `recorded` | bounded, with a duration on a clock |
+| `static` | no time of its own |
+
+| structure | means | presented as |
+| --- | --- | --- |
+| `single` | one thing presented at once | a still: zoom and pan |
+| `sequence` | ordered units: pages, frames, slides | a reader, one or two units at a time, in the item's direction |
+| `stream` | continuous data on a clock, in tracks | a transport, or rows that follow the clock |
+| `container` | an item made of items | a browser |
+
+A comic issue is `static` and a `sequence` of fixed pages read left to right with spreads after the cover; a manga
+chapter is the same read right to left; an EPUB book is a `sequence` of reflowable sections; a packet capture is
+`recorded` and a `stream` of packets on the wall clock.
+
+## Rules every extension keeps
+
+- **Words are lowercase strings, never enums.** A content type, an item kind, a format or a facet this build has not
+  heard of is kept and shown as it is. The one closed list is a play target's `needs`: what it does to the world,
+  which the person sees and allows before its first use.
+- **A slot is offered only when it is honoured.** A source lists its capabilities, and the core calls only those.
+- **No extension opens a path.** A metadata provider reads and writes beside an item through what the core lends it;
+  an enricher reads the item through its input.
+- **What leaves the machine is declared**: `sends_content` and `sends_coordinates` in a provider's description.
+- **Every provider passes its kind's contract suite**, in `areyto-api`'s `testing` feature.
+
+## Other languages
+
+`include/areyto_api.kinds.json` in the crate describes every kind; Guatiao's generators write the kinds from it for
+other languages, so an extension needs no Rust.

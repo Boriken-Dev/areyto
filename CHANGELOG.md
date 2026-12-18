@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   places; the agreed spellings in `names`, `formats` and the closed list `needs`. Its `testing` feature has a contract
   suite per kind and a mock provider of each. `include/areyto_api.kinds.json` describes every kind for other
   languages.
+- The documentation site's "Extension kinds" page and the Rust API reference under `/rust/`.
 
 ### Changed
 
