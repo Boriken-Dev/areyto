@@ -38,6 +38,21 @@ pub fn from_io(e: &io::Error) -> ProviderError;
 `InvalidInput` and `UnexpectedEof` → `bad_value`; `WouldBlock`, `Interrupted` and `TimedOut` → `busy`; anything else
 → `internal`. The `io::Error`'s text is kept as the message.
 
+## `dates`
+
+```rust
+pub struct Span { pub start: Timestamp, pub end: Timestamp, pub precision: &'static str }   // Copy, Eq
+pub fn date(year: i32, month: Option<u32>, day: Option<u32>) -> Option<Span>;
+pub fn parse(text: &str) -> Option<Span>;
+```
+
+- `date`: a year (1–9999), a month of it, or a day of that month; `end` is the first second after it, and `precision`
+  is `names::precision::{YEAR, MONTH, DAY}`. An impossible date (2011-02-29, month 13, a day without a month) is
+  `None`.
+- `parse`: `YYYY`, `YYYY-MM` or `YYYY-MM-DD`, `:` also accepted between the parts, after trimming; a full date may be
+  followed by `T` or a space and `HH:MM` or `HH:MM:SS`, which makes a one-second span of precision `second`. The time
+  is read as UTC: a zone or fraction after it is ignored. Anything else is `None`.
+
 ## Gotchas
 
 - `Reader` borrows the stream for its life: drop it before using the stream again.

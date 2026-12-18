@@ -14,6 +14,8 @@ What areyto's providers share, so each format crate reads a source's bytes the w
   still reads forward, and a seek on it says `Unsupported`.
 - **Errors that keep their meaning**: `from_io` turns an `std::io::Error` into the provider error of the same meaning
   (not found, refused, unsupported, bad value, busy).
+- **Dates as spans**: `dates::parse` reads `2010`, `2010-07`, `2010-07-16` or a date with a time of day (also as EXIF
+  writes it, `2010:07:16 12:30:00`) as the span of time it names, with its precision.
 
 ## Installation
 
@@ -47,6 +49,7 @@ assert_eq!(tail, "789");
 | --- | --- |
 | `Reader` | a lent `ByteStream` as `Read + Seek`: `new`, `at`, `position`, `size` |
 | `from_io` | an `io::Error` as a `ProviderError` |
+| `dates::parse`, `dates::date`, `dates::Span` | a written date as the span it names: start, end, precision |
 
 The full surface is in `AGENTS.md` beside this file.
 

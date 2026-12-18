@@ -3,10 +3,14 @@
 //! - [`Reader`]: a lent [`ByteStream`] as [`std::io::Read`] and [`std::io::Seek`], so a format crate
 //!   that reads from a reader can read a source's bytes.
 //! - [`from_io`]: an [`std::io::Error`] as a [`ProviderError`] of the matching meaning.
+//! - [`dates`]: a calendar date written in metadata (`2010`, `2010-07`, `2010-07-16`,
+//!   `2010:07:16 12:30:00`) as the span of time it names.
 //!
 //! A provider depends on this crate and on `areyto-api`, never on the core.
 
 #![forbid(unsafe_code)]
+
+pub mod dates;
 
 use std::io::{self, Read, Seek, SeekFrom};
 
