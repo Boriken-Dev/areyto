@@ -75,6 +75,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   with its region and country, found on the sphere with no edge at the antimeridian; search by any spelling.
 - `areyto-kit` `fetch_latest`, for data published only as its latest version: downloaded whole or not at all, its
   SHA-256 answered to be recorded.
+- `areyto-enricher-geoip`, where a capture's hosts are, from DB-IP's IP to City Lite: a point per public host, and the
+  capture's `source` and `destination` places by bytes; private and reserved addresses are never looked up.
+- `areyto-content-pcap` `flow::syn` and `flow::orient`: which end of a flow opened it, shared by the dissector and
+  GeoIP.
 
 ### Changed
 
