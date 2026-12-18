@@ -64,6 +64,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - `areyto-enricher-pcap-dissect`, the first enricher: a capture's frames classified as protocol paths, DNS, TLS,
   HTTP and FTP told by their content, server names, flows as parts selected by their key, hosts and who talked to
   whom by bytes, and credentials in the clear marking the capture secret.
+- `areyto-enricher-labels`, labels for photos from MobileNetV2 on ONNX Runtime, loaded at run time and never linked:
+  on the CPU, or on the NPU or GPU a job names, failing with the reason where the runtime cannot serve it; the model
+  and the runtime fetched by an example into `$AREYTO_MODELS`, each checked against its pinned SHA-256.
+- `areyto-kit` feature `fetch`: a file downloaded once from a pinned address and kept only when its SHA-256 and size
+  match.
 
 ### Changed
 

@@ -48,6 +48,7 @@ nav:
       - areyto-content-video: https://boriken-dev.github.io/areyto/rust/areyto_content_video/index.html
       - areyto-vocabulary-basic: https://boriken-dev.github.io/areyto/rust/areyto_vocabulary_basic/index.html
       - areyto-enricher-pcap-dissect: https://boriken-dev.github.io/areyto/rust/areyto_enricher_pcap_dissect/index.html
+      - areyto-enricher-labels: https://boriken-dev.github.io/areyto/rust/areyto_enricher_labels/index.html
       - Shared crates:
           - Guatiao: https://boriken-dev.github.io/guatiao/
   - Changelog: changelog.md
