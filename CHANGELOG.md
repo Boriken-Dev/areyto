@@ -36,7 +36,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   profile allows (concurrency per device, `requires` order, idle reruns after a model changes, nothing sending
   content unless allowed), exact duplicates, playlists and each person's state of an item.
 - `areyto-kit`, what providers share: a source's byte stream read through `std::io`, io errors as provider errors
-  of the same meaning, and a written date (`2010`, `2010-07-16`, `2010:07:16 12:30:00`) as the span of time it names.
+  of the same meaning, and a written date (`2010`, `2010-07-16`, `2010:07:16 12:30:00`) as the span of time it names
+  and back.
 - `areyto-content-pcap`, packet captures as items: pcap and pcapng recognised by their magic, ring-buffer files
   grouped into a capture session, and a probe of link types, interfaces, packet count and capture time that reads
   through a fixed buffer and refuses a block larger than it.
@@ -45,6 +46,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   keys that cannot leave the folder.
 - `areyto-metadata-xattr`, metadata in extended attributes: `user.areyto.<facet>` read and written, and the
   `user.xdg.*` and `user.dublincore.*` attributes desktops write read as summary, labels, title and creator.
+- `areyto-metadata-nfo`, Kodi-style NFO files: found beside a film, an episode or a series folder; titles, plot,
+  year, genres, tags, studios, ids, cast and crew, dates and an episode's season and number read; and written back
+  changing only the elements the record speaks for.
 
 ### Changed
 
