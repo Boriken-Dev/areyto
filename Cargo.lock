@@ -159,6 +159,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "areyto-vocabularies-basic"
+version = "0.0.0"
+dependencies = [
+ "areyto-api",
+]
+
+[[package]]
+name = "areyto-vocabularies-basic-plugin"
+version = "0.0.0"
+dependencies = [
+ "areyto-api",
+ "areyto-vocabularies-basic",
+]
+
+[[package]]
 name = "autocfg"
 version = "1.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
