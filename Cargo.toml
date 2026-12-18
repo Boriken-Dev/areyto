@@ -51,6 +51,8 @@ ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "
 # Archives a fetch unpacks: gzip through zlib-rs, and tar.
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 tar = { version = "0.4", default-features = false }
+# PMTiles v3 archives, read synchronously (no async runtime); `write` builds test archives.
+pmtiles = { version = "0.28", default-features = false }
 # JSON test vectors.
 serde_json = { version = "1", default-features = false, features = ["std"] }
 # Content hashes for exact duplicates: SHA-256, pure Rust.
