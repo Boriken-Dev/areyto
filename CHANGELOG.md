@@ -71,6 +71,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   match.
 - `areyto-tiles-pmtiles`, map tiles from a PMTiles archive on this machine, described by its header and metadata,
   compressed tiles answered decompressed; an example fetches a small world map to start with.
+- `areyto-geocoder-geonames`, place names for coordinates from GeoNames, offline: the nearest city within a distance,
+  with its region and country, found on the sphere with no edge at the antimeridian; search by any spelling.
+- `areyto-kit` `fetch_latest`, for data published only as its latest version: downloaded whole or not at all, its
+  SHA-256 answered to be recorded.
 
 ### Changed
 

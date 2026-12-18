@@ -50,6 +50,7 @@ nav:
       - areyto-enricher-pcap-dissect: https://boriken-dev.github.io/areyto/rust/areyto_enricher_pcap_dissect/index.html
       - areyto-enricher-labels: https://boriken-dev.github.io/areyto/rust/areyto_enricher_labels/index.html
       - areyto-tiles-pmtiles: https://boriken-dev.github.io/areyto/rust/areyto_tiles_pmtiles/index.html
+      - areyto-geocoder-geonames: https://boriken-dev.github.io/areyto/rust/areyto_geocoder_geonames/index.html
       - Shared crates:
           - Guatiao: https://boriken-dev.github.io/guatiao/
   - Changelog: changelog.md
