@@ -55,6 +55,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - `areyto-content-books`, books and comics as items: EPUBs as reflowable sequences of sections with their table of
   contents, direction and series; CBZ comics as fixed pages in pairs after the cover, with covers, double pages and
   bookmarks from `ComicInfo.xml`, placed in their series, volume and story arc; CBR and PDF recognised.
+- `areyto-content-video`, videos as items: movies, episodes placed in their seasons and series, and other videos,
+  told apart by their release names; subtitles and further discs as parts; tracks, codecs, languages and length
+  from Matroska, WebM, MP4 and QuickTime, passing over the media data.
 
 ### Changed
 

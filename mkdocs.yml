@@ -45,6 +45,7 @@ nav:
       - areyto-metadata-nfo: https://boriken-dev.github.io/areyto/rust/areyto_metadata_nfo/index.html
       - areyto-content-pictures: https://boriken-dev.github.io/areyto/rust/areyto_content_pictures/index.html
       - areyto-content-books: https://boriken-dev.github.io/areyto/rust/areyto_content_books/index.html
+      - areyto-content-video: https://boriken-dev.github.io/areyto/rust/areyto_content_video/index.html
       - Shared crates:
           - Guatiao: https://boriken-dev.github.io/guatiao/
   - Changelog: changelog.md
