@@ -171,3 +171,70 @@ fn every_item_has_its_kinds_shape_and_a_recognition_may_refine_it() {
         "the recognition's override wins over the kind's rtl"
     );
 }
+
+/// Records the siblings each entry is recognised with.
+struct Siblings(std::sync::Mutex<Vec<(String, Vec<String>)>>);
+
+impl areyto_api::ContentType for Siblings {
+    fn describe(
+        &self,
+    ) -> Result<
+        areyto_api::kinds::content_type::ContentTypeInfo,
+        areyto_api::guatiao::library::ProviderError,
+    > {
+        areyto_api::testing::mocks::MockContentType.describe()
+    }
+
+    fn recognise(
+        &self,
+        probe: areyto_api::kinds::content_type::Probe,
+    ) -> Result<
+        areyto_api::kinds::content_type::Recognition,
+        areyto_api::guatiao::library::ProviderError,
+    > {
+        let mut siblings = probe.siblings.clone();
+        siblings.sort();
+        self.0
+            .lock()
+            .expect("the record")
+            .push((probe.key.clone(), siblings));
+        areyto_api::testing::mocks::MockContentType.recognise(probe)
+    }
+
+    fn icon(
+        &self,
+        item: &areyto_api::guatiao::Map,
+    ) -> Result<areyto_api::models::IconRef, areyto_api::guatiao::library::ProviderError> {
+        areyto_api::testing::mocks::MockContentType.icon(item)
+    }
+}
+
+#[test]
+fn a_type_is_told_the_names_beside_an_entry() {
+    let src = source(&[
+        ("music/Album.mock", "a"),
+        ("music/Album.cue", "b"),
+        ("music/cover.jpg", "c"),
+        ("other/Album.cue", "d"),
+        ("top.mock", "e"),
+    ]);
+    let mut providers = areyto_core::registry::Providers::default();
+    providers
+        .add_source(SOURCE, Arc::new(src))
+        .expect("the source");
+    let seen = Arc::new(Siblings(std::sync::Mutex::default()));
+    providers
+        .add_content_type(seen.clone(), 0)
+        .expect("the type");
+    run_scan(&mut store(), &providers, &library());
+    let record = seen.0.lock().expect("the record");
+    let of = |key: &str| {
+        record
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, s)| s.clone())
+            .unwrap_or_default()
+    };
+    assert_eq!(of("music/Album.mock"), ["Album.cue", "cover.jpg"]);
+    assert!(of("top.mock").is_empty(), "{:?}", of("top.mock"));
+}

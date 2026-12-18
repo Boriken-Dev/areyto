@@ -219,7 +219,8 @@ changed: Vec<String>, unchanged, gone, unrecognised: usize, containers: Vec<Stri
 - Each source is walked whole and diffed with `entries` by key and stamp. An unchanged entry is skipped: no type is
   asked again, recognised or not. An entry no longer listed is marked gone; its item stays.
 - Recognising: every enabled type whose `name_hints` match the name (`glob`: `*`, `?`, case ignored) is asked, and a
-  type with none always is; `head` holds the first 64 KiB (`access::HEAD`) when a hint matched. Highest confidence
+  type with none always is; `head` holds the first 64 KiB (`access::HEAD`) when a hint matched, and `siblings` the
+  names of the other entries in the same folder (the part of the key before its last `/`). Highest confidence
   wins, then higher priority, then the type id; an equal confidence is a notice naming both. Nothing: unrecognised.
 - The item kind's shape, refined by the recognition's and then by `probe`'s (`refine(&Shape, Option<&Shape>)`:
   nested detail merges, lists are replaced). A `group` makes its container the first time (its title the group's).

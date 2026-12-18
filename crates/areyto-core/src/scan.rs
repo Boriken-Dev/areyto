@@ -68,8 +68,22 @@ pub fn scan(store: &mut dyn Store, providers: &Providers, library: &Library) -> 
             .into_iter()
             .map(|e| (e.key.clone(), e))
             .collect();
+        let mut folders: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+        for entry in listed.iter().filter(|e| !e.dir) {
+            folders
+                .entry(folder_of(&entry.key))
+                .or_default()
+                .push(entry.name.clone());
+        }
         let mut seen = BTreeSet::new();
-        for entry in listed.into_iter().filter(|e| !e.dir) {
+        for entry in listed.iter().filter(|e| !e.dir) {
+            let siblings: Vec<String> = folders
+                .get(folder_of(&entry.key))
+                .into_iter()
+                .flatten()
+                .filter(|name| **name != entry.name)
+                .cloned()
+                .collect();
             seen.insert(entry.key.clone());
             let previous = known.get(&entry.key);
             if previous.is_some_and(|p| p.stamp == entry.stamp && p.gone.is_none()) {
@@ -83,7 +97,8 @@ pub fn scan(store: &mut dyn Store, providers: &Providers, library: &Library) -> 
                 library,
                 source_id,
                 source,
-                &entry,
+                entry,
+                &siblings,
                 earlier.as_deref(),
                 &mut report,
             )?;
@@ -110,6 +125,11 @@ pub fn scan(store: &mut dyn Store, providers: &Providers, library: &Library) -> 
         }
     }
     Ok(report)
+}
+
+/// The folder part of a source key: everything before its last `/`.
+fn folder_of(key: &str) -> &str {
+    key.rsplit_once('/').map_or("", |(folder, _)| folder)
 }
 
 fn now() -> i64 {
@@ -165,6 +185,7 @@ fn recognise<'p>(
     library: &Library,
     source: &RegisteredSource,
     entry: &Entry,
+    siblings: &[String],
     notices: &mut Vec<Notice>,
 ) -> Option<(&'p TypeEntry, Recognition)> {
     let asked: Vec<(&TypeEntry, bool)> = providers
@@ -206,7 +227,7 @@ fn recognise<'p>(
         size: entry.size,
         mime: entry.mime.clone(),
         head: head.map(Into::into),
-        ..Probe::default()
+        siblings: siblings.to_vec(),
     };
     let mut answers: Vec<(&TypeEntry, Recognition)> = Vec::new();
     for (t, _) in asked {
@@ -249,11 +270,18 @@ fn index(
     source_id: &str,
     source: &RegisteredSource,
     entry: &Entry,
+    siblings: &[String],
     earlier: Option<&str>,
     report: &mut ScanReport,
 ) -> Result<Option<String>> {
-    let Some((t, recognition)) = recognise(providers, library, source, entry, &mut report.notices)
-    else {
+    let Some((t, recognition)) = recognise(
+        providers,
+        library,
+        source,
+        entry,
+        siblings,
+        &mut report.notices,
+    ) else {
         return Ok(None);
     };
     let Some(kind) = t

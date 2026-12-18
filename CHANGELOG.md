@@ -96,6 +96,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   the slices its type makes (`SelectorDef`), and `ContentType::check_selector` and `ContentType::select` check a
   person's selector and cut the slice's bytes.
 - `areyto_kit::cue`: a cue sheet read without panicking on what is not one, and its tracks as timed parts.
+- The scan tells a content type the names beside each entry (`Probe::siblings`).
 - `areyto-content-pcap` slices: a capture is cut by time, by flow, or by a `tcpdump` capture filter compiled to BPF
   and run in memory (`pktbaffle`, no libpcap), into a capture of the frames kept in the whole's own format.
 - `areyto-kit` `Memory`, bytes a slot built answered as a stream that seeks.
