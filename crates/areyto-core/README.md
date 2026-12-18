@@ -19,7 +19,9 @@ the graph. Documentation:
   (`within`) and times (`during`), and a text form for the search box.
 - **Facet counts and views**: a result carries how many items have each value, and which views (list, card, map,
   timeline, graph) its items can fill.
-- **Map and timeline**: clusters on a grid per zoom, histograms per year, month or day, both limited by settings.
+- **Map and timeline**: clusters of items on a grid per zoom, lines between placed hosts weighted by bytes (a flow
+  map), histograms per year, month or day by any time's reason; places named as they are written by an offline
+  geocoder.
 - **Scanning**: sources listed and diffed by stamp; each entry recognised by the type that is surest, shaped by
   its item kind and grouped into containers; nothing unchanged is recognised twice.
 - **Pairing**: metadata candidates linked at a confidence the profile sets, records merged in the profile's order
@@ -67,7 +69,7 @@ assert_eq!(store.query(&text::parse("type:note label:dog")?)?.ids, ["a"]);
 | `model` | `Item` |
 | `query` | `Query`, `Term`, the operators and fields; `query::text` parses the text form |
 | `facets` | how values are indexed, and where a second meaning of a facet id is filed |
-| `places`, `times`, `entities` | clusters and boxes, buckets and spans, the graph |
+| `places`, `times`, `entities`, `geocode` | clusters, lines and boxes, buckets and spans, the graph, place names |
 | `collections`, `views` | collections; which views a result fills |
 | `registry`, `library`, `profile` | the providers, libraries, and the metadata and compute profiles |
 | `scan`, `pair`, `merge`, `icon` | scanning, pairing and merging metadata, resolving icons |

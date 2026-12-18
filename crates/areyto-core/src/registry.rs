@@ -4,10 +4,11 @@ use alloc::sync::Arc;
 
 use areyto_api::kinds::content_type::ContentTypeInfo;
 use areyto_api::kinds::enricher::EnricherInfo;
+use areyto_api::kinds::geocoder::GeocoderInfo;
 use areyto_api::kinds::metadata::MetadataInfo;
 use areyto_api::kinds::source::SourceInfo;
 use areyto_api::models::Notice;
-use areyto_api::{ContentType, Enricher, Metadata, Source};
+use areyto_api::{ContentType, Enricher, Geocoder, Metadata, Source};
 
 use crate::{Error, Result};
 
@@ -44,6 +45,8 @@ pub struct Providers {
     pub enrichers: Vec<Registered<dyn Enricher, EnricherInfo>>,
     /// Sources, by id.
     pub sources: Vec<(String, RegisteredSource)>,
+    /// The geocoder that names places, when one was added.
+    pub geocoder: Option<Registered<dyn Geocoder, GeocoderInfo>>,
 }
 
 fn described<I>(
@@ -107,6 +110,21 @@ impl Providers {
     pub fn add_enricher(&mut self, provider: Arc<dyn Enricher>) -> Result<()> {
         let info = described("an enricher", provider.describe())?;
         self.enrichers.push(Registered {
+            provider,
+            info,
+            priority: 0,
+        });
+        Ok(())
+    }
+
+    /// Makes `provider` the geocoder that names places, in place of any before it.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Provider`] when it cannot describe itself.
+    pub fn add_geocoder(&mut self, provider: Arc<dyn Geocoder>) -> Result<()> {
+        let info = described("a geocoder", provider.describe())?;
+        self.geocoder = Some(Registered {
             provider,
             info,
             priority: 0,

@@ -205,6 +205,8 @@ pub mod index {
         pub inner: MockMetadata,
         pub confidence: u8,
         pub writes: Arc<AtomicUsize>,
+        /// Places every record it reads holds, as a photo's embedded metadata would.
+        pub places: Vec<areyto_api::place::PlaceValue>,
     }
 
     impl Scored {
@@ -213,6 +215,7 @@ pub mod index {
                 inner: MockMetadata::sidecar(),
                 confidence,
                 writes: Arc::default(),
+                places: Vec::new(),
             }
         }
     }
@@ -240,7 +243,9 @@ pub mod index {
             key: &str,
             at: &mut dyn SourceAccess,
         ) -> Result<Record, ProviderError> {
-            self.inner.read(item, key, at)
+            let mut record = self.inner.read(item, key, at)?;
+            record.places.extend(self.places.iter().cloned());
+            Ok(record)
         }
 
         fn write(
@@ -312,6 +317,8 @@ pub mod index {
         pub requires: Vec<String>,
         /// Hold each run until this many run at once, or a short time passes.
         pub rendezvous: usize,
+        /// Places to add to each enrichment.
+        pub places: Vec<areyto_api::place::PlaceValue>,
     }
 
     impl TestEnricher {
@@ -323,6 +330,7 @@ pub mod index {
                 sends_content: false,
                 requires: Vec::new(),
                 rendezvous: 0,
+                places: Vec::new(),
             }
         }
     }
@@ -358,7 +366,10 @@ pub mod index {
             while self.seen.now.load(Ordering::SeqCst) < self.rendezvous && Instant::now() < until {
                 std::thread::sleep(Duration::from_millis(5));
             }
-            let enrichment = MockEnricher.enrich(job, input);
+            let enrichment = MockEnricher.enrich(job, input).map(|mut e| {
+                e.places.extend(self.places.iter().cloned());
+                e
+            });
             self.seen.now.fetch_sub(1, Ordering::SeqCst);
             enrichment
         }

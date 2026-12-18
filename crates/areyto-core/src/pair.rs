@@ -177,14 +177,14 @@ pub fn pair(
             Ok(record) => {
                 let facets = facet_values(&record);
                 store.put_record(&item.id, &layer_of(id), &record)?;
-                store.write_layer(
-                    &item.id,
-                    &layer_of(id),
-                    &Enrichment {
-                        facets,
-                        ..Enrichment::default()
-                    },
-                )?;
+                let mut layer = Enrichment {
+                    facets,
+                    times: record.times.clone(),
+                    places: record.places.clone(),
+                    ..Enrichment::default()
+                };
+                crate::geocode::name_layer(providers, &mut layer);
+                store.write_layer(&item.id, &layer_of(id), &layer)?;
             }
             Err(e) => notices.push(Notice::warning(
                 &item.id,
@@ -276,14 +276,14 @@ pub fn edit(
         .unwrap_or_default();
     record.fields.set(field, value);
     store.put_record(item, person, &record)?;
-    store.write_layer(
-        item,
-        person,
-        &Enrichment {
-            facets: facet_values(&record),
-            ..Enrichment::default()
-        },
-    )?;
+    let mut layer = Enrichment {
+        facets: facet_values(&record),
+        times: record.times.clone(),
+        places: record.places.clone(),
+        ..Enrichment::default()
+    };
+    crate::geocode::name_layer(providers, &mut layer);
+    store.write_layer(item, person, &layer)?;
     retitle(store, providers, library, item)?;
     let mut notices = Vec::new();
     if !library.settings.write_metadata {

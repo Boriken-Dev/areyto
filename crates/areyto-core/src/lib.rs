@@ -19,6 +19,7 @@ pub mod access;
 pub mod collections;
 pub mod entities;
 pub mod facets;
+pub mod geocode;
 pub mod hash;
 pub mod icon;
 pub mod jobs;

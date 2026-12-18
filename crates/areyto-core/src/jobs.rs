@@ -395,7 +395,8 @@ impl Scheduler {
         drop(send);
         for (mut job, outcome) in receive {
             match outcome {
-                Outcome::Enriched(enrichment, version) => {
+                Outcome::Enriched(mut enrichment, version) => {
+                    crate::geocode::name_layer(providers, &mut enrichment);
                     store.write_layer(&job.item, &job.task, &enrichment)?;
                     job.model_version = version;
                     job.state = state::DONE.to_string();

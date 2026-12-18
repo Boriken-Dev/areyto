@@ -8,7 +8,7 @@ No Cargo features. MSRV: Rust 1.100. Depends on `areyto-api`, `rusqlite` 0.41 (S
 FTS5 and R*Tree compiled in) and `sha2` 0.10.
 
 Imports: the root re-exports `Item`, `SqliteStore`, `Store`, `EntryRow`, `QueryResult`, `FacetCount`, and defines
-`Error`, `Result` and `Settings`. Public modules: `access`, `collections`, `entities`, `facets`, `hash`, `icon`, `jobs`,
+`Error`, `Result` and `Settings`. Public modules: `access`, `collections`, `entities`, `facets`, `geocode`, `hash`, `icon`, `jobs`,
 `library`, `merge`, `model`, `pair`, `places`, `playlists`, `profile`, `query` (with `query::text`), `registry`,
 `scan`, `state`, `store` (with `store::sqlite`), `times`, `views`. The core names no content type: a test fails if its
 source quotes one. It takes providers as the kinds' traits, never through a loader, and never opens a path.
@@ -28,6 +28,8 @@ pub trait Store: Send {
     fn values(&self, item: &str) -> Result<Vec<FacetValue>>;
     fn query(&self, query: &Query) -> Result<QueryResult>;
     fn clusters(&self, query: &Query, zoom: u8) -> Result<Vec<Cluster>>;
+    fn lines(&self, query: &Query) -> Result<Vec<Line>>;
+    fn places(&self, item: &str) -> Result<Vec<PlaceValue>>;
     fn histogram(&self, query: &Query, unit: &str, reason: Option<&str>) -> Result<Vec<Bucket>>;
     fn graph(&self, query: &Query) -> Result<Graph>;
     fn put_collection(&mut self, collection: &Collection) -> Result<()>;
@@ -62,8 +64,12 @@ pub trait Store: Send {
   then it is filed as `<type>.<id>` and a `Notice` (warning) says so. The same meaning is shared without a notice.
 - `QueryResult { ids: Vec<String> (in id order), counts: Vec<FacetCount { facet, value, count }>, views:
   Vec<String> }`; counts are over the standing values of the result's items.
-- `clusters` counts each place once on a grid of `2^zoom` cells a side (`Cluster { x, y, count, lat, lon }`, `x`
-  from the antimeridian, `y` from the south pole); `zoom` above `Settings::max_zoom` is `Error::Invalid`.
+- `clusters` counts the items with a place in each cell of a grid of `2^zoom` cells a side, an item once per cell
+  however many of its places are there (`Cluster { x, y, count, lat, lon }`, `x` from the antimeridian, `y` from the
+  south pole, `lat` and `lon` the mean of the places); `zoom` above `Settings::max_zoom` is `Error::Invalid`.
+- `lines` is the flow map: `places::lines` over the query's items' `host`, `source` and `destination` places and
+  their `talked_to` relations. Places from items outside the query place nothing.
+- `places` answers every layer's places of one item, in the order written.
 - `histogram` counts each item once per bucket its times touch (a span counts in every bucket it covers);
   `Bucket { label, count }`, labels `2026`, `2026-12` or `2026-12-05` in UTC; more buckets than
   `Settings::max_buckets` is `Error::Invalid`.
@@ -128,13 +134,15 @@ pub fn text::parse(source: &str) -> Result<Query>;
 pub struct Providers { pub content_types: Vec<Registered<dyn ContentType, ContentTypeInfo>>,
                        pub metadata: Vec<Registered<dyn Metadata, MetadataInfo>>,
                        pub enrichers: Vec<Registered<dyn Enricher, EnricherInfo>>,
-                       pub sources: Vec<(String, RegisteredSource)> }   // Default: empty
+                       pub sources: Vec<(String, RegisteredSource)>,
+                       pub geocoder: Option<Registered<dyn Geocoder, GeocoderInfo>> }   // Default: empty
 pub struct Registered<T: ?Sized, I> { pub provider: Arc<T>, pub info: I, pub priority: i32 }
 impl Providers {
     pub fn add_content_type(&mut self, p: Arc<dyn ContentType>, priority: i32) -> Result<Vec<Notice>>;
     pub fn add_metadata(&mut self, p: Arc<dyn Metadata>) -> Result<()>;
     pub fn add_enricher(&mut self, p: Arc<dyn Enricher>) -> Result<()>;
     pub fn add_source(&mut self, id: &str, p: Arc<dyn Source>) -> Result<()>;
+    pub fn add_geocoder(&mut self, p: Arc<dyn Geocoder>) -> Result<()>;   // replaces the one before
     // content_type(id), metadata_provider(id), enricher(id), source(id) -> Option<&Registered<..>>
 }
 pub struct Library { pub id: String, pub name: String, pub sources: Vec<String>, pub content_types: Vec<String>,
@@ -191,7 +199,7 @@ pub fn merge::merge(layers: &[(String, Record)]) -> Result<Merged>;      // late
 - `pair` asks each provider the profile ranks that covers the item's type (`content_types` names it or `*`) to `find`,
   through a read-only `access::Access`. The best candidate at or above `auto_accept` is linked and read: its record
   is kept as layer `metadata:<id>` and its scalar fields (a list's scalar elements) written as that layer's facet
-  values. One below waits as `pending`. A locked link is used as chosen. Then the item's `title` is the merged one.
+  values, with its times and places (named by `geocode::name_layer`); a person's `edit` writes its layer alike. One below waits as `pending`. A locked link is used as chosen. Then the item's `title` is the merged one.
 - `merged` layers the records with the least preferred first and a person's (`person:<id>`) last, through Guatiao's
   `MergeMode::Substitute`; `sources` names the layer of each top-level field.
 - `edit` sets a person's field: the top layer, kept through rescans. With `write_metadata` it writes the merged record
@@ -231,7 +239,8 @@ pub fn hash::of_stream(stream: &mut dyn ByteStream) -> Result<String, ProviderEr
 - `run` runs queued jobs, idle ones only when `idle`. An enricher that `sends_content` under a profile that forbids
   it, or with no device in the profile, is `blocked` with a `reason`. Jobs run in waves (an enricher after the jobs
   of those it `requires`, for the same item), each device on as many threads as its concurrency; the store is
-  written from the calling thread. Results become the layer `enricher:<id>`; the hash fills `Item::hash`.
+  written from the calling thread. Results become the layer `enricher:<id>`, its places named first by
+  `geocode::name_layer`; the hash fills `Item::hash`.
 
 ## Access (`access`)
 
@@ -257,9 +266,26 @@ times, relations) -> Vec<String>`: list and card always.
 
 `facets::indexed(&Value) -> Result<(String, Option<f64>)>`, `facets::filed_as(type_id, &FacetDef, Option<&FacetDef>)
 -> (String, Option<Notice>)`, `facets::under_pattern(&str) -> String`. `places::Bounds { west, south, east, north }`
-with `Bounds::of(&Geometry)` and `Bounds::parse(&str)`; `places::cell(zoom) -> (f64, f64)`. `times::unit::{YEAR,
+with `Bounds::of(&Geometry)` and `Bounds::parse(&str)`; `places::cell(zoom) -> (f64, f64)`;
+`places::center(&Geometry) -> Option<Point>`; `places::Line { from, to, from_point, to_point, bytes: u64, items: u64 }`
+and `places::lines(&[PlaceValue], &[(String, Relation)]) -> Vec<Line>`: the first place naming an entity places it;
+a `talked_to` relation whose two ends are placed adds its `weight` (bytes) to the pair `from`, `to`; one line per
+pair, most bytes first, ties by `from` then `to`; `items` counts the items that carried it. `times::unit::{YEAR,
 MONTH, DAY}`, `times::span(&str) -> Result<(i64, i64)>` (`[from, to)` Unix seconds), `times::histogram(&[(String,
 i64, i64)], unit, max_buckets) -> Result<Vec<Bucket>>`.
+
+## Reverse geocoding (`geocode`)
+
+```rust
+pub fn name_places(geocoder: &dyn Geocoder, places: &mut [PlaceValue]) -> Result<usize>;   // how many it named
+pub fn name_layer(providers: &Providers, layer: &mut Enrichment);
+```
+
+- `name_places` asks once for every place without a name, by the middle of its box (`places::center`); an empty
+  `PlaceName` answered leaves the place unnamed, a place with a name keeps it. `Error::Provider` when the geocoder
+  fails or answers a different number of names.
+- `name_layer` uses `Providers::geocoder` only when its `sends_coordinates` is false: one that sends coordinates away
+  is asked only when a person asks. A failure becomes a warning notice on the layer, which is written all the same.
 
 ## Errors
 

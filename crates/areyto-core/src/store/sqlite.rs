@@ -12,6 +12,8 @@ use areyto_api::guatiao::value::wire;
 use areyto_api::guatiao::{FromValue, ToValue, Value};
 use areyto_api::kinds::enricher::Enrichment;
 use areyto_api::models::{Notice, Record};
+use areyto_api::names::{place_reason, relation};
+use areyto_api::place::PlaceValue;
 use rusqlite::types::Value as Sql;
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 
@@ -21,7 +23,7 @@ use crate::facets::{filed_as, indexed, under_pattern};
 use crate::jobs::Job;
 use crate::model::Item;
 use crate::pair::MetaLink;
-use crate::places::{Bounds, Cluster, cell};
+use crate::places::{Bounds, Cluster, Line, cell, lines};
 use crate::playlists::Playlist;
 use crate::query::{Query, Term, field, op};
 use crate::state::UserState;
@@ -549,8 +551,8 @@ impl Store for SqliteStore {
         params.extend(q.params);
         let mut stmt = self.conn.prepare_cached(&format!(
             "SELECT MIN(CAST((lon + 180.0) / ? AS INTEGER), ?) AS x, MIN(CAST((lat + 90.0) / ? AS INTEGER), ?) AS y, \
-             COUNT(*), AVG(lat), AVG(lon) FROM (SELECT (min_lat + max_lat) / 2 AS lat, (min_lon + max_lon) / 2 AS lon \
-             FROM places WHERE item IN ({})) GROUP BY x, y ORDER BY x, y",
+             COUNT(DISTINCT item), AVG(lat), AVG(lon) FROM (SELECT item, (min_lat + max_lat) / 2 AS lat, \
+             (min_lon + max_lon) / 2 AS lon FROM places WHERE item IN ({})) GROUP BY x, y ORDER BY x, y",
             q.sql
         ))?;
         let rows = stmt.query_map(params_from_iter(&params), |row| {
@@ -563,6 +565,49 @@ impl Store for SqliteStore {
             })
         })?;
         Ok(rows.collect::<core::result::Result<_, _>>()?)
+    }
+
+    fn lines(&self, query: &Query) -> Result<Vec<Line>> {
+        let q = self.compile(query)?;
+        let mut params = vec![
+            text(place_reason::HOST),
+            text(place_reason::SOURCE),
+            text(place_reason::DESTINATION),
+        ];
+        params.extend(q.params.iter().cloned());
+        let places: Vec<PlaceValue> = {
+            let mut stmt = self.conn.prepare_cached(&format!(
+                "SELECT value FROM places WHERE reason IN (?, ?, ?) AND item IN ({}) ORDER BY id",
+                q.sql
+            ))?;
+            let rows = stmt.query_map(params_from_iter(&params), |row| row.get::<_, Vec<u8>>(0))?;
+            rows.map(|bytes| decode(&bytes?)).collect::<Result<_>>()?
+        };
+        let mut params = vec![text(relation::TALKED_TO)];
+        params.extend(q.params);
+        let relations: Vec<(String, Relation)> = {
+            let mut stmt = self.conn.prepare_cached(&format!(
+                "SELECT item, relation FROM relations WHERE kind = ? AND item IN ({}) ORDER BY item, source, rowid",
+                q.sql
+            ))?;
+            let rows = stmt.query_map(params_from_iter(&params), |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?))
+            })?;
+            rows.map(|row| {
+                let (item, bytes) = row?;
+                Ok((item, decode(&bytes)?))
+            })
+            .collect::<Result<_>>()?
+        };
+        Ok(lines(&places, &relations))
+    }
+
+    fn places(&self, item: &str) -> Result<Vec<PlaceValue>> {
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT value FROM places WHERE item = ? ORDER BY id")?;
+        let rows = stmt.query_map(params![item], |row| row.get::<_, Vec<u8>>(0))?;
+        rows.map(|bytes| decode(&bytes?)).collect()
     }
 
     fn histogram(&self, query: &Query, unit: &str, reason: Option<&str>) -> Result<Vec<Bucket>> {

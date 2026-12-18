@@ -5,6 +5,7 @@ pub mod sqlite;
 use areyto_api::facets::{FacetDef, FacetValue};
 use areyto_api::kinds::enricher::Enrichment;
 use areyto_api::models::{Notice, Record};
+use areyto_api::place::PlaceValue;
 
 use crate::Result;
 use crate::collections::Collection;
@@ -12,7 +13,7 @@ use crate::entities::Graph;
 use crate::jobs::Job;
 use crate::model::Item;
 use crate::pair::MetaLink;
-use crate::places::Cluster;
+use crate::places::{Cluster, Line};
 use crate::playlists::Playlist;
 use crate::query::Query;
 use crate::state::UserState;
@@ -88,6 +89,13 @@ pub trait Store: Send {
 
     /// The places of a query's items, counted per cell of the grid at `zoom`.
     fn clusters(&self, query: &Query, zoom: u8) -> Result<Vec<Cluster>>;
+
+    /// The lines between hosts the query's items placed, weighted by the bytes their `talked_to` relations carry
+    /// ([`crate::places::lines`]).
+    fn lines(&self, query: &Query) -> Result<Vec<Line>>;
+
+    /// An item's places, every layer's, in the order written.
+    fn places(&self, item: &str) -> Result<Vec<PlaceValue>>;
 
     /// The query's items counted per `unit` of time ([`crate::times::unit`]), for times of `reason` or of any.
     fn histogram(&self, query: &Query, unit: &str, reason: Option<&str>) -> Result<Vec<Bucket>>;
