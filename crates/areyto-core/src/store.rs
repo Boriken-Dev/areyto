@@ -2,6 +2,8 @@
 
 pub mod sqlite;
 
+use core::time::Duration;
+
 use areyto_api::facets::{FacetDef, FacetValue};
 use areyto_api::guatiao::Value;
 use areyto_api::kinds::enricher::Enrichment;
@@ -13,6 +15,7 @@ use crate::collections::Collection;
 use crate::entities::Graph;
 use crate::jobs::Job;
 use crate::model::Item;
+use crate::nodes::Node;
 use crate::pair::MetaLink;
 use crate::places::{Cluster, Line};
 use crate::play::AuditLine;
@@ -197,4 +200,35 @@ pub trait Store: Send {
 
     /// Removes a setting; whether there was one.
     fn remove_setting(&mut self, family: &str, id: &str) -> Result<bool>;
+
+    /// Records `node`, with `seen` set to now; the last record of an id wins.
+    fn put_node(&mut self, node: &Node) -> Result<()>;
+
+    /// Every node recorded, by id.
+    fn nodes(&self) -> Result<Vec<Node>>;
+
+    /// Claims up to `limit` queued jobs for `node`, highest priority first, then oldest: each one
+    /// whose needs `node` meets and none of whose `requires` is queued or running for its item;
+    /// idle-priority jobs only when `idle`. A claimed job is `running`, held by `node` until now
+    /// plus `lease`, its `attempts` counted. First, every claim that lapsed returns its job to the
+    /// queue. One claim at a time across every connection to the catalog.
+    fn claim(&mut self, node: &Node, lease: Duration, limit: usize, idle: bool)
+    -> Result<Vec<Job>>;
+
+    /// Extends `node`'s claim on job `id` to now plus `lease`; `false` when it no longer holds it.
+    fn renew(&mut self, id: i64, node: &str, lease: Duration) -> Result<bool>;
+
+    /// Stores the outcome of job `job.id` when `node` still holds it, its claim ended; `false`, and
+    /// nothing written, when another node claimed it since.
+    fn finish(&mut self, job: &Job, node: &str) -> Result<bool>;
+
+    /// Holds lease `name` for `holder` until now plus `ttl`: renewed when `holder` holds it, taken
+    /// when it is free or lapsed and `take`. Whether `holder` holds it now.
+    fn hold_lease(&mut self, name: &str, holder: &str, ttl: Duration, take: bool) -> Result<bool>;
+
+    /// Lets lease `name` go when `holder` holds it.
+    fn release_lease(&mut self, name: &str, holder: &str) -> Result<()>;
+
+    /// Who holds lease `name`, until it lapses.
+    fn lease_holder(&self, name: &str) -> Result<Option<String>>;
 }

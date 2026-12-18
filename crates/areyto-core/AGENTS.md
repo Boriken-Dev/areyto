@@ -9,7 +9,7 @@ FTS5 and R*Tree compiled in) and `sha2` 0.10.
 
 Imports: the root re-exports `Item`, `PartOf`, `SqliteStore`, `Store`, `EntryRow`, `QueryResult`, `FacetCount`, and defines
 `Error`, `Result` and `Settings`. Public modules: `access`, `collections`, `entities`, `facets`, `geocode`, `hash`, `icon`, `jobs`,
-`library`, `merge`, `model`, `pair`, `parts`, `places`, `playlists`, `profile`, `query` (with `query::text`), `registry`,
+`lease`, `library`, `merge`, `model`, `nodes`, `pair`, `parts`, `places`, `playlists`, `profile`, `query` (with `query::text`), `registry`,
 `scan`, `state`, `store` (with `store::sqlite`), `times`, `views`. The core names no content type: a test fails if its
 source quotes one. It takes providers as the kinds' traits, never through a loader, and never opens a path.
 
@@ -60,6 +60,14 @@ pub trait Store: Send {
     fn setting(&self, family: &str, id: &str) -> Result<Option<Value>>;
     fn settings(&self, family: &str) -> Result<Vec<(String, Value)>>;  // by id
     fn remove_setting(&mut self, family: &str, id: &str) -> Result<bool>; // whether there was one
+    fn put_node(&mut self, node: &Node) -> Result<()>;                   // `seen` set to now; last record wins
+    fn nodes(&self) -> Result<Vec<Node>>;                                // by id
+    fn claim(&mut self, node: &Node, lease: Duration, limit: usize, idle: bool) -> Result<Vec<Job>>;
+    fn renew(&mut self, id: i64, node: &str, lease: Duration) -> Result<bool>;   // false: no longer held
+    fn finish(&mut self, job: &Job, node: &str) -> Result<bool>;                 // false: nothing written
+    fn hold_lease(&mut self, name: &str, holder: &str, ttl: Duration, take: bool) -> Result<bool>;
+    fn release_lease(&mut self, name: &str, holder: &str) -> Result<()>;
+    fn lease_holder(&self, name: &str) -> Result<Option<String>>;       // none once lapsed
 }
 ```
 
@@ -102,6 +110,17 @@ pub trait Store: Send {
   whole; the core reads none of them.
 - `put_job` inserts a job whose `id` is 0 and answers its id, else replaces it; `jobs` orders by priority (highest
   first), then id. `duplicates` groups items with the same `hash`, ids sorted, groups sorted.
+- `claim`: first every claim that lapsed, and every `running` job with no claim (left by a process that stopped),
+  returns its job to `queued`; then up to `limit` queued jobs, highest
+  priority then oldest, whose `needs` `node` meets and none of whose `requires` is queued or running for its item
+  (idle-priority ones only when `idle`), become `running`, held by `node.id` until now plus `lease`, `attempts` + 1
+  (a lapsed run counts, so its re-claim shows 2). Each claim, renewal, finish and lease change is one IMMEDIATE
+  transaction, so connections to one catalog never claim a job twice. `finish` writes the job as given, keeps its
+  `node` and clears `lease_until`, only while `node` holds it. `hold_lease` renews for its holder and, with
+  `take`, takes a free or lapsed lease.
+- A file catalog uses WAL, writes in IMMEDIATE transactions, and waits up to 10 s for a lock held by another
+  connection (opening included); one made before nodes gains
+  the `nodes` and `leases` tables and the jobs' `node` and `lease_until` columns when opened.
 - `SqliteStore::open(path: &Path, settings: Settings) -> Result<SqliteStore>` (the file is created if missing),
   `SqliteStore::in_memory(settings)`, `compile_options() -> Result<Vec<String>>`.
 
@@ -272,10 +291,13 @@ the generic `IconRef::default()` passes to the next step.
 
 ```rust
 pub struct Job { pub id: i64, pub item: String, pub task: String, pub device: Option<String>, pub state: String,
-                 pub priority: i32, pub attempts: u32, pub model_version: Option<String>, pub reason: Option<String> }
-pub struct Scheduler { pub profile: ComputeProfile }
+                 pub priority: i32, pub attempts: u32, pub model_version: Option<String>, pub reason: Option<String>,
+                 pub needs: Needs, pub requires: Vec<String>, pub node: Option<String>, pub lease_until: Option<i64> }
+pub const LEASE: Duration = 60 s;   pub const LOCAL: &str = "local";
+pub struct Scheduler { pub profile: ComputeProfile, pub node: Node, pub lease: Duration }   // Default: new(default)
 impl Scheduler {
-    pub fn new(profile: ComputeProfile) -> Scheduler;
+    pub fn new(profile: ComputeProfile) -> Scheduler;            // node LOCAL, lease LEASE
+    pub fn claiming_node(&self, providers: &Providers) -> Node;  // devices (the profile's if none), every source
     pub fn queue_new(&self, store: &mut dyn Store, providers: &Providers, items: &[String]) -> Result<usize>;
     pub fn refresh_models(&self, store: &mut dyn Store, providers: &Providers) -> Result<usize>;
     pub fn run(&self, store: &mut dyn Store, providers: &Providers, idle: bool) -> Result<RunReport>;
@@ -293,8 +315,17 @@ pub const hash::{SHA256 = "sha256:", SAMPLED = "sample256:", SAMPLE: u64 = 1 MiB
   skipping a job already queued; a part gets no hash (its bytes are its whole's). `applies`: an empty list covers every
   whole; an entry covers an item when each of its non-empty lists names it (formats by `formats::matches`), and a
   part only when its `selectors` names the part's kind of slice.
+- A queued job's `needs`: `devices` the enricher's `compute` (the hash: `cpu`), `source` the item's source; its
+  `requires` the tasks (`enricher:<id>`) of the enrichers its enricher requires.
 - `refresh_models` asks each enricher's `describe` anew; each done job with another model version becomes `stale`,
   its layer is marked stale, and a rerun is queued at `IDLE`.
+- `run` claims through the store as `claiming_node`, so schedulers on several connections share one queue and
+  never run a job twice; it claims at most four times its devices' total concurrency at once, and again after each
+  batch until nothing it can run is left. Claims are renewed every
+  third of `lease` while jobs run, and an answer is written only while the claim is still held (a lapsed one is
+  another node's). A queued job needing a device neither this node nor any recorded node has is `blocked`; queued
+  jobs whose `requires` form a cycle for one item fail ("its enrichers require each other"); a job waiting on one
+  only another node can run stays queued.
 - `run` runs queued jobs, idle ones only when `idle`. An enricher that `sends_content` under a profile that forbids
   it, or with no device in the profile, is `blocked` with a `reason`. Jobs run in waves (an enricher after the jobs
   of those it `requires`, for the same item), each device on as many threads as its concurrency; the store is
@@ -304,6 +335,29 @@ pub const hash::{SHA256 = "sha256:", SAMPLED = "sample256:", SAMPLE: u64 = 1 MiB
   parts run before `run` returns; the result of a job whose item went meanwhile (a part its whole's rerun dropped)
   is dropped, and the parts' notices are the job's `reason`. A job on a part carries the part's selector in `enricher::Job::selector`, and its
   input serves the whole's bytes.
+
+## Nodes and leases (`nodes`, `lease`)
+
+```rust
+pub struct Node { pub id: String, pub devices: Vec<DeviceLimit>, pub sources: Vec<String>,
+                  pub interfaces: Vec<Interface>, pub networks: Vec<String>, pub converters: Vec<String>,
+                  pub seen: Option<i64> }                       // ms since the epoch
+pub struct Interface { pub name: String, pub networks: Vec<String> }
+pub struct Needs { pub devices: Vec<String>, pub source: Option<String>, pub interface: Option<String>,
+                   pub network: Option<String>, pub converter: Option<String> }   // empty asks nothing
+impl Node { pub fn meets(&self, needs: &Needs) -> bool; }
+pub fn nodes::device_is(device: &str, wanted: &str) -> bool;   // `gpu:1` is `gpu` and `gpu:1`
+pub fn nodes::now_ms() -> i64;
+pub const lease::LEADER: &str = "leader";
+pub fn lease::acquire(store: &mut dyn Store, name: &str, holder: &str, ttl: Duration) -> Result<bool>;
+pub fn lease::renew(store: &mut dyn Store, name: &str, holder: &str, ttl: Duration) -> Result<bool>;
+pub fn lease::release(store: &mut dyn Store, name: &str, holder: &str) -> Result<()>;
+pub fn lease::holder(store: &dyn Store, name: &str) -> Result<Option<String>>;
+```
+
+`meets`: any one of `needs.devices` (by `device_is`), the named source, interface and converter among the node's,
+and the network among its networks or its interfaces'. `acquire` takes a free or lapsed lease or renews its own;
+`renew` only renews. The `leader` lease names the node that runs once-only work.
 
 ## Access (`access`)
 

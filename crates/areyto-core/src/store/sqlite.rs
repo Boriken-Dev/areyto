@@ -5,6 +5,7 @@
 //! `EXCEPT` for `not`), which the counts, views, clusters, histogram and graph reuse as a subquery.
 
 use alloc::collections::{BTreeMap, BTreeSet};
+use core::time::Duration;
 use std::path::Path;
 
 use areyto_api::facets::{Entity, FacetDef, FacetValue, Relation, Selector};
@@ -15,13 +16,14 @@ use areyto_api::models::{Notice, Record};
 use areyto_api::names::{place_reason, relation};
 use areyto_api::place::PlaceValue;
 use rusqlite::types::Value as Sql;
-use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params, params_from_iter};
 
 use crate::collections::Collection;
 use crate::entities::Graph;
 use crate::facets::{filed_as, indexed, under_pattern};
-use crate::jobs::Job;
+use crate::jobs::{Job, priority, state};
 use crate::model::Item;
+use crate::nodes::{Node, now_ms};
 use crate::pair::MetaLink;
 use crate::places::{Bounds, Cluster, Line, cell, lines};
 use crate::play::AuditLine;
@@ -46,8 +48,11 @@ CREATE TABLE IF NOT EXISTS links (item TEXT NOT NULL, provider TEXT NOT NULL, li
 CREATE TABLE IF NOT EXISTS stale (item TEXT NOT NULL, source TEXT NOT NULL, PRIMARY KEY (item, source));
 CREATE TABLE IF NOT EXISTS jobs (
     id INTEGER PRIMARY KEY, item TEXT NOT NULL, task TEXT NOT NULL, state TEXT NOT NULL, priority INTEGER NOT NULL,
-    job BLOB NOT NULL);
+    job BLOB NOT NULL, node TEXT, lease_until INTEGER);
 CREATE INDEX IF NOT EXISTS jobs_state ON jobs (state, priority);
+CREATE INDEX IF NOT EXISTS jobs_lease ON jobs (state, lease_until);
+CREATE TABLE IF NOT EXISTS nodes (id TEXT PRIMARY KEY, node BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS leases (name TEXT PRIMARY KEY, holder TEXT NOT NULL, until INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS playlists (id TEXT PRIMARY KEY, playlist BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS user_state (person TEXT NOT NULL, item TEXT NOT NULL, state BLOB NOT NULL, PRIMARY KEY (person, item));
 CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY, item TEXT NOT NULL, line BLOB NOT NULL);
@@ -102,6 +107,45 @@ fn decode<T: FromValue>(bytes: &[u8]) -> Result<T> {
     Ok(T::from_value(&value)?)
 }
 
+/// How long a write waits for another connection's to finish.
+const BUSY: Duration = Duration::from_secs(10);
+
+/// `lease` in milliseconds.
+fn millis(lease: Duration) -> i64 {
+    i64::try_from(lease.as_millis()).unwrap_or(i64::MAX)
+}
+
+/// Writes `job` under its id, with its claim columns.
+fn write_job(tx: &rusqlite::Transaction<'_>, job: &Job) -> Result<()> {
+    tx.execute(
+        "INSERT OR REPLACE INTO jobs (id, item, task, state, priority, job, node, lease_until) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        params![
+            job.id,
+            job.item,
+            job.task,
+            job.state,
+            job.priority,
+            encode(job)?,
+            job.node,
+            job.lease_until
+        ],
+    )?;
+    Ok(())
+}
+
+/// The job `id` when `node` holds it running.
+fn held(tx: &rusqlite::Transaction<'_>, id: i64, node: &str) -> Result<Option<Job>> {
+    let bytes: Option<Vec<u8>> = tx
+        .query_row(
+            "SELECT job FROM jobs WHERE id = ? AND state = ? AND node = ?",
+            params![id, state::RUNNING, node],
+            |row| row.get(0),
+        )
+        .optional()?;
+    bytes.map(|b| decode(&b)).transpose()
+}
+
 fn text(value: &str) -> Sql {
     Sql::Text(value.to_string())
 }
@@ -119,7 +163,28 @@ impl SqliteStore {
     ///
     /// [`Error::Database`] when the file cannot be opened or its schema made.
     pub fn open(path: &Path, settings: Settings) -> Result<SqliteStore> {
-        SqliteStore::with(Connection::open(path)?, settings)
+        // Switching to WAL and making the schema can answer "busy" at once, without waiting, while another
+        // connection does the same: the whole opening is tried again until the same deadline a write waits for.
+        let deadline = std::time::Instant::now() + BUSY;
+        loop {
+            match SqliteStore::open_once(path, settings.clone()) {
+                Err(Error::Database(rusqlite::Error::SqliteFailure(e, _)))
+                    if e.code == rusqlite::ErrorCode::DatabaseBusy
+                        && std::time::Instant::now() < deadline =>
+                {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                opened => return opened,
+            }
+        }
+    }
+
+    fn open_once(path: &Path, settings: Settings) -> Result<SqliteStore> {
+        let conn = Connection::open(path)?;
+        conn.busy_timeout(BUSY)?;
+        // Readers do not wait on the writer, and several processes can share the file.
+        conn.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))?;
+        SqliteStore::with(conn, settings)
     }
 
     /// A store in memory, gone when dropped.
@@ -132,16 +197,27 @@ impl SqliteStore {
     }
 
     fn with(conn: Connection, settings: Settings) -> Result<SqliteStore> {
-        // A catalog made before parts lacks the column `CREATE TABLE IF NOT EXISTS` would not add.
-        let columns: Vec<String> = match conn.prepare("SELECT name FROM pragma_table_info('items')")
-        {
-            Ok(mut stmt) => stmt
-                .query_map([], |row| row.get(0))?
-                .collect::<core::result::Result<_, _>>()?,
-            Err(_) => Vec::new(),
+        // Another connection's write waits its turn rather than failing at once.
+        conn.busy_timeout(BUSY)?;
+        // A catalog made before parts, or before claims, lacks columns `CREATE TABLE IF NOT EXISTS`
+        // would not add.
+        let columns = |table: &str| -> Result<Vec<String>> {
+            match conn.prepare(&format!("SELECT name FROM pragma_table_info('{table}')")) {
+                Ok(mut stmt) => Ok(stmt
+                    .query_map([], |row| row.get(0))?
+                    .collect::<core::result::Result<_, _>>()?),
+                Err(_) => Ok(Vec::new()),
+            }
         };
-        if !columns.is_empty() && !columns.iter().any(|c| c == "part_layer") {
+        let items = columns("items")?;
+        if !items.is_empty() && !items.iter().any(|c| c == "part_layer") {
             conn.execute_batch("ALTER TABLE items ADD COLUMN part_layer TEXT")?;
+        }
+        let jobs = columns("jobs")?;
+        if !jobs.is_empty() && !jobs.iter().any(|c| c == "lease_until") {
+            conn.execute_batch(
+                "ALTER TABLE jobs ADD COLUMN node TEXT; ALTER TABLE jobs ADD COLUMN lease_until INTEGER;",
+            )?;
         }
         conn.execute_batch(SCHEMA)?;
         Ok(SqliteStore { conn, settings })
@@ -529,7 +605,10 @@ impl Store for SqliteStore {
     }
 
     fn write_layer(&mut self, item: &str, source: &str, layer: &Enrichment) -> Result<()> {
-        let tx = self.conn.transaction()?;
+        // Immediate: a deferred transaction that reads first cannot wait out another connection's write.
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         write_layer_in(&tx, item, source, layer)?;
         tx.commit()?;
         Ok(())
@@ -541,7 +620,10 @@ impl Store for SqliteStore {
         layer: &str,
         parts: &[(Item, Enrichment)],
     ) -> Result<Vec<String>> {
-        let tx = self.conn.transaction()?;
+        // Immediate: a deferred transaction that reads first cannot wait out another connection's write.
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let before: BTreeMap<String, Option<Selector>> = {
             let mut stmt = tx
                 .prepare_cached("SELECT id, item FROM items WHERE parent = ? AND part_layer = ?")?;
@@ -599,7 +681,10 @@ impl Store for SqliteStore {
     }
 
     fn remove_item(&mut self, id: &str) -> Result<()> {
-        let tx = self.conn.transaction()?;
+        // Immediate: a deferred transaction that reads first cannot wait out another connection's write.
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         remove_in(&tx, id)?;
         tx.commit()?;
         Ok(())
@@ -612,7 +697,10 @@ impl Store for SqliteStore {
             source: source.to_string(),
             ..FacetValue::default()
         };
-        let tx = self.conn.transaction()?;
+        // Immediate: a deferred transaction that reads first cannot wait out another connection's write.
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute(
             "DELETE FROM facet_values WHERE item = ? AND facet = ? AND text = ? AND source = ? AND rejected = 1",
             [item, facet, value, source],
@@ -828,7 +916,10 @@ impl Store for SqliteStore {
                 "'{id}' is a smart collection: its query chooses its members"
             )));
         }
-        let tx = self.conn.transaction()?;
+        // Immediate: a deferred transaction that reads first cannot wait out another connection's write.
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute("DELETE FROM members WHERE collection = ?", [id])?;
         for (position, item) in items.iter().enumerate() {
             tx.execute(
@@ -940,7 +1031,10 @@ impl Store for SqliteStore {
     }
 
     fn put_job(&mut self, job: &Job) -> Result<i64> {
-        let tx = self.conn.transaction()?;
+        // Immediate: a deferred transaction that reads first cannot wait out another connection's write.
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let id = if job.id == 0 {
             tx.execute(
                 "INSERT INTO jobs (item, task, state, priority, job) VALUES (?, ?, ?, ?, x'')",
@@ -950,11 +1044,7 @@ impl Store for SqliteStore {
         } else {
             job.id
         };
-        let stored = Job { id, ..job.clone() };
-        tx.execute(
-            "INSERT OR REPLACE INTO jobs (id, item, task, state, priority, job) VALUES (?, ?, ?, ?, ?, ?)",
-            params![id, job.item, job.task, job.state, job.priority, encode(&stored)?],
-        )?;
+        write_job(&tx, &Job { id, ..job.clone() })?;
         tx.commit()?;
         Ok(id)
     }
@@ -1086,5 +1176,165 @@ impl Store for SqliteStore {
             params![family, id],
         )?;
         Ok(gone > 0)
+    }
+
+    fn put_node(&mut self, node: &Node) -> Result<()> {
+        let node = Node {
+            seen: Some(now_ms()),
+            ..node.clone()
+        };
+        self.conn.execute(
+            "INSERT OR REPLACE INTO nodes (id, node) VALUES (?, ?)",
+            params![node.id, encode(&node)?],
+        )?;
+        Ok(())
+    }
+
+    fn nodes(&self) -> Result<Vec<Node>> {
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT node FROM nodes ORDER BY id")?;
+        let rows = stmt.query_map([], |row| row.get::<_, Vec<u8>>(0))?;
+        rows.map(|bytes| decode(&bytes?)).collect()
+    }
+
+    fn claim(
+        &mut self,
+        node: &Node,
+        lease: Duration,
+        limit: usize,
+        idle: bool,
+    ) -> Result<Vec<Job>> {
+        let now = now_ms();
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let lapsed: Vec<Vec<u8>> = {
+            let mut stmt = tx.prepare_cached(
+                "SELECT job FROM jobs WHERE state = ? AND (lease_until IS NULL OR lease_until < ?)",
+            )?;
+            let rows = stmt.query_map(params![state::RUNNING, now], |row| row.get(0))?;
+            rows.collect::<core::result::Result<_, _>>()?
+        };
+        for bytes in lapsed {
+            let mut job: Job = decode(&bytes)?;
+            job.state = state::QUEUED.to_string();
+            job.node = None;
+            job.lease_until = None;
+            write_job(&tx, &job)?;
+        }
+        let busy: BTreeSet<(String, String)> = {
+            let mut stmt =
+                tx.prepare_cached("SELECT item, task FROM jobs WHERE state IN (?, ?)")?;
+            let rows = stmt.query_map(params![state::QUEUED, state::RUNNING], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })?;
+            rows.collect::<core::result::Result<_, _>>()?
+        };
+        let queued: Vec<Vec<u8>> = {
+            let mut stmt = tx.prepare_cached(
+                "SELECT job FROM jobs WHERE state = ? ORDER BY priority DESC, id",
+            )?;
+            let rows = stmt.query_map([state::QUEUED], |row| row.get(0))?;
+            rows.collect::<core::result::Result<_, _>>()?
+        };
+        let mut claimed = Vec::new();
+        for bytes in queued {
+            if claimed.len() >= limit {
+                break;
+            }
+            let mut job: Job = decode(&bytes)?;
+            let waits = job
+                .requires
+                .iter()
+                .any(|task| busy.contains(&(job.item.clone(), task.clone())));
+            if (job.priority <= priority::IDLE && !idle) || waits || !node.meets(&job.needs) {
+                continue;
+            }
+            job.state = state::RUNNING.to_string();
+            job.node = Some(node.id.clone());
+            job.lease_until = Some(now.saturating_add(millis(lease)));
+            job.attempts += 1;
+            write_job(&tx, &job)?;
+            claimed.push(job);
+        }
+        tx.commit()?;
+        Ok(claimed)
+    }
+
+    fn renew(&mut self, id: i64, node: &str, lease: Duration) -> Result<bool> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let Some(mut job) = held(&tx, id, node)? else {
+            return Ok(false);
+        };
+        job.lease_until = Some(now_ms().saturating_add(millis(lease)));
+        write_job(&tx, &job)?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    fn finish(&mut self, job: &Job, node: &str) -> Result<bool> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if held(&tx, job.id, node)?.is_none() {
+            return Ok(false);
+        }
+        let ended = Job {
+            node: Some(node.to_string()),
+            lease_until: None,
+            ..job.clone()
+        };
+        write_job(&tx, &ended)?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    fn hold_lease(&mut self, name: &str, holder: &str, ttl: Duration, take: bool) -> Result<bool> {
+        let now = now_ms();
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let current: Option<(String, i64)> = tx
+            .query_row(
+                "SELECT holder, until FROM leases WHERE name = ?",
+                [name],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let holds = match current {
+            Some((by, _)) if by == holder => true,
+            Some((_, until)) => take && until < now,
+            None => take,
+        };
+        if holds {
+            tx.execute(
+                "INSERT OR REPLACE INTO leases (name, holder, until) VALUES (?, ?, ?)",
+                params![name, holder, now.saturating_add(millis(ttl))],
+            )?;
+            tx.commit()?;
+        }
+        Ok(holds)
+    }
+
+    fn release_lease(&mut self, name: &str, holder: &str) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM leases WHERE name = ? AND holder = ?",
+            params![name, holder],
+        )?;
+        Ok(())
+    }
+
+    fn lease_holder(&self, name: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT holder FROM leases WHERE name = ? AND until >= ?",
+                params![name, now_ms()],
+                |row| row.get(0),
+            )
+            .optional()?)
     }
 }

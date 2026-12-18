@@ -62,6 +62,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - `areyto-content-books`, books and comics as items: EPUBs as reflowable sequences of sections with their table of
   contents, direction and series; CBZ comics as fixed pages in pairs after the cover, with covers, double pages and
   bookmarks from `ComicInfo.xml`, placed in their series, volume and story arc; CBR and PDF recognised.
+- Nodes and claims (`areyto-core`): a node registry (`nodes`: devices, sources, interfaces, networks, converters),
+  jobs that record what they need and which jobs they wait for, claims a node renews while it runs them (one IMMEDIATE
+  transaction each, so nodes sharing a catalog never run a job twice; a lapsed claim returns its job), and named
+  leases (`lease`, the `leader`). The scheduler runs through claims. A file catalog uses WAL and waits on locks.
 - `areyto-content-games`, games as items: cartridge images, zipped images and disc images filed under their
   platform (23, Atari 2600 to Nintendo 3DS) by extension, archive entry or folder, with the platform's maker,
   generation and launch year as facets; GoodTools and No-Intro names read for title, regions, languages, revision,

@@ -411,3 +411,35 @@ pub mod index {
         }
     }
 }
+
+/// A database file of a test's own, removed when the test ends, pass or fail.
+pub struct TempDb(pub std::path::PathBuf);
+
+impl TempDb {
+    pub fn new(name: &str) -> TempDb {
+        let path =
+            std::env::temp_dir().join(format!("areyto-core-{name}-{}.sqlite", std::process::id()));
+        let db = TempDb(path);
+        db.remove();
+        db
+    }
+
+    /// Another connection to the same catalog.
+    pub fn open(&self) -> SqliteStore {
+        SqliteStore::open(&self.0, areyto_core::Settings::default()).expect("a store on disk")
+    }
+
+    fn remove(&self) {
+        for suffix in ["", "-wal", "-shm", "-journal"] {
+            let mut path = self.0.clone().into_os_string();
+            path.push(suffix);
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+impl Drop for TempDb {
+    fn drop(&mut self) {
+        self.remove();
+    }
+}

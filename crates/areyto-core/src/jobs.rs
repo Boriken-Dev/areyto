@@ -3,8 +3,10 @@
 
 use alloc::collections::{BTreeSet, VecDeque};
 use alloc::sync::Arc;
+use core::time::Duration;
 use std::sync::Mutex;
 use std::sync::mpsc;
+use std::time::Instant;
 
 use areyto_api::guatiao::{FromValue, Map, Schema, ToValue};
 use areyto_api::kinds::enricher::{self, Applies, Enrichment};
@@ -13,6 +15,7 @@ use areyto_api::{Source, formats, names};
 use crate::Result;
 use crate::access::Input;
 use crate::model::Item;
+use crate::nodes::{Needs, Node, device_is};
 use crate::profile::ComputeProfile;
 use crate::registry::Providers;
 use crate::store::Store;
@@ -70,6 +73,16 @@ pub struct Job {
     pub model_version: Option<String>,
     /// Why it failed or is blocked.
     pub reason: Option<String>,
+    /// What a node must have to run it.
+    #[map(default)]
+    pub needs: Needs,
+    /// The tasks of the same item that must finish before it runs.
+    #[map(default)]
+    pub requires: Vec<String>,
+    /// The node that holds it while it runs, and ran it once it ends.
+    pub node: Option<String>,
+    /// When its claim lapses unless renewed, milliseconds since the Unix epoch.
+    pub lease_until: Option<i64>,
 }
 
 /// What a run did.
@@ -130,17 +143,88 @@ enum Outcome {
     Failed(String),
 }
 
-/// Queues and runs jobs under one compute profile.
-#[derive(Debug, Clone, Default)]
+/// How long a claim holds a job before another node may take it, unless renewed.
+pub const LEASE: Duration = Duration::from_secs(60);
+
+/// The node id of a scheduler made with [`Scheduler::new`]: the process the catalog belongs to.
+pub const LOCAL: &str = "local";
+
+/// Queues and runs jobs under one compute profile, as one node of the catalog.
+#[derive(Debug, Clone)]
 pub struct Scheduler {
     /// Where and how much may run.
     pub profile: ComputeProfile,
+    /// The node it claims as. Its devices, when empty, are the profile's; the registered sources are added to its
+    /// own when it claims.
+    pub node: Node,
+    /// How long each claim holds a job; renewed every third of it while the job runs.
+    pub lease: Duration,
+}
+
+impl Default for Scheduler {
+    fn default() -> Scheduler {
+        Scheduler::new(ComputeProfile::default())
+    }
 }
 
 impl Scheduler {
-    /// A scheduler for `profile`.
+    /// A scheduler for `profile`, as the node [`LOCAL`] with a [`LEASE`].
     pub fn new(profile: ComputeProfile) -> Scheduler {
-        Scheduler { profile }
+        Scheduler {
+            profile,
+            node: Node {
+                id: LOCAL.to_string(),
+                ..Node::default()
+            },
+            lease: LEASE,
+        }
+    }
+
+    /// The node as it claims: its devices (the profile's when it names none) and every registered source.
+    pub fn claiming_node(&self, providers: &Providers) -> Node {
+        let mut node = self.node.clone();
+        if node.devices.is_empty() {
+            node.devices.clone_from(&self.profile.devices);
+        }
+        for (id, _) in &providers.sources {
+            if !node.sources.contains(id) {
+                node.sources.push(id.clone());
+            }
+        }
+        node
+    }
+
+    /// The job for `task` on `item`, with what a node needs to run it and the tasks it waits for.
+    fn queued(providers: &Providers, item: &Item, task: String, priority: i32) -> Job {
+        let (devices, requires) = if task == HASH {
+            (vec![names::compute::CPU.to_string()], Vec::new())
+        } else {
+            enricher_id(&task)
+                .and_then(|id| providers.enricher(id))
+                .map(|e| {
+                    let requires = e
+                        .info
+                        .requires
+                        .iter()
+                        .map(|r| names::source::of(names::source::ENRICHER, r))
+                        .collect();
+                    (e.info.compute.clone(), requires)
+                })
+                .unwrap_or_default()
+        };
+        Job {
+            item: item.id.clone(),
+            task,
+            state: state::QUEUED.to_string(),
+            priority,
+            needs: Needs {
+                devices,
+                source: item.source.as_ref().map(|s| s.source.clone()),
+                ..Needs::default()
+            },
+            requires,
+            ..Job::default()
+        }
     }
 
     /// Queues the hash and every `ingest` enricher that applies, for each of `items` with bytes, unless that job is
@@ -187,13 +271,7 @@ impl Scheduler {
                 if queued.contains(&(id.clone(), task.clone())) {
                     continue;
                 }
-                store.put_job(&Job {
-                    item: id.clone(),
-                    task,
-                    state: state::QUEUED.to_string(),
-                    priority: priority::INGEST,
-                    ..Job::default()
-                })?;
+                store.put_job(&Self::queued(providers, &item, task, priority::INGEST))?;
                 count += 1;
             }
         }
@@ -223,22 +301,25 @@ impl Scheduler {
                 job.state = state::STALE.to_string();
                 store.put_job(&job)?;
                 store.set_stale(&job.item, &task, true)?;
-                store.put_job(&Job {
-                    item: job.item.clone(),
-                    task: task.clone(),
-                    state: state::QUEUED.to_string(),
-                    priority: priority::IDLE,
-                    ..Job::default()
-                })?;
+                let Some(item) = store.item(&job.item)? else {
+                    continue;
+                };
+                store.put_job(&Self::queued(
+                    providers,
+                    &item,
+                    task.clone(),
+                    priority::IDLE,
+                ))?;
                 count += 1;
             }
         }
         Ok(count)
     }
 
-    /// Runs the queued jobs (idle ones only when `idle`), highest priority first; a job whose enricher requires
-    /// another runs after that one's job for the same item. Parts an enricher reports are written, and the jobs
-    /// queued for the new ones run in the same call.
+    /// Runs the queued jobs this node can run (idle ones only when `idle`), claiming them from the store so another
+    /// node never runs one twice: highest priority first, a job whose enricher requires another after that one's job
+    /// for the same item. Parts an enricher reports are written, and the jobs queued for the new ones run in the same
+    /// call.
     ///
     /// # Errors
     ///
@@ -259,7 +340,7 @@ impl Scheduler {
         }
     }
 
-    /// One pass over the jobs queued now.
+    /// Claims and runs until nothing this node can run is left.
     fn run_queued(
         &self,
         store: &mut dyn Store,
@@ -268,55 +349,91 @@ impl Scheduler {
         report: &mut RunReport,
         new_parts: &mut Vec<String>,
     ) -> Result<()> {
-        let mut pending: Vec<Ready> = Vec::new();
-        for mut job in store.jobs(Some(state::QUEUED))? {
-            if job.priority <= priority::IDLE && !idle {
-                continue;
+        let node = self.claiming_node(providers);
+        self.block_unrunnable(store, &node, idle, report)?;
+        loop {
+            // A few rounds of what it runs at once, never the whole queue: other nodes find work, renewals stay few,
+            // and each batch still fills every worker of every device.
+            let limit = node
+                .devices
+                .iter()
+                .map(|d| d.concurrency.max(1) as usize)
+                .sum::<usize>()
+                .max(1)
+                * 4;
+            let claimed = store.claim(&node, self.lease, limit, idle)?;
+            if claimed.is_empty() {
+                break;
             }
-            match self.prepare(store, providers, &job) {
-                Ok(ready) => pending.push(ready),
-                Err((to, reason)) => {
-                    job.state = to.to_string();
-                    job.reason = Some(reason);
-                    store.put_job(&job)?;
-                    if to == state::BLOCKED {
-                        report.blocked += 1;
-                    } else {
-                        report.failed += 1;
+            let mut wave = Vec::new();
+            for mut job in claimed {
+                match self.prepare(&*store, providers, &job) {
+                    Ok(ready) => wave.push(ready),
+                    Err((to, reason)) => {
+                        job.state = to.to_string();
+                        job.reason = Some(reason);
+                        if store.finish(&job, &node.id)? {
+                            if to == state::BLOCKED {
+                                report.blocked += 1;
+                            } else {
+                                report.failed += 1;
+                            }
+                        }
                     }
                 }
             }
+            self.run_wave(store, providers, &node, wave, report, new_parts)?;
         }
-        while !pending.is_empty() {
-            let waiting: BTreeSet<(String, String)> = pending
-                .iter()
-                .map(|r| (r.job.item.clone(), r.job.task.clone()))
-                .collect();
-            let requires = |r: &Ready| -> Vec<String> {
-                enricher_id(&r.job.task)
-                    .and_then(|id| providers.enricher(id))
-                    .map(|e| e.info.requires.clone())
-                    .unwrap_or_default()
-            };
-            let (wave, later): (Vec<Ready>, Vec<Ready>) = pending.into_iter().partition(|r| {
-                requires(r).iter().all(|id| {
-                    !waiting.contains(&(
-                        r.job.item.clone(),
-                        names::source::of(names::source::ENRICHER, id),
-                    ))
-                })
-            });
-            if wave.is_empty() {
-                for mut ready in later {
-                    ready.job.state = state::FAILED.to_string();
-                    ready.job.reason = Some("its enrichers require each other".to_string());
-                    store.put_job(&ready.job)?;
-                    report.failed += 1;
-                }
-                break;
+        // Jobs whose `requires` form a cycle for one item wait on each other for ever: they fail. A cycle's jobs can
+        // never be claimed, so no other node holds one.
+        let queued: Vec<Job> = store
+            .jobs(Some(state::QUEUED))?
+            .into_iter()
+            .filter(|j| idle || j.priority > priority::IDLE)
+            .collect();
+        for mut job in cyclic(queued) {
+            job.state = state::FAILED.to_string();
+            job.reason = Some("its enrichers require each other".to_string());
+            store.put_job(&job)?;
+            report.failed += 1;
+        }
+        Ok(())
+    }
+
+    /// Blocks the queued jobs that need a device neither this node nor any other recorded node has.
+    fn block_unrunnable(
+        &self,
+        store: &mut dyn Store,
+        node: &Node,
+        idle: bool,
+        report: &mut RunReport,
+    ) -> Result<()> {
+        let others: Vec<Node> = store
+            .nodes()?
+            .into_iter()
+            .filter(|n| n.id != node.id)
+            .collect();
+        let has_device = |n: &Node, job: &Job| {
+            job.needs.devices.is_empty()
+                || n.devices
+                    .iter()
+                    .any(|d| job.needs.devices.iter().any(|w| device_is(&d.device, w)))
+        };
+        for mut job in store.jobs(Some(state::QUEUED))? {
+            if (!idle && job.priority <= priority::IDLE)
+                || has_device(node, &job)
+                || others.iter().any(|n| has_device(n, &job))
+            {
+                continue;
             }
-            self.run_wave(store, providers, wave, report, new_parts)?;
-            pending = later;
+            job.state = state::BLOCKED.to_string();
+            job.reason = Some(format!(
+                "compute profile '{}' has no device for {}",
+                self.profile.name,
+                job.needs.devices.join(", ")
+            ));
+            store.put_job(&job)?;
+            report.blocked += 1;
         }
         Ok(())
     }
@@ -381,21 +498,22 @@ impl Scheduler {
         })
     }
 
-    /// Runs one wave: each device's jobs on as many workers as its concurrency, then writes what they answered.
+    /// Runs claimed jobs: each device's on as many workers as its concurrency. Their claims are renewed while they
+    /// run; each answer is written only while `node` still holds its job.
     fn run_wave(
         &self,
         store: &mut dyn Store,
         providers: &Providers,
+        node: &Node,
         wave: Vec<Ready>,
         report: &mut RunReport,
         new_parts: &mut Vec<String>,
     ) -> Result<()> {
         let mut by_device: Vec<(String, u32, VecDeque<Ready>)> = Vec::new();
+        let mut held: BTreeSet<i64> = BTreeSet::new();
         for mut ready in wave {
-            ready.job.state = state::RUNNING.to_string();
             ready.job.device = Some(ready.device.clone());
-            ready.job.attempts += 1;
-            store.put_job(&ready.job)?;
+            held.insert(ready.job.id);
             let concurrency = self
                 .profile
                 .devices
@@ -409,8 +527,9 @@ impl Scheduler {
                 }
             }
         }
+        let renew_every = (self.lease / 3).max(Duration::from_millis(10));
         let (send, receive) = mpsc::channel::<(Job, Outcome)>();
-        std::thread::scope(|scope| {
+        std::thread::scope(|scope| -> Result<()> {
             for (_, concurrency, queue) in by_device {
                 let queue = Arc::new(Mutex::new(queue));
                 for _ in 0..concurrency {
@@ -425,52 +544,125 @@ impl Scheduler {
                     });
                 }
             }
-        });
-        drop(send);
-        for (mut job, outcome) in receive {
-            if store.item(&job.item)?.is_none() {
-                // A part its whole's rerun no longer reports went while its job ran: its job went with it.
-                continue;
-            }
-            match outcome {
-                Outcome::Enriched(mut enrichment, version) => {
-                    crate::geocode::name_layer(providers, &mut enrichment);
-                    store.write_layer(&job.item, &job.task, &enrichment)?;
-                    let wrote = crate::parts::write(
-                        store,
-                        providers,
-                        &job.item,
-                        &job.task,
-                        &enrichment.parts,
-                    )?;
-                    new_parts.extend(wrote.new);
-                    if !wrote.notices.is_empty() {
-                        let texts: Vec<&str> =
-                            wrote.notices.iter().map(|n| n.text.as_str()).collect();
-                        job.reason = Some(texts.join("; "));
+            drop(send);
+            // Renewed on a deadline, not only when no answer comes: quick answers must not starve a long job's claim.
+            let mut due = Instant::now() + renew_every;
+            loop {
+                let received = receive.recv_timeout(due.saturating_duration_since(Instant::now()));
+                if Instant::now() >= due {
+                    for id in &held {
+                        store.renew(*id, &node.id, self.lease)?;
                     }
-                    job.model_version = version;
-                    job.state = state::DONE.to_string();
-                    report.done += 1;
+                    due = Instant::now() + renew_every;
                 }
-                Outcome::Hashed(hash) => {
-                    if let Some(mut item) = store.item(&job.item)? {
-                        item.hash = Some(hash);
-                        store.put_item(&item)?;
+                match received {
+                    Ok((job, outcome)) => {
+                        held.remove(&job.id);
+                        self.write_outcome(
+                            store, providers, node, job, outcome, report, new_parts,
+                        )?;
                     }
-                    job.state = state::DONE.to_string();
-                    report.done += 1;
-                }
-                Outcome::Failed(reason) => {
-                    job.state = state::FAILED.to_string();
-                    job.reason = Some(reason);
-                    report.failed += 1;
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
+                    Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
                 }
             }
-            store.put_job(&job)?;
+        })
+    }
+
+    /// Writes what a job answered, when `node` still holds it.
+    #[allow(clippy::too_many_arguments)]
+    fn write_outcome(
+        &self,
+        store: &mut dyn Store,
+        providers: &Providers,
+        node: &Node,
+        mut job: Job,
+        outcome: Outcome,
+        report: &mut RunReport,
+        new_parts: &mut Vec<String>,
+    ) -> Result<()> {
+        // A claim that lapsed while the job ran is another node's now: its answer is dropped.
+        if !store.renew(job.id, &node.id, self.lease)? {
+            return Ok(());
+        }
+        if store.item(&job.item)?.is_none() {
+            // A part its whole's rerun no longer reports went while its job ran: its job went with it.
+            return Ok(());
+        }
+        let done = match outcome {
+            Outcome::Enriched(mut enrichment, version) => {
+                crate::geocode::name_layer(providers, &mut enrichment);
+                store.write_layer(&job.item, &job.task, &enrichment)?;
+                let wrote =
+                    crate::parts::write(store, providers, &job.item, &job.task, &enrichment.parts)?;
+                new_parts.extend(wrote.new);
+                if !wrote.notices.is_empty() {
+                    let texts: Vec<&str> = wrote.notices.iter().map(|n| n.text.as_str()).collect();
+                    job.reason = Some(texts.join("; "));
+                }
+                job.model_version = version;
+                true
+            }
+            Outcome::Hashed(hash) => {
+                if let Some(mut item) = store.item(&job.item)? {
+                    item.hash = Some(hash);
+                    store.put_item(&item)?;
+                }
+                true
+            }
+            Outcome::Failed(reason) => {
+                job.reason = Some(reason);
+                false
+            }
+        };
+        job.state = if done { state::DONE } else { state::FAILED }.to_string();
+        if store.finish(&job, &node.id)? {
+            if done {
+                report.done += 1;
+            } else {
+                report.failed += 1;
+            }
         }
         Ok(())
     }
+}
+
+/// The jobs on a cycle of `requires` among `queued` jobs of the same item.
+fn cyclic(queued: Vec<Job>) -> Vec<Job> {
+    let index: alloc::collections::BTreeMap<(String, String), usize> = queued
+        .iter()
+        .enumerate()
+        .map(|(i, j)| ((j.item.clone(), j.task.clone()), i))
+        .collect();
+    let edges: Vec<Vec<usize>> = queued
+        .iter()
+        .map(|j| {
+            j.requires
+                .iter()
+                .filter_map(|r| index.get(&(j.item.clone(), r.clone())).copied())
+                .collect()
+        })
+        .collect();
+    // A job is on a cycle when it can reach itself.
+    let reaches_itself = |start: usize| {
+        let mut seen = BTreeSet::new();
+        let mut stack = edges[start].clone();
+        while let Some(at) = stack.pop() {
+            if at == start {
+                return true;
+            }
+            if seen.insert(at) {
+                stack.extend(edges[at].iter().copied());
+            }
+        }
+        false
+    };
+    let on_cycle: Vec<bool> = (0..queued.len()).map(reaches_itself).collect();
+    queued
+        .into_iter()
+        .zip(on_cycle)
+        .filter_map(|(j, c)| c.then_some(j))
+        .collect()
 }
 
 /// Runs one job on this thread.
