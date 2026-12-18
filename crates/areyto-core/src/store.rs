@@ -14,6 +14,7 @@ use crate::jobs::Job;
 use crate::model::Item;
 use crate::pair::MetaLink;
 use crate::places::{Cluster, Line};
+use crate::play::AuditLine;
 use crate::playlists::Playlist;
 use crate::query::Query;
 use crate::state::UserState;
@@ -176,4 +177,10 @@ pub trait Store: Send {
 
     /// `person`'s state of `item`.
     fn user_state(&self, person: &str, item: &str) -> Result<Option<UserState>>;
+
+    /// Appends a line to the audit of what left through a play target. Lines outlive their item.
+    fn put_audit(&mut self, line: &AuditLine) -> Result<()>;
+
+    /// The audit, oldest first: every line, or those about `item`.
+    fn audit(&self, item: Option<&str>) -> Result<Vec<AuditLine>>;
 }

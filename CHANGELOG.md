@@ -107,6 +107,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - `areyto-content-pcap` slices: a capture is cut by time, by flow, or by a `tcpdump` capture filter compiled to BPF
   and run in memory (`pktbaffle`, no libpcap), into a capture of the frames kept in the whole's own format.
 - `areyto-kit` `Memory`, bytes a slot built answered as a stream that seeks.
+- The play broker (`areyto_core::play`): the targets that can take an item for a person, by the target's `accepts`,
+  the person's right on the item and their play profile (which needs they allow, which privileged targets they named),
+  and its `fit` (a target needing another format is offered with the notice "needs a converter"); opening one with the
+  item's format and a part's slice; an audit line for every opening that is not `render`; a part's bytes cut by its
+  whole's type; an export of an item or a part into a source.
 - `areyto_kit::capture` (feature `capture`): the capture walk and the pcapng and pcap writers.
 
 ### Changed

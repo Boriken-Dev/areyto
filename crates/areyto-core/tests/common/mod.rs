@@ -206,6 +206,30 @@ pub mod index {
         ) -> Result<areyto_api::facets::Selector, ProviderError> {
             MockContentType.check_selector(item_kind, selector)
         }
+
+        /// A time slice, one byte a second: `0-3000` of "red fox" is "red".
+        fn select(
+            &self,
+            item_kind: String,
+            input: areyto_api::guatiao::library::Object<dyn ByteStream>,
+            selector: areyto_api::facets::Selector,
+        ) -> Result<areyto_api::guatiao::library::Object<dyn ByteStream>, ProviderError> {
+            let _ = item_kind;
+            if selector.kind != names::selector::TIME {
+                return Err(areyto_api::error::unsupported("only time slices"));
+            }
+            let range = areyto_api::selector::time(&selector.value)?;
+            let mut input = input;
+            let all = areyto_core::access::read_up_to(&mut *input, 1 << 20)?;
+            let at = |ms: u64| {
+                usize::try_from(ms / 1000)
+                    .unwrap_or(usize::MAX)
+                    .min(all.len())
+            };
+            let end = range.end_ms.map_or(all.len(), at);
+            let start = at(range.start_ms).min(end);
+            Ok(areyto_api::testing::mocks::MockStream::new(all[start..end].to_vec()).into_object())
+        }
     }
 
     /// A metadata provider wrapping the mock's, answering its candidates at `confidence` and counting `write`.

@@ -6,9 +6,10 @@ use areyto_api::kinds::content_type::ContentTypeInfo;
 use areyto_api::kinds::enricher::EnricherInfo;
 use areyto_api::kinds::geocoder::GeocoderInfo;
 use areyto_api::kinds::metadata::MetadataInfo;
+use areyto_api::kinds::play_target::TargetInfo;
 use areyto_api::kinds::source::SourceInfo;
 use areyto_api::models::Notice;
-use areyto_api::{ContentType, Enricher, Geocoder, Metadata, Source};
+use areyto_api::{ContentType, Enricher, Geocoder, Metadata, PlayTarget, Source};
 
 use crate::{Error, Result};
 
@@ -47,6 +48,8 @@ pub struct Providers {
     pub sources: Vec<(String, RegisteredSource)>,
     /// The geocoder that names places, when one was added.
     pub geocoder: Option<Registered<dyn Geocoder, GeocoderInfo>>,
+    /// Play targets, in the order added.
+    pub targets: Vec<Registered<dyn PlayTarget, TargetInfo>>,
 }
 
 fn described<I>(
@@ -130,6 +133,39 @@ impl Providers {
             priority: 0,
         });
         Ok(())
+    }
+
+    /// Adds a play target.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Provider`] when it cannot describe itself; [`Error::Invalid`] when its id is taken or it names a
+    /// need outside [`areyto_api::needs`].
+    pub fn add_target(&mut self, provider: Arc<dyn PlayTarget>) -> Result<()> {
+        let info = described("a play target", provider.describe())?;
+        if self.target(&info.id).is_some() {
+            return Err(Error::Invalid(format!(
+                "play target '{}' is taken",
+                info.id
+            )));
+        }
+        if let Some(unknown) = info.needs.iter().find(|n| !areyto_api::needs::is_known(n)) {
+            return Err(Error::Invalid(format!(
+                "play target '{}' names an unknown need '{unknown}'",
+                info.id
+            )));
+        }
+        self.targets.push(Registered {
+            provider,
+            info,
+            priority: 0,
+        });
+        Ok(())
+    }
+
+    /// The play target `id`.
+    pub fn target(&self, id: &str) -> Option<&Registered<dyn PlayTarget, TargetInfo>> {
+        self.targets.iter().find(|t| t.info.id == id)
     }
 
     /// Adds a source under `id`.

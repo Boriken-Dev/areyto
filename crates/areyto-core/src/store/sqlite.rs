@@ -24,6 +24,7 @@ use crate::jobs::Job;
 use crate::model::Item;
 use crate::pair::MetaLink;
 use crate::places::{Bounds, Cluster, Line, cell, lines};
+use crate::play::AuditLine;
 use crate::playlists::Playlist;
 use crate::query::{Query, Term, field, op};
 use crate::state::UserState;
@@ -49,6 +50,8 @@ CREATE TABLE IF NOT EXISTS jobs (
 CREATE INDEX IF NOT EXISTS jobs_state ON jobs (state, priority);
 CREATE TABLE IF NOT EXISTS playlists (id TEXT PRIMARY KEY, playlist BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS user_state (person TEXT NOT NULL, item TEXT NOT NULL, state BLOB NOT NULL, PRIMARY KEY (person, item));
+CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY, item TEXT NOT NULL, line BLOB NOT NULL);
+CREATE INDEX IF NOT EXISTS audit_item ON audit (item);
 CREATE TABLE IF NOT EXISTS facet_defs (
     id TEXT PRIMARY KEY, type_id TEXT NOT NULL, value_kind TEXT NOT NULL, def BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS facet_values (
@@ -1020,5 +1023,23 @@ impl Store for SqliteStore {
             )
             .optional()?;
         bytes.map(|b| decode(&b)).transpose()
+    }
+
+    fn put_audit(&mut self, line: &AuditLine) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO audit (item, line) VALUES (?, ?)",
+            params![line.item, encode(line)?],
+        )?;
+        Ok(())
+    }
+
+    fn audit(&self, item: Option<&str>) -> Result<Vec<AuditLine>> {
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT line FROM audit WHERE ?1 IS NULL OR item = ?1 ORDER BY id")?;
+        let rows: Vec<Vec<u8>> = stmt
+            .query_map([item], |row| row.get(0))?
+            .collect::<core::result::Result<_, _>>()?;
+        rows.iter().map(|b| decode(b)).collect()
     }
 }

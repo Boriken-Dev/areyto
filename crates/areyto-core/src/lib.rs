@@ -29,6 +29,7 @@ pub mod model;
 pub mod pair;
 pub mod parts;
 pub mod places;
+pub mod play;
 pub mod playlists;
 pub mod profile;
 pub mod query;

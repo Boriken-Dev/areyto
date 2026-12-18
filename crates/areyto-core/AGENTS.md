@@ -54,6 +54,8 @@ pub trait Store: Send {
     fn playlist(&self, id: &str) -> Result<Option<Playlist>>;
     fn put_user_state(&mut self, state: &UserState) -> Result<()>;
     fn user_state(&self, person: &str, item: &str) -> Result<Option<UserState>>;
+    fn put_audit(&mut self, line: &AuditLine) -> Result<()>;            // appended; outlives its item
+    fn audit(&self, item: Option<&str>) -> Result<Vec<AuditLine>>;       // oldest first; all, or one item's
 }
 ```
 
@@ -179,7 +181,8 @@ pub struct Providers { pub content_types: Vec<Registered<dyn ContentType, Conten
                        pub metadata: Vec<Registered<dyn Metadata, MetadataInfo>>,
                        pub enrichers: Vec<Registered<dyn Enricher, EnricherInfo>>,
                        pub sources: Vec<(String, RegisteredSource)>,
-                       pub geocoder: Option<Registered<dyn Geocoder, GeocoderInfo>> }   // Default: empty
+                       pub geocoder: Option<Registered<dyn Geocoder, GeocoderInfo>>,
+                       pub targets: Vec<Registered<dyn PlayTarget, TargetInfo>> }   // Default: empty
 pub struct Registered<T: ?Sized, I> { pub provider: Arc<T>, pub info: I, pub priority: i32 }
 impl Providers {
     pub fn add_content_type(&mut self, p: Arc<dyn ContentType>, priority: i32) -> Result<Vec<Notice>>;
@@ -187,7 +190,8 @@ impl Providers {
     pub fn add_enricher(&mut self, p: Arc<dyn Enricher>) -> Result<()>;
     pub fn add_source(&mut self, id: &str, p: Arc<dyn Source>) -> Result<()>;
     pub fn add_geocoder(&mut self, p: Arc<dyn Geocoder>) -> Result<()>;   // replaces the one before
-    // content_type(id), metadata_provider(id), enricher(id), source(id) -> Option<&Registered<..>>
+    pub fn add_target(&mut self, p: Arc<dyn PlayTarget>) -> Result<()>;   // Invalid: id taken, a need not in `needs`
+    // content_type(id), metadata_provider(id), enricher(id), source(id), target(id) -> Option<&Registered<..>>
 }
 pub struct Library { pub id: String, pub name: String, pub sources: Vec<String>, pub content_types: Vec<String>,
                      pub metadata: MetadataProfile, pub settings: LibrarySettings }
@@ -299,6 +303,43 @@ when the source does not offer it, `write` and `set_xattr` are refused unless `w
 when offered. `Input::new(Arc<dyn Source>, key, record: Map)` is an `EnrichInput` serving the entry's bytes and record;
 `convert` and `frames` answer unsupported for now. `walk(&dyn Source) -> Result<Vec<Entry>, ProviderError>` lists
 every page; `read_up_to(&mut dyn ByteStream, limit)`.
+
+## Playing (`play`)
+
+```rust
+pub const NEEDS_CONVERTER: &str = "needs a converter";
+pub const EXPORT_TO_SOURCE: &str = "core.export";       // the audit's target for `export`
+pub struct PlayProfile { pub name: String, pub needs: Vec<String>, pub privileged: Vec<String>, pub hidden: Vec<String> }
+impl PlayProfile { pub fn default_needs() -> Vec<String>; pub fn allows(&self, info: &TargetInfo) -> bool; }
+pub struct Offer { pub target: String, pub title: String, pub mode: String, pub destination: Destination, pub fit: Fit,
+                   pub needs: Vec<String>, pub notice: Option<String> }
+pub struct AuditLine { pub at: Timestamp, pub person: String, pub item: String, pub target: String, pub mode: String,
+                       pub destination: String }
+pub struct Opening { pub person: String, pub rights: Vec<String>, pub profile: PlayProfile, pub target: String,
+                     pub destination: String, pub input: Input, pub start: Option<Resume>, pub options: Map }   // Default
+pub fn accepts(accepts: &[Applies], item: &Item) -> bool;
+pub fn offers(providers: &Providers, item: &Item, rights: &[String], profile: &PlayProfile) -> Result<Vec<Offer>>;
+pub fn open(store: &mut dyn Store, providers: &Providers, item: &Item, opening: Opening,
+            events: Object<dyn PlayEvents>) -> Result<Object<dyn PlaySession>>;
+pub fn bytes(store: &dyn Store, providers: &Providers, item: &Item) -> Result<Object<dyn ByteStream>>;
+pub fn export(store: &mut dyn Store, providers: &Providers, item: &Item, person: &str, rights: &[String],
+              source: &str, key: &str) -> Result<Entry>;
+```
+
+- The gate (`offers` and `open` alike): `accepts` covers the item (empty lists match anything; formats by
+  `formats::matches`; a part is judged as its own record, the whole's format), the person holds the target's `right`,
+  and the profile `allows` it: not hidden, every need in `needs` (the default leaves out `net.raw` and
+  `sends_content`), a privileged target named in `privileged`.
+- `offers`: one offer per destination (an empty list is one implicit destination, id `""`) whose `fit` is direct, or
+  not direct with a `needs_format` (then `notice` is `NEEDS_CONVERTER`). A target whose `destinations` or `fit` fails
+  is left out.
+- `open`: `NotFound` for an unknown target, `Invalid` when the gate refuses or `fit` is not direct (no conversion
+  yet), `Provider` when `fit` or `open` fails. Every opening whose mode is not `render` writes one `AuditLine` before
+  the target is asked. The request carries the item's reference and format and, for a part, its selector.
+- `bytes`: a whole's bytes from its source; a part's through its whole's type's `select` (`Invalid` when the type
+  cuts no slices; `NotFound` when the whole, source or type is gone).
+- `export`: `Invalid` without the `export` right; writes `bytes` into a new `create` of `key` in `source`, audited
+  (target `EXPORT_TO_SOURCE`, destination `<source>:<key>`); a failed copy aborts the sink.
 
 ## Playlists and personal state (`playlists`, `state`)
 
