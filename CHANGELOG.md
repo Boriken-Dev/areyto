@@ -79,8 +79,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   capture's `source` and `destination` places by bytes; private and reserved addresses are never looked up.
 - `areyto-content-pcap` `flow::syn` and `flow::orient`: which end of a flow opened it, shared by the dissector and
   GeoIP.
+- The map's flow lines: `Store::lines` joins hosts' places with the traffic between them, weighted by bytes, over a
+  query's items; `Store::places` answers an item's places.
+- Reverse geocoding: places an enricher or metadata writes are named by the geocoder given to the core, when it keeps
+  coordinates on this machine.
 
 ### Changed
 
+- The map's clusters count items, once per cell, rather than places.
+- Metadata paired with an item writes its record's times and places beside its facets, so a photo's GPS position
+  reaches the map and the timeline.
 - The README describes areyto as a catalog of content of any kind rather than a media library; captures, books and
   comics are among its first content types.
