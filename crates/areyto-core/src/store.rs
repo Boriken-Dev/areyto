@@ -167,6 +167,9 @@ pub trait Store: Send {
     /// The jobs in `state`, or all, highest priority first, then oldest.
     fn jobs(&self, state: Option<&str>) -> Result<Vec<Job>>;
 
+    /// The job `id`, when there is one.
+    fn job(&self, id: i64) -> Result<Option<Job>>;
+
     /// Items with the same content hash, each group's ids in order, groups in order.
     fn duplicates(&self) -> Result<Vec<Vec<String>>>;
 

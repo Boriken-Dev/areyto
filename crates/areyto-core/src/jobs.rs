@@ -137,10 +137,74 @@ struct Ready {
     selector: Option<areyto_api::facets::Selector>,
 }
 
-enum Outcome {
+/// What running a job answered.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Outcome {
+    /// What the enricher found, and its model's version when it has a model.
     Enriched(alloc::boxed::Box<Enrichment>, Option<String>),
+    /// The content fingerprint ([`crate::hash::fingerprint`]).
     Hashed(String),
+    /// Why it failed.
     Failed(String),
+}
+
+/// A claimed job as a node that has no catalog runs it: the job, the item as its enricher sees it, and where the
+/// bytes are.
+#[derive(Debug, Clone, Default, PartialEq, ToValue, FromValue, Schema)]
+#[map(crate = ::areyto_api::guatiao)]
+pub struct Work {
+    /// The job, as claimed.
+    pub job: Job,
+    /// The item as the enricher sees it.
+    pub item: areyto_api::models::ItemRef,
+    /// Its record (an `ItemRecord` map).
+    pub record: Map,
+    /// For a part, the slice of its whole it is.
+    pub selector: Option<areyto_api::facets::Selector>,
+    /// The source its bytes are read from.
+    pub source: String,
+    /// The entry of that source.
+    pub key: String,
+    /// The item whose bytes are that entry whole: the item itself, or the whole a part is cut from.
+    pub bytes: String,
+}
+
+/// What a node elsewhere needs to run `job`.
+///
+/// # Errors
+///
+/// [`crate::Error::NotFound`] when the item, its bytes or its whole are gone; when the store fails.
+pub fn describe(store: &dyn Store, job: &Job) -> Result<Work> {
+    use crate::Error;
+    let item = store
+        .item(&job.item)?
+        .ok_or_else(|| Error::NotFound(format!("item '{}'", job.item)))?;
+    let reference = item
+        .source
+        .clone()
+        .ok_or_else(|| Error::NotFound(format!("the bytes of '{}'", item.id)))?;
+    let mut bytes = item.id.clone();
+    let mut at = item.clone();
+    while at.part_of.is_some() {
+        let parent = at.parent.clone().unwrap_or_default();
+        at = store
+            .item(&parent)?
+            .ok_or_else(|| Error::NotFound(format!("the whole '{parent}' of '{}'", at.id)))?;
+        bytes = at.id.clone();
+    }
+    let record = item
+        .record()
+        .to_map()
+        .map_err(|e| Error::Invalid(e.to_string()))?;
+    Ok(Work {
+        job: job.clone(),
+        item: item.reference(),
+        record,
+        selector: item.part_of.map(|p| p.selector),
+        source: reference.source,
+        key: reference.key,
+        bytes,
+    })
 }
 
 /// How long a claim holds a job before another node may take it, unless renewed.
@@ -457,11 +521,30 @@ impl Scheduler {
         let source = providers
             .source(&reference.source)
             .ok_or_else(|| failed(format!("source '{}' is not registered", reference.source)))?;
-        let compute = if job.task == HASH {
+        let device = self.device_for(providers, &job.task)?;
+        let record = item.record().to_map().map_err(|e| failed(e.to_string()))?;
+        Ok(Ready {
+            job: job.clone(),
+            device,
+            source: Arc::clone(&source.provider),
+            key: reference.key,
+            reference: item.reference(),
+            record,
+            selector: item.part_of.map(|p| p.selector),
+        })
+    }
+
+    /// The device `task` runs on here, or the state its job ends in and why.
+    fn device_for(
+        &self,
+        providers: &Providers,
+        task: &str,
+    ) -> core::result::Result<String, (&'static str, String)> {
+        let failed = |reason: String| (state::FAILED, reason);
+        let compute = if task == HASH {
             vec![names::compute::CPU.to_string()]
         } else {
-            let id = enricher_id(&job.task)
-                .ok_or_else(|| failed(format!("unknown task '{}'", job.task)))?;
+            let id = enricher_id(task).ok_or_else(|| failed(format!("unknown task '{task}'")))?;
             let enricher = providers
                 .enricher(id)
                 .ok_or_else(|| failed(format!("enricher '{id}' is not loaded")))?;
@@ -486,16 +569,102 @@ impl Scheduler {
                 ),
             )
         })?;
-        let record = item.record().to_map().map_err(|e| failed(e.to_string()))?;
-        Ok(Ready {
-            job: job.clone(),
-            device: device.device.clone(),
-            source: Arc::clone(&source.provider),
-            key: reference.key,
-            reference: item.reference(),
-            record,
-            selector: item.part_of.map(|p| p.selector),
-        })
+        Ok(device.device.clone())
+    }
+
+    /// The device `work` runs on here.
+    ///
+    /// # Errors
+    ///
+    /// Why this node cannot run it: its enricher is not loaded, its profile has no device for it, or it sends content
+    /// the profile keeps.
+    pub fn device_for_work(
+        &self,
+        providers: &Providers,
+        work: &Work,
+    ) -> core::result::Result<String, String> {
+        self.device_for(providers, &work.job.task)
+            .map_err(|(_, why)| why)
+    }
+
+    /// Runs `work` on this thread, reading its bytes from `source` (the source it names, or one serving that item's
+    /// bytes whole).
+    pub fn execute_work(
+        &self,
+        providers: &Providers,
+        work: &Work,
+        source: Arc<dyn Source>,
+    ) -> Outcome {
+        let device = match self.device_for(providers, &work.job.task) {
+            Ok(device) => device,
+            Err((_, why)) => return Outcome::Failed(why),
+        };
+        let ready = Ready {
+            job: work.job.clone(),
+            device,
+            source,
+            key: work.key.clone(),
+            reference: work.item.clone(),
+            record: work.record.clone(),
+            selector: work.selector.clone(),
+        };
+        execute(providers, &ready)
+    }
+
+    /// Writes what job `id` answered when `node` still holds its claim, and ends the job: `None` when it does not (the
+    /// answer is dropped), else whether the job is done, with the ids of the parts it added.
+    ///
+    /// # Errors
+    ///
+    /// When the store fails.
+    pub fn accept(
+        &self,
+        store: &mut dyn Store,
+        providers: &Providers,
+        node: &str,
+        id: i64,
+        outcome: Outcome,
+    ) -> Result<Option<(bool, Vec<String>)>> {
+        // A claim that lapsed while the job ran is another node's now: its answer is dropped.
+        if !store.renew(id, node, self.lease)? {
+            return Ok(None);
+        }
+        let Some(mut job) = store.job(id)? else {
+            return Ok(None);
+        };
+        let mut new_parts = Vec::new();
+        if store.item(&job.item)?.is_none() {
+            // A part its whole's rerun no longer reports went while its job ran: its job went with it.
+            return Ok(Some((false, new_parts)));
+        }
+        let done = match outcome {
+            Outcome::Enriched(mut enrichment, version) => {
+                crate::geocode::name_layer(providers, &mut enrichment);
+                store.write_layer(&job.item, &job.task, &enrichment)?;
+                let wrote =
+                    crate::parts::write(store, providers, &job.item, &job.task, &enrichment.parts)?;
+                new_parts.extend(wrote.new);
+                if !wrote.notices.is_empty() {
+                    let texts: Vec<&str> = wrote.notices.iter().map(|n| n.text.as_str()).collect();
+                    job.reason = Some(texts.join("; "));
+                }
+                job.model_version = version;
+                true
+            }
+            Outcome::Hashed(hash) => {
+                if let Some(mut item) = store.item(&job.item)? {
+                    item.hash = Some(hash);
+                    store.put_item(&item)?;
+                }
+                true
+            }
+            Outcome::Failed(reason) => {
+                job.reason = Some(reason);
+                false
+            }
+        };
+        job.state = if done { state::DONE } else { state::FAILED }.to_string();
+        Ok(store.finish(&job, node)?.then_some((done, new_parts)))
     }
 
     /// Runs claimed jobs: each device's on as many workers as its concurrency. Their claims are renewed while they
@@ -576,47 +745,13 @@ impl Scheduler {
         store: &mut dyn Store,
         providers: &Providers,
         node: &Node,
-        mut job: Job,
+        job: Job,
         outcome: Outcome,
         report: &mut RunReport,
         new_parts: &mut Vec<String>,
     ) -> Result<()> {
-        // A claim that lapsed while the job ran is another node's now: its answer is dropped.
-        if !store.renew(job.id, &node.id, self.lease)? {
-            return Ok(());
-        }
-        if store.item(&job.item)?.is_none() {
-            // A part its whole's rerun no longer reports went while its job ran: its job went with it.
-            return Ok(());
-        }
-        let done = match outcome {
-            Outcome::Enriched(mut enrichment, version) => {
-                crate::geocode::name_layer(providers, &mut enrichment);
-                store.write_layer(&job.item, &job.task, &enrichment)?;
-                let wrote =
-                    crate::parts::write(store, providers, &job.item, &job.task, &enrichment.parts)?;
-                new_parts.extend(wrote.new);
-                if !wrote.notices.is_empty() {
-                    let texts: Vec<&str> = wrote.notices.iter().map(|n| n.text.as_str()).collect();
-                    job.reason = Some(texts.join("; "));
-                }
-                job.model_version = version;
-                true
-            }
-            Outcome::Hashed(hash) => {
-                if let Some(mut item) = store.item(&job.item)? {
-                    item.hash = Some(hash);
-                    store.put_item(&item)?;
-                }
-                true
-            }
-            Outcome::Failed(reason) => {
-                job.reason = Some(reason);
-                false
-            }
-        };
-        job.state = if done { state::DONE } else { state::FAILED }.to_string();
-        if store.finish(&job, &node.id)? {
+        if let Some((done, parts)) = self.accept(store, providers, &node.id, job.id, outcome)? {
+            new_parts.extend(parts);
             if done {
                 report.done += 1;
             } else {

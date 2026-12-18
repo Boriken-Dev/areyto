@@ -49,6 +49,7 @@ pub trait Store: Send {
     fn stale(&self, item: &str) -> Result<Vec<String>>;
     fn put_job(&mut self, job: &Job) -> Result<i64>;
     fn jobs(&self, state: Option<&str>) -> Result<Vec<Job>>;
+    fn job(&self, id: i64) -> Result<Option<Job>>;
     fn duplicates(&self) -> Result<Vec<Vec<String>>>;
     fn put_playlist(&mut self, playlist: &Playlist) -> Result<()>;
     fn playlist(&self, id: &str) -> Result<Option<Playlist>>;
@@ -301,7 +302,16 @@ impl Scheduler {
     pub fn queue_new(&self, store: &mut dyn Store, providers: &Providers, items: &[String]) -> Result<usize>;
     pub fn refresh_models(&self, store: &mut dyn Store, providers: &Providers) -> Result<usize>;
     pub fn run(&self, store: &mut dyn Store, providers: &Providers, idle: bool) -> Result<RunReport>;
+    // A node with no catalog runs claimed work; the catalog's side writes what it answered.
+    pub fn device_for_work(&self, providers: &Providers, work: &Work) -> Result<String, String>;
+    pub fn execute_work(&self, providers: &Providers, work: &Work, source: Arc<dyn Source>) -> Outcome;
+    pub fn accept(&self, store: &mut dyn Store, providers: &Providers, node: &str, id: i64, outcome: Outcome)
+        -> Result<Option<(bool, Vec<String>)>>;   // None: node does not hold it; else (done, new part ids)
 }
+pub fn describe(store: &dyn Store, job: &Job) -> Result<Work>;   // NotFound when the item or its whole is gone
+pub struct Work { pub job: Job, pub item: ItemRef, pub record: Map, pub selector: Option<Selector>,
+                  pub source: String, pub key: String, pub bytes: String /* the item whose bytes are the entry */ }
+pub enum Outcome { Enriched(Box<Enrichment>, Option<String>), Hashed(String), Failed(String) }
 pub struct RunReport { pub done: usize, pub failed: usize, pub blocked: usize }
 pub fn applies(applies: &[Applies], item: &Item) -> bool;
 pub fn hash::of_stream(stream: &mut dyn ByteStream) -> Result<String, ProviderError>;     // "sha256:<hex>", every byte

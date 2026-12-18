@@ -1057,6 +1057,14 @@ impl Store for SqliteStore {
         rows.map(|bytes| decode(&bytes?)).collect()
     }
 
+    fn job(&self, id: i64) -> Result<Option<Job>> {
+        let bytes: Option<Vec<u8>> = self
+            .conn
+            .query_row("SELECT job FROM jobs WHERE id = ?", [id], |row| row.get(0))
+            .optional()?;
+        bytes.map(|b| decode(&b)).transpose()
+    }
+
     fn duplicates(&self) -> Result<Vec<Vec<String>>> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT hash, id FROM items WHERE hash IN \
