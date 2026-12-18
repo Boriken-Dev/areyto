@@ -37,6 +37,7 @@ nav:
   - Extension kinds: kinds.md
   - API Reference:
       - areyto-api: https://boriken-dev.github.io/areyto/rust/areyto_api/index.html
+      - areyto-core: https://boriken-dev.github.io/areyto/rust/areyto_core/index.html
       - Shared crates:
           - Guatiao: https://boriken-dev.github.io/guatiao/
   - Changelog: changelog.md
