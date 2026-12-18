@@ -58,6 +58,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - `areyto-content-video`, videos as items: movies, episodes placed in their seasons and series, and other videos,
   told apart by their release names; subtitles and further discs as parts; tracks, codecs, languages and length
   from Matroska, WebM, MP4 and QuickTime, passing over the media data.
+- `areyto-vocabularies-basic`, the first vocabularies: film genres with the spellings they come in, IANA's service
+  names found by name or port, and the tree of network protocols as paths (`eth/ipv4/tcp/tls`).
 
 ### Changed
 
