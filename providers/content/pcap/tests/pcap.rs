@@ -3,6 +3,7 @@
 extern crate alloc;
 
 use alloc::sync::Arc;
+use core::net::SocketAddr;
 use core::sync::atomic::{AtomicU64, Ordering};
 
 use areyto_api::guatiao::library::ProviderError;
@@ -11,7 +12,8 @@ use areyto_api::kinds::content_type::Probe;
 use areyto_api::testing::mocks::MockStream;
 use areyto_api::testing::suites;
 use areyto_api::{ByteStream, ContentType, error, names, shape};
-use areyto_content_pcap::{Pcap, facet, kind};
+use areyto_content_pcap::flow::{self, FlowKey, NotAKey};
+use areyto_content_pcap::{Pcap, facet, kind, walk};
 
 /// A vector's bytes: hex pairs, with `#` starting a comment.
 fn vector(name: &str) -> Vec<u8> {
@@ -200,4 +202,105 @@ fn probing_what_is_not_a_capture_is_a_bad_value() {
     let mut stream = MockStream::new(b"plain text, not a capture".to_vec());
     let e = Pcap.probe(&mut stream).unwrap_err();
     assert!(e.to_string().contains("not a pcap"), "{e}");
+}
+
+#[test]
+fn frames_are_shown_in_file_order_with_their_interface_and_link() {
+    let bytes = vector("two-interfaces.hex");
+    let mut seen = Vec::new();
+    let walked = walk::frames(bytes.as_slice(), |frame| {
+        seen.push((
+            frame.index,
+            frame.interface,
+            frame.link,
+            frame.at,
+            frame.data.len(),
+            frame.original,
+        ));
+        true
+    })
+    .unwrap();
+    assert_eq!(walked.packets, 2);
+    assert_eq!(
+        seen,
+        [
+            (0, 0, 1, Some((1_800_000_000, 0)), 14, 14),
+            (1, 1, 113, Some((1_800_000_002, 250_000_000)), 20, 20)
+        ]
+    );
+    let first = walk::frames(bytes.as_slice(), |_| false).unwrap();
+    assert_eq!(first.packets, 1, "the walk ends where the visitor says");
+}
+
+/// One TCP segment from 10.0.0.2:49152 to 10.0.0.1:80, as IPv4 alone.
+fn segment(reply: bool) -> Vec<u8> {
+    let (src, dst, sport, dport) = if reply {
+        ([10, 0, 0, 1], [10, 0, 0, 2], 80, 49152)
+    } else {
+        ([10, 0, 0, 2], [10, 0, 0, 1], 49152, 80)
+    };
+    let mut out = Vec::new();
+    etherparse::PacketBuilder::ipv4(src, dst, 64)
+        .tcp(sport, dport, 1, 1024)
+        .write(&mut out, b"GET")
+        .unwrap();
+    out
+}
+
+#[test]
+fn a_flow_has_one_key_on_every_link_and_in_both_directions() {
+    let ip = segment(false);
+    let ethernet = [&[0xff; 12][..], &[0x08, 0x00], &ip].concat();
+    let cooked = [&[0u8; 14][..], &[0x08, 0x00], &ip].concat();
+    let null = [&2u32.to_le_bytes()[..], &ip].concat();
+    let expected: FlowKey = "tcp 10.0.0.1:80 10.0.0.2:49152".parse().unwrap();
+    for (link, data) in [
+        (1, &ethernet),
+        (113, &cooked),
+        (0, &null),
+        (101, &ip),
+        (228, &ip),
+    ] {
+        assert_eq!(flow::key(link, data), Some(expected), "link {link}");
+    }
+    assert_eq!(
+        flow::key(
+            1,
+            &[&[0xff; 12][..], &[0x08, 0x00], &segment(true)].concat()
+        ),
+        Some(expected)
+    );
+    assert_eq!(flow::key(105, &ethernet), None, "802.11 is not sliced");
+    assert_eq!(
+        flow::key(1, &ethernet[..10]),
+        None,
+        "too short for its link header"
+    );
+    assert_eq!(
+        flow::key(0, &[&99u32.to_le_bytes()[..], &ip].concat()),
+        None,
+        "not an IP family"
+    );
+}
+
+#[test]
+fn a_flow_key_is_written_lower_endpoint_first_and_read_back() {
+    let a: SocketAddr = "[2001:db8::2]:443".parse().unwrap();
+    let b: SocketAddr = "[2001:db8::1]:50000".parse().unwrap();
+    let key = FlowKey::new("udp", a, b);
+    assert_eq!(key, FlowKey::new("udp", b, a));
+    assert_eq!(key.to_string(), "udp [2001:db8::1]:50000 [2001:db8::2]:443");
+    assert_eq!(key.to_string().parse::<FlowKey>(), Ok(key));
+    assert_eq!(
+        "udp [2001:db8::2]:443 [2001:db8::1]:50000".parse::<FlowKey>(),
+        Ok(key)
+    );
+    for bad in [
+        "",
+        "sctp 10.0.0.1:1 10.0.0.2:2",
+        "tcp 10.0.0.1 10.0.0.2:2",
+        "tcp 10.0.0.1:1 10.0.0.2:2 x",
+    ] {
+        assert_eq!(bad.parse::<FlowKey>(), Err(NotAKey), "{bad:?}");
+    }
 }

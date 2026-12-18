@@ -10,6 +10,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod flow;
 pub mod walk;
 
 extern crate alloc;

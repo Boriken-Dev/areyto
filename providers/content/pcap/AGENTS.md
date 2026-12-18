@@ -4,7 +4,8 @@ Header-file-style reference for the `areyto-content-pcap` crate: every public it
 gotchas, so the crate can be used without reading its source. It ships inside the package and is self-contained.
 Development documentation lives with the source at <https://github.com/Boriken-Dev/areyto>.
 
-No Cargo features. MSRV: Rust 1.100. Depends on `areyto-api`, `areyto-kit` and `pcap-parser` 0.17. No `unsafe`.
+No Cargo features. MSRV: Rust 1.100. Depends on `areyto-api`, `areyto-kit`, `pcap-parser` 0.17 and `etherparse` 0.21. No
+`unsafe`.
 `plugin/` beside it is the `cdylib` areyto loads: `areyto_api::guatiao::providers!(areyto_content_pcap::Pcap)`.
 
 ## The content type (`Pcap`)
@@ -36,7 +37,9 @@ pub mod facet { LINK_TYPE = "link_type", PACKETS = "packets", INTERFACES = "inte
 
 ```rust
 pub const BUFFER: usize = 256 * 1024;
-pub fn walk(reader: impl Read + Send) -> Result<Walk, Stop>;
+pub fn walk(reader: impl Read + Send) -> Result<Walk, Stop>;    // frames(reader, |_| true)
+pub fn frames(reader: impl Read + Send, visit: impl FnMut(Frame<'_>) -> bool) -> Result<Walk, Stop>;
+pub struct Frame<'a> { index: u64, interface: usize, link: i32, at: Option<(i64, u32)>, data: &'a [u8], original: u32 }
 pub fn magic(head: &[u8]) -> Option<&'static str>;          // "pcap" or "pcapng"
 pub fn link_name(link: i32) -> String;                      // "ethernet", "linux_sll", ...; else "linktype_<n>"
 pub fn time(units: u64, resolution: u64, offset: i64) -> (i64, u32);   // seconds and nanoseconds
@@ -47,8 +50,37 @@ pub enum Stop { NotCapture, TooLarge, Malformed(String), Read }
 
 - A legacy capture has one interface, its resolution micro- or nanoseconds by its magic; its `thiszone` is ignored,
   as libpcap does. A pcapng interface's resolution and offset come from its `if_tsresol` and `if_tsoffset`.
-- A simple packet block counts as a packet of the first interface and carries no time.
+- A simple packet block counts as a packet of the first interface and carries no time (`at: None`).
+- `frames` shows each packet in file order: `index` from 0 across interfaces, `data` the captured bytes (padding
+  trimmed, at most the original length), `original` the length on the wire. The visitor answering `false` ends the walk
+  there, `Ok` with what was counted so far, that frame included.
 - `Malformed` names what was malformed, never the bytes.
+
+## Flows (`flow`)
+
+```rust
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct FlowKey { transport: &'static str, low: SocketAddr, high: SocketAddr }   // "tcp" or "udp"
+impl FlowKey { pub fn new(transport: &'static str, a: SocketAddr, b: SocketAddr) -> FlowKey; }
+impl Display for FlowKey;      // "tcp 10.0.0.1:80 10.0.0.2:49152", IPv6 as "[2001:db8::1]:443"
+impl FromStr for FlowKey { type Err = NotAKey; }
+pub struct NotAKey;            // std::error::Error
+pub fn slice(link: i32, data: &[u8]) -> Option<etherparse::LaxSlicedPacket<'_>>;
+pub fn addresses(packet: &LaxSlicedPacket<'_>) -> Option<(IpAddr, IpAddr)>;              // source, destination
+pub fn endpoints(packet: &LaxSlicedPacket<'_>) -> Option<(&'static str, SocketAddr, SocketAddr)>;
+pub fn key(link: i32, data: &[u8]) -> Option<FlowKey>;
+pub fn select(reader: impl Read + Send, flow: &FlowKey) -> Result<Vec<u64>, Stop>;   // frame indexes
+```
+
+- A flow is TCP or UDP over IPv4 or IPv6; its key puts the lower endpoint first, so both directions share it.
+  `FlowKey::new` orders its endpoints; parsing accepts either order and gives the same key. A key's text is the value
+  of a `flow` selector.
+- `slice` reads Ethernet (1), Linux cooked capture (113, by its protocol type after a 16-byte header), BSD loopback
+  (0 and 108, a four-byte family 2, 24, 28 or 30 in either byte order) and raw IP (101, 228, 229); any other link, or
+  a frame too short for its link header, is `None`. Layers past one that does not parse are absent: etherparse's
+  `stop_err` says where it stopped.
+- `select` walks the whole capture and answers the indexes, as `Frame::index` counts them, of the frames whose `key`
+  is the flow's.
 
 ## Gotchas
 

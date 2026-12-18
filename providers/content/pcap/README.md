@@ -17,7 +17,9 @@ packet to its last. A capture is a recorded stream on the wall clock, one `packe
 - **Ring buffers**: `<name>_<5 digits>_<14 digits>.pcapng` files are parts of one capture session, in order.
 - **A probe that cannot be made to allocate**: blocks are read through a 256 KiB buffer, and a block larger than it is
   refused before more is read.
-- **No dissection**: protocols, hosts and flows come from an enricher, not from this type.
+- **Flows**: a frame's TCP or UDP conversation as a key both directions share
+  (`tcp 10.0.0.1:80 10.0.0.2:49152`), and the frames a key selects; the dissector names its flow parts by these keys.
+- **No dissection**: protocols, applications and hosts come from an enricher, not from this type.
 
 ## Installation
 
@@ -51,7 +53,8 @@ assert_eq!(recognition.item_kind, kind::CAPTURE);
 | --- | --- |
 | `Pcap` | the content type `pcap` (a Guatiao provider) |
 | `kind`, `facet` | its item kinds (`capture`, `capture_session`, `flow`) and facets (`link_type`, `packets`, `interfaces`) |
-| `walk` | the block-header walk: `walk`, `magic`, `link_name`, `time`, `BUFFER` |
+| `walk` | the block walk: `walk`, `frames` (each `Frame`), `magic`, `link_name`, `time`, `BUFFER` |
+| `flow` | flows: `FlowKey`, `key`, `select`, and `slice` for a frame's layers |
 
 The full surface is in `AGENTS.md` beside this file.
 

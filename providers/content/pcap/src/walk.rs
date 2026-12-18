@@ -1,4 +1,4 @@
-//! A walk over a capture's block headers: interfaces, packet count, and first and last times.
+//! A walk over a capture's blocks: interfaces, packet count, first and last times, and each frame.
 //!
 //! The reader's buffer has a fixed size, and a block larger than it is refused before more is
 //! read: a capture is untrusted input, and a stated length is never a reason to allocate.
@@ -6,6 +6,7 @@
 use std::io::Read;
 
 use pcap_parser::pcapng::Block;
+use pcap_parser::traits::PcapNGPacketBlock;
 use pcap_parser::{PcapBlockOwned, PcapError, create_reader};
 
 /// The reader's buffer, which bounds the largest block a capture may hold.
@@ -52,9 +53,29 @@ pub enum Stop {
     Read,
 }
 
+/// One packet as the walk meets it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Frame<'a> {
+    /// Its number in the file, from zero, across every interface.
+    pub index: u64,
+    /// Its interface, in the order the file declares them.
+    pub interface: usize,
+    /// Its interface's link type.
+    pub link: i32,
+    /// When it was captured, as Unix seconds and nanoseconds; a simple packet block has no time.
+    pub at: Option<(i64, u32)>,
+    /// The bytes captured, at most its original length.
+    pub data: &'a [u8],
+    /// Its length on the wire.
+    pub original: u32,
+}
+
 impl Walk {
-    fn saw(&mut self, at: (i64, u32)) {
+    fn saw(&mut self, at: Option<(i64, u32)>) {
         self.packets += 1;
+        let Some(at) = at else {
+            return;
+        };
         if self.first.is_none_or(|first| at < first) {
             self.first = Some(at);
         }
@@ -76,6 +97,15 @@ pub fn time(units: u64, resolution: u64, offset: i64) -> (i64, u32) {
 
 /// Walks a whole capture from its start.
 pub fn walk(reader: impl Read + Send) -> Result<Walk, Stop> {
+    frames(reader, |_| true)
+}
+
+/// Walks a capture from its start, showing `visit` each frame in file order until it answers
+/// `false`; the walk then ends there, with what it found so far.
+pub fn frames(
+    reader: impl Read + Send,
+    mut visit: impl FnMut(Frame<'_>) -> bool,
+) -> Result<Walk, Stop> {
     let mut blocks = create_reader(BUFFER, reader).map_err(|e| match e {
         PcapError::HeaderNotRecognized => Stop::NotCapture,
         PcapError::ReadError => Stop::Read,
@@ -114,7 +144,18 @@ pub fn walk(reader: impl Read + Send) -> Result<Walk, Stop> {
                             interface.resolution,
                             interface.offset,
                         );
-                        found.saw(at);
+                        let frame = Frame {
+                            index: found.packets,
+                            interface: 0,
+                            link: interface.link,
+                            at: Some(at),
+                            data: &packet.data[..packet.data.len().min(packet.caplen as usize)],
+                            original: packet.origlen,
+                        };
+                        found.saw(Some(at));
+                        if !visit(frame) {
+                            return Ok(found);
+                        }
                     }
                     PcapBlockOwned::NG(Block::SectionHeader(_)) => found.format = "pcapng",
                     PcapBlockOwned::NG(Block::InterfaceDescription(description)) => {
@@ -129,24 +170,47 @@ pub fn walk(reader: impl Read + Send) -> Result<Walk, Stop> {
                         });
                     }
                     PcapBlockOwned::NG(Block::EnhancedPacket(packet)) => {
-                        let interface = usize::try_from(packet.if_id)
+                        let index = usize::try_from(packet.if_id)
                             .ok()
-                            .and_then(|i| found.interfaces.get_mut(i))
+                            .filter(|i| *i < found.interfaces.len())
                             .ok_or_else(|| {
                                 Stop::Malformed("a packet of an undeclared interface".to_string())
                             })?;
+                        let interface = &mut found.interfaces[index];
                         interface.packets += 1;
                         let units = (u64::from(packet.ts_high) << 32) | u64::from(packet.ts_low);
                         let at = time(units, interface.resolution, interface.offset);
-                        found.saw(at);
+                        let frame = Frame {
+                            index: found.packets,
+                            interface: index,
+                            link: interface.link,
+                            at: Some(at),
+                            data: packet.packet_data(),
+                            original: packet.origlen,
+                        };
+                        found.saw(Some(at));
+                        if !visit(frame) {
+                            return Ok(found);
+                        }
                     }
-                    PcapBlockOwned::NG(Block::SimplePacket(_)) => {
+                    PcapBlockOwned::NG(Block::SimplePacket(packet)) => {
                         // A simple packet has no time and belongs to the first interface.
                         let interface = found.interfaces.first_mut().ok_or_else(|| {
                             Stop::Malformed("a packet before any interface".to_string())
                         })?;
                         interface.packets += 1;
-                        found.packets += 1;
+                        let frame = Frame {
+                            index: found.packets,
+                            interface: 0,
+                            link: interface.link,
+                            at: None,
+                            data: packet.packet_data(),
+                            original: packet.origlen,
+                        };
+                        found.saw(None);
+                        if !visit(frame) {
+                            return Ok(found);
+                        }
                     }
                     PcapBlockOwned::NG(_) => {}
                 }
