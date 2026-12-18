@@ -69,6 +69,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   and the runtime fetched by an example into `$AREYTO_MODELS`, each checked against its pinned SHA-256.
 - `areyto-kit` feature `fetch`: a file downloaded once from a pinned address and kept only when its SHA-256 and size
   match.
+- `areyto-tiles-pmtiles`, map tiles from a PMTiles archive on this machine, described by its header and metadata,
+  compressed tiles answered decompressed; an example fetches a small world map to start with.
 
 ### Changed
 
