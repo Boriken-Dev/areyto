@@ -58,7 +58,7 @@ The toolchain and the docs tooling are pinned in `tools/sdk.lock`; `tools/build.
 the system:
 
 ```sh
-python3 tools/build.py sdk install --prefix ~/.areyto-sdk
+python3 tools/build.py sdk install --prefix ~/.areyto-sdk --groups core,docs
 . ~/.areyto-sdk/env.sh
 python3 tools/build.py sdk check
 cargo fmt --all --check
