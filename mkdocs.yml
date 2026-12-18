@@ -1,0 +1,47 @@
+site_name: areyto
+site_description: A catalog of content of any kind, with a server and an app around it. The core knows no content type.
+site_url: https://boriken-dev.github.io/areyto/
+repo_url: https://github.com/Boriken-Dev/areyto
+repo_name: Boriken-Dev/areyto
+edit_uri: edit/main/docs/
+
+# Constrained to docs/ so a strict build does not scan the repository's own markdown:
+# the API headers and crate READMEs are not pages.
+docs_dir: docs
+# The workspace's rustdoc index, copied under /rust/ by the docs workflow, is not a page.
+exclude_docs: |
+  rust-index.html
+
+theme:
+  name: material
+  # The system font stack: the site asks Google Fonts for nothing.
+  font: false
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+  features:
+    - navigation.sections
+    - content.code.copy
+
+nav:
+  - Home: index.md
+  - Architecture: architecture.md
+  - Changelog: changelog.md
+
+plugins:
+  - search
+
+markdown_extensions:
+  - admonition
+  - tables
+  - pymdownx.snippets:
+      base_path: ["."]
+  - pymdownx.superfences

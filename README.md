@@ -1,29 +1,36 @@
 # areyto
 
 [![Version](https://img.shields.io/badge/version-planned-lightgrey.svg)](https://github.com/Boriken-Dev/areyto/blob/main/CHANGELOG.md#unreleased)
-[![Rust version](https://img.shields.io/badge/rust-1.89%2B-blue.svg)](https://github.com/Boriken-Dev/areyto/blob/main/README.md)
+[![Rust version](https://img.shields.io/badge/rust-1.100%2B-blue.svg)](https://github.com/Boriken-Dev/areyto/blob/main/Cargo.toml)
+[![Docs](https://img.shields.io/badge/docs-site-blue.svg)](https://boriken-dev.github.io/areyto/)
+[![CI](https://img.shields.io/github/actions/workflow/status/Boriken-Dev/areyto/test.yml)](https://github.com/Boriken-Dev/areyto/actions/workflows/test.yml)
 
-areyto is a **generic media library server and app whose core knows no media type**. Video, music, pictures,
-books and anything else are extensions: each one says how to recognise its files, read and write their
-metadata, show them and cast them, and the core indexes, pairs, collects and presents what the extensions
-describe. Libraries can live on this machine or behind remote sources that the server reaches and proxies
-for its clients.
+areyto is **a catalog of content of any kind, with a server and an app around it, whose core knows no content
+type**. Photos, books, comics, films and packet captures are extensions: each says what its items are and how they
+are shaped, and the core indexes, classifies, presents, converts and plays whatever they describe. Documentation:
+<https://boriken-dev.github.io/areyto/>.
 
-**Status: planned.** There is no code yet; this repository holds the starting layout.
+**Status: being built.** Only the extension contract exists so far; there is no server or app to run.
 
 ## Features
 
 Planned:
 
-- **Media types as extensions**: video, music, pictures and books first, each a provider of
-  [Guatiao](https://github.com/Boriken-Dev/guatiao) kinds, written in Rust or any language Guatiao loads.
-- **Metadata from anywhere, paired to the media**: embedded tags, sidecar files such as `.nfo`, extended
-  attributes and online sources, read and written through one contract, merged with the source of every field kept.
-- **A library to browse**: list and card views, collections and playlists, an icon for every object.
-- **A player or viewer per media type**, chosen by what the device can open.
-- **Casting** to Chromecast, AirPlay and other receivers, each an extension.
-- **Remote sources**: another server's library, or any service, listed as a source; the server proxies the
-  bytes, so a client talks to one server only.
+- **Any content type as an extension**, each a provider of [Guatiao](https://github.com/Boriken-Dev/guatiao) kinds,
+  written in Rust or any language Guatiao loads. The first are photos, books and comics, video, and packet captures.
+- **One shape for presenting anything**: live, recorded or static; a single item, a sequence of pages, a stream on a
+  clock, or a container of parts. The app's player and views follow the shape, not the type.
+- **Classification each type chooses**: genre for films, protocol for captures, writer and story arc for comics,
+  stored, filtered and counted by the core without knowing what they mean; labels and other facets added by enricher
+  extensions as jobs.
+- **Map, timeline and graph** of anything with a place, a time or relations.
+- **Metadata from anywhere, paired to its item**: embedded, sidecar files such as `.nfo` and `ComicInfo.xml`,
+  extended attributes, online sources, with the source of every value kept.
+- **Play targets**: drawn in the app, cast to a receiver, a capture replayed onto a network interface or streamed to
+  Wireshark, exported to a source.
+- **Conversion as chains of converters**, for any format, not only video.
+- **Sources of any kind**, from a local disk to an object store or another server, proxied for clients.
+- **A mesh of nodes**, showing each other's catalogs and backing up into a hub.
 
 ## Installation
 
@@ -40,14 +47,26 @@ Planned layout:
 | Path | Purpose |
 | --- | --- |
 | `crates/areyto-api/` | the kinds an extension implements and the values that cross them |
-| `crates/areyto-core/` | the library index, pairing, collections, playlists and icon resolution |
-| `crates/areyto-server/` | the `areyto` server: loads extensions, serves the API and proxies media |
-| `providers/<kind>/<name>/` | one extension each, as an ordinary library, and its loadable `plugin/` |
+| `crates/areyto-core/` | the index, facets and query, scanning, pairing, jobs, conversion chains, the play broker |
+| `crates/areyto-server/` | the `areyto` server: loads extensions, serves the API, streams and proxies |
+| `providers/<group>/<name>/` | one extension each, as an ordinary library, and its loadable `plugin/` |
 | `clients/app/` | the Flutter app |
 
 ## Development
 
-Nothing to build yet.
+The toolchain and the docs tooling are pinned in `tools/sdk.lock`; `tools/build.py` installs them without touching
+the system:
+
+```sh
+python3 tools/build.py sdk install --prefix ~/.areyto-sdk
+. ~/.areyto-sdk/env.sh
+python3 tools/build.py sdk check
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo test --workspace --all-features
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features
+NO_MKDOCS_2_WARNING=1 mkdocs build --strict
+```
 
 ### Releasing
 

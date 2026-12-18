@@ -1,10 +1,11 @@
 # Category rule: nothing dot-prefixed at the repo root gets tracked except the
 # git config files re-included below (a category beats a list, as Cargo's
 # exclude = [".*"] does). Root-anchored on purpose; nested dotfiles are
-# governed by the specific rules below. When CI lands, re-include it with: !/.github/
+# governed by the specific rules below.
 /.*
 !/.gitignore
 !/.gitattributes
+!/.github/
 
 # Private agent config. No trailing slash on purpose: a linked .agents can be a
 # symlink, which git treats as a file, so a directory-only `.agents/` would not
