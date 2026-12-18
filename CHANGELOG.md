@@ -35,11 +35,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `write_metadata` is on), icons from a chain of sources, enrichment and content-hash jobs on the devices a compute
   profile allows (concurrency per device, `requires` order, idle reruns after a model changes, nothing sending
   content unless allowed), exact duplicates, playlists and each person's state of an item.
-- `areyto-kit`, what providers share: a source's byte stream read through `std::io`, and io errors as provider
-  errors of the same meaning.
+- `areyto-kit`, what providers share: a source's byte stream read through `std::io`, io errors as provider errors
+  of the same meaning, and a written date (`2010`, `2010-07-16`, `2010:07:16 12:30:00`) as the span of time it names.
 - `areyto-content-pcap`, packet captures as items: pcap and pcapng recognised by their magic, ring-buffer files
   grouped into a capture session, and a probe of link types, interfaces, packet count and capture time that reads
   through a fixed buffer and refuses a block larger than it.
+- `areyto-source-fs`, a local folder as a source: a walk in pages that resumes from a cursor, stamps from size and
+  modification time, reads at any offset, extended attributes on Unix, writes that land whole or not at all, and
+  keys that cannot leave the folder.
+- `areyto-metadata-xattr`, metadata in extended attributes: `user.areyto.<facet>` read and written, and the
+  `user.xdg.*` and `user.dublincore.*` attributes desktops write read as summary, labels, title and creator.
 
 ### Changed
 
