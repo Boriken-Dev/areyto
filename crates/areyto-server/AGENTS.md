@@ -30,7 +30,10 @@ pub struct Config { pub database: Database, pub server: Server, pub plugins: Plu
 pub struct Database { pub path: Option<String> }                      // in the state directory
 pub struct Server { pub listen: String, pub state_dir: Option<String>, pub public_url: Option<String> }
 pub struct Plugins { pub path: Vec<String> }
-pub struct Node { pub devices: Vec<DeviceLimit> }
+pub struct Node { pub id: String /* default_node_id() */, pub devices: Vec<DeviceLimit>, pub interfaces: Vec<Interface>,
+                  pub networks: Vec<String>, pub converters: Vec<String>, pub lease_s: u64 /* 60 */ }
+impl Node { pub fn identity(&self) -> areyto_core::nodes::Node; pub fn lease(&self) -> Duration /* >= 1 s */; }
+pub fn default_node_id() -> String;   // /etc/hostname, HOSTNAME or COMPUTERNAME, lowercased; else "local"
 pub struct Loaded { pub file: Option<PathBuf>, pub config: Config }
 impl Loaded { pub fn state_dir(&self) -> PathBuf; pub fn database(&self) -> PathBuf;
               pub fn plugin_path(&self, exe: &Path) -> Vec<PathBuf>; }
@@ -113,6 +116,11 @@ impl Access {
   `check_provider(id, settings)` the same for a provider's own settings (`NotFound` for an unknown one);
   `check_library` an unknown source or content type; `libraries_using(source)`. `store()` locks the one catalog
   connection.
+- `set_identity(node, lease)` / `identity()`: this node as the catalog records it (from `[node]`, default the host's name, 60 s);
+  `scheduler()` a `Scheduler` with the compute profile, that identity and lease, as every scan's jobs run.
+  `set_leader(until)`/`is_leader()`: whether it holds the `leader` lease, true only until two thirds of the lease
+  after the try that won it; `serve` keeps it on a connection of its own, tried every third of the lease. `try_store()` the catalog unless someone holds it now. `serve` records the node
+  (`put_node`) before it listens.
 - `base()` is where the node reaches itself (loopback for a wildcard bind): play targets' inputs. `public_base()`
   is `set_public_url`'s, else `base()`: the URLs handed to clients.
 - `send(Audience, &json)` numbers an event (`seq`, from 1) and sends it; `Audience::{Everyone, Owner(person),
@@ -139,7 +147,12 @@ thread (`addr()`, `url()`, `wait()`; dropping it stops the server) and sets the 
 `item_id(ref)` reverses it; `item_json(&Item)` adds `ref`. `escape(text)` escapes a query value; `scrub(text)`
 replaces every `ticket=` value with `…`; `to_json`/`from_json` convert values.
 
-Every route needs `Authorization: Bearer <key>` (the scheme in any case), except a stream with `?ticket=`. The
+`GET /healthz` answers 200 `{"status": "ok"}` while the process answers. `GET /readyz` answers 200 `{status:
+"ready", node, leader, busy}` when the catalog reads (`busy` while a scan holds it), else 503 `{status:
+"unavailable", node}` with the reason in the log. Neither needs a key or says anything of the catalog's contents
+(`health::{healthz, readyz, routes}`).
+
+Every other route needs `Authorization: Bearer <key>` (the scheme in any case), except a stream with `?ticket=`. The
 right each needs is in brackets. `{ref}` is an item's ref. Every refusal, axum's own included and an unknown route,
 is `{"error", "code"}` JSON; every answer has `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` and
 `Cache-Control: no-store` unless the route sets its own.

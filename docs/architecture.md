@@ -38,13 +38,20 @@ and a model only by optional fields, so an extension built against an older `are
 ## The server
 
 `areyto` is one process: a node. It reads `areyto.cfg` (only what launching needs: the catalog, the listen address, the
-state directory, the plugin path and this host's devices) and keeps everything else as records in its catalog.
+state directory, the plugin path and what this node has) and keeps everything else as records in its catalog.
 
 - **Plugins.** One Guatiao registry lives as long as the process. A library is mapped only when it declares an areyto
   or coqui kind, read from the file before mapping; a copy under another name is reported, never loaded twice; a
   provider that cannot be built is a notice and the others load.
 - **People.** Bearer keys and password accounts come from coqui-access; rights (`list`, `view`, `play`,
-  `play.replay`, `export`, `manage`, ...) are granted to groups and accounts. Every route needs a key.
+  `play.replay`, `export`, `manage`, ...) are granted to groups and accounts. Every route needs a key, except
+  `/healthz` and `/readyz`, which say nothing of the catalog's contents.
+- **Nodes and claims.** A node is what one process has: its devices, sources, interfaces, networks and converters
+  (`[node]` in `areyto.cfg`). A job records what it needs and the jobs it waits for; a node claims only jobs it can
+  run, for a lease it renews while they run, so nodes sharing a catalog never run one job twice and a job whose node
+  stops runs again elsewhere. One node at a time holds the `leader` lease for work that must run once.
+- **Content fingerprints.** Duplicates are found by a fingerprint of three 1 MiB samples of each file (its start,
+  middle and end) and its size, never by reading a file whole.
 - **Bytes are proxied.** A client never reaches a source: the server opens the item's bytes (a part's are its slice)
   and serves them with ranges. A stream URL carries a short-lived ticket bound to one item, which is all a player or a
   play target holds; stopping a session revokes it. An item is named in a path by its ref, an encoding of its id, so

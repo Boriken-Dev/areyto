@@ -191,3 +191,36 @@ fn a_refused_file_stops_the_binary_naming_the_key() {
     assert!(!ok);
     assert!(text.contains("paths"), "{text}");
 }
+
+#[test]
+fn the_node_section_names_this_node_and_its_lease() {
+    let text = r#"
+[node]
+id = "odin"
+networks = ["lan"]
+converters = ["ffmpeg"]
+lease_s = 30
+
+[[node.interfaces]]
+name = "eth1"
+networks = ["lab"]
+"#;
+    let parsed = config::parse(Path::new("areyto.cfg"), text).expect("parsed");
+    let node = parsed.node.identity();
+    assert_eq!(node.id, "odin");
+    assert_eq!(node.interfaces[0].name, "eth1");
+    assert_eq!(node.interfaces[0].networks, ["lab"]);
+    assert_eq!(
+        (node.networks.as_slice(), node.converters.as_slice()),
+        (
+            ["lan".to_string()].as_slice(),
+            ["ffmpeg".to_string()].as_slice()
+        )
+    );
+    assert_eq!(parsed.node.lease(), core::time::Duration::from_secs(30));
+    // Unset: the host's name, claims of a minute.
+    let empty = config::parse(Path::new("areyto.cfg"), "").expect("parsed");
+    assert_eq!(empty.node.identity().id, config::default_node_id());
+    assert!(!empty.node.identity().id.is_empty());
+    assert_eq!(empty.node.lease(), core::time::Duration::from_secs(60));
+}

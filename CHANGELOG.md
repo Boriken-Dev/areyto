@@ -66,6 +66,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   jobs that record what they need and which jobs they wait for, claims a node renews while it runs them (one IMMEDIATE
   transaction each, so nodes sharing a catalog never run a job twice; a lapsed claim returns its job), and named
   leases (`lease`, the `leader`). The scheduler runs through claims. A file catalog uses WAL and waits on locks.
+- The server's `[node]` (id, interfaces, networks, converters, `lease_s`), recorded at start, with the `leader` lease
+  held on its own connection; `/healthz` and `/readyz`, answered without a key.
 - `areyto-content-games`, games as items: cartridge images, zipped images and disc images filed under their
   platform (23, Atari 2600 to Nintendo 3DS) by extension, archive entry or folder, with the platform's maker,
   generation and launch year as facets; GoodTools and No-Intro names read for title, regions, languages, revision,

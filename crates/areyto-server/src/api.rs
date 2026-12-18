@@ -13,7 +13,6 @@ use core::time::Duration;
 use areyto_api::guatiao::{Map, ToValue, Value};
 use areyto_api::kinds::play_target::{Input, SessionState};
 use areyto_api::{ByteStream, PlayEvents};
-use areyto_core::jobs::Scheduler;
 use areyto_core::library::Library;
 use areyto_core::play::{self, Opening};
 use areyto_core::query::{Query, Term, text};
@@ -82,6 +81,7 @@ pub fn router(node: Shared) -> Router {
         .route("/api/v1/tiles", get(tile_sets))
         .route("/api/v1/tiles/{set}/{z}/{x}/{y}", get(tile))
         .route("/api/v1/events", get(events))
+        .merge(crate::health::routes())
         .fallback(no_route)
         .layer(axum::middleware::map_response(refusals_as_json))
         .with_state(node)
@@ -513,7 +513,7 @@ fn run_scan(node: &Node, library: &Library) -> Result<Json_, ApiError> {
     let (report, run) = {
         let mut store = node.store();
         let report = areyto_core::scan::scan(&mut *store, providers, library)?;
-        let scheduler = Scheduler::new(node.compute());
+        let scheduler = node.scheduler();
         let mut queued: Vec<String> = report.new.clone();
         queued.extend(report.changed.iter().cloned());
         scheduler.queue_new(&mut *store, providers, &queued)?;

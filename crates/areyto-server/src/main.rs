@@ -3,11 +3,12 @@
 extern crate alloc;
 
 use alloc::sync::Arc;
+use core::time::Duration;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use areyto_core::profile::ComputeProfile;
-use areyto_core::{Settings, SqliteStore};
+use areyto_core::{Settings, SqliteStore, Store as _, lease};
 use areyto_server::access::Access;
 use areyto_server::api::Running;
 use areyto_server::config::{self, Loaded};
@@ -59,7 +60,12 @@ fn serve(loaded: &Loaded) -> Result<(), String> {
     let state = loaded.state_dir();
     std::fs::create_dir_all(&state).map_err(|e| format!("{}: {e}", state.display()))?;
     let catalog = loaded.database();
-    let store = SqliteStore::open(&catalog, Settings::default())
+    let mut store = SqliteStore::open(&catalog, Settings::default())
+        .map_err(|e| format!("{}: {e}", catalog.display()))?;
+    let identity = loaded.config.node.identity();
+    let ttl = loaded.config.node.lease();
+    store
+        .put_node(&identity)
         .map_err(|e| format!("{}: {e}", catalog.display()))?;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let host = PluginHost::scan(&loaded.plugin_path(&exe));
@@ -71,6 +77,7 @@ fn serve(loaded: &Loaded) -> Result<(), String> {
         summary.failed.len()
     );
     let node = Node::new(store, host, access(loaded)?);
+    node.set_identity(identity.clone(), ttl);
     let devices = loaded.config.node.devices.clone();
     if !devices.is_empty() {
         node.set_compute(ComputeProfile {
@@ -81,11 +88,46 @@ fn serve(loaded: &Loaded) -> Result<(), String> {
     if let Some(url) = &loaded.config.server.public_url {
         node.set_public_url(url);
     }
-    let running = Running::start(Arc::new(node), &loaded.config.server.listen)
+    let node = Arc::new(node);
+    hold_leader(Arc::clone(&node), catalog, identity.id, ttl)?;
+    let running = Running::start(node, &loaded.config.server.listen)
         .map_err(|e| format!("{}: {e}", loaded.config.server.listen))?;
     println!("listening on {}", running.url());
     running.wait();
     Ok(())
+}
+
+/// Holds the catalog's `leader` lease for this node on a connection of its own, so a scan holding the catalog
+/// does not let it lapse: tried every third of `ttl`, taken when free or lapsed.
+fn hold_leader(node: Arc<Node>, catalog: PathBuf, id: String, ttl: Duration) -> Result<(), String> {
+    let mut store = SqliteStore::open(&catalog, Settings::default())
+        .map_err(|e| format!("{}: {e}", catalog.display()))?;
+    std::thread::Builder::new()
+        .name("areyto-leader".to_string())
+        .spawn(move || {
+            let mut leading = false;
+            loop {
+                // Counted from before asking: the lease runs from when the catalog granted it, at the latest.
+                let asked = std::time::Instant::now();
+                let held =
+                    lease::acquire(&mut store, lease::LEADER, &id, ttl).unwrap_or_else(|e| {
+                        eprintln!("areyto: the leader lease: {e}");
+                        false
+                    });
+                // Vouch for two thirds of the lease: the next try comes at one third.
+                node.set_leader(held.then(|| asked + ttl * 2 / 3));
+                if held != leading {
+                    eprintln!(
+                        "areyto: {id} {} the leader",
+                        if held { "is" } else { "is no longer" }
+                    );
+                    leading = held;
+                }
+                std::thread::sleep(ttl / 3);
+            }
+        })
+        .map(drop)
+        .map_err(|e| e.to_string())
 }
 
 fn main() -> ExitCode {

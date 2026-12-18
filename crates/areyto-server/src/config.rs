@@ -17,6 +17,7 @@ use std::sync::OnceLock;
 
 use anycfg::{Callbacks, CodecError, Formats, Options, Search};
 use areyto_api::guatiao::{Alloc, FromValue, Schema, ToValue, Value};
+use areyto_core::nodes::Interface;
 use areyto_core::profile::DeviceLimit;
 use guatiao_serde::{Presentation, text};
 
@@ -86,12 +87,66 @@ pub struct Plugins {
     pub path: Vec<String>,
 }
 
-/// `[node]`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+/// `[node]`: this server as a node of its catalog.
+#[derive(Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema)]
 #[map(crate = ::areyto_api::guatiao, deny_unknown_fields, default)]
 pub struct Node {
+    /// Its id among the catalog's nodes; unique per catalog. Default: the host's name ([`default_node_id`]).
+    pub id: String,
     /// The devices jobs may run on, with how many at once. Empty: one job at a time on the CPU.
     pub devices: Vec<DeviceLimit>,
+    /// The network interfaces it can send on, with the networks each reaches.
+    pub interfaces: Vec<Interface>,
+    /// Networks it reaches other than through a named interface.
+    pub networks: Vec<String>,
+    /// The converters it has.
+    pub converters: Vec<String>,
+    /// How long a job's claim, and the leader lease, last unless renewed, in seconds; renewed every third of it.
+    /// Default 60.
+    pub lease_s: u64,
+}
+
+impl Default for Node {
+    fn default() -> Node {
+        Node {
+            id: default_node_id(),
+            devices: Vec::new(),
+            interfaces: Vec::new(),
+            networks: Vec::new(),
+            converters: Vec::new(),
+            lease_s: 60,
+        }
+    }
+}
+
+/// The host's name (`/etc/hostname`, else `HOSTNAME` or `COMPUTERNAME`), lowercased; `local` when there is none.
+/// Two servers sharing a catalog must not share an id: each would renew the other's claims and leases.
+pub fn default_node_id() -> String {
+    let file = std::fs::read_to_string("/etc/hostname").ok();
+    file.or_else(|| std::env::var("HOSTNAME").ok())
+        .or_else(|| std::env::var("COMPUTERNAME").ok())
+        .map(|h| h.trim().to_lowercase())
+        .filter(|h| !h.is_empty())
+        .unwrap_or_else(|| areyto_core::jobs::LOCAL.to_string())
+}
+
+impl Node {
+    /// This node as the catalog records it; its sources are added as it claims.
+    pub fn identity(&self) -> areyto_core::nodes::Node {
+        areyto_core::nodes::Node {
+            id: self.id.clone(),
+            devices: self.devices.clone(),
+            interfaces: self.interfaces.clone(),
+            networks: self.networks.clone(),
+            converters: self.converters.clone(),
+            ..areyto_core::nodes::Node::default()
+        }
+    }
+
+    /// How long a claim or the leader lease lasts; at least one second.
+    pub fn lease(&self) -> core::time::Duration {
+        core::time::Duration::from_secs(self.lease_s.max(1))
+    }
 }
 
 /// A configuration that could not be found or read. It names the path, the key or the

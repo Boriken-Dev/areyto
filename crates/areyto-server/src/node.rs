@@ -7,6 +7,7 @@
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::sync::Arc;
 use core::sync::atomic::{AtomicU64, Ordering};
+use core::time::Duration;
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError, RwLock};
 
 use areyto_api::guatiao::library::Object;
@@ -136,6 +137,8 @@ pub struct Node {
     base: OnceLock<String>,
     public: OnceLock<String>,
     compute: Mutex<ComputeProfile>,
+    identity: Mutex<(areyto_core::nodes::Node, Duration)>,
+    leader: Mutex<Option<std::time::Instant>>,
 }
 
 fn unpoisoned<T>(r: Result<T, PoisonError<T>>) -> T {
@@ -161,6 +164,14 @@ impl Node {
             base: OnceLock::new(),
             public: OnceLock::new(),
             compute: Mutex::new(ComputeProfile::default()),
+            identity: Mutex::new((
+                areyto_core::nodes::Node {
+                    id: areyto_core::jobs::LOCAL.to_string(),
+                    ..areyto_core::nodes::Node::default()
+                },
+                areyto_core::jobs::LEASE,
+            )),
+            leader: Mutex::new(None),
         };
         // A catalog whose records cannot be read builds nothing; every route then says why.
         let _ = node.rebuild();
@@ -399,6 +410,45 @@ impl Node {
     /// The compute profile scans and jobs run under.
     pub fn compute(&self) -> ComputeProfile {
         unpoisoned(self.compute.lock()).clone()
+    }
+
+    /// This node as the catalog knows it, and how long its claims last.
+    pub fn identity(&self) -> (areyto_core::nodes::Node, Duration) {
+        unpoisoned(self.identity.lock()).clone()
+    }
+
+    /// Sets this node's identity and lease, from `areyto.cfg`'s `[node]`.
+    pub fn set_identity(&self, node: areyto_core::nodes::Node, lease: Duration) {
+        *unpoisoned(self.identity.lock()) = (node, lease);
+    }
+
+    /// A scheduler for this node: its compute profile, identity and lease.
+    pub fn scheduler(&self) -> areyto_core::jobs::Scheduler {
+        let (node, lease) = self.identity();
+        let mut scheduler = areyto_core::jobs::Scheduler::new(self.compute());
+        scheduler.node = node;
+        scheduler.lease = lease;
+        scheduler
+    }
+
+    /// Whether this node holds the catalog's `leader` lease: until the moment its last renewal vouches for,
+    /// so a renewal that stalls never leaves two nodes believing they lead.
+    pub fn is_leader(&self) -> bool {
+        unpoisoned(self.leader.lock()).is_some_and(|until| std::time::Instant::now() < until)
+    }
+
+    /// Records that this node holds the `leader` lease until `until`, or that it does not.
+    pub fn set_leader(&self, until: Option<std::time::Instant>) {
+        *unpoisoned(self.leader.lock()) = until;
+    }
+
+    /// The catalog, when no one else holds it now.
+    pub fn try_store(&self) -> Option<MutexGuard<'_, SqliteStore>> {
+        match self.store.try_lock() {
+            Ok(guard) => Some(guard),
+            Err(std::sync::TryLockError::Poisoned(p)) => Some(p.into_inner()),
+            Err(std::sync::TryLockError::WouldBlock) => None,
+        }
     }
 
     /// Sets the compute profile: this host's devices from `areyto.cfg`.

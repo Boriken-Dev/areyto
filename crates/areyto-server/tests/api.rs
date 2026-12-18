@@ -113,3 +113,21 @@ fn the_extcap_programs_two_routes_answer_as_it_reads_them() {
     assert_eq!(stream.status, 200, "{}", stream.text());
     assert_eq!(stream.body, bytes);
 }
+
+#[test]
+fn health_answers_without_a_key() {
+    let lab = Lab::empty("health");
+    let live = lab.get_as("/healthz", None, &[]);
+    assert_eq!(live.status, 200, "{}", live.text());
+    assert_eq!(live.json()["status"], "ok");
+    let ready = lab.get_as("/readyz", None, &[]);
+    assert_eq!(ready.status, 200, "{}", ready.text());
+    let body = ready.json();
+    assert_eq!(body["status"], "ready", "{body}");
+    assert_eq!(body["node"], "local", "{body}");
+    // Nothing about the catalog's contents.
+    assert!(
+        body.get("items").is_none() && body.get("libraries").is_none(),
+        "{body}"
+    );
+}
