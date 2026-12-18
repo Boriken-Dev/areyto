@@ -24,7 +24,8 @@ What areyto's providers share, so each format crate reads a source's bytes the w
 - **Dates as spans**: `dates::parse` reads `2010`, `2010-07`, `2010-07-16` or a date with a time of day (also as EXIF
   writes it, `2010:07:16 12:30:00`) as the span of time it names, with its precision.
 - **Pinned downloads** (feature `fetch`): a model or a data set a provider needs, downloaded once and kept only when
-  its SHA-256 and size are the pinned ones; a file already there and correct is not fetched again.
+  its SHA-256 and size are the pinned ones; a file already there and correct is not fetched again; `fetch::open`
+  reads a URL's body as it arrives.
 
 ## Installation
 
@@ -64,7 +65,7 @@ assert_eq!(tail, "789");
 | `chapters::parts`, `chapters::Chapter` | a recording's chapters as timed parts |
 | `cue::parse`, `cue::tracks_of`, `cue::parts` | a cue sheet's tracks, those of one file, and each as a timed part |
 | `dates::parse`, `dates::date`, `dates::Span`, `dates::day` | a written date as the span it names: start, end, precision; a time as its day |
-| `fetch::fetch`, `Pinned`, `Fetched`, `fetch_latest`, `Latest`, `sha256`, `verify` | (feature `fetch`) a file from a pinned address, checked before it is kept |
+| `fetch::fetch`, `Pinned`, `Fetched`, `fetch_latest`, `Latest`, `sha256`, `verify`, `open` | (feature `fetch`) a file from a pinned address, checked before it is kept; a URL's body |
 
 The full surface is in `AGENTS.md` beside this file.
 

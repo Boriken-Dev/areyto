@@ -1,0 +1,19 @@
+[package]
+name = "areyto-target-export"
+description = "areyto's export to a folder: an item, or a part as its slice, written as a new file where the operator chose"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+readme = "README.md"
+exclude = [".*", "*.local.*"]
+
+[dependencies]
+areyto-api = { workspace = true }
+areyto-kit = { workspace = true, features = ["fetch"] }
+
+[dev-dependencies]
+areyto-api = { workspace = true, features = ["testing"] }
+
+[lints]
+workspace = true

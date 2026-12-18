@@ -729,15 +729,21 @@ pub fn tiles(provider: &dyn Tiles) -> Report {
     r
 }
 
-/// What a play session told the suite.
+/// What a play session told its host, as lines: `state <state>`, `progress <done>/<of>`, `ended`,
+/// `failed <reason>`. Clones share one log.
 #[derive(Debug, Clone, Default)]
-struct EventLog(Arc<Mutex<Vec<String>>>);
+pub struct EventLog(Arc<Mutex<Vec<String>>>);
 
 impl EventLog {
     fn push(&self, event: String) {
         if let Ok(mut events) = self.0.lock() {
             events.push(event);
         }
+    }
+
+    /// The lines so far, in order.
+    pub fn events(&self) -> Vec<String> {
+        self.0.lock().map(|e| e.clone()).unwrap_or_default()
     }
 }
 

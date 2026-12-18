@@ -157,8 +157,12 @@ pub fn verify(pin: &Pinned<'_>, path: &Path) -> io::Result<bool>;
 pub fn sha256(reader: impl Read) -> io::Result<(String, u64)>;                  // lowercase hex, size
 pub struct Latest<'a> { pub url: &'a str, pub max_size: u64 }                  // Copy, Eq
 pub fn fetch_latest(file: &Latest<'_>, dest: &Path) -> io::Result<(String, u64)>;   // digest, size
+pub fn open(url: &str, bearer: Option<&str>) -> io::Result<impl Read + Send + 'static>;   // a GET's body
 ```
 
+- `open`: the body as it arrives, with no size limit: for a stream its reader bounds (a play target's ticketed
+  input); `bearer` is sent as `Authorization: Bearer <key>`. A failed request or an answer that is not a success is
+  an `Other` error naming the URL, never the key.
 
 - `fetch`: `Kept` when `dest` already has the pinned size and digest (no request is made). Otherwise creates `dest`'s
   folders, downloads into `<dest>.part` reading at most `size + 1` bytes, and renames it to `dest` when size and

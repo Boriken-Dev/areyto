@@ -112,7 +112,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   and its `fit` (a target needing another format is offered with the notice "needs a converter"); opening one with the
   item's format and a part's slice; an audit line for every opening that is not `render`; a part's bytes cut by its
   whole's type; an export of an item or a part into a source.
-- `areyto_kit::capture` (feature `capture`): the capture walk and the pcapng and pcap writers.
+- `areyto-target-replay` and its helper `areyto-replay`: a capture's frames sent onto one network interface, as
+  recorded, faster, at a fixed rate or at once, by a helper that alone holds `CAP_NET_RAW`; an interface not marked
+  isolated is refused unless the person's profile is `any`.
+- `areyto-target-wireshark` and `areyto-extcap`: a capture streamed into a named pipe Wireshark reads, as its bytes or
+  as a pcapng paced as recorded; the extcap program lists a person's captures as Wireshark interfaces.
+- `areyto-target-export`: an item, or a part's slice, written as a new file in the operator's export folder.
+- `areyto_kit::capture` (feature `capture`): the capture walk and the pcapng and pcap writers, shared by the pcap type
+  and the targets; `areyto_kit::fetch::open`, a URL's body read as it arrives.
+- `areyto_api::testing::http`, a test HTTP server, and `suites::EventLog`, a recording `PlayEvents`.
 
 ### Changed
 

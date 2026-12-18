@@ -49,7 +49,7 @@ Planned layout:
 | `crates/areyto-api/` | the kinds an extension implements and the values that cross them |
 | `crates/areyto-core/` | the index, facets and query, scanning, pairing, jobs, conversion chains, the play broker |
 | `crates/areyto-server/` | the `areyto` server: loads extensions, serves the API, streams and proxies |
-| `providers/<group>/<name>/` | one extension each, as an ordinary library, and its loadable `plugin/` |
+| `providers/<group>/<name>/` | one extension each, as an ordinary library, its loadable `plugin/`, and a program it ships (`helper/`, `extcap/`) |
 | `clients/app/` | the Flutter app |
 
 ## Development

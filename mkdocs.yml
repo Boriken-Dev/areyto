@@ -54,6 +54,9 @@ nav:
       - areyto-tiles-pmtiles: https://boriken-dev.github.io/areyto/rust/areyto_tiles_pmtiles/index.html
       - areyto-geocoder-geonames: https://boriken-dev.github.io/areyto/rust/areyto_geocoder_geonames/index.html
       - areyto-enricher-geoip: https://boriken-dev.github.io/areyto/rust/areyto_enricher_geoip/index.html
+      - areyto-target-replay: https://boriken-dev.github.io/areyto/rust/areyto_target_replay/index.html
+      - areyto-target-wireshark: https://boriken-dev.github.io/areyto/rust/areyto_target_wireshark/index.html
+      - areyto-target-export: https://boriken-dev.github.io/areyto/rust/areyto_target_export/index.html
       - Shared crates:
           - Guatiao: https://boriken-dev.github.io/guatiao/
   - Changelog: changelog.md

@@ -131,6 +131,28 @@ fn into_place(dest: &Path, write: impl FnOnce(&Path) -> io::Result<()>) -> io::R
 }
 
 /// Downloads `url` into `part`, reading at most `limit` bytes, and answers its digest and size.
+/// The body of a `GET` of `url`, sent with `bearer` as its `Authorization` when given, read as it
+/// arrives with no limit on its size: for a stream the caller bounds itself (a play target reading
+/// its ticketed input).
+///
+/// # Errors
+///
+/// When the request fails or the answer is not a success, naming the URL and never the key.
+pub fn open(url: &str, bearer: Option<&str>) -> io::Result<impl Read + Send + 'static + use<>> {
+    let mut request = ureq::get(url);
+    if let Some(key) = bearer {
+        request = request.header("Authorization", &format!("Bearer {key}"));
+    }
+    let response = request
+        .call()
+        .map_err(|e| io::Error::other(format!("{url}: {e}")))?;
+    Ok(response
+        .into_body()
+        .into_with_config()
+        .limit(u64::MAX)
+        .reader())
+}
+
 fn download(url: &str, part: &Path, limit: u64) -> io::Result<(String, u64)> {
     let mut response = ureq::get(url)
         .call()

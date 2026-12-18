@@ -6,7 +6,7 @@ documentation lives with the source at <https://github.com/Boriken-Dev/areyto>.
 
 | Flag | Adds | Default |
 | --- | --- | --- |
-| `testing` | `areyto_api::testing`: one contract suite per kind, a mock provider of every kind, `read_all` | off |
+| `testing` | `areyto_api::testing`: one contract suite per kind, a mock provider of every kind, a test HTTP server, `read_all` | off |
 
 MSRV: Rust 1.100. A default build depends on `guatiao` (feature `provider`) and nothing else.
 
@@ -326,7 +326,11 @@ pub trait PlayEvents: Send {
   format: &str, sample: &[u8]), geocoder(&dyn Geocoder), tiles(&dyn Tiles), play_target(&dyn PlayTarget, item: &Map)}`,
   each answering a `Report`: `is_ok()`, `failures() -> &[Failure { check, detail }]`, `assert_ok()` (panics listing
   every failure). A suite never panics on a provider's answer. `suites::source` writes only under the key
-  `areyto-suite/`, and only through capabilities the source lists.
+  `areyto-suite/`, and only through capabilities the source lists. `suites::EventLog` (Default, Clone sharing one log)
+  is a `PlayEvents` recording `state <s>`, `progress <done>/<of>`, `ended`, `failed <reason>`: `events()`.
+- `http::Server::start(Vec<Route>)`: an HTTP/1.1 server on loopback for a test, on a thread of its own: `200` with a
+  route's body, `401` when its key is missing or wrong, `404` for any other path; `url()` (no trailing slash),
+  `requests()` (the request lines). `Route::new(path_with_query, body)`, `.with_key(key)` (a bearer key).
 - `mocks`: `MockStream::new(bytes)` (seeks); `MockContentType` (type `mock`, `*.mock`; item kinds `mockstill` single,
   `mockbook` sequence read `rtl`, cut by `units`, `mockclip` recorded stream, cut by `time`, `mockscene` a clip's part,
   `mockset` container; `check_selector` normalises a declared core kind; `probes()`, `item(kind) -> Map`);
