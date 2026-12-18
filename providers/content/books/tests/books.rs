@@ -1,0 +1,488 @@
+//! Books and comics recognised, probed and read, from archives made here.
+
+use std::io::{Cursor, Write};
+
+use areyto_api::guatiao::{Bytes, FromValue, Status};
+use areyto_api::kinds::content_type::Probe;
+use areyto_api::models::{ItemRef, Record};
+use areyto_api::names;
+use areyto_api::shape::Shape;
+use areyto_api::testing::mocks::{MemorySource, MockStream};
+use areyto_api::testing::suites;
+use areyto_api::{ContentType, Metadata};
+use areyto_content_books::{BookInfo, Books, Format, kind, reading_order, sniff};
+use zip::write::SimpleFileOptions;
+use zip::{CompressionMethod, ZipWriter};
+
+/// A ZIP of `(name, text)` entries; the first is stored, as an EPUB's `mimetype` must be.
+fn zip(entries: &[(&str, &str)]) -> Vec<u8> {
+    let mut w = ZipWriter::new(Cursor::new(Vec::new()));
+    for (i, (name, text)) in entries.iter().enumerate() {
+        let method = if i == 0 {
+            CompressionMethod::Stored
+        } else {
+            CompressionMethod::Deflated
+        };
+        w.start_file(
+            *name,
+            SimpleFileOptions::default().compression_method(method),
+        )
+        .expect("an entry");
+        w.write_all(text.as_bytes()).expect("its bytes");
+    }
+    w.finish().expect("an archive").into_inner()
+}
+
+const CONTAINER: &str = r#"<?xml version="1.0"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
+</container>"#;
+
+fn opf(language: &str) -> String {
+    format!(
+        r##"<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:title>A Book</dc:title>
+    <dc:creator id="c1">An Author</dc:creator>
+    <meta refines="#c1" property="role" scheme="marc:relators">aut</meta>
+    <dc:creator id="c2">A Translator</dc:creator>
+    <meta refines="#c2" property="role" scheme="marc:relators">trl</meta>
+    <dc:language>{language}</dc:language>
+    <dc:identifier id="id">urn:isbn:9780000000002</dc:identifier>
+    <dc:date>2019-05-01</dc:date>
+    <dc:publisher>A Press</dc:publisher>
+    <dc:subject>Fiction</dc:subject>
+    <dc:description>What it is about &amp; why.</dc:description>
+    <meta property="belongs-to-collection" id="col">The Series</meta>
+    <meta refines="#col" property="group-position">3</meta>
+  </metadata>
+  <manifest>
+    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+    <item id="ch1" href="text/ch%201.xhtml" media-type="application/xhtml+xml"/>
+    <item id="ch2" href="text/ch2.xhtml" media-type="application/xhtml+xml"/>
+  </manifest>
+  <spine><itemref idref="ch1"/><itemref idref="ch2"/></spine>
+</package>"##
+    )
+}
+
+const NAV: &str = r#"<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body>
+<nav epub:type="toc"><ol>
+  <li><a href="text/ch%201.xhtml">One</a></li>
+  <li><a href="text/ch2.xhtml#start"><span>Two</span></a></li>
+</ol></nav></body></html>"#;
+
+fn epub(language: &str) -> Vec<u8> {
+    let opf = opf(language);
+    zip(&[
+        ("mimetype", "application/epub+zip"),
+        ("META-INF/container.xml", CONTAINER),
+        ("OEBPS/content.opf", &opf),
+        ("OEBPS/nav.xhtml", NAV),
+        (
+            "OEBPS/text/ch 1.xhtml",
+            "<html><body><p>One</p></body></html>",
+        ),
+        (
+            "OEBPS/text/ch2.xhtml",
+            "<html><body><p id=\"start\">Two</p></body></html>",
+        ),
+    ])
+}
+
+/// An EPUB 2: no navigation document, a table of contents in its NCX.
+fn epub2() -> Vec<u8> {
+    let opf = r#"<package xmlns="http://www.idpf.org/2007/opf" version="2.0">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:opf="http://www.idpf.org/2007/opf">
+    <dc:title>Old Book</dc:title><dc:creator opf:role="aut">Someone</dc:creator>
+    <meta name="calibre:series" content="Old Series"/><meta name="calibre:series_index" content="2"/>
+  </metadata>
+  <manifest><item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
+    <item id="a" href="a.html" media-type="application/xhtml+xml"/></manifest>
+  <spine toc="ncx"><itemref idref="a"/></spine></package>"#;
+    let ncx = r#"<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/"><navMap>
+  <navPoint id="p1"><navLabel><text>Start</text></navLabel><content src="a.html"/></navPoint></navMap></ncx>"#;
+    zip(&[
+        ("mimetype", "application/epub+zip"),
+        (
+            "META-INF/container.xml",
+            &CONTAINER.replace("OEBPS/content.opf", "content.opf"),
+        ),
+        ("content.opf", opf),
+        ("toc.ncx", ncx),
+        ("a.html", "<html/>"),
+    ])
+}
+
+fn comic_info(manga: &str) -> String {
+    format!(
+        r#"<?xml version="1.0"?>
+<ComicInfo xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <Title>Chapter Six</Title><Series>Saga</Series><Volume>1</Volume><Number>6</Number>
+  <Year>2012</Year><Month>12</Month>
+  <Writer>Brian K. Vaughan</Writer><Penciller>Fiona Staples</Penciller>
+  <Publisher>Image</Publisher><Genre>Science Fiction, Fantasy</Genre>
+  <StoryArc>The Beginning</StoryArc><StoryArcNumber>2</StoryArcNumber>
+  <Manga>{manga}</Manga>
+  <Pages>
+    <Page Image="0" Type="FrontCover"/>
+    <Page Image="2" Bookmark="Chapter start"/>
+    <Page Image="3" DoublePage="True"/>
+  </Pages>
+</ComicInfo>"#
+    )
+}
+
+/// Ten pages named `p1` to `p10`, out of order, with debris a comic reader skips.
+fn cbz(manga: &str) -> Vec<u8> {
+    let info = comic_info(manga);
+    let mut entries: Vec<(String, String)> = vec![("ComicInfo.xml".to_string(), info)];
+    for n in [10, 3, 1, 2, 4, 5, 6, 7, 8, 9] {
+        entries.push((format!("Saga 006/p{n}.jpg"), format!("page {n}")));
+    }
+    entries.push(("__MACOSX/Saga 006/._p1.jpg".to_string(), "x".to_string()));
+    entries.push(("Saga 006/.DS_Store".to_string(), "x".to_string()));
+    let borrowed: Vec<(&str, &str)> = entries
+        .iter()
+        .map(|(n, t)| (n.as_str(), t.as_str()))
+        .collect();
+    zip(&borrowed)
+}
+
+fn probe(name: &str, bytes: &[u8]) -> Probe {
+    Probe {
+        name: name.to_string(),
+        key: name.to_string(),
+        size: Some(bytes.len() as u64),
+        head: Some(Bytes::from(bytes[..bytes.len().min(65_536)].to_vec())),
+        ..Probe::default()
+    }
+}
+
+fn record(name: &str, bytes: &[u8]) -> Record {
+    let source = MemorySource::with_files([(name, bytes)]);
+    BookInfo
+        .read(ItemRef::for_key(name), name, &mut source.access(false))
+        .expect("a record")
+}
+
+fn sequence(shape: &Shape) -> (&str, Option<u32>, &str, &str, &str) {
+    let s = shape.sequence.as_ref().expect("a sequence");
+    (
+        s.unit.as_str(),
+        s.count,
+        s.layout.as_str(),
+        s.direction.as_str(),
+        s.spreads.as_str(),
+    )
+}
+
+fn text(record: &Record, facet: &str) -> Option<String> {
+    record
+        .fields
+        .get(facet)
+        .and_then(|v| String::from_value(v).ok())
+}
+
+fn places(record: &Record) -> Vec<(String, String, String, String)> {
+    record
+        .positions
+        .iter()
+        .map(|p| {
+            let g = p.set.group.as_ref().expect("a group");
+            (
+                g.kind.clone(),
+                g.key.clone(),
+                p.axis.clone(),
+                p.index.clone(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn passes_the_content_type_and_metadata_suites() {
+    let probes = [
+        probe("a.epub", &epub("en")),
+        probe("b.cbz", &cbz("No")),
+        probe("c.pdf", b"%PDF-1.7\n"),
+    ];
+    suites::content_type(&Books, &probes).assert_ok();
+    for (name, bytes) in [("a.epub", epub("en")), ("b.cbz", cbz("No"))] {
+        let source = MemorySource::with_files([(name, bytes.as_slice())]);
+        suites::metadata(
+            &BookInfo,
+            &ItemRef::for_key(name),
+            &mut source.access(false),
+        )
+        .assert_ok();
+    }
+}
+
+#[test]
+fn formats_are_told_by_their_first_bytes_and_name() {
+    assert_eq!(
+        sniff(&epub("en"), "anything.zip"),
+        Some((Format::Epub, 95)),
+        "its mimetype entry"
+    );
+    assert_eq!(
+        sniff(&cbz("No"), "issue.cbz").map(|f| f.0),
+        Some(Format::Cbz)
+    );
+    assert_eq!(
+        sniff(&cbz("No"), "archive.zip"),
+        None,
+        "a ZIP is not a comic by itself"
+    );
+    assert_eq!(sniff(b"%PDF-1.7", "x.pdf").map(|f| f.0), Some(Format::Pdf));
+    assert_eq!(
+        sniff(b"Rar!\x1a\x07\x01\0", "x.cbr").map(|f| f.0),
+        Some(Format::Cbr)
+    );
+    assert_eq!(
+        Books
+            .recognise(probe("a.epub", &epub("en")))
+            .unwrap()
+            .item_kind,
+        kind::BOOK
+    );
+    assert_eq!(
+        Books
+            .recognise(probe("b.cbz", &cbz("No")))
+            .unwrap()
+            .item_kind,
+        kind::COMIC
+    );
+}
+
+#[test]
+fn an_epub_is_a_reflowable_sequence_of_sections_with_a_table_of_contents() {
+    let probed = Books.probe(&mut MockStream::new(epub("en"))).unwrap();
+    let shape = probed.shape.expect("a shape");
+    assert_eq!(
+        (shape.temporality.as_str(), shape.structure.as_str()),
+        ("static", "sequence")
+    );
+    assert_eq!(
+        sequence(&shape),
+        ("section", Some(2), "reflowable", "ltr", "none")
+    );
+    let toc: Vec<_> = shape
+        .toc
+        .iter()
+        .map(|t| (t.label.as_str(), t.unit_index))
+        .collect();
+    assert_eq!(toc, [("One", 0), ("Two", 1)]);
+    let facet = |id: &str| {
+        probed
+            .facets
+            .iter()
+            .filter(|f| f.facet == id)
+            .filter_map(|f| String::from_value(&f.value).ok())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        facet("author"),
+        ["An Author"],
+        "the translator is not an author"
+    );
+    assert_eq!(facet("isbn"), ["9780000000002"]);
+    assert_eq!(probed.times[0].reason, names::time_reason::PUBLISHED);
+
+    let record = record("a.epub", &epub("en"));
+    assert_eq!(text(&record, "title").as_deref(), Some("A Book"));
+    assert_eq!(
+        text(&record, "summary").as_deref(),
+        Some("What it is about & why.")
+    );
+    assert_eq!(
+        places(&record),
+        [(
+            "book_series".into(),
+            "The Series".into(),
+            "volume".into(),
+            "3".into()
+        )]
+    );
+    let roles: Vec<_> = record
+        .people
+        .iter()
+        .map(|p| (p.name.as_str(), p.role.as_str()))
+        .collect();
+    assert_eq!(
+        roles,
+        [("An Author", "author"), ("A Translator", "translator")]
+    );
+}
+
+#[test]
+fn an_arabic_epub_reads_right_to_left_and_an_epub2_uses_its_ncx() {
+    let shape = Books
+        .probe(&mut MockStream::new(epub("ar")))
+        .unwrap()
+        .shape
+        .expect("a shape");
+    assert_eq!(sequence(&shape).3, "rtl");
+    let old = Books
+        .probe(&mut MockStream::new(epub2()))
+        .unwrap()
+        .shape
+        .expect("a shape");
+    let toc: Vec<_> = old
+        .toc
+        .iter()
+        .map(|t| (t.label.as_str(), t.unit_index))
+        .collect();
+    assert_eq!(toc, [("Start", 0)]);
+    let record = record("old.epub", &epub2());
+    assert_eq!(
+        places(&record),
+        [(
+            "book_series".into(),
+            "Old Series".into(),
+            "volume".into(),
+            "2".into()
+        )]
+    );
+    assert_eq!(record.people[0].role, "author");
+}
+
+#[test]
+fn a_cbz_is_a_comic_in_its_series_and_volume_with_double_pages_flagged() {
+    let probed = Books.probe(&mut MockStream::new(cbz("No"))).unwrap();
+    let shape = probed.shape.expect("a shape");
+    assert_eq!(
+        sequence(&shape),
+        ("page", Some(10), "fixed", "ltr", "pairs_after_cover")
+    );
+    let units: Vec<_> = shape
+        .sequence
+        .as_ref()
+        .unwrap()
+        .units
+        .iter()
+        .map(|u| (u.index, u.double, u.cover))
+        .collect();
+    assert_eq!(units, [(0, false, true), (3, true, false)]);
+    let toc: Vec<_> = shape
+        .toc
+        .iter()
+        .map(|t| (t.label.as_str(), t.unit_index))
+        .collect();
+    assert_eq!(toc, [("Chapter start", 2)]);
+
+    let record = record("Saga 006.cbz", &cbz("No"));
+    assert_eq!(
+        places(&record),
+        [
+            (
+                "comic_series".into(),
+                "Saga".into(),
+                "volume".into(),
+                "1".into()
+            ),
+            (
+                "comic_volume".into(),
+                "Saga/1".into(),
+                "issue".into(),
+                "6".into()
+            ),
+            (
+                "story_arc".into(),
+                "The Beginning".into(),
+                "arc".into(),
+                "2".into()
+            ),
+        ]
+    );
+    let genres = record
+        .fields
+        .get("genre")
+        .and_then(|v| Vec::<String>::from_value(v).ok());
+    assert_eq!(
+        genres,
+        Some(vec!["Science Fiction".to_string(), "Fantasy".to_string()])
+    );
+    let published = &record.times[0];
+    assert_eq!(
+        (published.precision.as_str(), published.start.seconds()),
+        ("month", 15_675 * 86_400)
+    );
+}
+
+#[test]
+fn pages_are_in_reading_order() {
+    let names = [
+        "b/p10.jpg",
+        "b/P2.png",
+        "b/p1.jpg",
+        "b/.hidden.jpg",
+        "__MACOSX/b/._p1.jpg",
+        "b/notes.txt",
+        "b/p02.jpg",
+    ];
+    let order = reading_order(names.map(String::from));
+    assert_eq!(order, ["b/p1.jpg", "b/P2.png", "b/p02.jpg", "b/p10.jpg"]);
+    let source = MemorySource::with_files([("x.cbz", cbz("No").as_slice())]);
+    let found = BookInfo
+        .find(ItemRef::for_key("x.cbz"), &mut source.access(false))
+        .unwrap();
+    assert_eq!(
+        (found[0].title.as_str(), found[0].year),
+        ("Chapter Six", Some(2012))
+    );
+    let probed = Books.probe(&mut MockStream::new(cbz("No"))).unwrap();
+    assert_eq!(
+        probed
+            .facts
+            .get("pages")
+            .and_then(|v| u64::from_value(v).ok()),
+        Some(10),
+        "debris is not a page"
+    );
+}
+
+#[test]
+fn manga_read_right_to_left_is_in_chapters() {
+    let shape = Books
+        .probe(&mut MockStream::new(cbz("YesAndRightToLeft")))
+        .unwrap()
+        .shape
+        .expect("a shape");
+    assert_eq!(sequence(&shape).3, "rtl");
+    let record = record("m.cbz", &cbz("YesAndRightToLeft"));
+    assert_eq!(places(&record)[1].2, "chapter");
+    assert_eq!(
+        record
+            .fields
+            .get("manga")
+            .and_then(|v| bool::from_value(v).ok()),
+        Some(true)
+    );
+}
+
+#[test]
+fn what_is_not_a_book_or_too_big_is_said_so() {
+    let status = |bytes: Vec<u8>| Books.probe(&mut MockStream::new(bytes)).unwrap_err().status;
+    assert_eq!(
+        status(b"plain text".to_vec()),
+        Status::GUATIAO_ERR_BAD_VALUE
+    );
+    let huge = format!(
+        "<ComicInfo><Title>{}</Title></ComicInfo>",
+        " ".repeat(5 * 1024 * 1024)
+    );
+    assert_eq!(
+        status(zip(&[("ComicInfo.xml", &huge), ("p1.jpg", "x")])),
+        Status::GUATIAO_ERR_REFUSED
+    );
+    let pdf = Books
+        .probe(&mut MockStream::new(b"%PDF-1.7\n".to_vec()))
+        .unwrap();
+    assert_eq!(
+        sequence(&pdf.shape.expect("a shape")),
+        ("page", None, "fixed", "ltr", "none")
+    );
+}
