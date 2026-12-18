@@ -13,7 +13,6 @@ rust-version = "1.100"
 publish = false
 
 [workspace.dependencies]
-areyto-api = { path = "crates/areyto-api" }
 
 # The plugin ABI, pinned by commit. `guatiao` declares `links`, so a build holds one
 # revision of it: every dependency that pins Guatiao (cabuya, coqui-*) must name this one.

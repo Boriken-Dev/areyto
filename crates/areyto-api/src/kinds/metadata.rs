@@ -1,0 +1,119 @@
+//! `areyto_metadata`: reading and writing what is said about an item, at one location.
+//!
+//! A metadata provider never opens a path: it reads and writes beside the item through the [`SourceAccess`] the core
+//! lends for the call, so a sidecar or an attribute works the same on a disk, a bucket or a share, and the core
+//! decides whether a write is allowed.
+
+use guatiao::library::ProviderError;
+use guatiao::{FromValue, Map, Schema, ToValue};
+
+use crate::kinds::source::SourceAccess;
+use crate::models::{ArtRef, IconRef, Image, ItemRef, Notice, Record};
+
+/// Metadata at one location.
+#[guatiao::kind(name = "areyto_metadata")]
+pub trait Metadata: Send + Sync {
+    /// What it covers and where it reads.
+    fn describe(&self) -> Result<MetadataInfo, ProviderError>;
+
+    /// What metadata exists for the item: the paired sidecars, the attributes present, the item itself, search
+    /// hits.
+    fn find(
+        &self,
+        item: ItemRef,
+        at: &mut dyn SourceAccess,
+    ) -> Result<Vec<Candidate>, ProviderError>;
+
+    /// The record a candidate holds.
+    fn read(
+        &self,
+        item: ItemRef,
+        key: &str,
+        at: &mut dyn SourceAccess,
+    ) -> Result<Record, ProviderError>;
+
+    /// Writes the record where this provider reads it.
+    fn write(
+        &self,
+        item: ItemRef,
+        record: Record,
+        at: &mut dyn SourceAccess,
+    ) -> Result<Written, ProviderError> {
+        let _ = (item, record, at);
+        Err(crate::error::unsupported(
+            "this metadata provider does not write",
+        ))
+    }
+
+    /// The picture an [`ArtRef`] it named points at.
+    fn artwork(
+        &self,
+        item: ItemRef,
+        art: ArtRef,
+        at: &mut dyn SourceAccess,
+    ) -> Result<Image, ProviderError> {
+        let _ = (item, art, at);
+        Err(crate::error::unsupported(
+            "this metadata provider has no artwork",
+        ))
+    }
+
+    /// An icon from the record: a studio's logo, a cover. None set: the content type's icon stands.
+    fn icon(&self, item: ItemRef, record: &Map) -> Result<IconRef, ProviderError> {
+        let _ = (item, record);
+        Ok(IconRef::default())
+    }
+}
+
+/// A metadata provider, described.
+#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+pub struct MetadataInfo {
+    /// Its id: `nfo`, `comicinfo`, `exif`.
+    pub id: String,
+    /// What to show.
+    pub title: String,
+    /// The content types it covers; `*` for any.
+    #[map(default)]
+    pub content_types: Vec<String>,
+    /// Where it reads: [`names::location`](crate::names::location).
+    pub location: String,
+    /// The facets it fills.
+    #[map(default)]
+    pub facets: Vec<String>,
+    /// Whether it writes.
+    #[map(default)]
+    pub writes: bool,
+    /// Whether it has artwork.
+    #[map(default)]
+    pub artwork: bool,
+    /// Whether it sends names, hashes or bytes off this node: an online lookup.
+    #[map(default)]
+    pub sends_content: bool,
+}
+
+/// Metadata that exists for an item.
+#[derive(Debug, Clone, Default, PartialEq, ToValue, FromValue, Schema)]
+pub struct Candidate {
+    /// The provider's own key for it: a sidecar's key, an online id.
+    pub key: String,
+    /// What to show.
+    pub title: String,
+    /// The year it names, to tell hits apart.
+    pub year: Option<i32>,
+    /// How sure it matches the item, 0 to 100.
+    pub confidence: u8,
+    /// Anything else worth showing when a person chooses.
+    #[map(default)]
+    pub detail: Map,
+}
+
+/// What a write did.
+#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+pub struct Written {
+    /// The keys written: sidecars, attributes.
+    #[map(default)]
+    pub keys: Vec<String>,
+    /// Fields it could not write here.
+    #[map(default)]
+    pub notices: Vec<Notice>,
+}

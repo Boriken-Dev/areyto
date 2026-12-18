@@ -1,0 +1,155 @@
+//! `areyto_content_type`: what an item is.
+//!
+//! A content type names its item kinds and their default [`Shape`], recognises entries by name (and the first bytes
+//! when its name hints match), gives an item's icon, and may read technical facts and a thumbnail through a stream.
+
+use guatiao::library::ProviderError;
+use guatiao::{Bytes, FromValue, Map, Schema, ToValue};
+
+use crate::facets::{FacetDef, FacetValue};
+use crate::kinds::source::ByteStream;
+use crate::models::{GroupKey, IconRef, Image};
+use crate::shape::{Position, Shape};
+use crate::time::TimeValue;
+
+/// What an item is.
+#[guatiao::kind(name = "areyto_content_type")]
+pub trait ContentType: Send + Sync {
+    /// Its id, its item kinds with their shapes, its facets and the formats it recognises.
+    fn describe(&self) -> Result<ContentTypeInfo, ProviderError>;
+
+    /// Whether an entry is of this type, from what the probe carries. Pure and cheap: no I/O. A confidence of 0 says
+    /// "not mine".
+    fn recognise(&self, probe: Probe) -> Result<Recognition, ProviderError>;
+
+    /// The icon of an item of this type, from its record.
+    fn icon(&self, item: &Map) -> Result<IconRef, ProviderError>;
+
+    /// Technical facts read through the item's bytes: duration, streams, page count, link type.
+    fn probe(&self, stream: &mut dyn ByteStream) -> Result<Probed, ProviderError> {
+        let _ = stream;
+        Err(crate::error::unsupported(
+            "this content type reads no technical facts",
+        ))
+    }
+
+    /// A thumbnail no larger than `edge` pixels on its longer side.
+    fn thumbnail(&self, stream: &mut dyn ByteStream, edge: u32) -> Result<Image, ProviderError> {
+        let _ = (stream, edge);
+        Err(crate::error::unsupported(
+            "this content type makes no thumbnails",
+        ))
+    }
+}
+
+/// A content type, described.
+#[derive(Debug, Clone, Default, PartialEq, ToValue, FromValue, Schema)]
+pub struct ContentTypeInfo {
+    /// Its id: `pcap`, `comic`, `film`.
+    pub id: String,
+    /// What to show.
+    pub title: String,
+    /// Its icon.
+    pub icon: Option<IconRef>,
+    /// Its item kinds, containers included.
+    pub item_kinds: Vec<ItemKindInfo>,
+    /// The facets it fills beyond the core's.
+    #[map(default)]
+    pub facets: Vec<FacetDef>,
+    /// The vocabularies its facets take terms from.
+    #[map(default)]
+    pub vocabularies: Vec<String>,
+    /// The formats it recognises.
+    #[map(default)]
+    pub formats: Vec<String>,
+    /// File name patterns that make an entry worth a probe with its first bytes: `*.pcap`, `*.cb?`.
+    #[map(default)]
+    pub name_hints: Vec<String>,
+}
+
+/// One kind of item of a content type.
+#[derive(Debug, Clone, Default, PartialEq, ToValue, FromValue, Schema)]
+pub struct ItemKindInfo {
+    /// Its id: `capture`, `comic_issue`, `season`.
+    pub id: String,
+    /// What to show.
+    pub title: String,
+    /// Its icon.
+    pub icon: Option<IconRef>,
+    /// How its card is drawn: [`names::card`](crate::names::card).
+    pub card: Option<String>,
+    /// The item kind its items sit in: a season's series.
+    pub parent: Option<String>,
+    /// The shape its items have unless recognising or probing says otherwise. A container's structure is
+    /// `container`.
+    pub shape: Shape,
+    /// Facet ids shown as list columns, in order.
+    #[map(default)]
+    pub list_columns: Vec<String>,
+    /// Facet ids shown on its detail page, in order.
+    #[map(default)]
+    pub detail: Vec<String>,
+}
+
+/// An entry, as a content type is asked about it.
+#[derive(Debug, Clone, Default, PartialEq, ToValue, FromValue, Schema)]
+pub struct Probe {
+    /// Its file name.
+    pub name: String,
+    /// Its key in its source.
+    pub key: String,
+    /// Its size in bytes, when known.
+    pub size: Option<u64>,
+    /// Its format, when the source says.
+    pub mime: Option<String>,
+    /// Its first bytes, at most 64 KiB, only when the type's name hints matched.
+    pub head: Option<Bytes>,
+    /// The names beside it, for pairing parts: subtitles, cue sheets, sidecars.
+    #[map(default)]
+    pub siblings: Vec<String>,
+}
+
+/// What a content type says about an entry.
+#[derive(Debug, Clone, Default, PartialEq, ToValue, FromValue, Schema)]
+pub struct Recognition {
+    /// Its item kind, one of those described.
+    pub item_kind: String,
+    /// How sure, 0 to 100; 0 is "not mine".
+    pub confidence: u8,
+    /// The group it belongs to before the catalog has the container.
+    pub group: Option<GroupKey>,
+    /// Where it sits in its sets.
+    #[map(default)]
+    pub positions: Vec<Position>,
+    /// Siblings that belong to it.
+    #[map(default)]
+    pub parts: Vec<String>,
+    /// Its shape, when not its item kind's default.
+    pub shape: Option<Shape>,
+    /// Facet values parsed from its name, keyed by facet id.
+    #[map(default)]
+    pub hints: Map,
+}
+
+impl Recognition {
+    /// "Not mine".
+    pub fn not_mine() -> Recognition {
+        Recognition::default()
+    }
+}
+
+/// Technical facts a content type read through an item's bytes.
+#[derive(Debug, Clone, Default, PartialEq, ToValue, FromValue, Schema)]
+pub struct Probed {
+    /// Facts keyed by facet id: duration, page count, packet count.
+    #[map(default)]
+    pub facts: Map,
+    /// Its shape, when the bytes say more than the name did.
+    pub shape: Option<Shape>,
+    /// Its times.
+    #[map(default)]
+    pub times: Vec<TimeValue>,
+    /// Facet values with an anchor or a confidence.
+    #[map(default)]
+    pub facets: Vec<FacetValue>,
+}

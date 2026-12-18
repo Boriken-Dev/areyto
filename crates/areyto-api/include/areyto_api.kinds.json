@@ -1,0 +1,1224 @@
+{
+  "kinds": [
+    {
+      "name": "areyto_content_type",
+      "floor_hash": 2036089789,
+      "object": false,
+      "doc": "What an item is.",
+      "slots": [
+        {
+          "name": "describe",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Its id, its item kinds with their shapes, its facets and the formats it recognises."
+        },
+        {
+          "name": "recognise",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "probe",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Whether an entry is of this type, from what the probe carries. Pure and cheap: no I/O. A confidence of 0 says\n\"not mine\"."
+        },
+        {
+          "name": "icon",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "item",
+              "type": "map",
+              "pass": "borrowed"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "The icon of an item of this type, from its record."
+        },
+        {
+          "name": "probe",
+          "required": false,
+          "fallible": true,
+          "args": [
+            {
+              "name": "stream",
+              "type": "object",
+              "kind": "areyto_byte_stream",
+              "pass": "lent"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Technical facts read through the item's bytes: duration, streams, page count, link type."
+        },
+        {
+          "name": "thumbnail",
+          "required": false,
+          "fallible": true,
+          "args": [
+            {
+              "name": "stream",
+              "type": "object",
+              "kind": "areyto_byte_stream",
+              "pass": "lent"
+            },
+            {
+              "name": "edge",
+              "type": "u32"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "A thumbnail no larger than `edge` pixels on its longer side."
+        }
+      ]
+    },
+    {
+      "name": "areyto_byte_stream",
+      "floor_hash": 1424643115,
+      "object": true,
+      "doc": "Bytes, read in order.",
+      "slots": [
+        {
+          "name": "read",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "dst",
+              "type": "bytes_mut"
+            }
+          ],
+          "answer": {
+            "type": "i64"
+          },
+          "doc": "Reads into `dst`, answering how many bytes; 0 is the end. It blocks until there are bytes: never \"not now\"."
+        },
+        {
+          "name": "size",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "i64"
+          },
+          "doc": "The size in bytes; -1 when unknown (a live item, a conversion)."
+        },
+        {
+          "name": "seek",
+          "required": false,
+          "fallible": true,
+          "args": [
+            {
+              "name": "offset",
+              "type": "u64"
+            }
+          ],
+          "answer": {
+            "type": "u64"
+          },
+          "doc": "Moves to `offset`, answering where it is now."
+        }
+      ]
+    },
+    {
+      "name": "areyto_metadata",
+      "floor_hash": 2567925309,
+      "object": false,
+      "doc": "Metadata at one location.",
+      "slots": [
+        {
+          "name": "describe",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "What it covers and where it reads."
+        },
+        {
+          "name": "find",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "item",
+              "type": "value",
+              "pass": "borrowed"
+            },
+            {
+              "name": "at",
+              "type": "object",
+              "kind": "areyto_source_access",
+              "pass": "lent"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "What metadata exists for the item: the paired sidecars, the attributes present, the item itself, search\nhits."
+        },
+        {
+          "name": "read",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "item",
+              "type": "value",
+              "pass": "borrowed"
+            },
+            {
+              "name": "key",
+              "type": "str"
+            },
+            {
+              "name": "at",
+              "type": "object",
+              "kind": "areyto_source_access",
+              "pass": "lent"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "The record a candidate holds."
+        },
+        {
+          "name": "write",
+          "required": false,
+          "fallible": true,
+          "args": [
+            {
+              "name": "item",
+              "type": "value",
+              "pass": "borrowed"
+            },
+            {
+              "name": "record",
+              "type": "value",
+              "pass": "borrowed"
+            },
+            {
+              "name": "at",
+              "type": "object",
+              "kind": "areyto_source_access",
+              "pass": "lent"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Writes the record where this provider reads it."
+        },
+        {
+          "name": "artwork",
+          "required": false,
+          "fallible": true,
+          "args": [
+            {
+              "name": "item",
+              "type": "value",
+              "pass": "borrowed"
+            },
+            {
+              "name": "art",
+              "type": "value",
+              "pass": "borrowed"
+            },
+            {
+              "name": "at",
+              "type": "object",
+              "kind": "areyto_source_access",
+              "pass": "lent"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "The picture an [`ArtRef`] it named points at."
+        },
+        {
+          "name": "icon",
+          "required": false,
+          "fallible": true,
+          "args": [
+            {
+              "name": "item",
+              "type": "value",
+              "pass": "borrowed"
+            },
+            {
+              "name": "record",
+              "type": "map",
+              "pass": "borrowed"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "An icon from the record: a studio's logo, a cover. None set: the content type's icon stands."
+        }
+      ]
+    },
+    {
+      "name": "areyto_source_access",
+      "floor_hash": 134104446,
+      "object": true,
+      "doc": "The source an item is in, lent by the core for one call. Each slot answers `unsupported` or `refused` as the\nsource and the library's settings decide; a key is the source's, never a path.",
+      "slots": [
+        {
+          "name": "list_dir",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "key",
+              "type": "str"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "The entries directly under `key` (`\"\"`: the root)."
+        },
+        {
+          "name": "stat",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "key",
+              "type": "str"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "The entry `key`."
+        },
+        {
+          "name": "read",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "key",
+              "type": "str"
+            },
+            {
+              "name": "offset",
+              "type": "u64"
+            },
+            {
+              "name": "dst",
+              "type": "bytes_mut"
+            }
+          ],
+          "answer": {
+            "type": "i64"
+          },
+          "doc": "Reads from `offset` into `dst`, answering how many bytes; 0 is the end."
+        },
+        {
+          "name": "write",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "key",
+              "type": "str"
+            },
+            {
+              "name": "bytes",
+              "type": "bytes"
+            }
+          ],
+          "doc": "Writes a small file whole."
+        },
+        {
+          "name": "xattr",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "key",
+              "type": "str"
+            }
+          ],
+          "answer": {
+            "type": "map"
+          },
+          "doc": "The entry's extended attributes."
+        },
+        {
+          "name": "set_xattr",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "key",
+              "type": "str"
+            },
+            {
+              "name": "name",
+              "type": "str"
+            },
+            {
+              "name": "value",
+              "type": "bytes"
+            }
+          ],
+          "doc": "Sets one extended attribute."
+        }
+      ]
+    },
+    {
+      "name": "areyto_source",
+      "floor_hash": 3956919109,
+      "object": false,
+      "doc": "Where bytes live.",
+      "slots": [
+        {
+          "name": "describe",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Its scheme and what it can do."
+        },
+        {
+          "name": "list",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "cursor",
+              "type": "str"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "A page of the whole walk: `\"\"` starts it, and each page's `next` continues it until it is absent."
+        },
+        {
+          "name": "open",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "key",
+              "type": "str"
+            },
+            {
+              "name": "offset",
+              "type": "u64"
+            }
+          ],
+          "answer": {
+            "type": "object",
+            "kind": "areyto_byte_stream"
+          },
+          "doc": "The entry `key` as bytes from `offset`."
+        },
+        {
+          "name": "stat",
+          "required": false,
+          "fallible": true,
+          "args": [
+            {
+              "name": "key",
+              "type": "str"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "The entry `key`. Without this slot the core finds it in a listing."
+        },
+        {
+          "name": "changes",
+          "required": false,
+          "fallible": true,
+          "args": [
+            {
+              "name": "since",
+              "type": "str"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "What changed since the cursor a previous page gave (`\"\"`: from now). Without it the core rescans."
+        },
+        {
+          "name": "xattr",
+          "required": false,
+          "fallible": true,
+          "args": [
+            {
+              "name": "key",
+              "type": "str"
+            }
+          ],
+          "answer": {
+            "type": "map"
+          },
+          "doc": "The entry's extended attributes, values as bytes."
+        },
+        {
+          "name": "set_xattr",
+          "required": false,
+          "fallible": true,
+          "args": [
+            {
+              "name": "key",
+              "type": "str"
+            },
+            {
+              "name": "name",
+              "type": "str"
+            },
+            {
+              "name": "value",
+              "type": "bytes"
+            }
+          ],
+          "doc": "Sets one extended attribute."
+        },
+        {
+          "name": "write",
+          "required": false,
+          "fallible": true,
+          "args": [
+            {
+              "name": "key",
+              "type": "str"
+            },
+            {
+              "name": "bytes",
+              "type": "bytes"
+            }
+          ],
+          "doc": "Writes a small file whole: a sidecar."
+        },
+        {
+          "name": "locate",
+          "required": false,
+          "fallible": true,
+          "args": [
+            {
+              "name": "key",
+              "type": "str"
+            },
+            {
+              "name": "client",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "answer": {
+            "type": "text"
+          },
+          "doc": "Where `client` could fetch the bytes itself: a pre-signed URL, a path beside the disk. `\"\"`: through the\nserver."
+        },
+        {
+          "name": "metadata",
+          "required": false,
+          "fallible": true,
+          "args": [
+            {
+              "name": "key",
+              "type": "str"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "The record a remote catalog already paired with the entry."
+        },
+        {
+          "name": "create",
+          "required": false,
+          "fallible": true,
+          "args": [
+            {
+              "name": "key",
+              "type": "str"
+            },
+            {
+              "name": "size_hint",
+              "type": "i64"
+            }
+          ],
+          "answer": {
+            "type": "object",
+            "kind": "areyto_byte_sink"
+          },
+          "doc": "Starts writing a large object; `size_hint` is -1 when unknown."
+        },
+        {
+          "name": "remove",
+          "required": false,
+          "fallible": true,
+          "args": [
+            {
+              "name": "key",
+              "type": "str"
+            }
+          ],
+          "doc": "Removes the entry."
+        }
+      ]
+    },
+    {
+      "name": "areyto_byte_sink",
+      "floor_hash": 1250168288,
+      "object": true,
+      "doc": "A large object, written in order.",
+      "slots": [
+        {
+          "name": "write",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "src",
+              "type": "bytes"
+            }
+          ],
+          "doc": "Appends `src`."
+        },
+        {
+          "name": "finish",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Stores what was written, answering the stored entry with its stamp."
+        },
+        {
+          "name": "abort",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "doc": "Drops what was written: nothing is left behind."
+        }
+      ]
+    },
+    {
+      "name": "areyto_vocabulary",
+      "floor_hash": 1364776248,
+      "object": false,
+      "doc": "Lists of terms.",
+      "slots": [
+        {
+          "name": "describe",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "The vocabularies it has."
+        },
+        {
+          "name": "terms",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "id",
+              "type": "str"
+            },
+            {
+              "name": "cursor",
+              "type": "str"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "A page of the vocabulary `id`: `\"\"` starts, and each page's `next` continues until it is absent."
+        },
+        {
+          "name": "lookup",
+          "required": false,
+          "fallible": true,
+          "args": [
+            {
+              "name": "id",
+              "type": "str"
+            },
+            {
+              "name": "text",
+              "type": "str"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "The terms whose label or alias is `text`, ignoring case. Without this slot the core walks `terms`."
+        }
+      ]
+    },
+    {
+      "name": "areyto_enricher",
+      "floor_hash": 1215794248,
+      "object": false,
+      "doc": "Adds facets to items.",
+      "slots": [
+        {
+          "name": "describe",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "What it reads and what it fills."
+        },
+        {
+          "name": "enrich",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "job",
+              "type": "value",
+              "pass": "borrowed"
+            },
+            {
+              "name": "input",
+              "type": "object",
+              "kind": "areyto_enrich_input",
+              "pass": "lent"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Runs one job. It blocks; the core runs it on a worker and cancels through\n[`EnrichInput::progress`]."
+        }
+      ]
+    },
+    {
+      "name": "areyto_enrich_input",
+      "floor_hash": 1225599749,
+      "object": true,
+      "doc": "What an enricher reads, lent by the core for one job.",
+      "slots": [
+        {
+          "name": "record",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "map"
+          },
+          "doc": "The item's record, its shape and its facets so far."
+        },
+        {
+          "name": "open",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "offset",
+              "type": "u64"
+            }
+          ],
+          "answer": {
+            "type": "object",
+            "kind": "areyto_byte_stream"
+          },
+          "doc": "The item's bytes from `offset`."
+        },
+        {
+          "name": "convert",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "format",
+              "type": "str"
+            },
+            {
+              "name": "options",
+              "type": "map",
+              "pass": "taken"
+            }
+          ],
+          "answer": {
+            "type": "object",
+            "kind": "areyto_byte_stream"
+          },
+          "doc": "The item converted to `format` by a chain the core plans."
+        },
+        {
+          "name": "frames",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "spec",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Which frames or pages `spec` selects, and their sizes."
+        },
+        {
+          "name": "frame",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "index",
+              "type": "u32"
+            },
+            {
+              "name": "dst",
+              "type": "bytes_mut"
+            }
+          ],
+          "answer": {
+            "type": "i64"
+          },
+          "doc": "The frame `index` of the last list, as BGRX rows, top down; answers the bytes written."
+        },
+        {
+          "name": "progress",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "done",
+              "type": "f64"
+            }
+          ],
+          "answer": {
+            "type": "bool"
+          },
+          "doc": "Reports how much is done, 0 to 1; `false` means the job was cancelled and the enricher stops."
+        }
+      ]
+    },
+    {
+      "name": "areyto_converter",
+      "floor_hash": 1868510406,
+      "object": false,
+      "doc": "Converts between formats.",
+      "slots": [
+        {
+          "name": "describe",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Its edges."
+        },
+        {
+          "name": "open",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "edge",
+              "type": "str"
+            },
+            {
+              "name": "input",
+              "type": "object",
+              "kind": "areyto_byte_stream",
+              "pass": "taken"
+            },
+            {
+              "name": "options",
+              "type": "map",
+              "pass": "taken"
+            }
+          ],
+          "answer": {
+            "type": "object",
+            "kind": "areyto_byte_stream"
+          },
+          "doc": "The output of `edge` over `input`. `options` is checked against the edge's schema first."
+        },
+        {
+          "name": "predict",
+          "required": false,
+          "fallible": true,
+          "args": [
+            {
+              "name": "edge",
+              "type": "str"
+            },
+            {
+              "name": "input",
+              "type": "object",
+              "kind": "areyto_byte_stream",
+              "pass": "lent"
+            }
+          ],
+          "answer": {
+            "type": "map"
+          },
+          "doc": "What the output will be (size, page count, duration) without converting."
+        }
+      ]
+    },
+    {
+      "name": "areyto_geocoder",
+      "floor_hash": 1457290361,
+      "object": false,
+      "doc": "Names places.",
+      "slots": [
+        {
+          "name": "describe",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Whether it works offline and what it sends."
+        },
+        {
+          "name": "reverse",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "points",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "The name of each point, in order; an empty name where it has none."
+        },
+        {
+          "name": "search",
+          "required": false,
+          "fallible": true,
+          "args": [
+            {
+              "name": "text",
+              "type": "str"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Places whose name matches `text`."
+        }
+      ]
+    },
+    {
+      "name": "areyto_tiles",
+      "floor_hash": 3013265714,
+      "object": false,
+      "doc": "Map tiles, in the XYZ scheme.",
+      "slots": [
+        {
+          "name": "describe",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Its format, zooms and attribution."
+        },
+        {
+          "name": "tile",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "z",
+              "type": "u8"
+            },
+            {
+              "name": "x",
+              "type": "u32"
+            },
+            {
+              "name": "y",
+              "type": "u32"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "The tile at zoom `z`, column `x`, row `y`; its `mime` says raster or vector."
+        }
+      ]
+    },
+    {
+      "name": "areyto_play_target",
+      "floor_hash": 2747242944,
+      "object": false,
+      "doc": "Somewhere to play.",
+      "slots": [
+        {
+          "name": "describe",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Its mode, what it accepts, what it needs and the right it requires."
+        },
+        {
+          "name": "destinations",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "The places it can play to now: receivers found, interfaces present. Empty: one implicit place."
+        },
+        {
+          "name": "fit",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "item",
+              "type": "map",
+              "pass": "borrowed"
+            },
+            {
+              "name": "destination",
+              "type": "str"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Whether the item, as its record describes it, plays at `destination` as it is or after a conversion."
+        },
+        {
+          "name": "open",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "request",
+              "type": "value",
+              "pass": "borrowed"
+            },
+            {
+              "name": "events",
+              "type": "object",
+              "kind": "areyto_play_events",
+              "pass": "taken"
+            }
+          ],
+          "answer": {
+            "type": "object",
+            "kind": "areyto_play_session"
+          },
+          "doc": "Starts playing. Events arrive on `events` until the session ends."
+        }
+      ]
+    },
+    {
+      "name": "areyto_play_events",
+      "floor_hash": 3512574994,
+      "object": true,
+      "doc": "What a session tells the core, handed in by the core.",
+      "slots": [
+        {
+          "name": "state_changed",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "state",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "doc": "The session's state changed."
+        },
+        {
+          "name": "progress",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "done",
+              "type": "u64"
+            },
+            {
+              "name": "of",
+              "type": "u64"
+            }
+          ],
+          "doc": "How far it is: `done` of `of`, in the unit of its structure (milliseconds, units, bytes); `of` is 0 when\nunknown."
+        },
+        {
+          "name": "ended",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "doc": "It ended."
+        },
+        {
+          "name": "failed",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "reason",
+              "type": "str"
+            }
+          ],
+          "doc": "It failed, for `reason`."
+        }
+      ]
+    },
+    {
+      "name": "areyto_play_session",
+      "floor_hash": 1154007613,
+      "object": true,
+      "doc": "A session a play target opened.",
+      "slots": [
+        {
+          "name": "state",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Where it is."
+        },
+        {
+          "name": "command",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "command",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "doc": "Does `command`; `unsupported` for one its mode has not got."
+        },
+        {
+          "name": "attach",
+          "required": false,
+          "fallible": true,
+          "args": [
+            {
+              "name": "target",
+              "type": "u64"
+            }
+          ],
+          "answer": {
+            "type": "bool"
+          },
+          "doc": "Draws into the app's texture `target` (output `texture`). `false`: it cannot."
+        },
+        {
+          "name": "detach",
+          "required": false,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "bool"
+          },
+          "doc": "Stops drawing into the texture."
+        },
+        {
+          "name": "refresh",
+          "required": false,
+          "fallible": true,
+          "args": [],
+          "doc": "Redraws: the app's surface changed."
+        },
+        {
+          "name": "render_page",
+          "required": false,
+          "fallible": true,
+          "args": [
+            {
+              "name": "unit",
+              "type": "u32"
+            },
+            {
+              "name": "width",
+              "type": "u32"
+            },
+            {
+              "name": "height",
+              "type": "u32"
+            },
+            {
+              "name": "dst",
+              "type": "bytes_mut"
+            }
+          ],
+          "answer": {
+            "type": "i64"
+          },
+          "doc": "Renders the unit `unit` at `width` by `height` into `dst` as BGRX rows, top down (output `pages`); answers the\nbytes written."
+        },
+        {
+          "name": "rows",
+          "required": false,
+          "fallible": true,
+          "args": [
+            {
+              "name": "offset",
+              "type": "u64"
+            },
+            {
+              "name": "count",
+              "type": "u32"
+            }
+          ],
+          "answer": {
+            "type": "list"
+          },
+          "doc": "`count` rows from `offset` (output `records`): packets, log lines, samples."
+        }
+      ]
+    }
+  ]
+}

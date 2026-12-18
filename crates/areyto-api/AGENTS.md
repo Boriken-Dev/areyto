@@ -1,0 +1,326 @@
+# `areyto-api` — API header
+
+Header-file-style reference for the `areyto-api` crate: every public item with its signature, contract and gotchas, so
+the crate can be used without reading its source. It ships inside the package and is self-contained. Development
+documentation lives with the source at <https://github.com/Boriken-Dev/areyto>.
+
+| Flag | Adds | Default |
+| --- | --- | --- |
+| `testing` | `areyto_api::testing`: one contract suite per kind, a mock provider of every kind, `read_all` | off |
+
+MSRV: Rust 1.100. A default build depends on `guatiao` (feature `provider`) and nothing else.
+
+Imports: the root re-exports `guatiao` and every kind's trait (`ContentType`, `Metadata`, `Source`, `Vocabulary`,
+`Enricher`, `Converter`, `Geocoder`, `Tiles`, `PlayTarget`, and the object kinds `ByteStream`, `ByteSink`,
+`SourceAccess`, `EnrichInput`, `PlaySession`, `PlayEvents`) and `KINDS`. Public modules: `kinds` (one module per kind,
+with its models), `models`, `shape`, `facets`, `time`, `place`, `names`, `formats`, `needs`, `error`, `testing`. A
+provider names Guatiao only through this crate: `crate = ::areyto_api::guatiao` in `#[provider(..)]`.
+
+No `unsafe`: `#![forbid(unsafe_code)]`.
+
+## How a kind behaves (`areyto_api::kinds`)
+
+- A provider kind is a `Send + Sync` trait of `&self` methods; an object kind (`ByteStream`, `ByteSink`,
+  `SourceAccess`, `EnrichInput`, `PlaySession`, `PlayEvents`) is `Send`, of `&mut self` methods, owned by whoever holds
+  it last. A Rust value becomes an object with `value.into_object()`, a method every object kind's trait has.
+- A method with no body is **required**; one with a body is **optional**, and its body is what runs when a provider
+  leaves the slot out. Optional slots answer `error::unsupported(..)` unless their entry below says otherwise.
+- Calls are synchronous; the server makes them from blocking threads. Only `Enricher::enrich`, the reads of a stream
+  and `SourceAccess::read` may block.
+- Every slot answers `Result<_, ProviderError>`; build the error with `areyto_api::error`.
+- `Object<dyn K>` handed in is the callee's to drop; `&mut dyn K` is lent for the call and never kept.
+
+## Every kind, for other languages (`areyto_api::KINDS`)
+
+```rust
+pub const KINDS: &[guatiao::library::kind::Describe];
+```
+
+The fifteen kinds, provider kinds first. `guatiao::library::kind::kind_document(KINDS)` writes the JSON description
+committed as `include/areyto_api.kinds.json` (in the package), from which Guatiao's generators write each kind for
+another language.
+
+## `areyto_content_type` (`kinds::content_type`)
+
+```rust
+pub trait ContentType: Send + Sync {
+    fn describe(&self) -> Result<ContentTypeInfo, ProviderError>;                          // required
+    fn recognise(&self, probe: Probe) -> Result<Recognition, ProviderError>;               // required
+    fn icon(&self, item: &Map) -> Result<IconRef, ProviderError>;                          // required
+    fn probe(&self, stream: &mut dyn ByteStream) -> Result<Probed, ProviderError>;         // optional
+    fn thumbnail(&self, stream: &mut dyn ByteStream, edge: u32) -> Result<Image, ProviderError>; // optional
+}
+```
+
+- `describe`: `ContentTypeInfo { id, title, icon: Option<IconRef>, item_kinds: Vec<ItemKindInfo>, facets:
+  Vec<FacetDef>, vocabularies: Vec<String>, formats: Vec<String>, name_hints: Vec<String> }`. `ItemKindInfo { id, title,
+  icon, card: Option<String> (names::card), parent: Option<String>, shape: Shape, list_columns: Vec<String>, detail:
+  Vec<String> }`. Every item kind has a shape the core presents (`Shape::check` empty); a container's structure is
+  `container`.
+- `recognise` is pure and cheap: no I/O beyond the `Probe { name, key, size, mime, head: Option<Bytes>, siblings }`.
+  `head` is at most the first 64 KiB, sent only when a `name_hints` pattern matched. It answers `Recognition {
+  item_kind, confidence: u8 (0..=100; 0 is "not mine", `Recognition::not_mine()`), group: Option<GroupKey>, positions:
+  Vec<Position>, parts: Vec<String>, shape: Option<Shape>, hints: Map }`. A recognised item kind is one `describe`
+  names.
+- `icon` reads the item as an `ItemRecord` map (`ItemRecord::from_map`).
+- `probe` reads technical facts: `Probed { facts: Map, shape: Option<Shape>, times: Vec<TimeValue>, facets:
+  Vec<FacetValue> }`. `thumbnail` answers an `Image` no larger than `edge` on its longer side.
+
+## `areyto_metadata` (`kinds::metadata`)
+
+```rust
+pub trait Metadata: Send + Sync {
+    fn describe(&self) -> Result<MetadataInfo, ProviderError>;                                           // required
+    fn find(&self, item: ItemRef, at: &mut dyn SourceAccess) -> Result<Vec<Candidate>, ProviderError>;    // required
+    fn read(&self, item: ItemRef, key: &str, at: &mut dyn SourceAccess) -> Result<Record, ProviderError>; // required
+    fn write(&self, item: ItemRef, record: Record, at: &mut dyn SourceAccess) -> Result<Written, ProviderError>;
+    fn artwork(&self, item: ItemRef, art: ArtRef, at: &mut dyn SourceAccess) -> Result<Image, ProviderError>;
+    fn icon(&self, item: ItemRef, record: &Map) -> Result<IconRef, ProviderError>; // default: IconRef::default()
+}
+```
+
+- `MetadataInfo { id, title, content_types: Vec<String> ("*" for any), location (names::location), facets, writes,
+  artwork, sends_content }`. `Candidate { key, title, year: Option<i32>, confidence: u8, detail: Map }`. `Written {
+  keys, notices }`.
+- **A metadata provider never opens a path**: it reads and writes through `at`, which the core lends for the call and
+  which answers `refused` when the library does not allow writing.
+
+## `areyto_source` (`kinds::source`)
+
+```rust
+pub trait Source: Send + Sync {
+    fn describe(&self) -> Result<SourceInfo, ProviderError>;                                 // required
+    fn list(&self, cursor: &str) -> Result<EntryPage, ProviderError>;                        // required
+    fn open(&self, key: &str, offset: u64) -> Result<Object<dyn ByteStream>, ProviderError>; // required
+    fn stat(&self, key: &str) -> Result<Entry, ProviderError>;
+    fn changes(&self, since: &str) -> Result<ChangePage, ProviderError>;
+    fn xattr(&self, key: &str) -> Result<Map, ProviderError>;
+    fn set_xattr(&self, key: &str, name: &str, value: &[u8]) -> Result<(), ProviderError>;
+    fn write(&self, key: &str, bytes: &[u8]) -> Result<(), ProviderError>;
+    fn locate(&self, key: &str, client: ClientInfo) -> Result<String, ProviderError>; // default: Ok("") (proxy)
+    fn metadata(&self, key: &str) -> Result<Record, ProviderError>;
+    fn create(&self, key: &str, size_hint: i64) -> Result<Object<dyn ByteSink>, ProviderError>;
+    fn remove(&self, key: &str) -> Result<(), ProviderError>;
+}
+pub trait ByteStream: Send {
+    fn read(&mut self, dst: &mut [u8]) -> Result<i64, ProviderError>; // 0 is the end; blocks, never "not now"
+    fn size(&mut self) -> Result<i64, ProviderError>;                  // -1 is unknown
+    fn seek(&mut self, offset: u64) -> Result<u64, ProviderError>;     // optional
+}
+pub trait ByteSink: Send {
+    fn write(&mut self, src: &[u8]) -> Result<(), ProviderError>;
+    fn finish(&mut self) -> Result<Entry, ProviderError>; // the stored entry
+    fn abort(&mut self) -> Result<(), ProviderError>;     // nothing left behind
+}
+pub trait SourceAccess: Send {
+    fn list_dir(&mut self, key: &str) -> Result<Vec<Entry>, ProviderError>;
+    fn stat(&mut self, key: &str) -> Result<Entry, ProviderError>;
+    fn read(&mut self, key: &str, offset: u64, dst: &mut [u8]) -> Result<i64, ProviderError>;
+    fn write(&mut self, key: &str, bytes: &[u8]) -> Result<(), ProviderError>;
+    fn xattr(&mut self, key: &str) -> Result<Map, ProviderError>;
+    fn set_xattr(&mut self, key: &str, name: &str, value: &[u8]) -> Result<(), ProviderError>;
+}
+```
+
+- `SourceInfo { scheme, capabilities: Vec<String> (names::capability) }`: **an offer is permission to call** — the core
+  calls `xattr`, `set_xattr`, `write`, `create`, `remove`, `changes`, `locate`, `metadata` and `ByteStream::seek` only
+  when its capability is listed.
+- `list("")` starts a whole walk, paged: `EntryPage { entries, next: Option<String> }` until `next` is absent.
+  `Entry { key, parent: Option<String>, name, dir, size: Option<u64>, modified: Option<Timestamp>, stamp, mime, live,
+  hash }`; the core diffs by `(source, key, stamp)`, so `stamp` changes whenever the bytes do.
+- `changes(since)` answers `ChangePage { changes: Vec<Change { kind (names::change), key, entry: Option<Entry> }>, next,
+  more }`; without it the core rescans. `ClientInfo { address, same_host, schemes }`.
+
+## `areyto_vocabulary` (`kinds::vocabulary`)
+
+```rust
+pub trait Vocabulary: Send + Sync {
+    fn describe(&self) -> Result<Vec<VocabularyInfo>, ProviderError>;           // required
+    fn terms(&self, id: &str, cursor: &str) -> Result<TermPage, ProviderError>; // required, paged as list
+    fn lookup(&self, id: &str, text: &str) -> Result<Vec<Term>, ProviderError>; // optional; case-insensitive
+}
+```
+
+`VocabularyInfo { id, title, hierarchical, open, size: Option<u64> }`; `Term { id, label, parent: Option<String>,
+aliases }`; `TermPage { terms, next: Option<String> }`. Only a hierarchical vocabulary has parents.
+
+## `areyto_enricher` (`kinds::enricher`)
+
+```rust
+pub trait Enricher: Send + Sync {
+    fn describe(&self) -> Result<EnricherInfo, ProviderError>;                                     // required
+    fn enrich(&self, job: Job, input: &mut dyn EnrichInput) -> Result<Enrichment, ProviderError>; // required; blocks
+}
+pub trait EnrichInput: Send {
+    fn record(&mut self) -> Result<Map, ProviderError>; // an ItemRecord
+    fn open(&mut self, offset: u64) -> Result<Object<dyn ByteStream>, ProviderError>;
+    fn convert(&mut self, format: &str, options: Map) -> Result<Object<dyn ByteStream>, ProviderError>;
+    fn frames(&mut self, spec: FrameSpec) -> Result<FrameList, ProviderError>;
+    fn frame(&mut self, index: u32, dst: &mut [u8]) -> Result<i64, ProviderError>; // BGRX rows, top down
+    fn progress(&mut self, done: f64) -> Result<bool, ProviderError>;             // false: cancelled, stop
+}
+```
+
+- `EnricherInfo { id, title, applies_to: Vec<Applies>, produces: Vec<FacetDef>, requires: Vec<String>, input
+  (names::input), compute: Vec<String> (names::compute), sends_content, model: Option<ModelInfo { name, version,
+  licence }>, when (names::when) }`. `Applies { content_types, item_kinds, structures, temporalities, formats }`
+  matches an item when every non-empty list names it.
+- `Job { id, item: ItemRef, device, options: Map }`. `Enrichment { facets, entities, relations, places, times, parts:
+  Vec<DerivedPart>, sensitivity: Option<Sensitivity>, notices }`. Every value is of a facet in `produces` and names
+  `enricher:<id>` as its source (`names::source::of`). `FrameSpec { edge, count, every_ms, units }`; `FrameList {
+  frames: Vec<FrameInfo { index, width, height, at_ms, unit }> }`.
+- An enricher never decodes video and never opens a path: it reads through `input`.
+
+## `areyto_converter` (`kinds::converter`)
+
+```rust
+pub trait Converter: Send + Sync {
+    fn describe(&self) -> Result<ConverterInfo, ProviderError>; // required
+    fn open(&self, edge: &str, input: Object<dyn ByteStream>, options: Map)
+    -> Result<Object<dyn ByteStream>, ProviderError>;          // required
+    fn predict(&self, edge: &str, input: &mut dyn ByteStream) -> Result<Map, ProviderError>; // optional
+}
+```
+
+`ConverterInfo { id, title, edges: Vec<Edge> }`; `Edge { id, from (a format or a pattern: image/*), to, selector:
+Option<String>, cost: Cost { cpu: f32, ratio: f32 (default 1.0), latency_ms: u32 }, lossless, streaming, seek
+(names::seek, default none), removes: Vec<String>, compute, sends_content, options: Option<Value> (a schema) }`. `open`
+is a pull: reading the output pulls the input. An unknown edge is refused.
+
+## `areyto_geocoder` and `areyto_tiles` (`kinds::geocoder`, `kinds::tiles`)
+
+```rust
+pub trait Geocoder: Send + Sync {
+    fn describe(&self) -> Result<GeocoderInfo, ProviderError>;                        // required
+    fn reverse(&self, points: Vec<Point>) -> Result<Vec<PlaceName>, ProviderError>;   // required; one per point, in order
+    fn search(&self, text: &str) -> Result<Vec<PlaceHit>, ProviderError>;            // optional
+}
+pub trait Tiles: Send + Sync {
+    fn describe(&self) -> Result<TilesInfo, ProviderError>;                 // required
+    fn tile(&self, z: u8, x: u32, y: u32) -> Result<Image, ProviderError>; // required; XYZ scheme
+}
+```
+
+`GeocoderInfo { id, title, offline, sends_coordinates, levels }`; `PlaceHit { name: PlaceName, point: Point, bbox:
+Option<BBox> }`; `TilesInfo { id, title, format, min_zoom, max_zoom, attribution, offline }`.
+
+## `areyto_play_target` (`kinds::play_target`)
+
+```rust
+pub trait PlayTarget: Send + Sync {
+    fn describe(&self) -> Result<TargetInfo, ProviderError>;                 // required
+    fn destinations(&self) -> Result<Vec<Destination>, ProviderError>;       // required; empty: one implicit
+    fn fit(&self, item: &Map, destination: &str) -> Result<Fit, ProviderError>; // required; item is an ItemRecord
+    fn open(&self, request: PlayRequest, events: Object<dyn PlayEvents>)
+    -> Result<Object<dyn PlaySession>, ProviderError>;                       // required
+}
+pub trait PlaySession: Send {
+    fn state(&mut self) -> Result<SessionState, ProviderError>;
+    fn command(&mut self, command: Command) -> Result<(), ProviderError>; // unsupported for a command its mode lacks
+    fn attach(&mut self, target: u64) -> Result<bool, ProviderError>;    // default Ok(false)
+    fn detach(&mut self) -> Result<bool, ProviderError>;                 // default Ok(true)
+    fn refresh(&mut self) -> Result<(), ProviderError>;                  // default Ok(())
+    fn render_page(&mut self, unit: u32, width: u32, height: u32, dst: &mut [u8]) -> Result<i64, ProviderError>;
+    fn rows(&mut self, offset: u64, count: u32) -> Result<List, ProviderError>;
+}
+pub trait PlayEvents: Send {
+    fn state_changed(&mut self, state: SessionState) -> Result<(), ProviderError>;
+    fn progress(&mut self, done: u64, of: u64) -> Result<(), ProviderError>; // of = 0: unknown
+    fn ended(&mut self) -> Result<(), ProviderError>;
+    fn failed(&mut self, reason: &str) -> Result<(), ProviderError>;
+}
+```
+
+- `TargetInfo { id, title, mode (names::mode), runs_in (names::runs_in), accepts: Vec<Accepts>, output: Option<String>
+  (names::output; a render target says it), needs: Vec<String>, right (names::right), privileged, options:
+  Option<Value>, platforms }`. `Accepts` is `Applies`.
+- **`needs` is the one closed list** (`areyto_api::needs::ALL`: `display`, `audio`, `net.connect`, `net.listen`,
+  `net.raw`, `fs.write`, `process.spawn`, `sends_content`; `needs::is_known`). A target naming any other need fails
+  its contract suite and is not offered.
+- `Destination { id, name, kind (names::destination), detail: Map }`. `Fit { direct, needs_format: Option<String>,
+  reason: Option<String> }`: neither direct nor a format means it does not play there, and `reason` says why.
+- `PlayRequest { item: ItemRef, destination, input: Input { url, expires_s }, format, selector: Option<Selector>, start:
+  Option<Resume { ms, unit }>, options: Map }`. `SessionState { state (names::state), position_ms, duration_ms, unit,
+  rate, reason }`, `SessionState::new(state)`. `Command { name (names::command), value: Option<Value> }`,
+  `Command::new(name)`.
+
+## Shared models (`areyto_api::models`)
+
+- `ItemRef { id, source, key, content_type, item_kind }` (all but `id` optional); `ItemRef::for_key(key)`.
+- `ItemRecord { id, content_type, item_kind, format, shape, facts: Map, record: Record }`: the map `icon`, `fit` and
+  `EnrichInput::record` carry. `to_map() -> Result<Map, ValueError>`, `from_map(&Map) -> Result<ItemRecord, MapError>`.
+- `Record { fields: Map (keyed by facet id), ids: Map, people: Vec<Person>, positions, times, places, artwork:
+  Vec<ArtRef>, children: Vec<Map> }`; `Person { name, role, character, ids }`.
+- `GroupKey { kind, key, title, index }`, `Image { mime, bytes: Bytes }`, `IconRef { symbol, art: Option<ArtRef>, svg }`
+  (one set; none: the generic icon; `IconRef::symbol(name)`), `ArtRef { kind (names::art), key, url, provider }`,
+  `Notice { level (names::level), subject, text }` (`Notice::warning(subject, text)`).
+
+## Shape (`areyto_api::shape`)
+
+- `Shape { temporality, structure, sequence: Option<SequenceShape>, stream: Option<StreamShape>, live:
+  Option<LiveShape>, toc: Vec<TocEntry> }`, `Shape::new(temporality, structure)`. Words: `temporality::{LIVE,
+  RECORDED, STATIC, ALL}`, `structure::{SINGLE, SEQUENCE, STREAM, CONTAINER, ALL}`.
+- `Shape::check() -> Vec<Notice>`: empty for a shape the core presents as written; a notice for an empty or unknown
+  temporality or structure, a sequence or stream without its detail, and live detail on an item that is not live.
+  `presented_temporality()` and `presented_structure()` answer the word the core presents: an unknown temporality as
+  `static`, an unknown structure as `single`. **An unknown word is kept**, never refused.
+- `SequenceShape { unit (shape::unit), count, layout (default fixed), direction (default ltr), spreads (default none),
+  units: Vec<UnitFlags { index, double, cover, blank }>, start }`; `StreamShape { tracks: Vec<Track { kind
+  (shape::track), format, codec, detail }>, clock (shape::clock), start_wall: Option<Timestamp>, duration_ms }`;
+  `LiveShape { window_ms, latency_ms }`; `TocEntry { label, unit_index }`.
+- `Position { set: SetRef { item: Option<ItemRef>, group: Option<GroupKey> }, axis (names::axis), index (decimal
+  text), label, of }`.
+
+## Facets, time and place (`facets`, `time`, `place`)
+
+- `FacetDef { id, title, value (names::value), multi, vocabulary, hierarchical, unit, applies_to, use_for, sensitive }`;
+  shared ids in `facets::id`. `FacetValue { facet, value: Value, confidence: Option<u8>, source, node, anchor:
+  Option<Anchor>, at: Option<Timestamp>, model }` (`node` and `at` the core fills).
+- `Anchor { kind (names::anchor), unit, x, y, w, h, start_ms, end_ms, first, last, key, start, end }`. `Entity { id,
+  type, label, properties, merged_from }` (the Rust field is `kind`, crossing as `type`). `Relation { from, to, kind,
+  weight, facets, anchor }`. `Sensitivity { level (names::sensitivity), reasons, source }`. `DerivedPart { key, title,
+  item_kind, selector: Selector { kind (names::selector), value }, facets }`.
+- `TimeValue { start: Timestamp, end, reason (names::time_reason), precision (default second), tz, source }`.
+- `PlaceValue { geometry: Geometry, reason (names::place_reason), accuracy_m, name: Option<PlaceName>, via, entity }`;
+  `Geometry { kind (names::geometry), point: Option<Point { lat, lon, alt }>, bbox: Option<BBox { west, south, east,
+  north }>, polygon: Option<String>, track: Vec<TrackPoint { lat, lon, t }> }`, `Geometry::point(lat, lon)`;
+  `PlaceName { country, region, locality, label }`.
+
+## Spellings (`names`, `formats`, `needs`)
+
+- `names` has one module per open word list: `location`, `card`, `axis`, `entity`, `relation`, `selector`, `value`,
+  `use_for`, `source` (with `source::of(prefix, id)`), `input`, `when`, `compute`, `capability`, `change`, `seek`,
+  `mode` (`mode::ALL`), `runs_in`, `output`, `destination`, `right`, `state`, `command`, `level`, `sensitivity`
+  (`sensitivity::ALL`, least first), `anchor`, `geometry`, `place_reason`, `time_reason`, `precision`, `art`.
+- `formats` has MIME constants (`PCAP`, `PCAPNG`, `FLOWS_NDJSON`, `CBZ`, `CBR`, `EPUB`, `PDF`, `JPEG`, `PNG`, `SVG`,
+  `MP4`, `MKV`, `TEXT_UTF8`, `MOCK`, `MOCK_UPPER`) and `matches(pattern, format) -> bool`: equal ignoring the type's
+  case and any parameter the pattern does not name; `type/*` and `*` match a whole family.
+
+## Contract suites and mocks (`areyto_api::testing`, feature `testing`)
+
+- `suites::{content_type(&dyn ContentType, &[Probe]), source(&dyn Source), metadata(&dyn Metadata, &ItemRef, &mut dyn
+  SourceAccess), vocabulary(&dyn Vocabulary), enricher(&dyn Enricher, &mut dyn EnrichInput), converter(&dyn Converter,
+  format: &str, sample: &[u8]), geocoder(&dyn Geocoder), tiles(&dyn Tiles), play_target(&dyn PlayTarget, item: &Map)}`,
+  each answering a `Report`: `is_ok()`, `failures() -> &[Failure { check, detail }]`, `assert_ok()` (panics listing
+  every failure). A suite never panics on a provider's answer. `suites::source` writes only under the key
+  `areyto-suite/`, and only through capabilities the source lists.
+- `mocks`: `MockStream::new(bytes)` (seeks); `MockContentType` (type `mock`, `*.mock`; item kinds `mockstill` single,
+  `mockbook` sequence read `rtl`, `mockclip` recorded stream, `mockset` container; `probes()`, `item(kind) -> Map`);
+  `MemorySource::with_files(..)` (pages of two; `write`, `create`, `remove`, `seek`; `access(writable) -> MemoryAccess`,
+  `enrich_input(key) -> MemoryInput`); `MockMetadata::{embedded(), sidecar()}` (a `#title` line; a `<key>.meta` file it
+  also writes); `MockVocabulary`; `MockEnricher` (labels from words; `secret` makes it secret); `MockConverter` (edges
+  `upper` to `text/x-mock-upper`, `redact` removing `secret`); `MockGeocoder`; `MockTiles`; `MockTarget::new(mode)`.
+- `read_all(&mut dyn ByteStream) -> Result<Vec<u8>, ProviderError>`.
+
+## Errors
+
+`areyto_api::error` builds a `ProviderError` by meaning: `unsupported` (the slot is not offered), `not_found`,
+`bad_value`, `busy` (try later), `gone`, `refused` (a check or a setting), `internal`; `is_unsupported(&error)`.
+
+## Gotchas
+
+- **A kind's table is a contract.** Renaming a model type or changing a required slot changes the kind's
+  `FLOOR_HASH`, and every extension built before refuses to load. Add a slot with a default body after the required
+  ones instead; add a field as an `Option`.
+- An `Option` field is omitted when `None`; both an absent key and `null` read back as `None`.
+- Words are compared exactly: spell them with the constants, in lowercase.
