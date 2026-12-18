@@ -40,7 +40,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   (`2010`, `2010-07-16`, `2010:07:16 12:30:00`) as the span of time it names, and back.
 - `areyto-content-pcap`, packet captures as items: pcap and pcapng recognised by their magic, ring-buffer files
   grouped into a capture session, and a probe of link types, interfaces, packet count and capture time that reads
-  through a fixed buffer and refuses a block larger than it.
+  through a fixed buffer and refuses a block larger than it; each frame in file order, and flows keyed by their
+  transport and endpoints, with the frames a key selects.
 - `areyto-source-fs`, a local folder as a source: a walk in pages that resumes from a cursor, stamps from size and
   modification time, reads at any offset, extended attributes on Unix, writes that land whole or not at all, and
   keys that cannot leave the folder.
@@ -60,6 +61,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   from Matroska, WebM, MP4 and QuickTime, passing over the media data.
 - `areyto-vocabulary-basic`, the first vocabularies: film genres with the spellings they come in, IANA's service
   names found by name or port, and the tree of network protocols as paths (`eth/ipv4/tcp/tls`).
+- `areyto-enricher-pcap-dissect`, the first enricher: a capture's frames classified as protocol paths, DNS, TLS,
+  HTTP and FTP told by their content, server names, flows as parts selected by their key, hosts and who talked to
+  whom by bytes, and credentials in the clear marking the capture secret.
 
 ### Changed
 
