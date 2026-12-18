@@ -21,8 +21,8 @@ sha2 = { version = "0.10", default-features = false }
 
 # The plugin ABI, pinned by commit. `guatiao` declares `links`, so a build holds one
 # revision of it: every dependency that pins Guatiao (cabuya, coqui-*) must name this one.
-guatiao = { git = "https://github.com/Boriken-Dev/guatiao", rev = "807b68ba4df74386025e293d6a9cc3f1c7b909a7" }
-guatiao-serde = { git = "https://github.com/Boriken-Dev/guatiao", rev = "807b68ba4df74386025e293d6a9cc3f1c7b909a7" }
+guatiao = { git = "https://github.com/Boriken-Dev/guatiao", rev = "087bb76f425398939936736ceb89f56945b88793" }
+guatiao-serde = { git = "https://github.com/Boriken-Dev/guatiao", rev = "087bb76f425398939936736ceb89f56945b88793" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
