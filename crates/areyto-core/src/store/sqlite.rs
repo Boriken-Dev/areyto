@@ -11,25 +11,41 @@ use areyto_api::facets::{Entity, FacetDef, FacetValue, Relation};
 use areyto_api::guatiao::value::wire;
 use areyto_api::guatiao::{FromValue, ToValue, Value};
 use areyto_api::kinds::enricher::Enrichment;
-use areyto_api::models::Notice;
-use areyto_api::shape::Shape;
+use areyto_api::models::{Notice, Record};
 use rusqlite::types::Value as Sql;
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 
 use crate::collections::Collection;
 use crate::entities::Graph;
 use crate::facets::{filed_as, indexed, under_pattern};
+use crate::jobs::Job;
 use crate::model::Item;
+use crate::pair::MetaLink;
 use crate::places::{Bounds, Cluster, cell};
+use crate::playlists::Playlist;
 use crate::query::{Query, Term, field, op};
-use crate::store::{FacetCount, QueryResult, Store};
+use crate::state::UserState;
+use crate::store::{EntryRow, FacetCount, QueryResult, Store};
 use crate::times::{Bucket, histogram, span};
 use crate::{Error, Result, Settings, views};
 
 const SCHEMA: &str = r"
 CREATE TABLE IF NOT EXISTS items (
     id TEXT PRIMARY KEY, content_type TEXT NOT NULL, item_kind TEXT NOT NULL,
-    temporality TEXT NOT NULL, structure TEXT NOT NULL, title TEXT, shape BLOB NOT NULL);
+    temporality TEXT NOT NULL, structure TEXT NOT NULL, title TEXT, library TEXT, parent TEXT, hash TEXT,
+    item BLOB NOT NULL);
+CREATE INDEX IF NOT EXISTS items_hash ON items (hash);
+CREATE TABLE IF NOT EXISTS entries (
+    source TEXT NOT NULL, key TEXT NOT NULL, stamp TEXT NOT NULL, item TEXT, gone INTEGER, PRIMARY KEY (source, key));
+CREATE TABLE IF NOT EXISTS records (item TEXT NOT NULL, layer TEXT NOT NULL, record BLOB NOT NULL, PRIMARY KEY (item, layer));
+CREATE TABLE IF NOT EXISTS links (item TEXT NOT NULL, provider TEXT NOT NULL, link BLOB NOT NULL, PRIMARY KEY (item, provider));
+CREATE TABLE IF NOT EXISTS stale (item TEXT NOT NULL, source TEXT NOT NULL, PRIMARY KEY (item, source));
+CREATE TABLE IF NOT EXISTS jobs (
+    id INTEGER PRIMARY KEY, item TEXT NOT NULL, task TEXT NOT NULL, state TEXT NOT NULL, priority INTEGER NOT NULL,
+    job BLOB NOT NULL);
+CREATE INDEX IF NOT EXISTS jobs_state ON jobs (state, priority);
+CREATE TABLE IF NOT EXISTS playlists (id TEXT PRIMARY KEY, playlist BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS user_state (person TEXT NOT NULL, item TEXT NOT NULL, state BLOB NOT NULL, PRIMARY KEY (person, item));
 CREATE TABLE IF NOT EXISTS facet_defs (
     id TEXT PRIMARY KEY, type_id TEXT NOT NULL, value_kind TEXT NOT NULL, def BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS facet_values (
@@ -286,8 +302,9 @@ impl SqliteStore {
 impl Store for SqliteStore {
     fn put_item(&mut self, item: &Item) -> Result<()> {
         self.conn.execute(
-            "INSERT OR REPLACE INTO items (id, content_type, item_kind, temporality, structure, title, shape) \
-             VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "INSERT OR REPLACE INTO items \
+             (id, content_type, item_kind, temporality, structure, title, library, parent, hash, item) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             params![
                 item.id,
                 item.content_type,
@@ -295,38 +312,23 @@ impl Store for SqliteStore {
                 item.shape.temporality,
                 item.shape.structure,
                 item.title,
-                encode(&item.shape)?
+                item.library,
+                item.parent,
+                item.hash,
+                encode(item)?
             ],
         )?;
         Ok(())
     }
 
     fn item(&self, id: &str) -> Result<Option<Item>> {
-        let row = self
+        let bytes: Option<Vec<u8>> = self
             .conn
-            .query_row(
-                "SELECT content_type, item_kind, title, shape FROM items WHERE id = ?",
-                [id],
-                |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, Option<String>>(2)?,
-                        row.get::<_, Vec<u8>>(3)?,
-                    ))
-                },
-            )
-            .optional()?;
-        row.map(|(content_type, item_kind, title, shape)| {
-            Ok(Item {
-                id: id.to_string(),
-                content_type,
-                item_kind,
-                shape: decode::<Shape>(&shape)?,
-                title,
+            .query_row("SELECT item FROM items WHERE id = ?", [id], |row| {
+                row.get(0)
             })
-        })
-        .transpose()
+            .optional()?;
+        bytes.map(|b| decode(&b)).transpose()
     }
 
     fn declare_facets(&mut self, type_id: &str, defs: &[FacetDef]) -> Result<Vec<Notice>> {
@@ -452,6 +454,10 @@ impl Store for SqliteStore {
                 params![tx.last_insert_rowid(), b.west, b.east, b.south, b.north],
             )?;
         }
+        tx.execute(
+            "DELETE FROM stale WHERE item = ? AND source = ?",
+            [item, source],
+        )?;
         tx.commit()?;
         Ok(())
     }
@@ -665,5 +671,172 @@ impl Store for SqliteStore {
         ))?;
         let rows = stmt.query_map([id], |row| row.get(0))?;
         Ok(rows.collect::<core::result::Result<_, _>>()?)
+    }
+
+    fn entries(&self, source: &str) -> Result<Vec<EntryRow>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT key, stamp, item, gone FROM entries WHERE source = ? ORDER BY key",
+        )?;
+        let rows = stmt.query_map([source], |row| {
+            Ok(EntryRow {
+                source: source.to_string(),
+                key: row.get(0)?,
+                stamp: row.get(1)?,
+                item: row.get(2)?,
+                gone: row.get(3)?,
+            })
+        })?;
+        Ok(rows.collect::<core::result::Result<_, _>>()?)
+    }
+
+    fn put_entry(&mut self, entry: &EntryRow) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO entries (source, key, stamp, item, gone) VALUES (?, ?, ?, ?, ?)",
+            params![entry.source, entry.key, entry.stamp, entry.item, entry.gone],
+        )?;
+        Ok(())
+    }
+
+    fn put_record(&mut self, item: &str, layer: &str, record: &Record) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO records (item, layer, record) VALUES (?, ?, ?)",
+            params![item, layer, encode(record)?],
+        )?;
+        Ok(())
+    }
+
+    fn records(&self, item: &str) -> Result<Vec<(String, Record)>> {
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT layer, record FROM records WHERE item = ? ORDER BY layer")?;
+        let rows = stmt.query_map([item], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?))
+        })?;
+        rows.map(|row| {
+            let (layer, bytes) = row?;
+            Ok((layer, decode(&bytes)?))
+        })
+        .collect()
+    }
+
+    fn put_link(&mut self, link: &MetaLink) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO links (item, provider, link) VALUES (?, ?, ?)",
+            params![link.item, link.provider, encode(link)?],
+        )?;
+        Ok(())
+    }
+
+    fn links(&self, item: &str) -> Result<Vec<MetaLink>> {
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT link FROM links WHERE item = ? ORDER BY provider")?;
+        let rows = stmt.query_map([item], |row| row.get::<_, Vec<u8>>(0))?;
+        rows.map(|bytes| decode(&bytes?)).collect()
+    }
+
+    fn set_stale(&mut self, item: &str, source: &str, stale: bool) -> Result<()> {
+        let sql = if stale {
+            "INSERT OR IGNORE INTO stale (item, source) VALUES (?, ?)"
+        } else {
+            "DELETE FROM stale WHERE item = ? AND source = ?"
+        };
+        self.conn.execute(sql, [item, source])?;
+        Ok(())
+    }
+
+    fn stale(&self, item: &str) -> Result<Vec<String>> {
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT source FROM stale WHERE item = ? ORDER BY source")?;
+        let rows = stmt.query_map([item], |row| row.get(0))?;
+        Ok(rows.collect::<core::result::Result<_, _>>()?)
+    }
+
+    fn put_job(&mut self, job: &Job) -> Result<i64> {
+        let tx = self.conn.transaction()?;
+        let id = if job.id == 0 {
+            tx.execute(
+                "INSERT INTO jobs (item, task, state, priority, job) VALUES (?, ?, ?, ?, x'')",
+                params![job.item, job.task, job.state, job.priority],
+            )?;
+            tx.last_insert_rowid()
+        } else {
+            job.id
+        };
+        let stored = Job { id, ..job.clone() };
+        tx.execute(
+            "INSERT OR REPLACE INTO jobs (id, item, task, state, priority, job) VALUES (?, ?, ?, ?, ?, ?)",
+            params![id, job.item, job.task, job.state, job.priority, encode(&stored)?],
+        )?;
+        tx.commit()?;
+        Ok(id)
+    }
+
+    fn jobs(&self, state: Option<&str>) -> Result<Vec<Job>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT job FROM jobs WHERE ?1 IS NULL OR state = ?1 ORDER BY priority DESC, id",
+        )?;
+        let rows = stmt.query_map([state], |row| row.get::<_, Vec<u8>>(0))?;
+        rows.map(|bytes| decode(&bytes?)).collect()
+    }
+
+    fn duplicates(&self) -> Result<Vec<Vec<String>>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT hash, id FROM items WHERE hash IN \
+             (SELECT hash FROM items WHERE hash IS NOT NULL GROUP BY hash HAVING COUNT(*) > 1) ORDER BY hash, id",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        let mut groups: Vec<(String, Vec<String>)> = Vec::new();
+        for row in rows {
+            let (hash, id) = row?;
+            match groups.last_mut() {
+                Some((last, ids)) if *last == hash => ids.push(id),
+                _ => groups.push((hash, vec![id])),
+            }
+        }
+        let mut groups: Vec<Vec<String>> = groups.into_iter().map(|(_, ids)| ids).collect();
+        groups.sort();
+        Ok(groups)
+    }
+
+    fn put_playlist(&mut self, playlist: &Playlist) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO playlists (id, playlist) VALUES (?, ?)",
+            params![playlist.id, encode(playlist)?],
+        )?;
+        Ok(())
+    }
+
+    fn playlist(&self, id: &str) -> Result<Option<Playlist>> {
+        let bytes: Option<Vec<u8>> = self
+            .conn
+            .query_row("SELECT playlist FROM playlists WHERE id = ?", [id], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        bytes.map(|b| decode(&b)).transpose()
+    }
+
+    fn put_user_state(&mut self, state: &UserState) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO user_state (person, item, state) VALUES (?, ?, ?)",
+            params![state.person, state.item, encode(state)?],
+        )?;
+        Ok(())
+    }
+
+    fn user_state(&self, person: &str, item: &str) -> Result<Option<UserState>> {
+        let bytes: Option<Vec<u8>> = self
+            .conn
+            .query_row(
+                "SELECT state FROM user_state WHERE person = ? AND item = ?",
+                [person, item],
+                |row| row.get(0),
+            )
+            .optional()?;
+        bytes.map(|b| decode(&b)).transpose()
     }
 }

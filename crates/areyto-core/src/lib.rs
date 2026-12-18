@@ -6,25 +6,47 @@
 //! model for search, filters, smart collections, the map, the timeline and the graph.
 //!
 //! [`SqliteStore`] is the store: SQLite with full-text search for text values and an R*Tree for places.
+//!
+//! Items come from [`scan`](scan::scan): a library's sources listed and diffed, each entry recognised by the content
+//! type surest of it, paired with metadata by the library's profile ([`pair`]), and given jobs that a
+//! [`Scheduler`](jobs::Scheduler) runs on the devices a compute profile allows. The core takes every provider as its
+//! kind's trait through [`Providers`](registry::Providers), and reads bytes only through a source.
 #![forbid(unsafe_code)]
 
 extern crate alloc;
 
+pub mod access;
 pub mod collections;
 pub mod entities;
 pub mod facets;
+pub mod hash;
+pub mod icon;
+pub mod jobs;
+pub mod library;
+pub mod merge;
 pub mod model;
+pub mod pair;
 pub mod places;
+pub mod playlists;
+pub mod profile;
 pub mod query;
+pub mod registry;
+pub mod scan;
+pub mod state;
 pub mod store;
 pub mod times;
 pub mod views;
 
 use areyto_api::guatiao::{FromValue, Schema, ToValue};
 
+/// The README's examples, compiled and run as doctests so they stay true.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;
+
 pub use model::Item;
 pub use store::sqlite::SqliteStore;
-pub use store::{FacetCount, QueryResult, Store};
+pub use store::{EntryRow, FacetCount, QueryResult, Store};
 
 /// What went wrong in the store.
 #[derive(Debug)]
@@ -37,6 +59,8 @@ pub enum Error {
     Invalid(String),
     /// What was asked for does not exist.
     NotFound(String),
+    /// A provider failed where the core cannot go on without it.
+    Provider(String),
 }
 
 impl core::fmt::Display for Error {
@@ -46,6 +70,7 @@ impl core::fmt::Display for Error {
             Error::Value(e) => write!(f, "a value could not be converted: {e}"),
             Error::Invalid(e) => write!(f, "not accepted: {e}"),
             Error::NotFound(e) => write!(f, "not found: {e}"),
+            Error::Provider(e) => write!(f, "a provider failed: {e}"),
         }
     }
 }

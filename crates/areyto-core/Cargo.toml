@@ -11,6 +11,7 @@ exclude = [".*", "*.local.*"]
 [dependencies]
 areyto-api = { workspace = true }
 rusqlite = { workspace = true }
+sha2 = { workspace = true }
 
 [dev-dependencies]
 areyto-api = { workspace = true, features = ["testing"] }

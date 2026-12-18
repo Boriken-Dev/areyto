@@ -16,6 +16,8 @@ publish = false
 areyto-api = { path = "crates/areyto-api" }
 # SQLite built from source: one version on every platform, with FTS5 and R*Tree compiled in.
 rusqlite = { version = "0.41", default-features = false, features = ["bundled", "cache"] }
+# Content hashes for exact duplicates: SHA-256, pure Rust.
+sha2 = { version = "0.10", default-features = false }
 
 # The plugin ABI, pinned by commit. `guatiao` declares `links`, so a build holds one
 # revision of it: every dependency that pins Guatiao (cabuya, coqui-*) must name this one.

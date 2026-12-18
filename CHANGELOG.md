@@ -29,6 +29,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   model (`all`, `any`, `not`; hierarchies, boxes, spans, full text) with facet counts, the views a result fills, map
   clusters, timeline histograms and the graph; smart and manual collections. SQLite, built from source with FTS5 and
   R*Tree. It names no content type.
+- `areyto-core`'s item index: scanning (sources diffed by stamp, entries recognised by the surest content type, shaped
+  by their item kind and grouped into containers), pairing with metadata by a library's profile (candidates linked at
+  its `auto_accept`, records merged in its order with provenance, a person's edits on top and written back only when
+  `write_metadata` is on), icons from a chain of sources, enrichment and content-hash jobs on the devices a compute
+  profile allows (concurrency per device, `requires` order, idle reruns after a model changes, nothing sending
+  content unless allowed), exact duplicates, playlists and each person's state of an item.
 
 ### Changed
 

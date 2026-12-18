@@ -4,14 +4,18 @@ pub mod sqlite;
 
 use areyto_api::facets::{FacetDef, FacetValue};
 use areyto_api::kinds::enricher::Enrichment;
-use areyto_api::models::Notice;
+use areyto_api::models::{Notice, Record};
 
 use crate::Result;
 use crate::collections::Collection;
 use crate::entities::Graph;
+use crate::jobs::Job;
 use crate::model::Item;
+use crate::pair::MetaLink;
 use crate::places::Cluster;
+use crate::playlists::Playlist;
 use crate::query::Query;
+use crate::state::UserState;
 use crate::times::Bucket;
 
 /// What a query answers.
@@ -34,6 +38,21 @@ pub struct FacetCount {
     pub value: String,
     /// How many items.
     pub count: u64,
+}
+
+/// A source's entry as the last scan saw it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EntryRow {
+    /// The source's id.
+    pub source: String,
+    /// The entry's key.
+    pub key: String,
+    /// Its stamp when it was scanned.
+    pub stamp: String,
+    /// Its item; absent when no type recognised it.
+    pub item: Option<String>,
+    /// When it was found gone (Unix seconds).
+    pub gone: Option<i64>,
 }
 
 /// Items, their facet values in layers, entities, relations, times, places and collections.
@@ -87,4 +106,50 @@ pub trait Store: Send {
 
     /// A collection's items: a smart one's query answers, a manual one's members (in their order when ordered).
     fn collection_items(&self, id: &str) -> Result<Vec<String>>;
+
+    /// The entries of `source` the last scan saw, gone ones included.
+    fn entries(&self, source: &str) -> Result<Vec<EntryRow>>;
+
+    /// Adds or replaces an entry.
+    fn put_entry(&mut self, entry: &EntryRow) -> Result<()>;
+
+    /// Keeps the record a layer (`metadata:<id>`, `person:<id>`) holds for `item`, replacing it.
+    fn put_record(&mut self, item: &str, layer: &str, record: &Record) -> Result<()>;
+
+    /// Every layer's record for `item`, by layer.
+    fn records(&self, item: &str) -> Result<Vec<(String, Record)>>;
+
+    /// Adds or replaces the link of an item to a provider's candidate; an item keeps one link per provider.
+    fn put_link(&mut self, link: &MetaLink) -> Result<()>;
+
+    /// The item's links, by provider.
+    fn links(&self, item: &str) -> Result<Vec<MetaLink>>;
+
+    /// Marks, or clears, `item`'s layer `source` as stale: written by a model since replaced. Writing the layer
+    /// clears it.
+    fn set_stale(&mut self, item: &str, source: &str, stale: bool) -> Result<()>;
+
+    /// The item's stale layers.
+    fn stale(&self, item: &str) -> Result<Vec<String>>;
+
+    /// Stores a job: a new one when its id is 0. Answers its id.
+    fn put_job(&mut self, job: &Job) -> Result<i64>;
+
+    /// The jobs in `state`, or all, highest priority first, then oldest.
+    fn jobs(&self, state: Option<&str>) -> Result<Vec<Job>>;
+
+    /// Items with the same content hash, each group's ids in order, groups in order.
+    fn duplicates(&self) -> Result<Vec<Vec<String>>>;
+
+    /// Adds or replaces a playlist.
+    fn put_playlist(&mut self, playlist: &Playlist) -> Result<()>;
+
+    /// The playlist `id`.
+    fn playlist(&self, id: &str) -> Result<Option<Playlist>>;
+
+    /// Adds or replaces a person's state of an item.
+    fn put_user_state(&mut self, state: &UserState) -> Result<()>;
+
+    /// `person`'s state of `item`.
+    fn user_state(&self, person: &str, item: &str) -> Result<Option<UserState>>;
 }

@@ -1,0 +1,159 @@
+//! The providers the core works with, each with its description read once when it is added.
+
+use alloc::sync::Arc;
+
+use areyto_api::kinds::content_type::ContentTypeInfo;
+use areyto_api::kinds::enricher::EnricherInfo;
+use areyto_api::kinds::metadata::MetadataInfo;
+use areyto_api::kinds::source::SourceInfo;
+use areyto_api::models::Notice;
+use areyto_api::{ContentType, Enricher, Metadata, Source};
+
+use crate::{Error, Result};
+
+/// A provider and its description.
+pub struct Registered<T: ?Sized, I> {
+    /// The provider.
+    pub provider: Arc<T>,
+    /// What its `describe` answered when it was added.
+    pub info: I,
+    /// Its place among providers that tie: higher first.
+    pub priority: i32,
+}
+
+impl<T: ?Sized, I: core::fmt::Debug> core::fmt::Debug for Registered<T, I> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Registered")
+            .field("info", &self.info)
+            .field("priority", &self.priority)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A registered source, by its id.
+pub type RegisteredSource = Registered<dyn Source, SourceInfo>;
+
+/// Every provider the core may call. The server fills it from the loaded extensions; a test from mocks.
+#[derive(Debug, Default)]
+pub struct Providers {
+    /// Content types, in the order added.
+    pub content_types: Vec<Registered<dyn ContentType, ContentTypeInfo>>,
+    /// Metadata providers.
+    pub metadata: Vec<Registered<dyn Metadata, MetadataInfo>>,
+    /// Enrichers.
+    pub enrichers: Vec<Registered<dyn Enricher, EnricherInfo>>,
+    /// Sources, by id.
+    pub sources: Vec<(String, RegisteredSource)>,
+}
+
+fn described<I>(
+    what: &str,
+    answer: core::result::Result<I, areyto_api::guatiao::library::ProviderError>,
+) -> Result<I> {
+    answer.map_err(|e| Error::Provider(format!("{what} could not describe itself: {e}")))
+}
+
+impl Providers {
+    /// Adds a content type, answering a notice for each item kind whose shape the core does not present as written.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Provider`] when it cannot describe itself; [`Error::Invalid`] when its id is taken.
+    pub fn add_content_type(
+        &mut self,
+        provider: Arc<dyn ContentType>,
+        priority: i32,
+    ) -> Result<Vec<Notice>> {
+        let info = described("a content type", provider.describe())?;
+        if self.content_type(&info.id).is_some() {
+            return Err(Error::Invalid(format!(
+                "content type '{}' is already registered",
+                info.id
+            )));
+        }
+        let notices = info
+            .item_kinds
+            .iter()
+            .flat_map(|k| k.shape.check())
+            .collect();
+        self.content_types.push(Registered {
+            provider,
+            info,
+            priority,
+        });
+        Ok(notices)
+    }
+
+    /// Adds a metadata provider.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Provider`] when it cannot describe itself.
+    pub fn add_metadata(&mut self, provider: Arc<dyn Metadata>) -> Result<()> {
+        let info = described("a metadata provider", provider.describe())?;
+        self.metadata.push(Registered {
+            provider,
+            info,
+            priority: 0,
+        });
+        Ok(())
+    }
+
+    /// Adds an enricher.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Provider`] when it cannot describe itself.
+    pub fn add_enricher(&mut self, provider: Arc<dyn Enricher>) -> Result<()> {
+        let info = described("an enricher", provider.describe())?;
+        self.enrichers.push(Registered {
+            provider,
+            info,
+            priority: 0,
+        });
+        Ok(())
+    }
+
+    /// Adds a source under `id`.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Provider`] when it cannot describe itself; [`Error::Invalid`] when `id` is taken.
+    pub fn add_source(&mut self, id: &str, provider: Arc<dyn Source>) -> Result<()> {
+        let info = described("a source", provider.describe())?;
+        if self.source(id).is_some() {
+            return Err(Error::Invalid(format!(
+                "source '{id}' is already registered"
+            )));
+        }
+        self.sources.push((
+            id.to_string(),
+            Registered {
+                provider,
+                info,
+                priority: 0,
+            },
+        ));
+        Ok(())
+    }
+
+    /// The content type `id`.
+    pub fn content_type(&self, id: &str) -> Option<&Registered<dyn ContentType, ContentTypeInfo>> {
+        self.content_types.iter().find(|r| r.info.id == id)
+    }
+
+    /// The metadata provider `id`.
+    pub fn metadata_provider(&self, id: &str) -> Option<&Registered<dyn Metadata, MetadataInfo>> {
+        self.metadata.iter().find(|r| r.info.id == id)
+    }
+
+    /// The enricher `id`.
+    pub fn enricher(&self, id: &str) -> Option<&Registered<dyn Enricher, EnricherInfo>> {
+        self.enrichers.iter().find(|r| r.info.id == id)
+    }
+
+    /// The source `id`.
+    pub fn source(&self, id: &str) -> Option<&RegisteredSource> {
+        self.sources.iter().find(|(s, _)| s == id).map(|(_, r)| r)
+    }
+}

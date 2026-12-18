@@ -1,11 +1,14 @@
 //! An item, as the catalog holds it.
 
-use areyto_api::shape::Shape;
+use areyto_api::guatiao::{FromValue, Schema, ToValue};
+use areyto_api::models::{IconRef, ItemRecord, ItemRef};
+use areyto_api::shape::{Position, Shape};
 
 /// One item of the catalog: content of any type, known to the core only by its type's and kind's ids and its shape.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, ToValue, FromValue, Schema)]
+#[map(crate = ::areyto_api::guatiao)]
 pub struct Item {
-    /// Its id.
+    /// Its id: for a scanned item `<library>:<source>:<key>`, for a container `<library>:group:<type>:<kind>:<key>`.
     pub id: String,
     /// Its content type's id.
     pub content_type: String,
@@ -13,19 +16,69 @@ pub struct Item {
     pub item_kind: String,
     /// Its shape.
     pub shape: Shape,
-    /// What to show, when known.
+    /// What to show, when known: the merged record's `title`, or a container's group title.
     pub title: Option<String>,
+    /// The library it belongs to.
+    pub library: Option<String>,
+    /// The container it is in (a season, a volume).
+    pub parent: Option<String>,
+    /// Where its bytes are; a container has none.
+    pub source: Option<SourceRef>,
+    /// Its format, a MIME type.
+    pub format: Option<String>,
+    /// Its content hash, `sha256:<hex>`, once the hash job ran.
+    pub hash: Option<String>,
+    /// Its resolved icon.
+    pub icon: Option<IconRef>,
+    /// Where it sits in its sets (an episode of a season).
+    #[map(default)]
+    pub positions: Vec<Position>,
+}
+
+/// Where an item's bytes are: an entry of a source, as of one stamp.
+#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(crate = ::areyto_api::guatiao)]
+pub struct SourceRef {
+    /// The source's id in the registry.
+    pub source: String,
+    /// The entry's key.
+    pub key: String,
+    /// The entry's stamp when it was last read.
+    pub stamp: String,
 }
 
 impl Item {
-    /// An item with no title.
+    /// An item with nothing but its ids and shape.
     pub fn new(id: &str, content_type: &str, item_kind: &str, shape: Shape) -> Item {
         Item {
             id: id.to_string(),
             content_type: content_type.to_string(),
             item_kind: item_kind.to_string(),
             shape,
-            title: None,
+            ..Item::default()
+        }
+    }
+
+    /// The item as a provider's slot names it.
+    pub fn reference(&self) -> ItemRef {
+        ItemRef {
+            id: self.id.clone(),
+            source: self.source.as_ref().map(|s| s.source.clone()),
+            key: self.source.as_ref().map(|s| s.key.clone()),
+            content_type: Some(self.content_type.clone()),
+            item_kind: Some(self.item_kind.clone()),
+        }
+    }
+
+    /// The item as the `ItemRecord` a provider's slot reads.
+    pub fn record(&self) -> ItemRecord {
+        ItemRecord {
+            id: self.id.clone(),
+            content_type: self.content_type.clone(),
+            item_kind: self.item_kind.clone(),
+            format: self.format.clone(),
+            shape: Some(self.shape.clone()),
+            ..ItemRecord::default()
         }
     }
 }

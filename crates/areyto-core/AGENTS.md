@@ -4,13 +4,14 @@ Header-file-style reference for the `areyto-core` crate: every public item with 
 so the crate can be used without reading its source. It ships inside the package and is self-contained. Development
 documentation lives with the source at <https://github.com/Boriken-Dev/areyto>.
 
-No Cargo features. MSRV: Rust 1.100. Depends on `areyto-api` and `rusqlite` 0.41 (SQLite bundled: built from
-source, FTS5 and R*Tree compiled in).
+No Cargo features. MSRV: Rust 1.100. Depends on `areyto-api`, `rusqlite` 0.41 (SQLite bundled: built from source,
+FTS5 and R*Tree compiled in) and `sha2` 0.10.
 
-Imports: the root re-exports `Item`, `SqliteStore`, `Store`, `QueryResult`, `FacetCount`, and defines `Error`,
-`Result` and `Settings`. Public modules: `collections`, `entities`, `facets`, `model`, `places`, `query` (with
-`query::text`), `store` (with `store::sqlite`), `times`, `views`. The core names no content type: a test fails if its
-source quotes one.
+Imports: the root re-exports `Item`, `SqliteStore`, `Store`, `EntryRow`, `QueryResult`, `FacetCount`, and defines
+`Error`, `Result` and `Settings`. Public modules: `access`, `collections`, `entities`, `facets`, `hash`, `icon`, `jobs`,
+`library`, `merge`, `model`, `pair`, `places`, `playlists`, `profile`, `query` (with `query::text`), `registry`,
+`scan`, `state`, `store` (with `store::sqlite`), `times`, `views`. The core names no content type: a test fails if its
+source quotes one. It takes providers as the kinds' traits, never through a loader, and never opens a path.
 
 No `unsafe`: `#![forbid(unsafe_code)]`.
 
@@ -33,6 +34,21 @@ pub trait Store: Send {
     fn collection(&self, id: &str) -> Result<Option<Collection>>;
     fn set_members(&mut self, id: &str, items: &[String]) -> Result<()>;
     fn collection_items(&self, id: &str) -> Result<Vec<String>>;
+    fn entries(&self, source: &str) -> Result<Vec<EntryRow>>;
+    fn put_entry(&mut self, entry: &EntryRow) -> Result<()>;
+    fn put_record(&mut self, item: &str, layer: &str, record: &Record) -> Result<()>;
+    fn records(&self, item: &str) -> Result<Vec<(String, Record)>>;
+    fn put_link(&mut self, link: &MetaLink) -> Result<()>;
+    fn links(&self, item: &str) -> Result<Vec<MetaLink>>;
+    fn set_stale(&mut self, item: &str, source: &str, stale: bool) -> Result<()>;
+    fn stale(&self, item: &str) -> Result<Vec<String>>;
+    fn put_job(&mut self, job: &Job) -> Result<i64>;
+    fn jobs(&self, state: Option<&str>) -> Result<Vec<Job>>;
+    fn duplicates(&self) -> Result<Vec<Vec<String>>>;
+    fn put_playlist(&mut self, playlist: &Playlist) -> Result<()>;
+    fn playlist(&self, id: &str) -> Result<Option<Playlist>>;
+    fn put_user_state(&mut self, state: &UserState) -> Result<()>;
+    fn user_state(&self, person: &str, item: &str) -> Result<Option<UserState>>;
 }
 ```
 
@@ -56,6 +72,12 @@ pub trait Store: Send {
 - `collection_items` answers a smart collection's query, or a manual one's members (in their order when
   `ordered`, else by id); an unknown id is `Error::NotFound`; `set_members` on a smart collection is
   `Error::Invalid`.
+- `EntryRow { source, key, stamp, item: Option<String>, gone: Option<i64> }`: a source's entry as the last scan
+  saw it; `item` is absent when nothing recognised it, `gone` (Unix seconds) when it was no longer listed.
+- `put_record`/`records` keep each layer's whole `Record` for an item (one per layer); `put_link` keeps one
+  `MetaLink` per item and provider. `write_layer` clears the layer's stale mark.
+- `put_job` inserts a job whose `id` is 0 and answers its id, else replaces it; `jobs` orders by priority (highest
+  first), then id. `duplicates` groups items with the same `hash`, ids sorted, groups sorted.
 - `SqliteStore::open(path: &Path, settings: Settings) -> Result<SqliteStore>` (the file is created if missing),
   `SqliteStore::in_memory(settings)`, `compile_options() -> Result<Vec<String>>`.
 
@@ -63,12 +85,21 @@ pub trait Store: Send {
 
 ```rust
 pub struct Item { pub id: String, pub content_type: String, pub item_kind: String, pub shape: Shape,
-                  pub title: Option<String> }
-impl Item { pub fn new(id: &str, content_type: &str, item_kind: &str, shape: Shape) -> Item; }
+                  pub title: Option<String>, pub library: Option<String>, pub parent: Option<String>,
+                  pub source: Option<SourceRef>, pub format: Option<String>, pub hash: Option<String>,
+                  pub icon: Option<IconRef>, pub positions: Vec<Position> }
+pub struct SourceRef { pub source: String, pub key: String, pub stamp: String }
+impl Item {
+    pub fn new(id: &str, content_type: &str, item_kind: &str, shape: Shape) -> Item;
+    pub fn reference(&self) -> ItemRef;     // as a provider's slot names it
+    pub fn record(&self) -> ItemRecord;     // as `icon`, `fit` and `EnrichInput::record` read it
+}
 pub struct Settings { pub max_zoom: u8, pub max_buckets: u32 }  // defaults Settings::MAX_ZOOM (20), MAX_BUCKETS (10 000)
 ```
 
-`Settings` derives `ToValue`, `FromValue` and `Schema`, its defaults in the schema.
+`Item`, `SourceRef` and `Settings` derive `ToValue`, `FromValue` and `Schema`, `Settings`' defaults in the schema. A
+scanned item's id is `<library>:<source>:<key>`; a container's is `<library>:group:<type>:<kind>:<key>`. A container
+has no `source`.
 
 ## Queries (`query`, `query::text`)
 
@@ -91,6 +122,131 @@ pub fn text::parse(source: &str) -> Result<Query>;
   and the other comparisons, `-term` for `not`, a bare word for `* text word`, double quotes around spaces. An
   unterminated quote or a term with no facet is `Error::Invalid`.
 
+## Providers, libraries and profiles (`registry`, `library`, `profile`)
+
+```rust
+pub struct Providers { pub content_types: Vec<Registered<dyn ContentType, ContentTypeInfo>>,
+                       pub metadata: Vec<Registered<dyn Metadata, MetadataInfo>>,
+                       pub enrichers: Vec<Registered<dyn Enricher, EnricherInfo>>,
+                       pub sources: Vec<(String, RegisteredSource)> }   // Default: empty
+pub struct Registered<T: ?Sized, I> { pub provider: Arc<T>, pub info: I, pub priority: i32 }
+impl Providers {
+    pub fn add_content_type(&mut self, p: Arc<dyn ContentType>, priority: i32) -> Result<Vec<Notice>>;
+    pub fn add_metadata(&mut self, p: Arc<dyn Metadata>) -> Result<()>;
+    pub fn add_enricher(&mut self, p: Arc<dyn Enricher>) -> Result<()>;
+    pub fn add_source(&mut self, id: &str, p: Arc<dyn Source>) -> Result<()>;
+    // content_type(id), metadata_provider(id), enricher(id), source(id) -> Option<&Registered<..>>
+}
+pub struct Library { pub id: String, pub name: String, pub sources: Vec<String>, pub content_types: Vec<String>,
+                     pub metadata: MetadataProfile, pub settings: LibrarySettings }
+impl Library { pub fn new(id: &str, sources: &[&str]) -> Library; pub fn enables(&self, type_id: &str) -> bool; }
+pub struct LibrarySettings { pub write_metadata: bool /* false */, pub grace_s: u64 /* a week */ }
+pub struct MetadataProfile { pub name: String, pub order: Vec<String>, pub auto_accept: u8 /* 80 */ }
+pub struct ComputeProfile { pub name: String, pub devices: Vec<DeviceLimit>, pub idle_hours: Vec<u8>,
+                            pub sends_content: bool }
+pub struct DeviceLimit { pub device: String, pub concurrency: u32 }
+```
+
+- `add_*` calls `describe` once and keeps the answer; a description that fails is `Error::Provider`, a taken type or
+  source id `Error::Invalid`. `add_content_type` answers a notice per item kind whose shape the core does not present
+  as written.
+- `Library::content_types` empty enables every registered type. Every profile and setting derives `ToValue`,
+  `FromValue` and `Schema` with its defaults, so its form comes from its schema.
+- `MetadataProfile::order` is locations (`names::location`) or provider ids, preferred first (default `sidecar`,
+  `xattr`, `embedded`, `online`); `rank(provider, location) -> Option<usize>`; a provider it names neither way is not
+  asked.
+- `ComputeProfile::default()` is local only: `cpu` at concurrency 1, idle hours 1 to 5, `sends_content` false.
+  `device_for(&compute) -> Option<&DeviceLimit>` matches a device's word before any `:` (`npu:0` serves `npu`);
+  `is_idle(hour)`.
+
+## Scanning (`scan`)
+
+`scan(store: &mut dyn Store, providers: &Providers, library: &Library) -> Result<ScanReport>`; `ScanReport { new,
+changed: Vec<String>, unchanged, gone, unrecognised: usize, containers: Vec<String>, notices: Vec<Notice> }`.
+
+- Each source is walked whole and diffed with `entries` by key and stamp. An unchanged entry is skipped: no type is
+  asked again, recognised or not. An entry no longer listed is marked gone; its item stays.
+- Recognising: every enabled type whose `name_hints` match the name (`glob`: `*`, `?`, case ignored) is asked, and a
+  type with none always is; `head` holds the first 64 KiB (`access::HEAD`) when a hint matched. Highest confidence
+  wins, then higher priority, then the type id; an equal confidence is a notice naming both. Nothing: unrecognised.
+- The item kind's shape, refined by the recognition's and then by `probe`'s (`refine(&Shape, Option<&Shape>)`:
+  nested detail merges, lists are replaced). A `group` makes its container the first time (its title the group's).
+  `probe`'s facets and times are the layer `type:<id>`; an unsupported `probe` is skipped.
+- Then `pair::pair`, then the icon (`icon::resolve`: the preferred linked metadata provider, the type, the kind). A
+  provider's failure is a notice and the scan goes on; a store failure or an unregistered source ends it.
+
+## Pairing (`pair`, `merge`)
+
+```rust
+pub fn pair(store: &mut dyn Store, providers: &Providers, library: &Library, item: &Item) -> Result<Vec<Notice>>;
+pub fn merged(store: &dyn Store, providers: &Providers, library: &Library, item: &str) -> Result<Merged>;
+pub fn edit(store: &mut dyn Store, providers: &Providers, library: &Library, item: &str, field: &str, value: Value,
+            person: &str) -> Result<Vec<Notice>>;
+pub struct MetaLink { pub item, pub provider, pub key: String, pub confidence: u8, pub chosen_by: String,
+                      pub locked: bool, pub state: String }   // link_state::{LINKED, PENDING}; pair::AUTO
+pub struct Merged { pub fields: Map, pub sources: Vec<(String, String)> }  // source_of(field) -> Option<&str>
+pub fn merge::merge(layers: &[(String, Record)]) -> Result<Merged>;      // later wins; merge::MIXED
+```
+
+- `pair` asks each provider the profile ranks that covers the item's type (`content_types` names it or `*`) to `find`,
+  through a read-only `access::Access`. The best candidate at or above `auto_accept` is linked and read: its record
+  is kept as layer `metadata:<id>` and its scalar fields (a list's scalar elements) written as that layer's facet
+  values. One below waits as `pending`. A locked link is used as chosen. Then the item's `title` is the merged one.
+- `merged` layers the records with the least preferred first and a person's (`person:<id>`) last, through Guatiao's
+  `MergeMode::Substitute`; `sources` names the layer of each top-level field.
+- `edit` sets a person's field: the top layer, kept through rescans. With `write_metadata` it writes the merged record
+  through every ranked provider that `writes`, once each, on a writable `Access`; a refusal is a notice.
+
+## Icons (`icon`)
+
+`IconChain { person: Option<IconRef>, picture: Option<ArtRef>, metadata: Option<(&dyn Metadata, ItemRef, Map)>,
+content_type: Option<(&dyn ContentType, Map)>, kind: Option<IconRef> }` (Default: all absent); `resolve(&IconChain)
+-> IconRef`: the first step that names an icon, else `IconRef::symbol(icon::FILE)`. A provider that fails or answers
+the generic `IconRef::default()` passes to the next step.
+
+## Jobs (`jobs`, `hash`)
+
+```rust
+pub struct Job { pub id: i64, pub item: String, pub task: String, pub device: Option<String>, pub state: String,
+                 pub priority: i32, pub attempts: u32, pub model_version: Option<String>, pub reason: Option<String> }
+pub struct Scheduler { pub profile: ComputeProfile }
+impl Scheduler {
+    pub fn new(profile: ComputeProfile) -> Scheduler;
+    pub fn queue_new(&self, store: &mut dyn Store, providers: &Providers, items: &[String]) -> Result<usize>;
+    pub fn refresh_models(&self, store: &mut dyn Store, providers: &Providers) -> Result<usize>;
+    pub fn run(&self, store: &mut dyn Store, providers: &Providers, idle: bool) -> Result<RunReport>;
+}
+pub struct RunReport { pub done: usize, pub failed: usize, pub blocked: usize }
+pub fn applies(applies: &[Applies], item: &Item) -> bool;
+pub fn hash::of_stream(stream: &mut dyn ByteStream) -> Result<String, ProviderError>;  // "sha256:<hex>"
+```
+
+- `task` is `jobs::HASH` or `enricher:<id>`. `state::{QUEUED, RUNNING, DONE, FAILED, STALE, BLOCKED}`;
+  `priority::{PERSON (20), INGEST (10), IDLE (0)}`.
+- `queue_new` queues, for each item with bytes, the hash and every `ingest` enricher whose `applies_to` covers it,
+  skipping a job already queued. `applies`: an empty list covers everything; an entry covers an item when each of
+  its non-empty lists names it (formats by `formats::matches`).
+- `refresh_models` asks each enricher's `describe` anew; each done job with another model version becomes `stale`,
+  its layer is marked stale, and a rerun is queued at `IDLE`.
+- `run` runs queued jobs, idle ones only when `idle`. An enricher that `sends_content` under a profile that forbids
+  it, or with no device in the profile, is `blocked` with a `reason`. Jobs run in waves (an enricher after the jobs
+  of those it `requires`, for the same item), each device on as many threads as its concurrency; the store is
+  written from the calling thread. Results become the layer `enricher:<id>`; the hash fills `Item::hash`.
+
+## Access (`access`)
+
+`Access::new(Arc<dyn Source>, SourceInfo, writable)` is a `SourceAccess` over a source: `stat` falls back to a walk
+when the source does not offer it, `write` and `set_xattr` are refused unless `writable` and offered, `xattr` only
+when offered. `Input::new(Arc<dyn Source>, key, record: Map)` is an `EnrichInput` serving the entry's bytes and record;
+`convert` and `frames` answer unsupported for now. `walk(&dyn Source) -> Result<Vec<Entry>, ProviderError>` lists
+every page; `read_up_to(&mut dyn ByteStream, limit)`.
+
+## Playlists and personal state (`playlists`, `state`)
+
+`Playlist { id, owner: Option<String>, name, entries: Vec<PlaylistEntry { item, start_ms: Option<u64>, end_ms:
+Option<u64> }> }`: entries in play order. `UserState { person, item, position_ms: Option<u64>, unit: Option<u32>,
+played: u32, last_played: Option<Timestamp>, favourite: bool, rating: Option<u8>, hidden: bool }`.
+
 ## Collections and views (`collections`, `views`)
 
 `Collection { id, name, query: Option<Query>, ordered }`, `Collection::smart(id, name, query)`,
@@ -107,11 +263,13 @@ i64, i64)], unit, max_buckets) -> Result<Vec<Bucket>>`.
 
 ## Errors
 
-`Error::{Database(rusqlite::Error), Value(String), Invalid(String), NotFound(String)}`, `Display` and
-`core::error::Error`; `Result<T>` is `Result<T, Error>`.
+`Error::{Database(rusqlite::Error), Value(String), Invalid(String), NotFound(String), Provider(String)}`, `Display`
+and `core::error::Error`; `Result<T>` is `Result<T, Error>`.
 
 ## Gotchas
 
 - A `Store` is `Send`, not `Sync`: one connection, one caller at a time.
 - `NE` matches items with no value for the facet as well.
 - Times and buckets are UTC; a time zone in a `TimeValue` is kept but not applied.
+- An item's id is built from its library, source and key: moving an entry to another key makes another item.
+- Thumbnails, artwork, derived parts and purging gone items after `grace_s` are not done yet.
