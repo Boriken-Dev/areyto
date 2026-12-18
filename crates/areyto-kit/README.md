@@ -12,7 +12,7 @@ What areyto's providers share, so each format crate reads a source's bytes the w
 
 - **A stream as a reader**: `Reader` lends a `ByteStream` as `std::io::Read` and `Seek`; a stream that cannot seek
   still reads forward, and a seek on it says `Unsupported`. `KeyReader` does the same for a key of the source the
-  core lends a metadata provider.
+  core lends a metadata provider. `Memory` answers bytes a slot built as a stream that seeks.
 - **Errors that keep their meaning**: `from_io` turns an `std::io::Error` into the provider error of the same meaning
   (not found, refused, unsupported, bad value, busy).
 - **Dates as spans**: `dates::parse` reads `2010`, `2010-07`, `2010-07-16` or a date with a time of day (also as EXIF

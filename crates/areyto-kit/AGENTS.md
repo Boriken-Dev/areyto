@@ -30,6 +30,17 @@ impl Seek for Reader<'_>;
   `PermissionDenied`, `unsupported` → `Unsupported`, `bad_value` → `InvalidData`, `busy` → `TimedOut` (never
   `Interrupted`, which std's read loops retry), anything else → `Other`; the error's text is kept.
 
+## `Memory`
+
+```rust
+#[derive(Debug, Clone, Default)]
+pub struct Memory;
+impl Memory { pub fn new(bytes: Vec<u8>) -> Memory; }   // at its start
+impl ByteStream for Memory;                              // read, size, seek (past the end clamps to the end)
+```
+
+Bytes a slot built, answered as a stream: `Memory::new(out).into_object()`.
+
 ## `KeyReader`
 
 ```rust

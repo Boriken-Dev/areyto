@@ -114,7 +114,8 @@ suites::content_type(&mocks::MockContentType, &mocks::MockContentType::probes())
 | `kinds` | the kinds, one module each, with the models their slots take and answer |
 | `models` | values several kinds share: an item reference, an item record, an image, an icon, a metadata record |
 | `shape` | an item's shape, and the words it is written in |
-| `facets` | facet definitions and values, entities, relations, sensitivity, derived parts |
+| `facets` | facet definitions and values, entities, relations, sensitivity, parts |
+| `selector` | the slices of an item the core reads: time ranges, unit ranges, regions |
 | `time`, `place` | an item's times and places |
 | `names`, `formats`, `needs` | the agreed spellings; `needs` is the one closed list |
 | `error` | the refusals a slot answers, by what they mean |

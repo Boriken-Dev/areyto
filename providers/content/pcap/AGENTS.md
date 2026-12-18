@@ -4,8 +4,8 @@ Header-file-style reference for the `areyto-content-pcap` crate: every public it
 gotchas, so the crate can be used without reading its source. It ships inside the package and is self-contained.
 Development documentation lives with the source at <https://github.com/Boriken-Dev/areyto>.
 
-No Cargo features. MSRV: Rust 1.100. Depends on `areyto-api`, `areyto-kit`, `pcap-parser` 0.17 and `etherparse` 0.21. No
-`unsafe`.
+No Cargo features. MSRV: Rust 1.100. Depends on `areyto-api`, `areyto-kit`, `pcap-parser` 0.17, `etherparse` 0.21 and
+`pktbaffle` 0.2 (feature `vm`: capture filters compiled to classic BPF and run in memory, no libpcap). No `unsafe`.
 `plugin/` beside it is the `cdylib` areyto loads: `areyto_api::guatiao::providers!(areyto_content_pcap::Pcap)`.
 
 ## The content type (`Pcap`)
@@ -19,7 +19,7 @@ pub mod facet { LINK_TYPE = "link_type", PACKETS = "packets", INTERFACES = "inte
 ```
 
 - `describe`: item kinds `capture` (parent `capture_session`), `capture_session` (a container) and `flow` (parent
-  `capture`, for derived parts); `capture` and `flow` are `recorded` `stream` with the `wall` clock. Facets
+  `capture`, for a capture's parts); `capture` declares the selectors `time`, `flow` and `filter`; `capture` and `flow` are `recorded` `stream` with the `wall` clock. Facets
   `link_type` (term, multi), `packets` and `interfaces` (numbers). Formats `application/vnd.tcpdump.pcap` and
   `application/x-pcapng` (`formats::PCAP`, `PCAPNG`). Name hints `*.pcap`, `*.pcapng`, `*.cap`, `*.ntar`.
 - `recognise`: confidence 95 for a head starting with a capture's magic, 0 otherwise (no head included). A name
@@ -32,6 +32,13 @@ pub mod facet { LINK_TYPE = "link_type", PACKETS = "packets", INTERFACES = "inte
   `packets`. All values name the source `type:pcap`.
 - `probe` errors: not a capture → `bad_value`; a block larger than `walk::BUFFER` or past the end of the file →
   `refused`; a malformed block → `bad_value`; a failed read → `internal`. The core reports each as a notice.
+- `check_selector("capture", selector)`: `time` (`START_MS-END_MS` after the earliest frame), `flow` (a `FlowKey`'s
+  text, either endpoint first) or `filter` (a capture filter, its words joined by one space) in its plain form. Any
+  other kind, a value that does not read (the filter compiler's message names the word it stopped at), or an item
+  kind other than `capture` is `bad_value`.
+- `select("capture", input, selector)`: the frames the slice keeps, in file order, as a pcapng held in memory (one
+  interface per input interface with a kept frame, its link type kept, nanosecond times). A time slice reads the
+  capture twice, so `input` must seek. Past `slice::MAX_SLICE` it is `refused`.
 
 ## The walk (`walk`)
 
@@ -86,6 +93,31 @@ pub fn select(reader: impl Read + Send, flow: &FlowKey) -> Result<Vec<u64>, Stop
   the end facing a port below 1024 from a higher one, else the frame's source.
 - `select` walks the whole capture and answers the indexes, as `Frame::index` counts them, of the frames whose `key`
   is the flow's.
+
+## Slices (`slice`)
+
+```rust
+pub const MAX_SLICE: usize = 1 << 30;   // bytes of pcapng
+pub struct Filter;                       // Debug, Clone
+impl Filter {
+    pub fn parse(text: &str) -> Result<Filter, String>;   // compiled for Ethernet to check it
+    pub fn text(&self) -> &str;
+    pub fn matches(&mut self, link: i32, data: &[u8]) -> bool;
+}
+pub enum Slice { Time(selector::TimeRange), Flow(FlowKey), Filter(Filter) }
+impl Slice {
+    pub fn parse(selector: &Selector) -> Result<Slice, ProviderError>;   // bad_value for another kind
+    pub fn selector(&self) -> Selector;                                  // the plain form
+}
+pub fn cut(reader: impl Read + Send, slice: &mut Slice, origin: Option<(i64, u32)>, out: &mut Vec<u8>)
+    -> Result<u64, Stop>;   // frames kept
+```
+
+- A filter is `tcpdump`'s capture filter syntax: `host`, `net`, `port`, `portrange`, protocols, `src`/`dst`, `and`,
+  `or`, `not`, parentheses. `inbound`/`outbound` and an empty filter are refused. It matches Ethernet (1), raw IP
+  (101, 228, 229), BSD loopback (0, 108, after the four-byte family) and Linux cooked (113) frames; a frame of any other
+  link matches nothing. A program is compiled per link type the first time a frame of it is met.
+- A time slice keeps frames from `start_ms` to before `end_ms` after `origin`; a frame with no time is not kept.
 
 ## Gotchas
 

@@ -83,10 +83,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   query's items; `Store::places` answers an item's places.
 - Reverse geocoding: places an enricher or metadata writes are named by the geocoder given to the core, when it keeps
   coordinates on this machine.
+- Parts: entries inside an item (a track, a chapter, a capture's flow) kept as items of their whole, their bytes the
+  whole's sliced by a selector. A content type's probe, a metadata record and an enricher report parts as their own
+  layer, replaced on each run; a person makes, edits and deletes their own parts (`parts::{create, edit, delete}`),
+  which no provider's rerun touches. A part has its own facets and times, is queried like any item (`part exists`
+  for parts), and its enrichers run on it with its slice in `Job::selector`.
+- Selectors: `time`, `units` and `region`, read and written plainly by `areyto_api::selector`; an item kind declares
+  the slices its type makes (`SelectorDef`), and `ContentType::check_selector` and `ContentType::select` check a
+  person's selector and cut the slice's bytes.
+- `areyto-content-pcap` slices: a capture is cut by time, by flow, or by a `tcpdump` capture filter compiled to BPF
+  and run in memory (`pktbaffle`, no libpcap), into a pcapng of the frames kept.
+- `areyto-kit` `Memory`, bytes a slot built answered as a stream that seeks.
 
 ### Changed
 
 - The map's clusters count items, once per cell, rather than places.
+- `DerivedPart` is `Part`, with positions and times; the `pages` selector is `units`. The content type kind gains two
+  slots, so a content type extension is rebuilt against this version.
 - Metadata paired with an item writes its record's times and places beside its facets, so a photo's GPS position
   reaches the map and the timeline.
 - The README describes areyto as a catalog of content of any kind rather than a media library; captures, books and

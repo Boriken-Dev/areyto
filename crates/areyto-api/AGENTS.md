@@ -49,14 +49,17 @@ pub trait ContentType: Send + Sync {
     fn icon(&self, item: &Map) -> Result<IconRef, ProviderError>;                          // required
     fn probe(&self, stream: &mut dyn ByteStream) -> Result<Probed, ProviderError>;         // optional
     fn thumbnail(&self, stream: &mut dyn ByteStream, edge: u32) -> Result<Image, ProviderError>; // optional
+    fn check_selector(&self, item_kind: String, selector: Selector) -> Result<Selector, ProviderError>; // optional
+    fn select(&self, item_kind: String, input: Object<dyn ByteStream>, selector: Selector)
+    -> Result<Object<dyn ByteStream>, ProviderError>;                                     // optional
 }
 ```
 
 - `describe`: `ContentTypeInfo { id, title, icon: Option<IconRef>, item_kinds: Vec<ItemKindInfo>, facets:
   Vec<FacetDef>, vocabularies: Vec<String>, formats: Vec<String>, name_hints: Vec<String> }`. `ItemKindInfo { id, title,
   icon, card: Option<String> (names::card), parent: Option<String>, shape: Shape, list_columns: Vec<String>, detail:
-  Vec<String> }`. Every item kind has a shape the core presents (`Shape::check` empty); a container's structure is
-  `container`.
+  Vec<String>, selectors: Vec<SelectorDef> }`. Every item kind has a shape the core presents (`Shape::check` empty); a
+  container's structure is `container`.
 - `recognise` is pure and cheap: no I/O beyond the `Probe { name, key, size, mime, head: Option<Bytes>, siblings }`.
   `head` is at most the first 64 KiB, sent only when a `name_hints` pattern matched. It answers `Recognition {
   item_kind, confidence: u8 (0..=100; 0 is "not mine", `Recognition::not_mine()`), group: Option<GroupKey>, positions:
@@ -64,7 +67,16 @@ pub trait ContentType: Send + Sync {
   names.
 - `icon` reads the item as an `ItemRecord` map (`ItemRecord::from_map`).
 - `probe` reads technical facts: `Probed { facts: Map, shape: Option<Shape>, times: Vec<TimeValue>, facets:
-  Vec<FacetValue> }`. `thumbnail` answers an `Image` no larger than `edge` on its longer side.
+  Vec<FacetValue>, parts: Vec<Part> }` (a video's chapters, a book's table of contents). `thumbnail` answers an `Image`
+  no larger than `edge` on its longer side.
+- Parts a person makes: an item kind lists the slices its type can make of it, `SelectorDef { kind (names::selector),
+  title, syntax, examples }`; the core offers a person only those kinds. `check_selector(item_kind, selector)` checks a
+  declared kind's value and answers it in its plain form (`bad_value` naming what is wrong; the core's kinds through
+  `selector::normalise`); the default answers `unsupported`. `select(item_kind, input, selector)` answers the slice's
+  bytes in the item's own format, for a type that cuts its format (a capture's matching frames); `item_kind` is the
+  whole's. The suite checks every example of every declared kind, and that a checked value checks again to itself.
+- **Every slot is in the kind's table hash, defaulted ones too**: adding a slot to a kind refuses every extension
+  built before it at load.
 
 ## `areyto_metadata` (`kinds::metadata`)
 
@@ -165,8 +177,10 @@ pub trait EnrichInput: Send {
   (names::input), compute: Vec<String> (names::compute), sends_content, model: Option<ModelInfo { name, version,
   licence }>, when (names::when) }`. `Applies { content_types, item_kinds, structures, temporalities, formats }`
   matches an item when every non-empty list names it.
-- `Job { id, item: ItemRef, device, options: Map }`. `Enrichment { facets, entities, relations, places, times, parts:
-  Vec<DerivedPart>, sensitivity: Option<Sensitivity>, notices }`. Every value is of a facet in `produces` and names
+- `Job { id, item: ItemRef, device, options: Map, selector: Option<Selector> }`: `selector` is set when the item is a
+  part, whose bytes `input` serves as its whole's; the enricher reads only its slice. `Enrichment { facets, entities,
+  relations, places, times, parts: Vec<Part>, sensitivity: Option<Sensitivity>, notices }`; a part an enricher reports
+  is kept until its next run stops reporting it. Every value is of a facet in `produces` and names
   `enricher:<id>` as its source (`names::source::of`). `FrameSpec { edge, count, every_ms, units }`; `FrameList {
   frames: Vec<FrameInfo { index, width, height, at_ms, unit }> }`.
 - An enricher never decodes video and never opens a path: it reads through `input`.
@@ -249,8 +263,8 @@ pub trait PlayEvents: Send {
 - `ItemRef { id, source, key, content_type, item_kind }` (all but `id` optional); `ItemRef::for_key(key)`.
 - `ItemRecord { id, content_type, item_kind, format, shape, facts: Map, record: Record }`: the map `icon`, `fit` and
   `EnrichInput::record` carry. `to_map() -> Result<Map, ValueError>`, `from_map(&Map) -> Result<ItemRecord, MapError>`.
-- `Record { fields: Map (keyed by facet id), ids: Map, people: Vec<Person>, positions, times, places, artwork:
-  Vec<ArtRef>, children: Vec<Map> }`; `Person { name, role, character, ids }`.
+- `Record { fields: Map (keyed by facet id), ids: Map, people: Vec<Person>, positions, times, places, parts: Vec<Part>
+  (a cue sheet's tracks), artwork: Vec<ArtRef>, children: Vec<Map> }`; `Person { name, role, character, ids }`.
 - `GroupKey { kind, key, title, index }`, `Image { mime, bytes: Bytes }`, `IconRef { symbol, art: Option<ArtRef>, svg }`
   (one set; none: the generic icon; `IconRef::symbol(name)`), `ArtRef { kind (names::art), key, url, provider }`,
   `Notice { level (names::level), subject, text }` (`Notice::warning(subject, text)`).
@@ -278,8 +292,15 @@ pub trait PlayEvents: Send {
   Option<Anchor>, at: Option<Timestamp>, model }` (`node` and `at` the core fills).
 - `Anchor { kind (names::anchor), unit, x, y, w, h, start_ms, end_ms, first, last, key, start, end }`. `Entity { id,
   type, label, properties, merged_from }` (the Rust field is `kind`, crossing as `type`). `Relation { from, to, kind,
-  weight, facets, anchor }`. `Sensitivity { level (names::sensitivity), reasons, source }`. `DerivedPart { key, title,
-  item_kind, selector: Selector { kind (names::selector), value }, facets }`.
+  weight, facets, anchor }`. `Sensitivity { level (names::sensitivity), reasons, source }`.
+- `Part { key, title, item_kind, selector: Selector { kind (names::selector), value }, positions, facets, times }`: an
+  entry inside an item (a track, a chapter, a flow), which the core keeps as an item whose parent is the whole and
+  whose bytes are the whole's sliced by `selector`. `key` is stable across runs of the provider reporting it.
+- `selector` reads the core's kinds: `time` `START_MS-END_MS` or `START_MS-` (`time(value) -> TimeRange { start_ms,
+  end_ms }`), `units` `FIRST-LAST` from zero, both included (`units(value) -> (u32, u32)`), `region` `X,Y,W,H` as
+  fractions inside the picture (`region(value) -> Region`), each `bad_value` naming the value it refused;
+  `normalise(&Selector)` writes one back plainly (`unsupported` for a type's kind: `flow`, `filter`).
+  `Selector::{time, units, region}` build them; `Selector::start()` is where a time or units slice starts.
 - `TimeValue { start: Timestamp, end, reason (names::time_reason), precision (default second), tz, source }`.
 - `PlaceValue { geometry: Geometry, reason (names::place_reason), accuracy_m, name: Option<PlaceName>, via, entity }`;
   `Geometry { kind (names::geometry), point: Option<Point { lat, lon, alt }>, bbox: Option<BBox { west, south, east,
@@ -305,7 +326,8 @@ pub trait PlayEvents: Send {
   every failure). A suite never panics on a provider's answer. `suites::source` writes only under the key
   `areyto-suite/`, and only through capabilities the source lists.
 - `mocks`: `MockStream::new(bytes)` (seeks); `MockContentType` (type `mock`, `*.mock`; item kinds `mockstill` single,
-  `mockbook` sequence read `rtl`, `mockclip` recorded stream, `mockset` container; `probes()`, `item(kind) -> Map`);
+  `mockbook` sequence read `rtl`, cut by `units`, `mockclip` recorded stream, cut by `time`, `mockscene` a clip's part,
+  `mockset` container; `check_selector` normalises a declared core kind; `probes()`, `item(kind) -> Map`);
   `MemorySource::with_files(..)` (pages of two; `write`, `create`, `remove`, `seek`; `access(writable) -> MemoryAccess`,
   `enrich_input(key) -> MemoryInput`); `MockMetadata::{embedded(), sidecar()}` (a `#title` line; a `<key>.meta` file it
   also writes); `MockVocabulary`; `MockEnricher` (labels from words; `secret` makes it secret); `MockConverter` (edges

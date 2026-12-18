@@ -7,9 +7,9 @@ documentation lives with the source at <https://github.com/Boriken-Dev/areyto>.
 No Cargo features. MSRV: Rust 1.100. Depends on `areyto-api`, `rusqlite` 0.41 (SQLite bundled: built from source,
 FTS5 and R*Tree compiled in) and `sha2` 0.10.
 
-Imports: the root re-exports `Item`, `SqliteStore`, `Store`, `EntryRow`, `QueryResult`, `FacetCount`, and defines
+Imports: the root re-exports `Item`, `PartOf`, `SqliteStore`, `Store`, `EntryRow`, `QueryResult`, `FacetCount`, and defines
 `Error`, `Result` and `Settings`. Public modules: `access`, `collections`, `entities`, `facets`, `geocode`, `hash`, `icon`, `jobs`,
-`library`, `merge`, `model`, `pair`, `places`, `playlists`, `profile`, `query` (with `query::text`), `registry`,
+`library`, `merge`, `model`, `pair`, `parts`, `places`, `playlists`, `profile`, `query` (with `query::text`), `registry`,
 `scan`, `state`, `store` (with `store::sqlite`), `times`, `views`. The core names no content type: a test fails if its
 source quotes one. It takes providers as the kinds' traits, never through a loader, and never opens a path.
 
@@ -24,6 +24,9 @@ pub trait Store: Send {
     fn declare_facets(&mut self, type_id: &str, defs: &[FacetDef]) -> Result<Vec<Notice>>;
     fn facet_def(&self, id: &str) -> Result<Option<FacetDef>>;
     fn write_layer(&mut self, item: &str, source: &str, layer: &Enrichment) -> Result<()>;
+    fn put_parts(&mut self, parent: &str, layer: &str, parts: &[(Item, Enrichment)]) -> Result<Vec<String>>;
+    fn parts(&self, item: &str) -> Result<Vec<Item>>;
+    fn remove_item(&mut self, id: &str) -> Result<()>;
     fn reject(&mut self, item: &str, facet: &str, value: &str, source: &str) -> Result<()>;
     fn values(&self, item: &str) -> Result<Vec<FacetValue>>;
     fn query(&self, query: &Query) -> Result<QueryResult>;
@@ -56,7 +59,7 @@ pub trait Store: Send {
 
 - `write_layer` replaces everything `source` (`enricher:<id>`, `metadata:<id>`, `person:<id>`) said about `item`: its
   facet values, relations, times and places, with `source` written as each value's source. Entities are shared across
-  items and replaced by id. Parts and sensitivity in the `Enrichment` are not stored here. A facet value must be text,
+  items and replaced by id. Parts and sensitivity in the `Enrichment` are not stored here (`parts::write` stores parts). A facet value must be text,
   a number or a bool (`Error::Invalid` otherwise); a place needs a point, a box or a track.
 - `reject` records that a person says a value is wrong: `values` and every query hide it, whoever wrote it, through
   later reruns. `values` answers what stands, ordered by facet, value, source.
@@ -82,6 +85,12 @@ pub trait Store: Send {
   saw it; `item` is absent when nothing recognised it, `gone` (Unix seconds) when it was no longer listed.
 - `put_record`/`records` keep each layer's whole `Record` for an item (one per layer); `put_link` keeps one
   `MetaLink` per item and provider. `write_layer` clears the layer's stale mark.
+- `put_parts` replaces the parts `layer` reported of `parent` in one transaction: each `(Item, Enrichment)` is stored
+  with its values as `layer`'s, a part `layer` no longer reports is removed, and the ids of parts new to the store are
+  answered. `parts(item)` answers an item's parts by first position (decimal index), then `Selector::start`, then key.
+  `remove_item` removes an item, its parts, and every row about it (values, texts, relations, times, places, records,
+  links, stale marks, jobs, collection memberships, personal state). A catalog made before parts gains the
+  `part_layer` column when opened.
 - `put_job` inserts a job whose `id` is 0 and answers its id, else replaces it; `jobs` orders by priority (highest
   first), then id. `duplicates` groups items with the same `hash`, ids sorted, groups sorted.
 - `SqliteStore::open(path: &Path, settings: Settings) -> Result<SqliteStore>` (the file is created if missing),
@@ -93,8 +102,9 @@ pub trait Store: Send {
 pub struct Item { pub id: String, pub content_type: String, pub item_kind: String, pub shape: Shape,
                   pub title: Option<String>, pub library: Option<String>, pub parent: Option<String>,
                   pub source: Option<SourceRef>, pub format: Option<String>, pub hash: Option<String>,
-                  pub icon: Option<IconRef>, pub positions: Vec<Position> }
+                  pub icon: Option<IconRef>, pub positions: Vec<Position>, pub part_of: Option<PartOf> }
 pub struct SourceRef { pub source: String, pub key: String, pub stamp: String }
+pub struct PartOf { pub layer: String, pub key: String, pub selector: Selector }
 impl Item {
     pub fn new(id: &str, content_type: &str, item_kind: &str, shape: Shape) -> Item;
     pub fn reference(&self) -> ItemRef;     // as a provider's slot names it
@@ -103,9 +113,35 @@ impl Item {
 pub struct Settings { pub max_zoom: u8, pub max_buckets: u32 }  // defaults Settings::MAX_ZOOM (20), MAX_BUCKETS (10 000)
 ```
 
-`Item`, `SourceRef` and `Settings` derive `ToValue`, `FromValue` and `Schema`, `Settings`' defaults in the schema. A
-scanned item's id is `<library>:<source>:<key>`; a container's is `<library>:group:<type>:<kind>:<key>`. A container
-has no `source`.
+`Item`, `SourceRef`, `PartOf` and `Settings` derive `ToValue`, `FromValue` and `Schema`, `Settings`' defaults in the
+schema. A scanned item's id is `<library>:<source>:<key>`; a container's is `<library>:group:<type>:<kind>:<key>`. A
+container has no `source`. A part's id is `<whole>#<layer>#<key>` (`parts::id`); its `parent` is the whole, its
+`source` and `format` the whole's, and `part_of` says which layer made it and which slice it is.
+
+## Parts (`parts`)
+
+```rust
+pub fn id(parent: &str, layer: &str, key: &str) -> String;
+pub fn item(providers: &Providers, parent: &Item, layer: &str, part: &Part) -> (Item, Enrichment);
+pub fn write(store: &mut dyn Store, providers: &Providers, parent: &str, layer: &str, parts: &[Part])
+    -> Result<Vec<String>>;
+pub fn check(providers: &Providers, whole: &Item, selector: Selector) -> Result<Selector>;
+pub fn create(store: &mut dyn Store, providers: &Providers, person: &str, parent: &str, title: &str,
+    selector: Selector) -> Result<Item>;
+pub fn edit(store: &mut dyn Store, providers: &Providers, person: &str, id: &str, title: Option<&str>,
+    selector: Option<Selector>) -> Result<Item>;
+pub fn delete(store: &mut dyn Store, person: &str, id: &str) -> Result<()>;
+```
+
+- A provider's parts (`Probed::parts` as `type:<id>`, `Record::parts` as `metadata:<id>`, `Enrichment::parts` as
+  `enricher:<id>`) are written by `write` after their layer: the part's shape is its item kind's (the whole's when
+  the type does not describe that kind), its facets and times its own values under the same layer.
+- `check`: a selector kind the whole's item kind does not declare is `Error::Invalid` naming the kind and the
+  declared ones; then the type's `check_selector` answers its plain form (`bad_value` or `unsupported` is
+  `Error::Invalid`, anything else `Error::Provider`).
+- `create` makes a part of the whole's item kind, keyed `1`, `2`, … in `person`'s layer (`person:<id>`); a part of a
+  part is `Error::Invalid`. `edit` and `delete` change only parts `person` made: another's, or a provider's, is
+  `Error::Invalid`; a provider's part changes when the provider runs again.
 
 ## Queries (`query`, `query::text`)
 
@@ -123,7 +159,8 @@ pub fn text::parse(source: &str) -> Result<Query>;
   wholly inside), `DURING` (`2026`, `2026-12`, `2026-12-05`, or `FROM..TO`: overlaps), `TEXT` (words, full-text),
   `EXISTS`. An unknown operator is `Error::Invalid`.
 - `field`: `TYPE` `type`, `KIND` `kind`, `TEMPORALITY`, `STRUCTURE` (the item's own); `ANY_TEXT` `*` (with `TEXT`);
-  `ANY_TIME` `time` and `ANY_PLACE` `place`. Any other facet with `DURING` is a time's reason, with `WITHIN` a place's.
+  `ANY_TIME` `time` and `ANY_PLACE` `place`; `PART` `part`, the layer that made a part (`part exists` matches every
+  part, in `not` every whole). Any other facet with `DURING` is a time's reason, with `WITHIN` a place's.
 - Text form: `facet:value`, `facet:op:value` (`under`, `within`, `during`, `in`, `text`, `exists`), `facet>=value`
   and the other comparisons, `-term` for `not`, a bare word for `* text word`, double quotes around spaces. An
   unterminated quote or a term with no facet is `Error::Invalid`.
@@ -179,7 +216,8 @@ changed: Vec<String>, unchanged, gone, unrecognised: usize, containers: Vec<Stri
   wins, then higher priority, then the type id; an equal confidence is a notice naming both. Nothing: unrecognised.
 - The item kind's shape, refined by the recognition's and then by `probe`'s (`refine(&Shape, Option<&Shape>)`:
   nested detail merges, lists are replaced). A `group` makes its container the first time (its title the group's).
-  `probe`'s facets and times are the layer `type:<id>`; an unsupported `probe` is skipped.
+  `probe`'s facets and times are the layer `type:<id>`, its parts that layer's parts; an unsupported `probe` is
+  skipped. `ScanReport::new` also holds the parts of every new or changed item, for their enrichers.
 - Then `pair::pair`, then the icon (`icon::resolve`: the preferred linked metadata provider, the type, the kind). A
   provider's failure is a notice and the scan goes on; a store failure or an unregistered source ends it.
 
@@ -232,7 +270,7 @@ pub fn hash::of_stream(stream: &mut dyn ByteStream) -> Result<String, ProviderEr
 - `task` is `jobs::HASH` or `enricher:<id>`. `state::{QUEUED, RUNNING, DONE, FAILED, STALE, BLOCKED}`;
   `priority::{PERSON (20), INGEST (10), IDLE (0)}`.
 - `queue_new` queues, for each item with bytes, the hash and every `ingest` enricher whose `applies_to` covers it,
-  skipping a job already queued. `applies`: an empty list covers everything; an entry covers an item when each of
+  skipping a job already queued; a part gets no hash (its bytes are its whole's). `applies`: an empty list covers everything; an entry covers an item when each of
   its non-empty lists names it (formats by `formats::matches`).
 - `refresh_models` asks each enricher's `describe` anew; each done job with another model version becomes `stale`,
   its layer is marked stale, and a rerun is queued at `IDLE`.
@@ -240,7 +278,9 @@ pub fn hash::of_stream(stream: &mut dyn ByteStream) -> Result<String, ProviderEr
   it, or with no device in the profile, is `blocked` with a `reason`. Jobs run in waves (an enricher after the jobs
   of those it `requires`, for the same item), each device on as many threads as its concurrency; the store is
   written from the calling thread. Results become the layer `enricher:<id>`, its places named first by
-  `geocode::name_layer`; the hash fills `Item::hash`.
+  `geocode::name_layer`, its parts written by `parts::write`; the hash fills `Item::hash`. The jobs queued for new
+  parts run before `run` returns. A job on a part carries the part's selector in `enricher::Job::selector`, and its
+  input serves the whole's bytes.
 
 ## Access (`access`)
 
