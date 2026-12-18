@@ -5,6 +5,8 @@
 
 use std::io::Read;
 
+pub mod write;
+
 use pcap_parser::pcapng::Block;
 use pcap_parser::traits::PcapNGPacketBlock;
 use pcap_parser::{PcapBlockOwned, PcapError, create_reader};

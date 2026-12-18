@@ -4,8 +4,9 @@ Header-file-style reference for the `areyto-kit` crate: every public item with i
 the crate can be used without reading its source. It ships inside the package and is self-contained. Development
 documentation lives with the source at <https://github.com/Boriken-Dev/areyto>.
 
-Feature `fetch` (off by default): the `fetch` module, adding `ureq` 3.6 (rustls) and `sha2` 0.10. MSRV: Rust 1.100.
-Without it, depends on `areyto-api` only. Modules: `chapters`, `cue`, `dates`, `fetch`; the root holds the readers. No `unsafe`: `#![forbid(unsafe_code)]`.
+Feature `fetch` (off by default): the `fetch` module, adding `ureq` 3.6 (rustls) and `sha2` 0.10. Feature `capture`
+(off by default): the `capture` module, adding `pcap-parser` 0.17. MSRV: Rust 1.100. Without them, depends on
+`areyto-api` only. Modules: `capture`, `chapters`, `cue`, `dates`, `fetch`; the root holds the readers. No `unsafe`: `#![forbid(unsafe_code)]`.
 
 ## `Reader`
 
@@ -120,6 +121,32 @@ pub fn day(at: Timestamp) -> String;
   is read as UTC: a zone or fraction after it is ignored. Anything else is `None`.
 - `day`: the UTC day `at` falls on, `YYYY-MM-DD` (four digits of year up to 9999).
 
+## `capture` (feature `capture`)
+
+A capture is untrusted input: the walk reads through a buffer of `BUFFER` bytes and refuses a larger block
+before reading more.
+
+```rust
+pub const BUFFER: usize = 256 * 1024;
+pub fn walk(reader: impl Read + Send) -> Result<Walk, Stop>;    // frames(reader, |_| true)
+pub fn frames(reader: impl Read + Send, visit: impl FnMut(Frame<'_>) -> bool) -> Result<Walk, Stop>;
+pub struct Frame<'a> { index: u64, interface: usize, link: i32, at: Option<(i64, u32)>, data: &'a [u8], original: u32 }
+pub fn magic(head: &[u8]) -> Option<&'static str>;          // "pcap" or "pcapng"
+pub fn link_name(link: i32) -> String;                      // "ethernet", "linux_sll", ...; else "linktype_<n>"
+pub fn time(units: u64, resolution: u64, offset: i64) -> (i64, u32);   // seconds and nanoseconds
+pub struct Walk { format: &'static str, interfaces: Vec<Interface>, packets: u64, first, last: Option<(i64, u32)> }
+pub struct Interface { link: i32, resolution: u64, offset: i64, packets: u64 }
+pub enum Stop { NotCapture, TooLarge, Malformed(String), Read }
+```
+
+- A legacy capture has one interface, its resolution micro- or nanoseconds by its magic; its `thiszone` is ignored,
+  as libpcap does. A pcapng interface's resolution and offset come from its `if_tsresol` and `if_tsoffset`.
+- A simple packet block counts as a packet of the first interface and carries no time (`at: None`).
+- `frames` shows each packet in file order: `index` from 0 across interfaces, `data` the captured bytes (padding
+  trimmed, at most the original length), `original` the length on the wire. The visitor answering `false` ends the walk
+  there, `Ok` with what was counted so far, that frame included.
+- `Malformed` names what was malformed, never the bytes.
+
 ## `fetch` (feature `fetch`)
 
 ```rust
@@ -131,6 +158,7 @@ pub fn sha256(reader: impl Read) -> io::Result<(String, u64)>;                  
 pub struct Latest<'a> { pub url: &'a str, pub max_size: u64 }                  // Copy, Eq
 pub fn fetch_latest(file: &Latest<'_>, dest: &Path) -> io::Result<(String, u64)>;   // digest, size
 ```
+
 
 - `fetch`: `Kept` when `dest` already has the pinned size and digest (no request is made). Otherwise creates `dest`'s
   folders, downloads into `<dest>.part` reading at most `size + 1` bytes, and renames it to `dest` when size and

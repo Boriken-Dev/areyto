@@ -15,6 +15,8 @@ What areyto's providers share, so each format crate reads a source's bytes the w
   core lends a metadata provider. `Memory` answers bytes a slot built as a stream that seeks.
 - **Errors that keep their meaning**: `from_io` turns an `std::io::Error` into the provider error of the same meaning
   (not found, refused, unsupported, bad value, busy).
+- **Captures** (feature `capture`): `capture::frames` walks a pcap or pcapng capture frame by frame through a buffer
+  of a fixed size, for the type that probes captures and the targets that replay or stream them.
 - **Chapters**: `chapters::parts` makes a recording's chapters parts timed to the next, for any type reading a
   container's chapter list.
 - **Cue sheets**: `cue::parse` reads a sheet's album and tracks, and `cue::parts` makes each track of one file a part
@@ -31,7 +33,8 @@ What areyto's providers share, so each format crate reads a source's bytes the w
 areyto-kit = { git = "https://github.com/Boriken-Dev/areyto" }
 ```
 
-Feature `fetch` (off by default) adds the `fetch` module, with `ureq` over rustls and `sha2`.
+Feature `fetch` (off by default) adds the `fetch` module, with `ureq` over rustls and `sha2`. Feature `capture` (off
+by default) adds the `capture` module, with `pcap-parser`.
 
 ## Quick start
 
@@ -57,6 +60,7 @@ assert_eq!(tail, "789");
 | `Reader` | a lent `ByteStream` as `Read + Seek`: `new`, `at`, `position`, `size` |
 | `KeyReader` | a key of a lent `SourceAccess` as `Read + Seek`: `new`, `position` |
 | `from_io` | an `io::Error` as a `ProviderError` |
+| `capture::frames`, `walk`, `Frame`, `magic`, `link_name` | (feature `capture`) a capture's frames, its interfaces and times |
 | `chapters::parts`, `chapters::Chapter` | a recording's chapters as timed parts |
 | `cue::parse`, `cue::tracks_of`, `cue::parts` | a cue sheet's tracks, those of one file, and each as a timed part |
 | `dates::parse`, `dates::date`, `dates::Span`, `dates::day` | a written date as the span it names: start, end, precision; a time as its day |

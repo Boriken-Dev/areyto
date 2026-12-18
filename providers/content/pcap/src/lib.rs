@@ -12,7 +12,7 @@
 
 pub mod flow;
 pub mod slice;
-pub mod walk;
+pub use areyto_kit::capture as walk;
 
 extern crate alloc;
 

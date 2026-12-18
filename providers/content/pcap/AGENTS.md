@@ -43,26 +43,7 @@ pub mod facet { LINK_TYPE = "link_type", PACKETS = "packets", INTERFACES = "inte
 
 ## The walk (`walk`)
 
-```rust
-pub const BUFFER: usize = 256 * 1024;
-pub fn walk(reader: impl Read + Send) -> Result<Walk, Stop>;    // frames(reader, |_| true)
-pub fn frames(reader: impl Read + Send, visit: impl FnMut(Frame<'_>) -> bool) -> Result<Walk, Stop>;
-pub struct Frame<'a> { index: u64, interface: usize, link: i32, at: Option<(i64, u32)>, data: &'a [u8], original: u32 }
-pub fn magic(head: &[u8]) -> Option<&'static str>;          // "pcap" or "pcapng"
-pub fn link_name(link: i32) -> String;                      // "ethernet", "linux_sll", ...; else "linktype_<n>"
-pub fn time(units: u64, resolution: u64, offset: i64) -> (i64, u32);   // seconds and nanoseconds
-pub struct Walk { format: &'static str, interfaces: Vec<Interface>, packets: u64, first, last: Option<(i64, u32)> }
-pub struct Interface { link: i32, resolution: u64, offset: i64, packets: u64 }
-pub enum Stop { NotCapture, TooLarge, Malformed(String), Read }
-```
-
-- A legacy capture has one interface, its resolution micro- or nanoseconds by its magic; its `thiszone` is ignored,
-  as libpcap does. A pcapng interface's resolution and offset come from its `if_tsresol` and `if_tsoffset`.
-- A simple packet block counts as a packet of the first interface and carries no time (`at: None`).
-- `frames` shows each packet in file order: `index` from 0 across interfaces, `data` the captured bytes (padding
-  trimmed, at most the original length), `original` the length on the wire. The visitor answering `false` ends the walk
-  there, `Ok` with what was counted so far, that frame included.
-- `Malformed` names what was malformed, never the bytes.
+`walk` is `areyto_kit::capture` (the kit's feature `capture`), re-exported: its API is in the kit's `AGENTS.md`.
 
 ## Flows (`flow`)
 

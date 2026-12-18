@@ -107,10 +107,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - `areyto-content-pcap` slices: a capture is cut by time, by flow, or by a `tcpdump` capture filter compiled to BPF
   and run in memory (`pktbaffle`, no libpcap), into a capture of the frames kept in the whole's own format.
 - `areyto-kit` `Memory`, bytes a slot built answered as a stream that seeks.
+- `areyto_kit::capture` (feature `capture`): the capture walk and the pcapng and pcap writers.
 
 ### Changed
 
 - The map's clusters count items, once per cell, rather than places.
+- `areyto-content-pcap`'s `walk` is `areyto_kit::capture`, re-exported.
 - `DerivedPart` is `Part`, with positions and times; the `pages` selector is `units`. The content type kind gains two
   slots, so a content type extension is rebuilt against this version.
 - Metadata paired with an item writes its record's times and places beside its facets, so a photo's GPS position
