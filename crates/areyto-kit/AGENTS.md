@@ -25,8 +25,26 @@ impl Seek for Reader<'_>;
 - `seek` uses the stream's `seek` slot, and `SeekFrom::End` also its size. A stream without the slot answers
   `Unsupported`, as does `End` on a stream of unknown size; reading forward still works. A seek to the current
   offset calls nothing. A seek before the start is `InvalidInput`.
-- A provider error crossing into `io` becomes `Unsupported` when it was `unsupported`, otherwise `Other`, with the
-  error's text.
+- A provider error crossing into `io` keeps its meaning through `from_io`: `not_found` → `NotFound`, `refused` →
+  `PermissionDenied`, `unsupported` → `Unsupported`, `bad_value` → `InvalidData`, `busy` → `TimedOut` (never
+  `Interrupted`, which std's read loops retry), anything else → `Other`; the error's text is kept.
+
+## `KeyReader`
+
+```rust
+pub struct KeyReader<'a>;   // Debug (shows the key and offset)
+impl<'a> KeyReader<'a> {
+    pub fn new(access: &'a mut dyn SourceAccess, key: &str) -> KeyReader<'a>;   // from offset 0
+    pub fn position(&self) -> u64;
+}
+impl Read for KeyReader<'_>;
+impl Seek for KeyReader<'_>;
+```
+
+- `read` asks `access.read(key, position, buf)`; an answer out of range is `InvalidData`; errors cross as for
+  `Reader` (a missing key is `NotFound`).
+- `seek` only moves the offset, calling nothing, except `SeekFrom::End`, which asks `access.stat(key)` for the size
+  (`Unsupported` when the entry has none). A seek before the start is `InvalidInput`; past the end, reads answer 0.
 
 ## `from_io`
 

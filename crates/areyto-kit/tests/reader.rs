@@ -75,3 +75,29 @@ fn io_errors_keep_their_meaning() {
     let missing = from_io(&io::Error::new(io::ErrorKind::NotFound, "no such key"));
     assert!(missing.to_string().contains("no such key"), "{missing}");
 }
+
+#[test]
+fn a_key_of_a_lent_source_reads_and_seeks() {
+    use areyto_api::testing::mocks::MemorySource;
+    use areyto_kit::KeyReader;
+
+    let source = MemorySource::with_files([("a/b.bin", b"0123456789".as_slice())]);
+    let mut access = source.access(false);
+    let mut reader = KeyReader::new(&mut access, "a/b.bin");
+    let mut two = [0; 2];
+    reader.read_exact(&mut two).unwrap();
+    assert_eq!((&two, reader.position()), (b"01", 2));
+    assert_eq!(reader.seek(SeekFrom::End(-3)).unwrap(), 7);
+    let mut rest = Vec::new();
+    reader.read_to_end(&mut rest).unwrap();
+    assert_eq!(rest, b"789");
+
+    let mut missing = KeyReader::new(&mut access, "nope");
+    let e = missing.read(&mut two).unwrap_err();
+    assert_eq!(e.kind(), io::ErrorKind::NotFound);
+    assert_eq!(
+        from_io(&e).status,
+        error::not_found("x").status,
+        "the meaning survives the round trip"
+    );
+}

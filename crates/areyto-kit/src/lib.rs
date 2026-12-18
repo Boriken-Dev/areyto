@@ -2,6 +2,8 @@
 //!
 //! - [`Reader`]: a lent [`ByteStream`] as [`std::io::Read`] and [`std::io::Seek`], so a format crate
 //!   that reads from a reader can read a source's bytes.
+//! - [`KeyReader`]: a key of a lent [`SourceAccess`] as [`std::io::Read`] and [`std::io::Seek`],
+//!   so a metadata provider can parse the file it is lent.
 //! - [`from_io`]: an [`std::io::Error`] as a [`ProviderError`] of the matching meaning.
 //! - [`dates`]: a calendar date written in metadata (`2010`, `2010-07`, `2010-07-16`,
 //!   `2010:07:16 12:30:00`) as the span of time it names.
@@ -14,8 +16,9 @@ pub mod dates;
 
 use std::io::{self, Read, Seek, SeekFrom};
 
+use areyto_api::guatiao::Status;
 use areyto_api::guatiao::library::ProviderError;
-use areyto_api::{ByteStream, error};
+use areyto_api::{ByteStream, SourceAccess, error};
 
 /// A lent [`ByteStream`] read through [`std::io`].
 ///
@@ -95,6 +98,82 @@ impl Seek for Reader<'_> {
     }
 }
 
+/// A key of a lent [`SourceAccess`] read through [`std::io`]: how a metadata provider parses a file
+/// the core lends it by key.
+///
+/// Each read asks the source for the bytes at the current offset; seeking from the end asks for
+/// the key's size with `stat`.
+pub struct KeyReader<'a> {
+    access: &'a mut dyn SourceAccess,
+    key: String,
+    at: u64,
+}
+
+impl core::fmt::Debug for KeyReader<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("KeyReader")
+            .field("key", &self.key)
+            .field("at", &self.at)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<'a> KeyReader<'a> {
+    /// A reader over `key`, from offset 0.
+    pub fn new(access: &'a mut dyn SourceAccess, key: &str) -> KeyReader<'a> {
+        KeyReader {
+            access,
+            key: key.to_string(),
+            at: 0,
+        }
+    }
+
+    /// The offset the next read starts at.
+    pub fn position(&self) -> u64 {
+        self.at
+    }
+}
+
+impl Read for KeyReader<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.access.read(&self.key, self.at, buf).map_err(to_io)?;
+        let n = usize::try_from(n)
+            .ok()
+            .filter(|n| *n <= buf.len())
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "a source answered a read length out of range",
+                )
+            })?;
+        self.at += n as u64;
+        Ok(n)
+    }
+}
+
+impl Seek for KeyReader<'_> {
+    fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
+        let target = match pos {
+            SeekFrom::Start(offset) => Some(offset),
+            SeekFrom::Current(delta) => self.at.checked_add_signed(delta),
+            SeekFrom::End(delta) => {
+                let size = self
+                    .access
+                    .stat(&self.key)
+                    .map_err(to_io)?
+                    .size
+                    .ok_or_else(|| {
+                        io::Error::new(io::ErrorKind::Unsupported, "the key's size is unknown")
+                    })?;
+                size.checked_add_signed(delta)
+            }
+        }
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "a seek before the start"))?;
+        self.at = target;
+        Ok(target)
+    }
+}
+
 /// An [`io::Error`] as a provider error of the same meaning.
 ///
 /// The error's own text is kept: a provider writes messages that name what failed, never the
@@ -115,12 +194,17 @@ pub fn from_io(e: &io::Error) -> ProviderError {
     }
 }
 
-/// A provider error as an [`io::Error`], for a reader handed to a format crate.
+/// A provider error as an [`io::Error`], for a reader handed to a format crate: of the kind
+/// [`from_io`] turns back into the same meaning. Busy is `TimedOut`, never `Interrupted`, which
+/// std's read loops retry without end.
 fn to_io(e: ProviderError) -> io::Error {
-    let kind = if error::is_unsupported(&e) {
-        io::ErrorKind::Unsupported
-    } else {
-        io::ErrorKind::Other
+    let kind = match e.status {
+        Status::GUATIAO_ERR_NOT_FOUND => io::ErrorKind::NotFound,
+        Status::GUATIAO_ERR_REFUSED => io::ErrorKind::PermissionDenied,
+        Status::GUATIAO_ERR_UNSUPPORTED => io::ErrorKind::Unsupported,
+        Status::GUATIAO_ERR_BAD_VALUE => io::ErrorKind::InvalidData,
+        Status::GUATIAO_ERR_BUSY => io::ErrorKind::TimedOut,
+        _ => io::ErrorKind::Other,
     };
     io::Error::new(kind, e.to_string())
 }
