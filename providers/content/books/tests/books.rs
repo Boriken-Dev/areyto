@@ -486,3 +486,117 @@ fn what_is_not_a_book_or_too_big_is_said_so() {
         ("page", None, "fixed", "ltr", "none")
     );
 }
+
+/// An EPUB of `sections` documents whose table of contents opens each `(label, href)`.
+fn epub_with_contents(sections: usize, contents: &[(&str, &str)]) -> Vec<u8> {
+    let manifest: String = (0..sections)
+        .map(|i| {
+            format!(r#"<item id="s{i}" href="s{i}.xhtml" media-type="application/xhtml+xml"/>"#)
+        })
+        .collect();
+    let spine: String = (0..sections)
+        .map(|i| format!(r#"<itemref idref="s{i}"/>"#))
+        .collect();
+    let opf = format!(
+        r#"<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Chapters</dc:title></metadata>
+  <manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>{manifest}</manifest>
+  <spine>{spine}</spine></package>"#
+    );
+    let links: String = contents
+        .iter()
+        .map(|(label, href)| format!(r#"<li><a href="{href}">{label}</a></li>"#))
+        .collect();
+    let nav = format!(
+        r#"<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body>
+<nav epub:type="toc"><ol>{links}</ol></nav></body></html>"#
+    );
+    let bodies: Vec<(String, String)> = (0..sections)
+        .map(|i| {
+            (
+                format!("OEBPS/s{i}.xhtml"),
+                format!("<html><body><p>{i}</p></body></html>"),
+            )
+        })
+        .collect();
+    let mut entries: Vec<(&str, &str)> = vec![
+        ("mimetype", "application/epub+zip"),
+        ("META-INF/container.xml", CONTAINER),
+        ("OEBPS/content.opf", &opf),
+        ("OEBPS/nav.xhtml", &nav),
+    ];
+    entries.extend(bodies.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+    zip(&entries)
+}
+
+fn chapter_parts(bytes: &[u8]) -> Vec<(String, String, String)> {
+    Books
+        .probe(&mut MockStream::new(bytes.to_vec()))
+        .expect("a probe")
+        .parts
+        .into_iter()
+        .map(|p| (p.item_kind, p.title, p.selector.value))
+        .collect()
+}
+
+#[test]
+fn an_epub_s_contents_are_chapters_covering_its_spine() {
+    let three = epub_with_contents(
+        3,
+        &[
+            ("One", "s0.xhtml"),
+            ("Two", "s1.xhtml"),
+            ("Three", "s2.xhtml"),
+        ],
+    );
+    let chapter =
+        |title: &str, units: &str| ("chapter".to_string(), title.to_string(), units.to_string());
+    assert_eq!(
+        chapter_parts(&three),
+        [
+            chapter("One", "0-0"),
+            chapter("Two", "1-1"),
+            chapter("Three", "2-2")
+        ]
+    );
+    // A chapter runs to the next one; a heading inside a chapter's document is that chapter's.
+    let five = epub_with_contents(
+        5,
+        &[
+            ("Opening", "s0.xhtml"),
+            ("Middle", "s1.xhtml"),
+            ("End", "s3.xhtml"),
+            ("End, part two", "s3.xhtml#two"),
+        ],
+    );
+    assert_eq!(
+        chapter_parts(&five),
+        [
+            chapter("Opening", "0-0"),
+            chapter("Middle", "1-2"),
+            chapter("End", "3-4")
+        ]
+    );
+}
+
+#[test]
+fn a_book_is_cut_into_units_only() {
+    use areyto_api::facets::Selector;
+    let check = |kind: &str, s: Selector| Books.check_selector(kind.to_string(), s);
+    assert_eq!(
+        check(kind::BOOK, Selector::units(1, 2)).ok(),
+        Some(Selector::units(1, 2))
+    );
+    assert_eq!(
+        check(kind::COMIC, Selector::units(0, 0)).ok(),
+        Some(Selector::units(0, 0))
+    );
+    for (kind, selector) in [
+        (kind::BOOK, Selector::time(0, None)),
+        (kind::CHAPTER, Selector::units(0, 1)),
+        (kind::BOOK_SERIES, Selector::units(0, 1)),
+    ] {
+        let refused = check(kind, selector).expect_err("refused");
+        assert_eq!(refused.status, Status::GUATIAO_ERR_BAD_VALUE);
+    }
+}

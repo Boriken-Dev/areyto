@@ -1,6 +1,7 @@
 //! A video's container read for its tracks and length: Matroska and WebM through matroska-demuxer,
 //! MP4 and QuickTime through mp4-atom, reading the `moov` box and seeking past the media data.
 
+use areyto_kit::chapters::Chapter;
 use std::io::{Read, Seek, SeekFrom};
 
 use areyto_api::error;
@@ -97,6 +98,8 @@ pub struct Streams {
     pub size: Option<(u64, u64)>,
     /// The title the container carries.
     pub title: Option<String>,
+    /// Its chapters: a Matroska file's first edition, an MP4's Nero chapter list.
+    pub chapters: Vec<Chapter>,
 }
 
 fn track(kind: &str, codec: Option<&str>, detail: Map) -> Track {
@@ -165,6 +168,25 @@ pub fn matroska<R: Read + Seek>(reader: R) -> Result<Streams, ProviderError> {
         title: info.title().map(String::from),
         ..Streams::default()
     };
+    let ms = |ns: u64| ns / 1_000_000;
+    if let Some(edition) = file
+        .chapters()
+        .and_then(|editions| editions.iter().find(|e| !e.chapter_atoms().is_empty()))
+    {
+        streams.chapters = edition
+            .chapter_atoms()
+            .iter()
+            .map(|atom| Chapter {
+                start_ms: ms(atom.time_start()),
+                end_ms: atom.time_end().map(ms),
+                title: atom
+                    .displays()
+                    .first()
+                    .map(|d| d.string().to_string())
+                    .unwrap_or_default(),
+            })
+            .collect();
+    }
     for entry in file.tracks() {
         let kind = match entry.track_type() {
             TrackType::Video => shape::track::VIDEO,
@@ -269,6 +291,22 @@ pub fn mp4<R: Read + Seek>(mut reader: R) -> Result<Streams, ProviderError> {
     };
     let mut streams = Streams {
         duration_ms: ms(moov.mvhd.duration, moov.mvhd.timescale).filter(|d| *d > 0),
+        chapters: moov
+            .udta
+            .as_ref()
+            .and_then(|u| u.chpl.as_ref())
+            .map(|chpl| {
+                chpl.entries
+                    .iter()
+                    .map(|e| Chapter {
+                        // 100 ns units.
+                        start_ms: e.start / 10_000,
+                        end_ms: None,
+                        title: e.title.clone(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
         ..Streams::default()
     };
     let mut longest = 0;

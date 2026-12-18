@@ -16,7 +16,7 @@ pub const INFO_ID: &str = "book_info";
 pub const MAX_ENTRY: u64 = 4 * 1024 * 1024;
 pub const PAGE_EXTENSIONS: &[&str];   // jpg jpeg png webp gif avif jxl bmp
 pub mod kind { BOOK = "book", COMIC = "comic", BOOK_SERIES = "book_series", COMIC_SERIES = "comic_series",
-               COMIC_VOLUME = "comic_volume", STORY_ARC = "story_arc" }
+               COMIC_VOLUME = "comic_volume", STORY_ARC = "story_arc", CHAPTER = "chapter" }
 pub mod facet { AUTHOR, PUBLISHER, ISBN, SUBJECT, WRITER, PENCILLER, INKER, COLOURIST, LETTERER, IMPRINT,
                 CHARACTERS, TEAMS, LOCATIONS, AGE_RATING, STORY_ARC, MANGA }   // each its lowercase name
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,8 +41,11 @@ pub struct Books;
 
 - `describe`: kinds `book` (a reflowable sequence of sections; parent `book_series`), `comic` (fixed pages,
   `pairs_after_cover`; parent `comic_volume`), and containers `book_series`, `comic_series`, `comic_volume` (parent
-  `comic_series`) and `story_arc`; card `portrait`; the sixteen facets; formats EPUB, CBZ, CBR, PDF.
+  `comic_series`) and `story_arc`, and `chapter` (shaped as a book: a part of one); card `portrait`; the sixteen
+  facets; formats EPUB, CBZ, CBR, PDF. `book` and `comic` declare a `units` selector (examples `0-0`, `2-5`).
 - `recognise`: `sniff` on the head and name; its kind and confidence, or `not_mine`.
+- `check_selector`: a `units` selector of a `book` or `comic`, normalised; anything else `bad_value`. `select` is the
+  default (`unsupported`): a reader opens the whole at the part's first unit.
 - `probe`: a ZIP holding `META-INF/container.xml` is read as an EPUB, any other ZIP as a comic, whatever it is
   named. The shape is `static`, `sequence`:
   - EPUB: unit `section`, count the spine items the archive holds (paths resolved, `%XX` decoded), layout
@@ -56,6 +59,10 @@ pub struct Books;
   - PDF: unit `page`, no count, `fixed`, `ltr`, spreads `none`. CBR: as a comic with no count.
   - `facts`: `format`, `kind`, and `sections` or `pages`. Facets as below, source `type:books`; a time `published`
     from `dc:date` or `Year`/`Month`/`Day` at its precision.
+  - Parts of an EPUB: each `toc` entry a `chapter` part keyed `1`, `2`, …, `units` from the section it opens to
+    the one before the next entry's, the last to the end of the spine; an entry opening a section no later than
+    the entry before it (a heading inside the same document) is folded into that one, so the parts never overlap.
+    Title the entry's label, also a `title` value by `type:books`; position `{axis: chapter, index}`.
   - Errors: not an EPUB, comic or PDF, or a malformed archive or document, is `bad_value`; an entry over
     `MAX_ENTRY` is `refused`.
 - Facets: EPUB `author` (creators whose role is author, the default), `series`, `language`, `publisher`, `isbn`

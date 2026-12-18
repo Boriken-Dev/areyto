@@ -13,14 +13,16 @@ mod names;
 
 use std::io::{Read, Seek, SeekFrom};
 
-use areyto_api::facets::id;
+use areyto_api::facets::{Selector, id};
 use areyto_api::guatiao::library::ProviderError;
 use areyto_api::guatiao::{Map, Provider};
-use areyto_api::kinds::content_type::{ContentTypeInfo, ItemKindInfo, Probe, Probed, Recognition};
+use areyto_api::kinds::content_type::{
+    ContentTypeInfo, ItemKindInfo, Probe, Probed, Recognition, SelectorDef,
+};
 use areyto_api::models::{GroupKey, IconRef, ItemRecord};
 use areyto_api::shape::{self, Position, SetRef, Shape, StreamShape};
 use areyto_api::{ByteStream, ContentType, error, formats, names as vocab};
-use areyto_kit::{Reader, from_io};
+use areyto_kit::{Reader, chapters, from_io};
 
 pub use container::{Container, MAX_MOOV, Streams, sniff};
 pub use names::{Name, SUBTITLE_EXTENSIONS, parse, parts};
@@ -49,7 +51,12 @@ pub mod kind {
     pub const SERIES: &str = "series";
     /// Any other video: a clip, a recording.
     pub const VIDEO: &str = "video";
+    /// One chapter of a video, as a part of it.
+    pub const CHAPTER: &str = "chapter";
 }
+
+/// The kinds a person may cut by time.
+const CUT: [&str; 3] = [kind::MOVIE, kind::EPISODE, kind::VIDEO];
 
 fn extension(name: &str) -> String {
     name.rsplit_once('.')
@@ -179,6 +186,16 @@ fn kind_info(
         card: Some(card.to_string()),
         shape,
         parent: parent.map(String::from),
+        selectors: if CUT.contains(&id) {
+            vec![SelectorDef {
+                kind: vocab::selector::TIME.to_string(),
+                title: "Time".to_string(),
+                syntax: "START_MS-END_MS, or START_MS- to the end, in milliseconds".to_string(),
+                examples: vec!["0-60000".to_string(), "60000-".to_string()],
+            }]
+        } else {
+            Vec::new()
+        },
         ..ItemKindInfo::default()
     }
 }
@@ -231,6 +248,7 @@ impl ContentType for Video {
                 ),
                 kind_info(kind::SERIES, "Series", poster, container(), None),
                 kind_info(kind::VIDEO, "Video", wide, stream(), None),
+                kind_info(kind::CHAPTER, "Chapter", wide, stream(), None),
             ],
             formats: [formats::MKV, formats::MP4].map(String::from).to_vec(),
             name_hints: EXTENSIONS.iter().map(|e| format!("*.{e}")).collect(),
@@ -291,13 +309,29 @@ impl ContentType for Video {
         if let Some(title) = &streams.title {
             facts.set("title", title.as_str());
         }
+        let source = vocab::source::of(vocab::source::TYPE, ID);
+        let parts = chapters::parts(&streams.chapters, kind::CHAPTER, &source);
         Ok(Probed {
             facts,
             shape: Some(stream_shape(streams)),
             times: Vec::new(),
             facets: Vec::new(),
-            ..Probed::default()
+            parts,
         })
+    }
+
+    fn check_selector(
+        &self,
+        item_kind: String,
+        selector: Selector,
+    ) -> Result<Selector, ProviderError> {
+        if !CUT.contains(&item_kind.as_str()) || selector.kind != vocab::selector::TIME {
+            return Err(error::bad_value(&format!(
+                "a {item_kind} is not cut by '{}'",
+                selector.kind
+            )));
+        }
+        areyto_api::selector::normalise(&selector)
     }
 }
 

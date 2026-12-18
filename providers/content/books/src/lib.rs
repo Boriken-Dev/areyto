@@ -17,10 +17,12 @@ mod xml;
 
 use std::io::{Read, Seek, SeekFrom};
 
-use areyto_api::facets::{FacetDef, FacetValue, id};
+use areyto_api::facets::{FacetDef, FacetValue, Part, Selector, id};
 use areyto_api::guatiao::library::ProviderError;
 use areyto_api::guatiao::{List, Map, Provider, Value};
-use areyto_api::kinds::content_type::{ContentTypeInfo, ItemKindInfo, Probe, Probed, Recognition};
+use areyto_api::kinds::content_type::{
+    ContentTypeInfo, ItemKindInfo, Probe, Probed, Recognition, SelectorDef,
+};
 use areyto_api::kinds::metadata::{Candidate, MetadataInfo};
 use areyto_api::models::{GroupKey, IconRef, ItemRecord, ItemRef, Person, Record};
 use areyto_api::shape::{self, Position, SequenceShape, SetRef, Shape, TocEntry, UnitFlags};
@@ -51,7 +53,12 @@ pub mod kind {
     pub const COMIC_VOLUME: &str = "comic_volume";
     /// A story told across issues.
     pub const STORY_ARC: &str = "story_arc";
+    /// One chapter of a book, as a part of it: the sections its table-of-contents entry opens.
+    pub const CHAPTER: &str = "chapter";
 }
+
+/// The kinds a person may cut into ranges of their units.
+const CUT: [&str; 2] = [kind::BOOK, kind::COMIC];
 
 /// The facets books and comics carry beyond areyto's common ones (`series`, `language`, `genre`).
 pub mod facet {
@@ -514,8 +521,65 @@ fn kind_info(
         card: Some(card.to_string()),
         shape,
         parent: parent.map(String::from),
+        selectors: if CUT.contains(&id) {
+            vec![SelectorDef {
+                kind: names::selector::UNITS.to_string(),
+                title: "Sections or pages".to_string(),
+                syntax: "FIRST-LAST, unit indexes from 0, both included".to_string(),
+                examples: vec!["0-0".to_string(), "2-5".to_string()],
+            }]
+        } else {
+            Vec::new()
+        },
         ..ItemKindInfo::default()
     }
+}
+
+/// An EPUB's table of contents as chapter parts: each entry from the section it opens up to the
+/// next entry's, the last to the end of the spine. An entry opening a section an earlier entry
+/// already opened (a sub-heading in the same document) is folded into that one, so the parts
+/// never overlap.
+fn toc_parts(book: &epub::Epub, source: &str) -> Vec<Part> {
+    let Some(last) = book
+        .spine
+        .len()
+        .checked_sub(1)
+        .and_then(|n| u32::try_from(n).ok())
+    else {
+        return Vec::new();
+    };
+    let mut opened: Vec<&(String, u32)> = Vec::new();
+    for entry in &book.toc {
+        if opened.last().is_none_or(|before| entry.1 > before.1) {
+            opened.push(entry);
+        }
+    }
+    opened
+        .iter()
+        .enumerate()
+        .map(|(i, (label, first))| {
+            let end = opened.get(i + 1).map_or(last, |next| next.1 - 1);
+            let number = (i + 1).to_string();
+            Part {
+                key: number.clone(),
+                title: label.clone(),
+                item_kind: kind::CHAPTER.to_string(),
+                selector: Selector::units(*first, end),
+                positions: vec![Position {
+                    axis: names::axis::CHAPTER.to_string(),
+                    index: number,
+                    ..Position::default()
+                }],
+                facets: vec![FacetValue {
+                    facet: id::TITLE.to_string(),
+                    value: Value::from(label.as_str()),
+                    source: source.to_string(),
+                    ..FacetValue::default()
+                }],
+                times: Vec::new(),
+            }
+        })
+        .collect()
 }
 
 /// Books and comics, as a content type.
@@ -535,7 +599,13 @@ impl ContentType for Books {
             title: "Books and comics".to_string(),
             icon: Some(IconRef::symbol(kind::BOOK)),
             item_kinds: vec![
-                kind_info(kind::BOOK, "Book", portrait, book, Some(kind::BOOK_SERIES)),
+                kind_info(
+                    kind::BOOK,
+                    "Book",
+                    portrait,
+                    book.clone(),
+                    Some(kind::BOOK_SERIES),
+                ),
                 kind_info(
                     kind::COMIC,
                     "Comic",
@@ -565,6 +635,7 @@ impl ContentType for Books {
                     Some(kind::COMIC_SERIES),
                 ),
                 kind_info(kind::STORY_ARC, "Story arc", portrait, container(), None),
+                kind_info(kind::CHAPTER, "Chapter", portrait, book, None),
             ],
             facets: facet_defs(),
             formats: [formats::EPUB, formats::CBZ, formats::CBR, formats::PDF]
@@ -623,8 +694,13 @@ impl ContentType for Books {
                 _ => kind::COMIC,
             },
         );
+        let parts = match &book {
+            Book::Epub(e) => toc_parts(e, &source),
+            _ => Vec::new(),
+        };
         Ok(Probed {
             facts,
+            parts,
             shape: Some(shape_of(&book)),
             times: published(&book, &source).into_iter().collect(),
             facets: facets_of(&book)
@@ -636,8 +712,21 @@ impl ContentType for Books {
                     ..FacetValue::default()
                 })
                 .collect(),
-            ..Probed::default()
         })
+    }
+
+    fn check_selector(
+        &self,
+        item_kind: String,
+        selector: Selector,
+    ) -> Result<Selector, ProviderError> {
+        if !CUT.contains(&item_kind.as_str()) || selector.kind != names::selector::UNITS {
+            return Err(error::bad_value(&format!(
+                "a {item_kind} is not cut by '{}'",
+                selector.kind
+            )));
+        }
+        areyto_api::selector::normalise(&selector)
     }
 }
 

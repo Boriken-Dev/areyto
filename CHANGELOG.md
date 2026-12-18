@@ -100,6 +100,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   person's selector and cut the slice's bytes.
 - `areyto_kit::cue`: a cue sheet read without panicking on what is not one, and its tracks as timed parts;
   `areyto_kit::chapters`: a recording's chapters as timed parts.
+- Chapters as parts: a Matroska file's chapters and an MP4's chapter list in `areyto-content-video`, and an EPUB's
+  table of contents as chapters covering its sections in `areyto-content-books`; a video is cut by `time`, a book
+  or comic by `units`.
 - The scan tells a content type the names beside each entry (`Probe::siblings`).
 - `areyto-content-pcap` slices: a capture is cut by time, by flow, or by a `tcpdump` capture filter compiled to BPF
   and run in memory (`pktbaffle`, no libpcap), into a capture of the frames kept in the whole's own format.

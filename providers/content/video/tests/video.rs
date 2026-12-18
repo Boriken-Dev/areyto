@@ -1,5 +1,6 @@
 //! Videos recognised by name and probed by container, from files made here.
 
+use areyto_api::facets::Selector;
 use areyto_api::guatiao::{Bytes, FromValue, Status};
 use areyto_api::kinds::content_type::{Probe, Recognition};
 use areyto_api::shape::Shape;
@@ -8,8 +9,8 @@ use areyto_api::testing::suites;
 use areyto_api::{ContentType, names};
 use areyto_content_video::{Container, MAX_MOOV, Video, kind, parse, sniff};
 use mp4_atom::{
-    Audio, Codec, Encode, Esds, FixedPoint, Ftyp, Hdlr, Hvc1, Mdat, Mdhd, Mdia, Minf, Moov, Mp4a,
-    Mvhd, Smhd, Stbl, Stsd, Tkhd, Trak, Visual, Vmhd,
+    Audio, Chpl, ChplEntry, Codec, Encode, Esds, FixedPoint, Ftyp, Hdlr, Hvc1, Mdat, Mdhd, Mdia,
+    Minf, Moov, Mp4a, Mvhd, Smhd, Stbl, Stsd, Tkhd, Trak, Udta, Visual, Vmhd,
 };
 
 /// An EBML element with an eight-byte size.
@@ -47,6 +48,11 @@ fn track(number: u64, kind: u64, codec: &str, rest: &[Vec<u8>]) -> Vec<u8> {
 
 /// A Matroska file: 90 minutes of HEVC 1920x1080, Spanish Opus 5.1, and forced English subtitles.
 fn mkv(doc_type: &str) -> Vec<u8> {
+    mkv_chaptered(doc_type, &[])
+}
+
+/// The Matroska file of [`mkv`] with one edition of chapters: (start ns, end ns, title).
+fn mkv_chaptered(doc_type: &str, chapters: &[(u64, Option<u64>, &str)]) -> Vec<u8> {
     let header = el(
         &[0x1a, 0x45, 0xdf, 0xa3],
         &[
@@ -112,9 +118,27 @@ fn mkv(doc_type: &str) -> Vec<u8> {
         .concat(),
     );
     let cluster = el(&[0x1f, 0x43, 0xb6, 0x75], &uint(&[0xe7], 0));
+    let atoms: Vec<u8> = chapters
+        .iter()
+        .zip(1u64..)
+        .flat_map(|((start, end, title), uid)| {
+            let mut atom = vec![uint(&[0x73, 0xc4], uid), uint(&[0x91], *start)];
+            atom.extend(end.map(|e| uint(&[0x92], e)));
+            atom.push(el(&[0x80], &text(&[0x85], title)));
+            el(&[0xb6], &atom.concat())
+        })
+        .collect();
+    let chapters = if chapters.is_empty() {
+        Vec::new()
+    } else {
+        el(&[0x10, 0x43, 0xa7, 0x70], &el(&[0x45, 0xb9], &atoms))
+    };
     [
         header,
-        el(&[0x18, 0x53, 0x80, 0x67], &[info, tracks, cluster].concat()),
+        el(
+            &[0x18, 0x53, 0x80, 0x67],
+            &[info, tracks, chapters, cluster].concat(),
+        ),
     ]
     .concat()
 }
@@ -169,6 +193,11 @@ fn trak(
 
 /// An MP4 file whose media data comes before its movie box: HEVC 1920x1080, Spanish AAC stereo.
 fn mp4(media: usize) -> Vec<u8> {
+    mp4_chaptered(media, &[])
+}
+
+/// The MP4 file of [`mp4`] with a Nero chapter list: (start in 100 ns units, title).
+fn mp4_chaptered(media: usize, chapters: &[(u64, &str)]) -> Vec<u8> {
     let ftyp = Ftyp {
         major_brand: b"isom".into(),
         minor_version: 0,
@@ -203,6 +232,18 @@ fn mp4(media: usize) -> Vec<u8> {
             trak(1, b"vide", "und", hevc, 90_000, 486_000_000),
             trak(2, b"soun", "spa", aac, 48_000, 259_200_000),
         ],
+        udta: (!chapters.is_empty()).then(|| Udta {
+            chpl: Some(Chpl {
+                entries: chapters
+                    .iter()
+                    .map(|(start, title)| ChplEntry {
+                        start: *start,
+                        title: (*title).to_string(),
+                    })
+                    .collect(),
+            }),
+            ..Udta::default()
+        }),
         ..Moov::default()
     };
     [
@@ -565,4 +606,83 @@ fn what_is_not_a_video_is_left_or_refused() {
     truncated.truncate(60);
     assert_eq!(status(truncated), Status::GUATIAO_ERR_BAD_VALUE);
     assert_eq!(names::axis::EPISODE, "episode");
+}
+
+fn chapters_of(bytes: &[u8]) -> Vec<(String, String, Selector, String)> {
+    Video
+        .probe(&mut MockStream::new(bytes.to_vec()))
+        .expect("a probe")
+        .parts
+        .into_iter()
+        .map(|p| {
+            let index = p
+                .positions
+                .first()
+                .map(|x| x.index.clone())
+                .unwrap_or_default();
+            (p.item_kind, p.title, p.selector, index)
+        })
+        .collect()
+}
+
+fn chapter(
+    title: &str,
+    start: u64,
+    end: Option<u64>,
+    index: &str,
+) -> (String, String, Selector, String) {
+    (
+        kind::CHAPTER.to_string(),
+        title.to_string(),
+        Selector::time(start, end),
+        index.to_string(),
+    )
+}
+
+#[test]
+fn a_matroska_file_s_chapters_are_its_parts() {
+    let bytes = mkv_chaptered(
+        "matroska",
+        &[
+            (0, None, "Opening"),
+            (600_000_000_000, Some(5_000_000_000_000), "The Rest"),
+        ],
+    );
+    assert_eq!(
+        chapters_of(&bytes),
+        [
+            chapter("Opening", 0, Some(600_000), "1"),
+            chapter("The Rest", 600_000, Some(5_000_000), "2"),
+        ]
+    );
+    assert!(chapters_of(&mkv("matroska")).is_empty());
+}
+
+#[test]
+fn an_mp4_s_chapter_list_is_its_parts() {
+    let bytes = mp4_chaptered(16, &[(0, "Cold Open"), (1_200_000_000, "Act One")]);
+    assert_eq!(
+        chapters_of(&bytes),
+        [
+            chapter("Cold Open", 0, Some(120_000), "1"),
+            chapter("Act One", 120_000, None, "2"),
+        ]
+    );
+}
+
+#[test]
+fn a_video_is_cut_by_time_and_a_chapter_is_not_cut() {
+    let check = |kind: &str, s: Selector| Video.check_selector(kind.to_string(), s);
+    assert_eq!(
+        check(kind::MOVIE, Selector::time(0, Some(60_000))).ok(),
+        Some(Selector::time(0, Some(60_000)))
+    );
+    for (kind, selector) in [
+        (kind::CHAPTER, Selector::time(0, None)),
+        (kind::SERIES, Selector::time(0, None)),
+        (kind::MOVIE, Selector::units(0, 1)),
+    ] {
+        let refused = check(kind, selector).expect_err("refused");
+        assert_eq!(refused.status, Status::GUATIAO_ERR_BAD_VALUE);
+    }
 }
