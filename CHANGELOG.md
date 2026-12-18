@@ -121,6 +121,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - `areyto_kit::capture` (feature `capture`): the capture walk and the pcapng and pcap writers, shared by the pcap type
   and the targets; `areyto_kit::fetch::open`, a URL's body read as it arrives.
 - `areyto_api::testing::http`, a test HTTP server, and `suites::EventLog`, a recording `PlayEvents`.
+- `areyto-core` settings records (`Store::put_setting`, `setting`, `settings`, `remove_setting`): libraries, sources
+  and profiles kept in the catalog.
 
 ### Changed
 

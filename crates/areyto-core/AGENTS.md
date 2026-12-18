@@ -56,6 +56,10 @@ pub trait Store: Send {
     fn user_state(&self, person: &str, item: &str) -> Result<Option<UserState>>;
     fn put_audit(&mut self, line: &AuditLine) -> Result<()>;            // appended; outlives its item
     fn audit(&self, item: Option<&str>) -> Result<Vec<AuditLine>>;       // oldest first; all, or one item's
+    fn put_setting(&mut self, family: &str, id: &str, value: &Value) -> Result<()>;   // replaces
+    fn setting(&self, family: &str, id: &str) -> Result<Option<Value>>;
+    fn settings(&self, family: &str) -> Result<Vec<(String, Value)>>;  // by id
+    fn remove_setting(&mut self, family: &str, id: &str) -> Result<bool>; // whether there was one
 }
 ```
 
@@ -94,6 +98,8 @@ pub trait Store: Send {
   `remove_item` removes an item, its parts, and every row about it (values, texts, relations, times, places, records,
   links, stale marks, jobs, collection memberships, personal state). A catalog made before parts gains the
   `part_layer` column when opened.
+- Settings are a server's records (libraries, sources' settings, profiles): one `Value` per family and id, kept
+  whole; the core reads none of them.
 - `put_job` inserts a job whose `id` is 0 and answers its id, else replaces it; `jobs` orders by priority (highest
   first), then id. `duplicates` groups items with the same `hash`, ids sorted, groups sorted.
 - `SqliteStore::open(path: &Path, settings: Settings) -> Result<SqliteStore>` (the file is created if missing),

@@ -3,6 +3,7 @@
 pub mod sqlite;
 
 use areyto_api::facets::{FacetDef, FacetValue};
+use areyto_api::guatiao::Value;
 use areyto_api::kinds::enricher::Enrichment;
 use areyto_api::models::{Notice, Record};
 use areyto_api::place::PlaceValue;
@@ -183,4 +184,17 @@ pub trait Store: Send {
 
     /// The audit, oldest first: every line, or those about `item`.
     fn audit(&self, item: Option<&str>) -> Result<Vec<AuditLine>>;
+
+    /// Keeps a setting: a library, a source's settings, a profile; one `value` per `family` and `id`,
+    /// replacing the one before.
+    fn put_setting(&mut self, family: &str, id: &str, value: &Value) -> Result<()>;
+
+    /// One setting, if kept.
+    fn setting(&self, family: &str, id: &str) -> Result<Option<Value>>;
+
+    /// Every setting of `family`, by id.
+    fn settings(&self, family: &str) -> Result<Vec<(String, Value)>>;
+
+    /// Removes a setting; whether there was one.
+    fn remove_setting(&mut self, family: &str, id: &str) -> Result<bool>;
 }

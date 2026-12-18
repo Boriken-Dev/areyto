@@ -52,6 +52,7 @@ CREATE TABLE IF NOT EXISTS playlists (id TEXT PRIMARY KEY, playlist BLOB NOT NUL
 CREATE TABLE IF NOT EXISTS user_state (person TEXT NOT NULL, item TEXT NOT NULL, state BLOB NOT NULL, PRIMARY KEY (person, item));
 CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY, item TEXT NOT NULL, line BLOB NOT NULL);
 CREATE INDEX IF NOT EXISTS audit_item ON audit (item);
+CREATE TABLE IF NOT EXISTS settings (family TEXT NOT NULL, id TEXT NOT NULL, value BLOB NOT NULL, PRIMARY KEY (family, id));
 CREATE TABLE IF NOT EXISTS facet_defs (
     id TEXT PRIMARY KEY, type_id TEXT NOT NULL, value_kind TEXT NOT NULL, def BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS facet_values (
@@ -1041,5 +1042,49 @@ impl Store for SqliteStore {
             .query_map([item], |row| row.get(0))?
             .collect::<core::result::Result<_, _>>()?;
         rows.iter().map(|b| decode(b)).collect()
+    }
+
+    fn put_setting(&mut self, family: &str, id: &str, value: &Value) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO settings (family, id, value) VALUES (?, ?, ?)",
+            params![family, id, wire::to_bytes(value)?],
+        )?;
+        Ok(())
+    }
+
+    fn setting(&self, family: &str, id: &str) -> Result<Option<Value>> {
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT value FROM settings WHERE family = ? AND id = ?")?;
+        let bytes: Option<Vec<u8>> = stmt
+            .query_row(params![family, id], |row| row.get(0))
+            .optional()?;
+        bytes
+            .map(|b| wire::decode(&b).map_err(|e| Error::Value(format!("{e:?}"))))
+            .transpose()
+    }
+
+    fn settings(&self, family: &str) -> Result<Vec<(String, Value)>> {
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT id, value FROM settings WHERE family = ? ORDER BY id")?;
+        let rows: Vec<(String, Vec<u8>)> = stmt
+            .query_map([family], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<core::result::Result<_, _>>()?;
+        rows.into_iter()
+            .map(|(id, b)| {
+                wire::decode(&b)
+                    .map(|v| (id, v))
+                    .map_err(|e| Error::Value(format!("{e:?}")))
+            })
+            .collect()
+    }
+
+    fn remove_setting(&mut self, family: &str, id: &str) -> Result<bool> {
+        let gone = self.conn.execute(
+            "DELETE FROM settings WHERE family = ? AND id = ?",
+            params![family, id],
+        )?;
+        Ok(gone > 0)
     }
 }
