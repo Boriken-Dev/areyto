@@ -5,7 +5,7 @@ the crate can be used without reading its source. It ships inside the package an
 documentation lives with the source at <https://github.com/Boriken-Dev/areyto>.
 
 Feature `fetch` (off by default): the `fetch` module, adding `ureq` 3.6 (rustls) and `sha2` 0.10. MSRV: Rust 1.100.
-Without it, depends on `areyto-api` only. Modules: `cue`, `dates`, `fetch`; the root holds the readers. No `unsafe`: `#![forbid(unsafe_code)]`.
+Without it, depends on `areyto-api` only. Modules: `chapters`, `cue`, `dates`, `fetch`; the root holds the readers. No `unsafe`: `#![forbid(unsafe_code)]`.
 
 ## `Reader`
 
@@ -67,6 +67,17 @@ pub fn from_io(e: &io::Error) -> ProviderError;
 `NotFound` → `not_found`; `PermissionDenied` → `refused`; `Unsupported` → `unsupported`; `InvalidData`,
 `InvalidInput` and `UnexpectedEof` → `bad_value`; `WouldBlock`, `Interrupted` and `TimedOut` → `busy`; anything else
 → `internal`. The `io::Error`'s text is kept as the message.
+
+## `chapters`
+
+```rust
+pub struct Chapter { pub start_ms: u64, pub end_ms: Option<u64>, pub title: String }
+pub fn parts(chapters: &[Chapter], item_kind: &str, source: &str) -> Vec<Part>;
+```
+
+- `parts`: the chapters in order of start, keyed `1`, `2`, …, of `item_kind`, a `time` selector to the chapter's own
+  end when after its start, else to the next later start, else open; position `{axis: chapter, index}`; title the
+  trimmed title (also a `title` value by `source`) or `Chapter <n>` with no value.
 
 ## `cue`
 

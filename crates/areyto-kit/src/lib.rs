@@ -7,6 +7,7 @@
 //! - [`Memory`]: bytes made in memory as a [`ByteStream`] that seeks, for a slot that answers a
 //!   stream it built (a slice of a capture).
 //! - [`from_io`]: an [`std::io::Error`] as a [`ProviderError`] of the matching meaning.
+//! - [`chapters`]: a recording's chapters as parts of it, each timed to the next.
 //! - [`cue`]: a cue sheet's tracks as parts of the audio file it describes, for a type reading
 //!   an embedded sheet and a metadata provider reading one beside the file.
 //! - [`dates`]: a calendar date written in metadata (`2010`, `2010-07`, `2010-07-16`,
@@ -18,6 +19,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod chapters;
 pub mod cue;
 pub mod dates;
 #[cfg(feature = "fetch")]

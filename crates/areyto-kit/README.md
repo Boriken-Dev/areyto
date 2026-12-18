@@ -15,6 +15,8 @@ What areyto's providers share, so each format crate reads a source's bytes the w
   core lends a metadata provider. `Memory` answers bytes a slot built as a stream that seeks.
 - **Errors that keep their meaning**: `from_io` turns an `std::io::Error` into the provider error of the same meaning
   (not found, refused, unsupported, bad value, busy).
+- **Chapters**: `chapters::parts` makes a recording's chapters parts timed to the next, for any type reading a
+  container's chapter list.
 - **Cue sheets**: `cue::parse` reads a sheet's album and tracks, and `cue::parts` makes each track of one file a part
   timed to the next, for a type reading an embedded sheet and a metadata provider reading one beside the file.
 - **Dates as spans**: `dates::parse` reads `2010`, `2010-07`, `2010-07-16` or a date with a time of day (also as EXIF
@@ -55,6 +57,7 @@ assert_eq!(tail, "789");
 | `Reader` | a lent `ByteStream` as `Read + Seek`: `new`, `at`, `position`, `size` |
 | `KeyReader` | a key of a lent `SourceAccess` as `Read + Seek`: `new`, `position` |
 | `from_io` | an `io::Error` as a `ProviderError` |
+| `chapters::parts`, `chapters::Chapter` | a recording's chapters as timed parts |
 | `cue::parse`, `cue::tracks_of`, `cue::parts` | a cue sheet's tracks, those of one file, and each as a timed part |
 | `dates::parse`, `dates::date`, `dates::Span`, `dates::day` | a written date as the span it names: start, end, precision; a time as its day |
 | `fetch::fetch`, `Pinned`, `Fetched`, `fetch_latest`, `Latest`, `sha256`, `verify` | (feature `fetch`) a file from a pinned address, checked before it is kept |

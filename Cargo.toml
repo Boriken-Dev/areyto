@@ -15,7 +15,9 @@ publish = false
 [workspace.dependencies]
 areyto-api = { path = "crates/areyto-api" }
 areyto-kit = { path = "crates/areyto-kit" }
+areyto-core = { path = "crates/areyto-core" }
 areyto-content-pcap = { path = "providers/content/pcap" }
+areyto-metadata-cue = { path = "providers/metadata/cue" }
 areyto-vocabulary-basic = { path = "providers/vocabularies/basic" }
 # SQLite built from source: one version on every platform, with FTS5 and R*Tree compiled in.
 rusqlite = { version = "0.41", default-features = false, features = ["bundled", "cache"] }
@@ -34,6 +36,9 @@ zip = { version = "9.10", default-features = false, features = ["deflate-flate2-
 hunch = { version = "2.1", default-features = false }
 # Matroska and WebM headers and tracks.
 matroska-demuxer = { version = "0.8", default-features = false }
+# Audio tags and stream properties: FLAC, MP3, MP4 audio, Ogg Vorbis and Opus, WAV. No ID3v2
+# zlib-compressed frames, so no flate2.
+lofty = { version = "0.26", default-features = false }
 # MP4 and QuickTime boxes, read (`moov`) and, in tests, written.
 mp4-atom = { version = "0.17", default-features = false }
 # Network frames sliced into layers, as far as each parses; also builds test frames.

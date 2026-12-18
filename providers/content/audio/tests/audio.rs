@@ -1,0 +1,572 @@
+//! Audio recognised by its first bytes and probed for its tags and parts, from files made here: a
+//! FLAC with its cue sheet beside it, in a comment or in a block, and an M4B with chapters.
+
+extern crate alloc;
+
+use alloc::sync::Arc;
+
+use areyto_api::facets::{Part, Selector, id};
+use areyto_api::guatiao::{Bytes, FromValue, Status};
+use areyto_api::kinds::content_type::{Probe, Probed, Recognition};
+use areyto_api::testing::mocks::{MemorySource, MockStream};
+use areyto_api::testing::suites;
+use areyto_api::{ByteStream, ContentType, names};
+use areyto_content_audio::{Audio, Container, kind, sniff};
+use areyto_core::library::Library;
+use areyto_core::registry::Providers;
+use areyto_core::{SqliteStore, Store};
+use areyto_metadata_cue::Cue;
+use mp4_atom::{
+    Audio as AudioEntry, Chpl, ChplEntry, Codec, Encode, Esds, FixedPoint, Ftyp, Hdlr, Mdhd, Mdia,
+    Minf, Moov, Mp4a, Mvhd, Smhd, Stbl, Stsd, Tkhd, Trak, Udta,
+};
+
+const RATE: u64 = 44_100;
+
+const SHEET: &str = "PERFORMER \"The Band\"
+TITLE \"An Album\"
+FILE \"Album.wav\" WAVE
+  TRACK 01 AUDIO
+    TITLE \"First\"
+    PERFORMER \"Ana\"
+    INDEX 01 00:00:00
+  TRACK 02 AUDIO
+    TITLE \"Second\"
+    PERFORMER \"Bo\"
+    INDEX 01 04:00:00
+  TRACK 03 AUDIO
+    TITLE \"Third\"
+    PERFORMER \"Cy\"
+    INDEX 01 08:30:00
+";
+
+fn block(kind: u8, last: bool, body: &[u8]) -> Vec<u8> {
+    let length = u32::try_from(body.len())
+        .expect("a short block")
+        .to_be_bytes();
+    let mut out = vec![kind | if last { 0x80 } else { 0 }];
+    out.extend_from_slice(&length[1..]);
+    out.extend_from_slice(body);
+    out
+}
+
+/// A FLAC of ten minutes at 44.1 kHz with no frames: STREAMINFO, the comments, and when given a
+/// CUESHEET block of the tracks (number, start in samples).
+fn flac(comments: &[&str], cue: Option<&[(u8, u64)]>) -> Vec<u8> {
+    let mut info = vec![0x10, 0x00, 0x10, 0x00, 0, 0, 0, 0, 0, 0];
+    let packed = (RATE << 44) | (1 << 41) | (15 << 36) | (RATE * 600);
+    info.extend_from_slice(&packed.to_be_bytes());
+    info.extend_from_slice(&[0; 16]);
+    let mut vorbis = Vec::new();
+    vorbis.extend_from_slice(&4u32.to_le_bytes());
+    vorbis.extend_from_slice(b"test");
+    vorbis.extend_from_slice(&u32::try_from(comments.len()).expect("few").to_le_bytes());
+    for comment in comments {
+        vorbis.extend_from_slice(&u32::try_from(comment.len()).expect("short").to_le_bytes());
+        vorbis.extend_from_slice(comment.as_bytes());
+    }
+    let mut out = b"fLaC".to_vec();
+    out.extend(block(0, false, &info));
+    out.extend(block(4, cue.is_none(), &vorbis));
+    if let Some(tracks) = cue {
+        let mut sheet = vec![0; 128];
+        sheet.extend_from_slice(&0u64.to_be_bytes());
+        sheet.push(0x80);
+        sheet.extend_from_slice(&[0; 258]);
+        sheet.push(u8::try_from(tracks.len() + 1).expect("few"));
+        let lead_out = (170, RATE * 600);
+        for (number, offset) in tracks.iter().copied().chain([lead_out]) {
+            sheet.extend_from_slice(&offset.to_be_bytes());
+            sheet.push(number);
+            sheet.extend_from_slice(&[0; 12 + 1 + 13]);
+            if number == 170 {
+                sheet.push(0);
+            } else {
+                // Index 0 a second early, then index 1, then index 2: the track starts at index 1.
+                sheet.push(3);
+                for (index, at) in [(0u8, 0u64), (1, RATE), (2, 2 * RATE)] {
+                    sheet.extend_from_slice(&at.to_be_bytes());
+                    sheet.push(index);
+                    sheet.extend_from_slice(&[0; 3]);
+                }
+            }
+        }
+        out.extend(block(5, true, &sheet));
+    }
+    // A frame after the last block, whose first byte would read as a CUESHEET block's header.
+    out.extend_from_slice(&[0x05, 0x00, 0x00, 0x08, 0xff, 0xf8, 0x69, 0x18, 0, 0, 0, 0]);
+    out
+}
+
+fn encode(atom: &impl Encode) -> Vec<u8> {
+    let mut out = Vec::new();
+    atom.encode(&mut out).expect("an atom");
+    out
+}
+
+/// An M4B of an hour of AAC with a chapter list (start in 100 ns units, title).
+fn m4b(chapters: &[(u64, &str)]) -> Vec<u8> {
+    let ftyp = Ftyp {
+        major_brand: b"M4B ".into(),
+        minor_version: 0,
+        compatible_brands: vec![b"M4B ".into(), b"isom".into()],
+    };
+    let aac = Codec::Mp4a(Mp4a {
+        audio: AudioEntry {
+            data_reference_index: 1,
+            channel_count: 2,
+            sample_size: 16,
+            sample_rate: FixedPoint::from(44_100),
+        },
+        esds: Esds::default(),
+        btrt: None,
+        taic: None,
+    });
+    let trak = Trak {
+        tkhd: Tkhd {
+            track_id: 1,
+            enabled: true,
+            ..Tkhd::default()
+        },
+        mdia: Mdia {
+            mdhd: Mdhd {
+                timescale: 44_100,
+                duration: 44_100 * 3600,
+                language: "eng".to_string(),
+                ..Mdhd::default()
+            },
+            hdlr: Hdlr {
+                handler: b"soun".into(),
+                name: String::new(),
+            },
+            minf: Minf {
+                smhd: Some(Smhd::default()),
+                stbl: Stbl {
+                    stsd: Stsd { codecs: vec![aac] },
+                    ..Stbl::default()
+                },
+                ..Minf::default()
+            },
+        },
+        ..Trak::default()
+    };
+    let moov = Moov {
+        mvhd: Mvhd {
+            timescale: 1000,
+            duration: 3_600_000,
+            ..Mvhd::default()
+        },
+        trak: vec![trak],
+        udta: Some(Udta {
+            chpl: Some(Chpl {
+                entries: chapters
+                    .iter()
+                    .map(|(start, title)| ChplEntry {
+                        start: *start,
+                        title: (*title).to_string(),
+                    })
+                    .collect(),
+            }),
+            ..Udta::default()
+        }),
+        ..Moov::default()
+    };
+    [encode(&ftyp), encode(&moov)].concat()
+}
+
+fn probe_of(name: &str, bytes: &[u8], siblings: &[&str]) -> Probe {
+    Probe {
+        name: name.to_string(),
+        key: name.to_string(),
+        size: Some(bytes.len() as u64),
+        head: Some(Bytes::from(bytes[..bytes.len().min(65_536)].to_vec())),
+        siblings: siblings.iter().map(|s| (*s).to_string()).collect(),
+        ..Probe::default()
+    }
+}
+
+fn recognise(name: &str, bytes: &[u8], siblings: &[&str]) -> Recognition {
+    Audio
+        .recognise(probe_of(name, bytes, siblings))
+        .expect("an answer")
+}
+
+fn probed(bytes: &[u8]) -> Probed {
+    Audio
+        .probe(&mut MockStream::new(bytes.to_vec()))
+        .expect("a probe")
+}
+
+fn summary(parts: &[Part]) -> Vec<(String, String, String, Selector)> {
+    parts
+        .iter()
+        .map(|p| {
+            let people = p
+                .facets
+                .iter()
+                .find(|f| f.facet == id::PEOPLE)
+                .and_then(|f| String::from_value(&f.value).ok())
+                .unwrap_or_default();
+            (
+                p.item_kind.clone(),
+                p.title.clone(),
+                people,
+                p.selector.clone(),
+            )
+        })
+        .collect()
+}
+
+fn sheet_parts() -> Vec<(String, String, String, Selector)> {
+    let t = |title: &str, people: &str, start: u64, end: Option<u64>| {
+        (
+            "track".to_string(),
+            title.to_string(),
+            people.to_string(),
+            Selector::time(start, end),
+        )
+    };
+    vec![
+        t("First", "Ana", 0, Some(240_000)),
+        t("Second", "Bo", 240_000, Some(510_000)),
+        t("Third", "Cy", 510_000, None),
+    ]
+}
+
+#[test]
+fn passes_the_content_type_suite() {
+    let probes = [
+        probe_of(
+            "Album.flac",
+            &flac(&["TITLE=An Album"], None),
+            &["Album.cue"],
+        ),
+        probe_of("Book.m4b", &m4b(&[(0, "Opening")]), &[]),
+    ];
+    suites::content_type(&Audio, &probes).assert_ok();
+}
+
+#[test]
+fn containers_are_told_by_their_first_bytes() {
+    assert_eq!(sniff(b"fLaC\0\0\0\x22"), Some(Container::Flac));
+    assert_eq!(sniff(b"ID3\x04\0\0"), Some(Container::Mpeg));
+    assert_eq!(sniff(&[0xff, 0xfb, 0x90, 0x00]), Some(Container::Mpeg));
+    assert_eq!(
+        sniff(&[0xff, 0xf1, 0x50, 0x80]),
+        None,
+        "ADTS AAC is not MPEG audio"
+    );
+    assert_eq!(
+        sniff(b"\0\0\0\x20ftypM4A \0\0\0\0"),
+        Some(Container::Mp4 { book: false })
+    );
+    assert_eq!(
+        sniff(b"\0\0\0\x20ftypM4B \0\0\0\0"),
+        Some(Container::Mp4 { book: true })
+    );
+    assert_eq!(sniff(b"\0\0\0\x20ftypisom\0\0\0\0"), None, "a video's MP4");
+    let ogg = |first: &[u8]| [b"OggS".as_slice(), &[0; 24], first].concat();
+    assert_eq!(sniff(&ogg(b"OpusHead")), Some(Container::Opus));
+    assert_eq!(sniff(&ogg(b"\x01vorbis\0")), Some(Container::Vorbis));
+    assert_eq!(sniff(&ogg(b"\x80theora\0")), None);
+    assert_eq!(sniff(b"RIFF\0\0\0\0WAVEfmt "), Some(Container::Wav));
+    assert_eq!(sniff(b"RIFF\0\0\0\0AVI LIST"), None);
+}
+
+#[test]
+fn a_file_is_an_album_when_a_sheet_sits_beside_it_or_inside_it() {
+    let plain = flac(&["TITLE=Song"], None);
+    assert_eq!(recognise("Song.flac", &plain, &[]).item_kind, kind::TRACK);
+    assert_eq!(
+        recognise("Album.flac", &plain, &["Other.cue", "Album.CUE"]).item_kind,
+        kind::ALBUM
+    );
+    assert_eq!(
+        recognise("Album.flac", &plain, &["Album.flac.cue"]).item_kind,
+        kind::ALBUM
+    );
+    let comment = flac(&[&format!("CUESHEET={SHEET}")], None);
+    assert_eq!(
+        recognise("Album.flac", &comment, &[]).item_kind,
+        kind::ALBUM
+    );
+    let block = flac(&[], Some(&[(1, 0), (2, RATE * 240)]));
+    assert_eq!(recognise("Album.flac", &block, &[]).item_kind, kind::ALBUM);
+    assert_eq!(
+        recognise("Book.m4b", &m4b(&[]), &[]).item_kind,
+        kind::AUDIOBOOK
+    );
+    let found = recognise("Album.flac", &plain, &[]);
+    assert_eq!(found.confidence, 90);
+}
+
+#[test]
+fn what_is_not_audio_is_left() {
+    let mine = |name: &str, head: Option<&[u8]>| {
+        Audio
+            .recognise(Probe {
+                name: name.to_string(),
+                head: head.map(|h| Bytes::from(h.to_vec())),
+                ..Probe::default()
+            })
+            .expect("an answer")
+            .confidence
+    };
+    assert_eq!(mine("notes.txt", Some(b"hello")), 0);
+    assert_eq!(mine("fake.flac", Some(b"hello")), 0, "the bytes say no");
+    assert_eq!(
+        mine("song.flac", None),
+        60,
+        "the name alone, with no bytes to read"
+    );
+    assert_eq!(mine("notes.txt", None), 0);
+}
+
+#[test]
+fn an_embedded_sheet_gives_the_album_its_tracks_as_parts() {
+    let bytes = flac(
+        &[
+            "TITLE=An Album",
+            "ARTIST=The Band",
+            "ALBUM=An Album",
+            "DATE=2010",
+            "GENRE=Folk",
+            &format!("CUESHEET={SHEET}"),
+        ],
+        None,
+    );
+    let probed = probed(&bytes);
+    assert_eq!(summary(&probed.parts), sheet_parts());
+    assert!(
+        probed
+            .parts
+            .iter()
+            .flat_map(|p| &p.facets)
+            .all(|f| f.source == "type:audio")
+    );
+    let value = |facet: &str| {
+        probed
+            .facets
+            .iter()
+            .find(|f| f.facet == facet)
+            .map(|f| f.value.clone())
+    };
+    assert_eq!(value(id::TITLE), Some("An Album".into()));
+    assert_eq!(value(id::PEOPLE), Some("The Band".into()));
+    assert_eq!(value("album"), Some("An Album".into()));
+    assert_eq!(value(id::GENRE), Some("Folk".into()));
+    assert_eq!(value(id::YEAR), Some(2010u64.into()));
+    let fact = |name: &str| probed.facts.get(name).and_then(|v| u64::from_value(v).ok());
+    assert_eq!(fact("duration_ms"), Some(600_000));
+    assert_eq!(fact("sample_rate"), Some(RATE));
+    assert_eq!(fact("channels"), Some(2));
+    let stream = probed.shape.and_then(|s| s.stream).expect("a stream");
+    assert_eq!(stream.duration_ms, Some(600_000));
+    assert_eq!(stream.tracks[0].kind, "audio");
+}
+
+#[test]
+fn a_cuesheet_block_gives_untitled_tracks_at_their_first_index() {
+    let bytes = flac(
+        &["TITLE=An Album"],
+        Some(&[(1, 0), (2, RATE * 239), (3, RATE * 509)]),
+    );
+    let parts = probed(&bytes).parts;
+    let selectors: Vec<Selector> = parts.iter().map(|p| p.selector.clone()).collect();
+    assert_eq!(
+        selectors,
+        [
+            Selector::time(1000, Some(240_000)),
+            Selector::time(240_000, Some(510_000)),
+            Selector::time(510_000, None),
+        ]
+    );
+    let titles: Vec<&str> = parts.iter().map(|p| p.title.as_str()).collect();
+    assert_eq!(titles, ["Track 1", "Track 2", "Track 3"]);
+    let with_comment = flac(
+        &[&format!("CUESHEET={SHEET}")],
+        Some(&[(1, 0), (2, RATE * 100)]),
+    );
+    assert_eq!(
+        summary(&probed(&with_comment).parts),
+        sheet_parts(),
+        "the comment, with its titles, wins"
+    );
+}
+
+/// `bytes` with its `chpl` box rewritten as version 0, which has no reserved word.
+fn chpl_version_0(bytes: &[u8]) -> Vec<u8> {
+    let find = |kind: &[u8]| bytes.windows(4).position(|w| w == kind).expect("the box") - 4;
+    let mut out = bytes.to_vec();
+    for kind in [b"moov", b"udta", b"chpl"] {
+        let at = find(kind);
+        let size = u32::from_be_bytes(out[at..at + 4].try_into().expect("a size")) - 4;
+        out[at..at + 4].copy_from_slice(&size.to_be_bytes());
+    }
+    let chpl = find(b"chpl");
+    assert_eq!(out[chpl + 8], 1, "mp4-atom writes version 1");
+    out[chpl + 8] = 0;
+    out.drain(chpl + 12..chpl + 16);
+    out
+}
+
+#[test]
+fn an_audiobook_s_chapters_are_its_parts() {
+    let bytes = m4b(&[(0, "Opening"), (9_000_000_000, "The Middle")]);
+    let probed = probed(&bytes);
+    let found: Vec<(String, String, Selector)> = probed
+        .parts
+        .iter()
+        .map(|p| (p.item_kind.clone(), p.title.clone(), p.selector.clone()))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (
+                "chapter".to_string(),
+                "Opening".to_string(),
+                Selector::time(0, Some(900_000))
+            ),
+            (
+                "chapter".to_string(),
+                "The Middle".to_string(),
+                Selector::time(900_000, None)
+            ),
+        ]
+    );
+    assert_eq!(probed.parts[1].positions[0].axis, "chapter");
+    assert_eq!(probed.parts[1].positions[0].index, "2");
+    let version_0 = Audio
+        .probe(&mut MockStream::new(chpl_version_0(&bytes)))
+        .expect("a probe");
+    assert_eq!(version_0.parts, probed.parts);
+}
+
+#[test]
+fn a_part_is_cut_by_time_only() {
+    let check = |kind: &str, s: Selector| Audio.check_selector(kind.to_string(), s);
+    assert_eq!(
+        check(
+            kind::ALBUM,
+            Selector {
+                kind: "time".to_string(),
+                value: "0010-20".to_string()
+            }
+        )
+        .ok(),
+        Some(Selector::time(10, Some(20)))
+    );
+    for (kind, selector) in [
+        (kind::ALBUM, Selector::units(0, 1)),
+        (kind::CHAPTER, Selector::time(0, None)),
+        (kind::TRACK, Selector::time(10, Some(5)).with_value("10-5")),
+    ] {
+        let refused = check(kind, selector).expect_err("refused");
+        assert_eq!(refused.status, Status::GUATIAO_ERR_BAD_VALUE);
+    }
+    assert!(
+        Audio
+            .select(
+                kind::ALBUM.to_string(),
+                MockStream::new(Vec::new()).into_object(),
+                Selector::time(0, None)
+            )
+            .is_err(),
+        "a part plays by its time: no bytes are cut"
+    );
+}
+
+trait WithValue {
+    fn with_value(self, value: &str) -> Selector;
+}
+
+impl WithValue for Selector {
+    fn with_value(self, value: &str) -> Selector {
+        Selector {
+            value: value.to_string(),
+            ..self
+        }
+    }
+}
+
+/// A scan of a FLAC with its cue sheet beside it, by the audio type and the cue provider.
+fn scanned(files: &[(&str, &[u8])]) -> (SqliteStore, String) {
+    let source = MemorySource::with_files(files.iter().copied());
+    let mut providers = Providers::default();
+    providers
+        .add_source("disk", Arc::new(source))
+        .expect("the source");
+    providers
+        .add_content_type(Arc::new(Audio), 0)
+        .expect("the type");
+    providers.add_metadata(Arc::new(Cue)).expect("the sheets");
+    let mut store = SqliteStore::in_memory(areyto_core::Settings::default()).expect("a store");
+    areyto_core::scan::scan(&mut store, &providers, &Library::new("music", &["disk"]))
+        .expect("a scan");
+    let album = store
+        .query(&areyto_core::query::Query::default())
+        .expect("a query")
+        .ids
+        .into_iter()
+        .find(|i| i.ends_with("Album.flac"))
+        .expect("the album");
+    (store, album)
+}
+
+#[test]
+fn a_flac_with_a_sheet_beside_it_is_an_album_of_three_tracks() {
+    let bytes = flac(&["TITLE=An Album"], None);
+    let (store, album) = scanned(&[("Album.flac", &bytes), ("Album.cue", SHEET.as_bytes())]);
+    let item = store.item(&album).expect("a lookup").expect("the album");
+    assert_eq!(item.item_kind, kind::ALBUM);
+    let parts = store.parts(&album).expect("parts");
+    let found: Vec<(String, Selector, String)> = parts
+        .iter()
+        .filter_map(|p| {
+            let of = p.part_of.as_ref()?;
+            Some((p.item_kind.clone(), of.selector.clone(), of.layer.clone()))
+        })
+        .collect();
+    let expected: Vec<(String, Selector, String)> = sheet_parts()
+        .into_iter()
+        .map(|(kind, _, _, selector)| (kind, selector, "metadata:cue".to_string()))
+        .collect();
+    assert_eq!(found, expected);
+    let titles: Vec<Option<String>> = parts.iter().map(|p| p.title.clone()).collect();
+    assert_eq!(
+        titles,
+        [
+            Some("First".into()),
+            Some("Second".into()),
+            Some("Third".into())
+        ]
+    );
+    let people: Vec<String> = parts
+        .iter()
+        .flat_map(|p| store.values(&p.id).expect("values"))
+        .filter(|v| v.facet == id::PEOPLE)
+        .filter_map(|v| String::from_value(&v.value).ok())
+        .collect();
+    assert_eq!(people, ["Ana", "Bo", "Cy"]);
+}
+
+#[test]
+fn the_same_sheet_inside_the_flac_gives_the_same_tracks_from_the_type() {
+    let bytes = flac(&[&format!("CUESHEET={SHEET}")], None);
+    let (store, album) = scanned(&[("Album.flac", &bytes)]);
+    let parts = store.parts(&album).expect("parts");
+    let found: Vec<(Selector, String)> = parts
+        .iter()
+        .filter_map(|p| p.part_of.as_ref())
+        .map(|o| (o.selector.clone(), o.layer.clone()))
+        .collect();
+    let expected: Vec<(Selector, String)> = sheet_parts()
+        .into_iter()
+        .map(|(_, _, _, selector)| (selector, "type:audio".to_string()))
+        .collect();
+    assert_eq!(found, expected);
+    // Beside it too: one set of tracks, the type's.
+    let (both, album) = scanned(&[("Album.flac", &bytes), ("Album.cue", SHEET.as_bytes())]);
+    assert_eq!(both.parts(&album).expect("parts").len(), 3);
+    let _ = names::selector::TIME;
+}

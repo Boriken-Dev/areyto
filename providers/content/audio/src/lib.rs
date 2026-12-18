@@ -1,0 +1,395 @@
+//! areyto's audio: music, albums and audiobooks as items.
+//!
+//! [`Audio`] is a content type for FLAC, MP3, MP4 audio (M4A, M4B), Ogg Vorbis, Opus and WAV, told
+//! by their first bytes. A file with a cue sheet (beside it, or in a FLAC as a `CUESHEET` comment
+//! or block) is an `album` whose tracks are parts; an M4B is an `audiobook` whose chapters are
+//! parts; any other file is a `track`. Its probe reads the tags and stream properties through
+//! `lofty`, and the embedded sheet or chapter list itself. A part is played by its time: the type
+//! checks a `time` selector, and cuts no bytes.
+
+#![forbid(unsafe_code)]
+
+pub mod flac;
+pub mod mp4;
+
+use std::io::{BufReader, Read, Seek, SeekFrom};
+
+use areyto_api::facets::{FacetDef, FacetValue, Selector, id};
+use areyto_api::guatiao::library::ProviderError;
+use areyto_api::guatiao::{Map, Provider, Value};
+use areyto_api::kinds::content_type::{
+    ContentTypeInfo, ItemKindInfo, Probe, Probed, Recognition, SelectorDef,
+};
+use areyto_api::models::{IconRef, ItemRecord};
+use areyto_api::shape::{self, Shape, StreamShape, Track};
+use areyto_api::{ByteStream, ContentType, error, names, selector};
+use areyto_kit::{Reader, chapters, cue, from_io};
+use lofty::file::{AudioFile, TaggedFileExt};
+use lofty::tag::Accessor;
+
+/// The content type's id.
+pub const ID: &str = "audio";
+
+/// The file extensions it knows, without the dot.
+pub const EXTENSIONS: &[&str] = &["flac", "mp3", "m4a", "m4b", "ogg", "oga", "opus", "wav"];
+
+/// The item kinds of audio.
+pub mod kind {
+    /// One recording: a song, a piece.
+    pub const TRACK: &str = "track";
+    /// A file holding a whole album, its tracks told by a cue sheet.
+    pub const ALBUM: &str = "album";
+    /// A spoken book in one file, its chapters told by the file.
+    pub const AUDIOBOOK: &str = "audiobook";
+    /// One chapter of an audiobook.
+    pub const CHAPTER: &str = "chapter";
+}
+
+/// The facets it adds to areyto's common ones.
+pub mod facet {
+    /// The album a track is on.
+    pub const ALBUM: &str = "album";
+}
+
+/// The formats it recognises, as MIME types.
+pub mod format {
+    /// FLAC.
+    pub const FLAC: &str = "audio/flac";
+    /// MP3 and other MPEG audio.
+    pub const MPEG: &str = "audio/mpeg";
+    /// MP4 audio: M4A, M4B.
+    pub const MP4: &str = "audio/mp4";
+    /// Ogg Vorbis.
+    pub const VORBIS: &str = "audio/ogg";
+    /// Ogg Opus.
+    pub const OPUS: &str = "audio/opus";
+    /// WAV.
+    pub const WAV: &str = "audio/wav";
+}
+
+/// A container, told by its first bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Container {
+    /// `fLaC`.
+    Flac,
+    /// An ID3v2 tag or an MPEG audio frame.
+    Mpeg,
+    /// An MP4 file of an audio brand (`M4A `, `M4B `, `M4P `).
+    Mp4 {
+        /// Whether its brand is `M4B `: an audiobook.
+        book: bool,
+    },
+    /// Ogg holding Vorbis.
+    Vorbis,
+    /// Ogg holding Opus.
+    Opus,
+    /// RIFF WAVE.
+    Wav,
+}
+
+impl Container {
+    /// Its MIME type ([`format`](mod@format)).
+    pub fn format(self) -> &'static str {
+        match self {
+            Container::Flac => format::FLAC,
+            Container::Mpeg => format::MPEG,
+            Container::Mp4 { .. } => format::MP4,
+            Container::Vorbis => format::VORBIS,
+            Container::Opus => format::OPUS,
+            Container::Wav => format::WAV,
+        }
+    }
+}
+
+/// The container `head` starts, if any this type reads.
+pub fn sniff(head: &[u8]) -> Option<Container> {
+    let at = |range: core::ops::Range<usize>| head.get(range).unwrap_or(&[]);
+    match head {
+        [b'f', b'L', b'a', b'C', ..] => Some(Container::Flac),
+        [b'I', b'D', b'3', ..] => Some(Container::Mpeg),
+        // A frame sync whose layer is not 0 (ADTS AAC has layer 0).
+        [0xff, b, ..] if b & 0xe0 == 0xe0 && b & 0x06 != 0 => Some(Container::Mpeg),
+        _ if at(4..8) == b"ftyp" => match at(8..12) {
+            b"M4A " | b"M4P " => Some(Container::Mp4 { book: false }),
+            b"M4B " => Some(Container::Mp4 { book: true }),
+            _ => None,
+        },
+        [b'O', b'g', b'g', b'S', ..] => {
+            let first = at(28..36);
+            if first == b"OpusHead" {
+                Some(Container::Opus)
+            } else if first.starts_with(b"\x01vorbis") {
+                Some(Container::Vorbis)
+            } else {
+                None
+            }
+        }
+        _ if at(0..4) == b"RIFF" && at(8..12) == b"WAVE" => Some(Container::Wav),
+        _ => None,
+    }
+}
+
+/// The cue sheets that may sit beside the file `name`: `<stem>.cue` and `<name>.cue`.
+pub fn sheet_names(name: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    if let Some((stem, _)) = name.rsplit_once('.') {
+        names.push(format!("{stem}.cue"));
+    }
+    names.push(format!("{name}.cue"));
+    names
+}
+
+/// The last segment of a key or path.
+fn file_name(path: &str) -> &str {
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
+}
+
+fn extension(name: &str) -> String {
+    name.rsplit_once('.')
+        .map(|(_, ext)| ext.to_ascii_lowercase())
+        .unwrap_or_default()
+}
+
+fn source() -> String {
+    names::source::of(names::source::TYPE, ID)
+}
+
+fn stream_shape(track: Option<Track>, duration_ms: Option<u64>) -> Shape {
+    Shape {
+        stream: Some(StreamShape {
+            tracks: track.into_iter().collect(),
+            clock: shape::clock::MEDIA.to_string(),
+            start_wall: None,
+            duration_ms,
+        }),
+        ..Shape::new(shape::temporality::RECORDED, shape::structure::STREAM)
+    }
+}
+
+fn time_selector() -> SelectorDef {
+    SelectorDef {
+        kind: names::selector::TIME.to_string(),
+        title: "Time".to_string(),
+        syntax: "START_MS-END_MS, or START_MS- to the end, in milliseconds".to_string(),
+        examples: vec!["0-180000".to_string(), "180000-".to_string()],
+    }
+}
+
+fn kind_info(id: &str, title: &str, card: &str, cut: bool) -> ItemKindInfo {
+    ItemKindInfo {
+        id: id.to_string(),
+        title: title.to_string(),
+        icon: Some(IconRef::symbol(id)),
+        card: Some(card.to_string()),
+        shape: stream_shape(None, None),
+        selectors: if cut {
+            vec![time_selector()]
+        } else {
+            Vec::new()
+        },
+        ..ItemKindInfo::default()
+    }
+}
+
+fn text(facet: &str, value: &str) -> FacetValue {
+    FacetValue {
+        facet: facet.to_string(),
+        value: Value::from(value),
+        source: source(),
+        ..FacetValue::default()
+    }
+}
+
+/// The kind of the file `name` with `head`, among `siblings`: an album when a cue sheet sits
+/// beside it or in its head, an audiobook when it is an M4B, else a track.
+fn kind_of(
+    name: &str,
+    head: Option<&[u8]>,
+    siblings: &[String],
+    found: Option<Container>,
+) -> &'static str {
+    let beside = sheet_names(name);
+    let sheet_beside = siblings
+        .iter()
+        .any(|s| beside.iter().any(|b| b.eq_ignore_ascii_case(file_name(s))));
+    let sheet_inside = found == Some(Container::Flac)
+        && head
+            .is_some_and(|h| flac::read(&mut std::io::Cursor::new(h)).is_ok_and(|m| m.has_cue()));
+    if sheet_beside || sheet_inside {
+        kind::ALBUM
+    } else if found == Some(Container::Mp4 { book: true }) || extension(name) == "m4b" {
+        kind::AUDIOBOOK
+    } else {
+        kind::TRACK
+    }
+}
+
+/// Audio, as a content type.
+#[derive(Debug, Clone, Default, Provider)]
+#[provider(ContentType, crate = ::areyto_api::guatiao, id = "areyto_content_audio", name = "Audio")]
+pub struct Audio;
+
+impl ContentType for Audio {
+    fn describe(&self) -> Result<ContentTypeInfo, ProviderError> {
+        let square = names::card::SQUARE;
+        Ok(ContentTypeInfo {
+            id: ID.to_string(),
+            title: "Audio".to_string(),
+            icon: Some(IconRef::symbol(ID)),
+            item_kinds: vec![
+                kind_info(kind::TRACK, "Track", square, true),
+                kind_info(kind::ALBUM, "Album", square, true),
+                kind_info(kind::AUDIOBOOK, "Audiobook", names::card::PORTRAIT, true),
+                kind_info(kind::CHAPTER, "Chapter", names::card::WIDE, false),
+            ],
+            facets: vec![FacetDef {
+                id: facet::ALBUM.to_string(),
+                title: "Album".to_string(),
+                value: names::value::TEXT.to_string(),
+                ..FacetDef::default()
+            }],
+            formats: [
+                format::FLAC,
+                format::MPEG,
+                format::MP4,
+                format::VORBIS,
+                format::OPUS,
+                format::WAV,
+            ]
+            .map(String::from)
+            .to_vec(),
+            name_hints: EXTENSIONS.iter().map(|e| format!("*.{e}")).collect(),
+            ..ContentTypeInfo::default()
+        })
+    }
+
+    fn recognise(&self, probe: Probe) -> Result<Recognition, ProviderError> {
+        let name = file_name(&probe.name);
+        let head = probe.head.as_ref().map(|h| h.as_ref());
+        let found = head.and_then(sniff);
+        let known = EXTENSIONS.contains(&extension(name).as_str());
+        if found.is_none() && (!known || head.is_some()) {
+            return Ok(Recognition::not_mine());
+        }
+        Ok(Recognition {
+            item_kind: kind_of(name, head, &probe.siblings, found).to_string(),
+            confidence: if found.is_some() { 90 } else { 60 },
+            ..Recognition::default()
+        })
+    }
+
+    fn icon(&self, item: &Map) -> Result<IconRef, ProviderError> {
+        let record = ItemRecord::from_map(item)
+            .map_err(|e| error::bad_value(&format!("not an item record: {e:?}")))?;
+        Ok(IconRef::symbol(&record.item_kind))
+    }
+
+    fn probe(&self, stream: &mut dyn ByteStream) -> Result<Probed, ProviderError> {
+        let mut reader = Reader::new(stream);
+        let mut head = [0; 64];
+        let got = read_head(&mut reader, &mut head)?;
+        let found =
+            sniff(&head[..got]).ok_or_else(|| error::bad_value("not audio this type reads"))?;
+        reader.seek(SeekFrom::Start(0)).map_err(|e| from_io(&e))?;
+        let parts = match found {
+            Container::Flac => {
+                let tracks = flac::read(&mut reader)?.tracks();
+                cue::parts(&tracks, kind::TRACK, &source())
+            }
+            Container::Mp4 { .. } => {
+                chapters::parts(&mp4::chapters(&mut reader)?, kind::CHAPTER, &source())
+            }
+            _ => Vec::new(),
+        };
+        reader.seek(SeekFrom::Start(0)).map_err(|e| from_io(&e))?;
+        let tagged = lofty::probe::Probe::new(BufReader::new(reader))
+            .options(lofty::config::ParseOptions::new().read_cover_art(false))
+            .guess_file_type()
+            .map_err(|e| from_io(&e))?
+            .read()
+            .map_err(|e| error::bad_value(&format!("unreadable audio: {e}")))?;
+        let properties = tagged.properties();
+        let duration_ms = u64::try_from(properties.duration().as_millis())
+            .ok()
+            .filter(|ms| *ms > 0);
+        let mut facts = Map::new();
+        facts.set("format", found.format());
+        let mut detail = Map::new();
+        if let Some(ms) = duration_ms {
+            facts.set("duration_ms", ms);
+        }
+        if let Some(rate) = properties.sample_rate() {
+            facts.set("sample_rate", u64::from(rate));
+            detail.set("sample_rate", u64::from(rate));
+        }
+        if let Some(channels) = properties.channels() {
+            facts.set("channels", u64::from(channels));
+            detail.set("channels", u64::from(channels));
+        }
+        if let Some(kbps) = properties.audio_bitrate() {
+            facts.set("bitrate_kbps", u64::from(kbps));
+        }
+        let mut facets = Vec::new();
+        if let Some(tag) = tagged.primary_tag().or_else(|| tagged.first_tag()) {
+            facets.extend(tag.title().map(|v| text(id::TITLE, &v)));
+            facets.extend(tag.artist().map(|v| text(id::PEOPLE, &v)));
+            facets.extend(tag.album().map(|v| text(facet::ALBUM, &v)));
+            facets.extend(tag.genre().map(|v| text(id::GENRE, &v)));
+            if let Some(date) = tag.date() {
+                facets.push(FacetValue {
+                    facet: id::YEAR.to_string(),
+                    value: Value::from(u64::from(date.year)),
+                    source: source(),
+                    ..FacetValue::default()
+                });
+            }
+            if let Some(number) = tag.track() {
+                facts.set("track", u64::from(number));
+            }
+        }
+        let track = Track {
+            kind: shape::track::AUDIO.to_string(),
+            format: None,
+            codec: None,
+            detail,
+        };
+        Ok(Probed {
+            facts,
+            shape: Some(stream_shape(Some(track), duration_ms)),
+            facets,
+            parts,
+            ..Probed::default()
+        })
+    }
+
+    fn check_selector(
+        &self,
+        item_kind: String,
+        selector: Selector,
+    ) -> Result<Selector, ProviderError> {
+        let cut = [kind::TRACK, kind::ALBUM, kind::AUDIOBOOK].contains(&item_kind.as_str());
+        if !cut || selector.kind != names::selector::TIME {
+            return Err(error::bad_value(&format!(
+                "a {item_kind} is not cut by '{}'",
+                selector.kind
+            )));
+        }
+        selector::normalise(&selector)
+    }
+}
+
+fn read_head(reader: &mut impl Read, head: &mut [u8]) -> Result<usize, ProviderError> {
+    let mut got = 0;
+    while got < head.len() {
+        match reader.read(&mut head[got..]).map_err(|e| from_io(&e))? {
+            0 => break,
+            n => got += n,
+        }
+    }
+    Ok(got)
+}
+
+/// The README's examples, compiled and run as doctests so they stay true.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;
