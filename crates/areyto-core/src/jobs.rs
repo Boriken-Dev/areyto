@@ -477,7 +477,7 @@ impl Scheduler {
 fn execute(providers: &Providers, ready: &Ready) -> Outcome {
     if ready.job.task == HASH {
         return match ready.source.open(&ready.key, 0) {
-            Ok(mut stream) => match crate::hash::of_stream(&mut *stream) {
+            Ok(mut stream) => match crate::hash::fingerprint(&mut *stream) {
                 Ok(hash) => Outcome::Hashed(hash),
                 Err(e) => Outcome::Failed(format!("reading for the hash failed: {e}")),
             },

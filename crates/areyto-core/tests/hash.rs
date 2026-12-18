@@ -32,7 +32,7 @@ fn identical_entries_are_duplicates() {
     };
     let (a, copy, b) = (hash("a.mock"), hash("copy.mock"), hash("b.mock"));
     assert!(
-        a.as_deref().is_some_and(|h| h.starts_with("sha256:")),
+        a.as_deref().is_some_and(|h| h.starts_with("sample256:")),
         "{a:?}"
     );
     assert_eq!(a, copy);

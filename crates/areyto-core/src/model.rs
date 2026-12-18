@@ -29,7 +29,8 @@ pub struct Item {
     pub source: Option<SourceRef>,
     /// Its format, a MIME type.
     pub format: Option<String>,
-    /// Its content hash, `sha256:<hex>`, once the hash job ran.
+    /// Its content fingerprint, `sample256:<hex>` ([`hash::fingerprint`](crate::hash::fingerprint)), once the hash job
+    /// ran.
     pub hash: Option<String>,
     /// Its resolved icon.
     pub icon: Option<IconRef>,

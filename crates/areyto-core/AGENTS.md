@@ -282,7 +282,9 @@ impl Scheduler {
 }
 pub struct RunReport { pub done: usize, pub failed: usize, pub blocked: usize }
 pub fn applies(applies: &[Applies], item: &Item) -> bool;
-pub fn hash::of_stream(stream: &mut dyn ByteStream) -> Result<String, ProviderError>;  // "sha256:<hex>"
+pub fn hash::of_stream(stream: &mut dyn ByteStream) -> Result<String, ProviderError>;     // "sha256:<hex>", every byte
+pub fn hash::fingerprint(stream: &mut dyn ByteStream) -> Result<String, ProviderError>;  // "sample256:<hex>"
+pub const hash::{SHA256 = "sha256:", SAMPLED = "sample256:", SAMPLE: u64 = 1 MiB};
 ```
 
 - `task` is `jobs::HASH` or `enricher:<id>`. `state::{QUEUED, RUNNING, DONE, FAILED, STALE, BLOCKED}`;
@@ -297,7 +299,8 @@ pub fn hash::of_stream(stream: &mut dyn ByteStream) -> Result<String, ProviderEr
   it, or with no device in the profile, is `blocked` with a `reason`. Jobs run in waves (an enricher after the jobs
   of those it `requires`, for the same item), each device on as many threads as its concurrency; the store is
   written from the calling thread. Results become the layer `enricher:<id>`, its places named first by
-  `geocode::name_layer`, its parts written by `parts::write`; the hash fills `Item::hash`. The jobs queued for new
+  `geocode::name_layer`, its parts written by `parts::write`; the hash fills `Item::hash` with `hash::fingerprint`, which reads at most
+  three 1 MiB samples of a seekable stream (all of a smaller one, or one that cannot seek). The jobs queued for new
   parts run before `run` returns; the result of a job whose item went meanwhile (a part its whole's rerun dropped)
   is dropped, and the parts' notices are the job's `reason`. A job on a part carries the part's selector in `enricher::Job::selector`, and its
   input serves the whole's bytes.

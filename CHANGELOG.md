@@ -34,7 +34,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   its `auto_accept`, records merged in its order with provenance, a person's edits on top and written back only when
   `write_metadata` is on), icons from a chain of sources, enrichment and content-hash jobs on the devices a compute
   profile allows (concurrency per device, `requires` order, idle reruns after a model changes, nothing sending
-  content unless allowed), exact duplicates, playlists and each person's state of an item.
+  content unless allowed), duplicates by a content fingerprint that reads at most three 1 MiB samples of a file
+  however large, playlists and each person's state of an item.
 - `areyto-kit`, what providers share: a source's byte stream, or a key of the source lent to a metadata provider,
   read through `std::io`; errors that keep their meaning across `std::io` in both directions; and a written date
   (`2010`, `2010-07-16`, `2010:07:16 12:30:00`) as the span of time it names, and back.
