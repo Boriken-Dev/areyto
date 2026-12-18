@@ -7,6 +7,8 @@
 //! - [`Memory`]: bytes made in memory as a [`ByteStream`] that seeks, for a slot that answers a
 //!   stream it built (a slice of a capture).
 //! - [`from_io`]: an [`std::io::Error`] as a [`ProviderError`] of the matching meaning.
+//! - [`cue`]: a cue sheet's tracks as parts of the audio file it describes, for a type reading
+//!   an embedded sheet and a metadata provider reading one beside the file.
 //! - [`dates`]: a calendar date written in metadata (`2010`, `2010-07`, `2010-07-16`,
 //!   `2010:07:16 12:30:00`) as the span of time it names.
 //! - `fetch` (feature `fetch`): a data file downloaded once from a pinned address, kept only
@@ -16,6 +18,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod cue;
 pub mod dates;
 #[cfg(feature = "fetch")]
 pub mod fetch;

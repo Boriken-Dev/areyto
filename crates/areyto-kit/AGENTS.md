@@ -5,7 +5,7 @@ the crate can be used without reading its source. It ships inside the package an
 documentation lives with the source at <https://github.com/Boriken-Dev/areyto>.
 
 Feature `fetch` (off by default): the `fetch` module, adding `ureq` 3.6 (rustls) and `sha2` 0.10. MSRV: Rust 1.100.
-Without it, depends on `areyto-api` only. No `unsafe`: `#![forbid(unsafe_code)]`.
+Without it, depends on `areyto-api` only. Modules: `cue`, `dates`, `fetch`; the root holds the readers. No `unsafe`: `#![forbid(unsafe_code)]`.
 
 ## `Reader`
 
@@ -67,6 +67,30 @@ pub fn from_io(e: &io::Error) -> ProviderError;
 `NotFound` → `not_found`; `PermissionDenied` → `refused`; `Unsupported` → `unsupported`; `InvalidData`,
 `InvalidInput` and `UnexpectedEof` → `bad_value`; `WouldBlock`, `Interrupted` and `TimedOut` → `busy`; anything else
 → `internal`. The `io::Error`'s text is kept as the message.
+
+## `cue`
+
+```rust
+pub const MAX_SIZE: u64 = 1024 * 1024;   // the largest sheet a reader should load
+pub struct Sheet { pub title: Option<String>, pub performer: Option<String>, pub files: Vec<File> }
+pub struct File { pub name: String, pub tracks: Vec<Track> }
+pub struct Track { pub number: u32, pub title: Option<String>, pub performer: Option<String>, pub start_ms: u64 }
+pub fn parse(text: &str) -> Result<Sheet, ProviderError>;
+pub fn tracks_of<'a>(sheet: &'a Sheet, name: &str) -> &'a [Track];
+pub fn parts(tracks: &[Track], item_kind: &str, source: &str) -> Vec<Part>;
+```
+
+- `parse` reads a CDRWIN cue sheet: commands in any case, a leading BOM ignored, quoted or bare arguments. `TITLE`
+  and `PERFORMER` before any `TRACK` are the album's, after one the track's; `INDEX 01 mm:ss:ff` (75 frames a second,
+  minutes unbounded) is the track's start, rounded down to the millisecond; other indexes and commands are skipped.
+  Tracks before any `FILE` (a sheet embedded in its audio file) are one file with an empty name. `bad_value` naming
+  the line for a `TRACK` without a number, an `INDEX` that is not `mm:ss:ff` or comes before any `TRACK`, a track
+  without `INDEX 01`, or no track at all. It never panics.
+- `tracks_of`: a sheet of one file gives its tracks whatever the file's name (rippers name the `.wav` they wrote);
+  of several, the file whose name matches `name` without case or folder, else none.
+- `parts`: each track a part keyed by its number, of `item_kind`, its `time` selector from its start to the next
+  track's (the last open-ended), position `{ axis: track, index: number }`, title the track's or `Track <n>`, its
+  title and performer as `title` and `people` values written by `source`.
 
 ## `dates`
 

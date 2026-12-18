@@ -42,6 +42,7 @@ nav:
       - areyto-content-pcap: https://boriken-dev.github.io/areyto/rust/areyto_content_pcap/index.html
       - areyto-source-fs: https://boriken-dev.github.io/areyto/rust/areyto_source_fs/index.html
       - areyto-metadata-xattr: https://boriken-dev.github.io/areyto/rust/areyto_metadata_xattr/index.html
+      - areyto-metadata-cue: https://boriken-dev.github.io/areyto/rust/areyto_metadata_cue/index.html
       - areyto-metadata-nfo: https://boriken-dev.github.io/areyto/rust/areyto_metadata_nfo/index.html
       - areyto-content-pictures: https://boriken-dev.github.io/areyto/rust/areyto_content_pictures/index.html
       - areyto-content-books: https://boriken-dev.github.io/areyto/rust/areyto_content_books/index.html

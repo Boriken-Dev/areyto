@@ -194,6 +194,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "areyto-metadata-cue"
+version = "0.0.0"
+dependencies = [
+ "areyto-api",
+ "areyto-kit",
+]
+
+[[package]]
+name = "areyto-metadata-cue-plugin"
+version = "0.0.0"
+dependencies = [
+ "areyto-api",
+ "areyto-metadata-cue",
+]
+
+[[package]]
 name = "areyto-metadata-nfo"
 version = "0.0.0"
 dependencies = [

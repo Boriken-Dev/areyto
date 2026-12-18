@@ -50,6 +50,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - `areyto-metadata-nfo`, Kodi-style NFO files: found beside a film, an episode or a series folder; titles, plot,
   year, genres, tags, studios, ids, cast and crew, dates and an episode's season and number read; and written back
   changing only the elements the record speaks for.
+- `areyto-metadata-cue`, cue sheets beside audio files: the album's title and performer, and each of the file's
+  tracks as a part of kind `track` with its title, performer and time from its index to the next track's.
 - `areyto-content-pictures`, pictures as items: JPEG, PNG, TIFF and RAW, WebP, HEIF, AVIF and GIF told by their
   first bytes; a RAW and its JPEG grouped into a stack; the time taken, camera, lens, focal length, aperture and
   ISO from EXIF; and, as embedded metadata, the GPS point the picture was taken at.
@@ -93,6 +95,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Selectors: `time`, `units` and `region`, read and written plainly by `areyto_api::selector`; an item kind declares
   the slices its type makes (`SelectorDef`), and `ContentType::check_selector` and `ContentType::select` check a
   person's selector and cut the slice's bytes.
+- `areyto_kit::cue`: a cue sheet read without panicking on what is not one, and its tracks as timed parts.
 - `areyto-content-pcap` slices: a capture is cut by time, by flow, or by a `tcpdump` capture filter compiled to BPF
   and run in memory (`pktbaffle`, no libpcap), into a capture of the frames kept in the whole's own format.
 - `areyto-kit` `Memory`, bytes a slot built answered as a stream that seeks.
