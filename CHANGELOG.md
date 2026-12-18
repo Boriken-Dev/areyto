@@ -52,6 +52,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - `areyto-content-pictures`, pictures as items: JPEG, PNG, TIFF and RAW, WebP, HEIF, AVIF and GIF told by their
   first bytes; a RAW and its JPEG grouped into a stack; the time taken, camera, lens, focal length, aperture and
   ISO from EXIF; and, as embedded metadata, the GPS point the picture was taken at.
+- `areyto-content-books`, books and comics as items: EPUBs as reflowable sequences of sections with their table of
+  contents, direction and series; CBZ comics as fixed pages in pairs after the cover, with covers, double pages and
+  bookmarks from `ComicInfo.xml`, placed in their series, volume and story arc; CBR and PDF recognised.
 
 ### Changed
 
