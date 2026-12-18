@@ -1,0 +1,386 @@
+//! What the server's tests share: the plugin libraries Cargo built for them, gathered in one folder.
+
+#![allow(dead_code, reason = "each test file uses part of it")]
+
+use std::path::{Path, PathBuf};
+
+/// A fresh folder under the system's temporary folder, removed when dropped.
+#[derive(Debug)]
+pub struct Folder(pub PathBuf);
+
+impl Folder {
+    pub fn new(name: &str) -> Folder {
+        let path =
+            std::env::temp_dir().join(format!("areyto-server-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).expect("a temporary folder");
+        Folder(path)
+    }
+
+    pub fn file(&self, name: &str, bytes: &[u8]) -> PathBuf {
+        let path = self.0.join(name);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).expect("a folder");
+        }
+        std::fs::write(&path, bytes).expect("a written file");
+        path
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn is_library(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    name.contains("_plugin")
+        && (name.ends_with(".so") || name.ends_with(".dll") || name.ends_with(".dylib"))
+}
+
+/// The profile folder (`target/debug`) holding this test binary.
+fn profile_dir() -> PathBuf {
+    let exe = std::env::current_exe().expect("the test binary");
+    exe.ancestors()
+        .find(|dir| dir.join("build").is_dir() && dir.file_name().is_some_and(|n| n != "build"))
+        .expect("the profile folder")
+        .to_path_buf()
+}
+
+/// The newest library in `dir` (one package's build outputs), if any.
+fn newest_in(dir: &Path) -> Option<PathBuf> {
+    walk(dir, 3)
+        .into_iter()
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(is_library)
+        })
+        .max_by_key(|p| p.metadata().and_then(|m| m.modified()).ok())
+}
+
+fn walk(dir: &Path, depth: u32) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() && depth > 0 {
+            found.extend(walk(&path, depth - 1));
+        } else if path.is_file() {
+            found.push(path);
+        }
+    }
+    found
+}
+
+/// Every plugin library this test run built (the server dev-depends on each plugin crate),
+/// copied under its plain name into a fresh folder.
+pub fn plugins(name: &str) -> Folder {
+    let folder = Folder::new(name);
+    let exe_dir = std::env::current_exe().expect("the test binary");
+    let mut found: Vec<PathBuf> = exe_dir
+        .parent()
+        .map(|d| walk(d, 0))
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(is_library)
+        })
+        .collect();
+    if found.is_empty() {
+        let build = profile_dir().join("build");
+        for package in std::fs::read_dir(&build)
+            .expect("the build folder")
+            .flatten()
+        {
+            let name = package.file_name();
+            if name.to_string_lossy().ends_with("-plugin")
+                && let Some(lib) = newest_in(&package.path())
+            {
+                found.push(lib);
+            }
+        }
+    }
+    for lib in found {
+        let name = lib.file_name().and_then(|n| n.to_str()).expect("a name");
+        // `libareyto_x_plugin-<hash>.so` in the classic layout: drop the hash.
+        let plain = match name.split_once('-') {
+            Some((stem, rest)) => format!("{stem}.{}", rest.rsplit('.').next().unwrap_or("so")),
+            None => name.to_string(),
+        };
+        std::fs::copy(&lib, folder.0.join(plain)).expect("a copied library");
+    }
+    folder
+}
+
+// ---- A lab node: the plugins, an in-memory catalog and people, served on 127.0.0.1:0. ----
+
+extern crate alloc;
+
+use alloc::sync::Arc;
+
+use areyto_core::{Settings, SqliteStore};
+use areyto_kit::capture::{Frame, write};
+use areyto_server::access::Access;
+use areyto_server::api::Running;
+use areyto_server::node::Node;
+use areyto_server::plugins::PluginHost;
+use etherparse::PacketBuilder;
+
+pub const CLIENT: [u8; 4] = [10, 0, 0, 2];
+pub const RESOLVER: [u8; 4] = [10, 0, 0, 1];
+pub const SERVER: [u8; 4] = [93, 184, 215, 14];
+
+fn udp(src: ([u8; 4], u16), dst: ([u8; 4], u16), payload: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    PacketBuilder::ethernet2([2, 0, 0, 0, 0, 1], [2, 0, 0, 0, 0, 2])
+        .ipv4(src.0, dst.0, 64)
+        .udp(src.1, dst.1)
+        .write(&mut out, payload)
+        .expect("a UDP frame");
+    out
+}
+
+fn tcp(src: ([u8; 4], u16), dst: ([u8; 4], u16), payload: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    PacketBuilder::ethernet2([2, 0, 0, 0, 0, 1], [2, 0, 0, 0, 0, 2])
+        .ipv4(src.0, dst.0, 64)
+        .tcp(src.1, dst.1, 1000, 64_000)
+        .write(&mut out, payload)
+        .expect("a TCP frame");
+    out
+}
+
+/// A DNS query for `example.org`.
+pub fn dns_query() -> Vec<u8> {
+    let mut packet = simple_dns::Packet::new_query(0x1234);
+    packet.questions.push(simple_dns::Question::new(
+        simple_dns::Name::new_unchecked("example.org"),
+        simple_dns::TYPE::A.into(),
+        simple_dns::CLASS::IN.into(),
+        false,
+    ));
+    packet.build_bytes_vec().expect("a DNS message")
+}
+
+/// A legacy pcap: an HTTP flow's two frames (0 s and 2 s) and, when `with_dns`, a DNS query
+/// between them (1 s).
+pub fn capture(with_dns: bool) -> Vec<u8> {
+    let mut frames = vec![(
+        0,
+        tcp((CLIENT, 40_000), (SERVER, 80), b"GET / HTTP/1.1\r\n\r\n"),
+    )];
+    if with_dns {
+        frames.push((1, udp((CLIENT, 50_000), (RESOLVER, 53), &dns_query())));
+    }
+    frames.push((
+        2,
+        tcp((SERVER, 80), (CLIENT, 40_000), b"HTTP/1.1 200 OK\r\n\r\n"),
+    ));
+    let mut out = Vec::new();
+    write::legacy_header(&mut out, 1);
+    for (index, (seconds, data)) in frames.iter().enumerate() {
+        write::legacy_record(
+            &mut out,
+            &Frame {
+                index: index as u64,
+                interface: 0,
+                link: 1,
+                at: Some((1_765_000_000 + seconds, 0)),
+                data,
+                original: data.len() as u32,
+            },
+        );
+    }
+    out
+}
+
+/// A running node over the plugins and `folder` as the library `lab`.
+pub struct Lab {
+    pub node: Arc<Node>,
+    pub server: Running,
+    pub admin: String,
+    pub plugins: Folder,
+    pub media: Folder,
+    agent: ureq::Agent,
+}
+
+/// A response: status and body.
+#[derive(Debug)]
+pub struct Answer {
+    pub status: u16,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+}
+
+impl Answer {
+    pub fn json(&self) -> serde_json::Value {
+        serde_json::from_slice(&self.body)
+            .unwrap_or_else(|_| panic!("JSON: {}", String::from_utf8_lossy(&self.body)))
+    }
+    pub fn text(&self) -> String {
+        String::from_utf8_lossy(&self.body).into_owned()
+    }
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
+    }
+}
+
+impl Lab {
+    /// A node with no library yet.
+    pub fn empty(name: &str) -> Lab {
+        let plugins = plugins(&format!("{name}-plugins"));
+        let media = Folder::new(&format!("{name}-media"));
+        let host = PluginHost::scan(core::slice::from_ref(&plugins.0));
+        let store = SqliteStore::in_memory(Settings::default()).expect("a catalog");
+        let access = Access::in_memory();
+        let admin = access.add_key("admin", &["admin"]).expect("an admin key");
+        let node = Arc::new(Node::new(store, host, access));
+        let server = Running::start(Arc::clone(&node), "127.0.0.1:0").expect("a server");
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .build()
+            .into();
+        Lab {
+            node,
+            server,
+            admin,
+            plugins,
+            media,
+            agent,
+        }
+    }
+
+    /// A node whose library `lab` holds `files`, scanned.
+    pub fn with(name: &str, files: &[(&str, &[u8])]) -> Lab {
+        let lab = Lab::empty(name);
+        for (file, bytes) in files {
+            lab.media.file(file, bytes);
+        }
+        let root = lab.media.0.to_string_lossy().into_owned();
+        let put = lab.put(
+            "/api/v1/sources/lab",
+            &serde_json::json!({ "provider": "areyto_source_fs", "settings": { "root": root } }),
+        );
+        assert_eq!(put.status, 204, "{}", put.text());
+        let put = lab.put(
+            "/api/v1/libraries/lab",
+            &serde_json::json!({ "id": "lab", "name": "Lab", "sources": ["lab"] }),
+        );
+        assert_eq!(put.status, 204, "{}", put.text());
+        lab.scan();
+        lab
+    }
+
+    /// Scans the library `lab` and waits for the task; its report.
+    pub fn scan(&self) -> serde_json::Value {
+        let scan = self.post("/api/v1/libraries/lab/scans", &serde_json::json!({}));
+        assert_eq!(scan.status, 202, "{}", scan.text());
+        let location = scan.header("location").expect("a location").to_string();
+        let started = std::time::Instant::now();
+        loop {
+            let task = self.get(&location).json();
+            match task["state"].as_str() {
+                Some("running") => {
+                    assert!(
+                        started.elapsed() < core::time::Duration::from_secs(60),
+                        "the scan is still running"
+                    );
+                    std::thread::sleep(core::time::Duration::from_millis(20));
+                }
+                Some("done") => return task["report"].clone(),
+                _ => panic!("the scan failed: {task}"),
+            }
+        }
+    }
+
+    pub fn url(&self, path: &str) -> String {
+        format!("{}{path}", self.server.url())
+    }
+
+    fn answer(response: Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> Answer {
+        let mut response = response.expect("an answer");
+        let status = response.status().as_u16();
+        let headers = response
+            .headers()
+            .iter()
+            .map(|(n, v)| (n.to_string(), v.to_str().unwrap_or("").to_string()))
+            .collect();
+        let body = response.body_mut().read_to_vec().expect("a body");
+        Answer {
+            status,
+            headers,
+            body,
+        }
+    }
+
+    /// GET `path` with `key` (none when `None`) and extra headers.
+    pub fn get_as(&self, path: &str, key: Option<&str>, headers: &[(&str, &str)]) -> Answer {
+        let mut request = self.agent.get(&self.url(path));
+        if let Some(key) = key {
+            request = request.header("Authorization", &format!("Bearer {key}"));
+        }
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        Lab::answer(request.call())
+    }
+
+    pub fn get(&self, path: &str) -> Answer {
+        self.get_as(path, Some(&self.admin), &[])
+    }
+
+    pub fn send_as(&self, method: &str, path: &str, key: &str, body: &serde_json::Value) -> Answer {
+        let url = self.url(path);
+        let auth = format!("Bearer {key}");
+        let text = body.to_string();
+        let request = match method {
+            "PUT" => self.agent.put(&url),
+            _ => self.agent.post(&url),
+        };
+        Lab::answer(
+            request
+                .header("Authorization", &auth)
+                .header("Content-Type", "application/json")
+                .send(text.as_bytes()),
+        )
+    }
+
+    pub fn put(&self, path: &str, body: &serde_json::Value) -> Answer {
+        self.send_as("PUT", path, &self.admin, body)
+    }
+
+    pub fn post(&self, path: &str, body: &serde_json::Value) -> Answer {
+        self.send_as("POST", path, &self.admin, body)
+    }
+
+    /// Every item id answering `q`.
+    pub fn ids(&self, q: &str) -> Vec<String> {
+        let answer = self.get(&format!("/api/v1/items?q={}", escape(q)));
+        assert_eq!(answer.status, 200, "{}", answer.text());
+        answer.json()["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .map(|i| i["id"].as_str().expect("an id").to_string())
+            .collect()
+    }
+}
+
+/// `text` as a URL query value.
+pub fn escape(text: &str) -> String {
+    areyto_server::api::escape(text)
+}
+
+/// An item's ref, as a path names it.
+pub fn item_ref(id: &str) -> String {
+    areyto_server::api::item_ref(id)
+}

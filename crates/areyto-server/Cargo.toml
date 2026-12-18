@@ -1,0 +1,71 @@
+[package]
+name = "areyto-server"
+description = "The areyto server: its plugins, its catalog and its HTTP API, as the `areyto` binary"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+readme = "README.md"
+exclude = [".*", "*.local.*"]
+
+[[bin]]
+name = "areyto"
+path = "src/main.rs"
+
+[dependencies]
+anycfg = { workspace = true }
+areyto-api = { workspace = true }
+areyto-core = { workspace = true }
+axum = { workspace = true }
+clap = { workspace = true }
+coqui-access = { workspace = true }
+coqui-access-acl = { workspace = true }
+coqui-access-key = { workspace = true }
+coqui-access-kit = { workspace = true }
+coqui-access-password = { workspace = true }
+base64 = { workspace = true }
+getrandom = { workspace = true }
+# The loader: the plugin host maps provider libraries.
+guatiao = { workspace = true, features = ["load"] }
+guatiao-intake = { workspace = true }
+guatiao-serde = { workspace = true, features = ["json", "toml"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+tokio = { workspace = true }
+tokio-stream = { workspace = true }
+
+[dev-dependencies]
+areyto-api = { workspace = true, features = ["testing"] }
+areyto-kit = { workspace = true, features = ["capture"] }
+etherparse = { workspace = true }
+pmtiles = { workspace = true, features = ["write"] }
+simple-dns = { workspace = true }
+tungstenite = { workspace = true }
+ureq = { workspace = true }
+# Every provider library, so Cargo builds each beside the tests that load it.
+areyto-content-audio-plugin = { path = "../../providers/content/audio/plugin" }
+areyto-content-books-plugin = { path = "../../providers/content/books/plugin" }
+areyto-content-pcap-plugin = { path = "../../providers/content/pcap/plugin" }
+areyto-content-pictures-plugin = { path = "../../providers/content/pictures/plugin" }
+areyto-content-video-plugin = { path = "../../providers/content/video/plugin" }
+areyto-enricher-geoip-plugin = { path = "../../providers/enrichers/geoip/plugin" }
+areyto-enricher-labels-plugin = { path = "../../providers/enrichers/labels/plugin" }
+areyto-enricher-pcap-dissect-plugin = { path = "../../providers/enrichers/pcap-dissect/plugin" }
+areyto-geocoder-geonames-plugin = { path = "../../providers/geo/geonames/plugin" }
+areyto-tiles-pmtiles-plugin = { path = "../../providers/geo/pmtiles/plugin" }
+areyto-metadata-cue-plugin = { path = "../../providers/metadata/cue/plugin" }
+areyto-metadata-nfo-plugin = { path = "../../providers/metadata/nfo/plugin" }
+areyto-metadata-xattr-plugin = { path = "../../providers/metadata/xattr/plugin" }
+areyto-source-fs-plugin = { path = "../../providers/sources/fs/plugin" }
+areyto-target-export-plugin = { path = "../../providers/targets/export/plugin" }
+areyto-target-replay-plugin = { path = "../../providers/targets/replay/plugin" }
+areyto-target-wireshark-plugin = { path = "../../providers/targets/wireshark/plugin" }
+areyto-vocabulary-basic-plugin = { path = "../../providers/vocabularies/basic/plugin" }
+
+[lints]
+workspace = true
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]

@@ -121,6 +121,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - `areyto_kit::capture` (feature `capture`): the capture walk and the pcapng and pcap writers, shared by the pcap type
   and the targets; `areyto_kit::fetch::open`, a URL's body read as it arrives.
 - `areyto_api::testing::http`, a test HTTP server, and `suites::EventLog`, a recording `PlayEvents`.
+- The `areyto` server (`areyto-server`): `areyto.cfg` found and read through anycfg (TOML, or JSON by its first line;
+  an unknown key refused by name, no value quoted); a plugin host mapping only libraries that declare an areyto or
+  coqui kind; bearer keys, password accounts and rights through coqui-access; the HTTP API under `/api/v1`: plugins,
+  sources, libraries, scans as tasks, provider settings checked and edited with forms from their schemas, items
+  named by ref with facet counts, parts, the map's clusters and tile sets, streams with tickets and ranges (needing
+  `play.stream`), play targets and sessions owned by who started them, and a numbered event WebSocket; every refusal
+  `{"error", "code"}` JSON. `areyto check`, `serve`, `key` and `grant`; `server.public_url` for the URLs it hands
+  out.
 - `areyto_kit::fetch` names a URL in an error without its query.
 - `areyto-core` settings records (`Store::put_setting`, `setting`, `settings`, `remove_setting`): libraries, sources
   and profiles kept in the catalog.

@@ -1,0 +1,307 @@
+//! The launch configuration, `areyto.cfg`: where the catalog is, where to listen, where plugins
+//! are and what this host's devices are. Libraries, profiles, people and every other setting are
+//! records in the catalog, edited through the API.
+//!
+//! The file is found by [`find`]: a path given on the command line, then the one
+//! [`VARIABLE`] names, then the user's `areyto/areyto.cfg` (`$XDG_CONFIG_HOME` or
+//! `~/.config`; `%APPDATA%` on Windows), then the system's (`/etc`; `%PROGRAMDATA%`). The
+//! working directory is never searched. No file is a single node with every default.
+//!
+//! A `.cfg` file is TOML unless its first line names JSON (`#!json`); a `.toml` or `.json` file
+//! is read by its extension, and any other extension is refused. A refusal names the key or the
+//! position and never quotes the document, which may hold a secret.
+
+use core::fmt;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+use anycfg::{Callbacks, CodecError, Formats, Options, Search};
+use areyto_api::guatiao::{Alloc, FromValue, Schema, ToValue, Value};
+use areyto_core::profile::DeviceLimit;
+use guatiao_serde::{Presentation, text};
+
+/// The file searched for beneath the user's and the system's configuration directories.
+pub const FILE: &str = "areyto/areyto.cfg";
+/// The environment variable that may name the file.
+pub const VARIABLE: &str = "AREYTO_CONFIG";
+/// The extensions a configuration file may have.
+pub const EXTENSIONS: [&str; 3] = ["cfg", "toml", "json"];
+/// The address the server listens on when the file names none.
+pub const LISTEN: &str = "127.0.0.1:8650";
+/// The catalog's file name in the state directory when the file names none.
+pub const CATALOG: &str = "catalog.db";
+
+/// `areyto.cfg`: what launching needs, and nothing else.
+#[derive(Debug, Clone, Default, PartialEq, ToValue, FromValue, Schema)]
+#[map(crate = ::areyto_api::guatiao, deny_unknown_fields, default)]
+pub struct Config {
+    /// Where the catalog is.
+    pub database: Database,
+    /// Where the API listens and where state is kept.
+    pub server: Server,
+    /// Where plugin libraries are found.
+    pub plugins: Plugins,
+    /// What this host offers to jobs.
+    pub node: Node,
+}
+
+/// `[database]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(crate = ::areyto_api::guatiao, deny_unknown_fields, default)]
+pub struct Database {
+    /// The SQLite catalog; relative to the state directory. Default `catalog.db`.
+    pub path: Option<String>,
+}
+
+/// `[server]`.
+#[derive(Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(crate = ::areyto_api::guatiao, deny_unknown_fields, default)]
+pub struct Server {
+    /// `address:port`; port 0 takes any free one.
+    pub listen: String,
+    /// Where the catalog, artwork and caches live; relative to the configuration file's folder.
+    /// Default: the user's data directory's `areyto`.
+    pub state_dir: Option<String>,
+    /// The URL clients reach the server at (`https://media.example.org`), which the stream URLs
+    /// it hands out start with; behind a proxy, the proxy's. Default: the address it listens on.
+    pub public_url: Option<String>,
+}
+
+impl Default for Server {
+    fn default() -> Self {
+        Self {
+            listen: LISTEN.to_string(),
+            state_dir: None,
+            public_url: None,
+        }
+    }
+}
+
+/// `[plugins]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(crate = ::areyto_api::guatiao, deny_unknown_fields, default)]
+pub struct Plugins {
+    /// Folders searched for plugin libraries, in order; relative to the configuration file's
+    /// folder. Empty: the executable's folder and its `plugins` folder.
+    pub path: Vec<String>,
+}
+
+/// `[node]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(crate = ::areyto_api::guatiao, deny_unknown_fields, default)]
+pub struct Node {
+    /// The devices jobs may run on, with how many at once. Empty: one job at a time on the CPU.
+    pub devices: Vec<DeviceLimit>,
+}
+
+/// A configuration that could not be found or read. It names the path, the key or the
+/// position, never a value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConfigError(String);
+
+impl fmt::Display for ConfigError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl core::error::Error for ConfigError {}
+
+/// The configuration as found: the file it came from, if any, and its folder for relative paths.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Loaded {
+    /// The file read; `None` when none was found.
+    pub file: Option<PathBuf>,
+    /// What it says.
+    pub config: Config,
+}
+
+impl Loaded {
+    /// The folder relative paths in the file are taken from: the file's own.
+    fn beside(&self) -> Option<&Path> {
+        self.file.as_deref().and_then(Path::parent)
+    }
+
+    fn resolve(&self, path: &str) -> PathBuf {
+        let path = PathBuf::from(path);
+        match self.beside() {
+            Some(beside) if path.is_relative() => beside.join(path),
+            _ => path,
+        }
+    }
+
+    /// The state directory: the file's, else the user's data directory's `areyto`.
+    pub fn state_dir(&self) -> PathBuf {
+        self.config
+            .server
+            .state_dir
+            .as_deref()
+            .map_or_else(default_state_dir, |dir| self.resolve(dir))
+    }
+
+    /// The catalog's file.
+    pub fn database(&self) -> PathBuf {
+        let state = self.state_dir();
+        let name = self.config.database.path.as_deref().unwrap_or(CATALOG);
+        state.join(name)
+    }
+
+    /// The folders searched for plugins: the file's, else `exe`'s folder and its `plugins`.
+    pub fn plugin_path(&self, exe: &Path) -> Vec<PathBuf> {
+        if !self.config.plugins.path.is_empty() {
+            return self
+                .config
+                .plugins
+                .path
+                .iter()
+                .map(|p| self.resolve(p))
+                .collect();
+        }
+        let Some(folder) = exe.parent() else {
+            return Vec::new();
+        };
+        let mut path = vec![folder.to_path_buf()];
+        let plugins = folder.join("plugins");
+        if plugins.is_dir() {
+            path.push(plugins);
+        }
+        path
+    }
+}
+
+/// The user's data directory's `areyto`: `$XDG_DATA_HOME` or `~/.local/share`; `%LOCALAPPDATA%`
+/// on Windows. The working directory's `areyto-state` when neither is known.
+pub fn default_state_dir() -> PathBuf {
+    let var = |name: &str| {
+        std::env::var_os(name)
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+    };
+    let base = if cfg!(windows) {
+        var("LOCALAPPDATA")
+    } else {
+        var("XDG_DATA_HOME").or_else(|| std::env::home_dir().map(|h| h.join(".local/share")))
+    };
+    base.map_or_else(|| PathBuf::from("areyto-state"), |b| b.join("areyto"))
+}
+
+/// The file to read: `explicit`, else [`VARIABLE`]'s, else the user's, else the system's.
+///
+/// # Errors
+///
+/// A [`ConfigError`] naming the path when `explicit` or the variable's path is not a file.
+pub fn find(explicit: Option<&Path>) -> Result<Option<PathBuf>, ConfigError> {
+    Search::new(FILE)
+        .explicit(explicit)
+        .variable(VARIABLE)
+        .find()
+        .map_err(|e| ConfigError(e.to_string()))
+}
+
+/// Finds ([`find`]) and reads ([`parse`]) the configuration; every default when there is none.
+///
+/// # Errors
+///
+/// As [`find`] and [`parse`], and a [`ConfigError`] naming the file when it cannot be read.
+pub fn load(explicit: Option<&Path>) -> Result<Loaded, ConfigError> {
+    let Some(file) = find(explicit)? else {
+        return Ok(Loaded::default());
+    };
+    let text = std::fs::read_to_string(&file)
+        .map_err(|e| ConfigError(format!("{}: {e}", file.display())))?;
+    let config = parse(&file, &text)?;
+    Ok(Loaded {
+        file: Some(file),
+        config,
+    })
+}
+
+/// Reads `text`, the document of a file named `path`, as a [`Config`].
+///
+/// # Errors
+///
+/// A [`ConfigError`] naming the path and the accepted extensions, the position of a syntax
+/// error, or the first key [`Config`] refuses (an unknown key, a value of the wrong kind).
+pub fn parse(path: &Path, text: &str) -> Result<Config, ConfigError> {
+    let at = |message: String| ConfigError(format!("{}: {message}", path.display()));
+    let extension = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    if !EXTENSIONS.contains(&extension.as_str()) {
+        return Err(at(format!(
+            "the extension must be one of {}",
+            EXTENSIONS.join(", ")
+        )));
+    }
+    let name = format!("areyto.{extension}");
+    let value = formats()
+        .map_err(|e| at(e.clone()))?
+        .from_str(text, Options::new().name(&name))
+        .map_err(|e| at(e.to_string()))?;
+    Config::from_value(&value).map_err(|e| at(e.to_string()))
+}
+
+/// What a codec passes on: the position and the parser's words, no excerpt of the document.
+fn failure(error: text::Error) -> CodecError {
+    let at = error.position().map_or_else(CodecError::new, |p| {
+        CodecError::new().line(p.line).column(p.column)
+    });
+    at.message(error.to_string())
+}
+
+fn utf8(bytes: &[u8]) -> Result<&str, CodecError> {
+    core::str::from_utf8(bytes)
+        .map_err(|e| CodecError::at_offset(bytes, e.valid_up_to()).message("not valid UTF-8"))
+}
+
+fn never_written(_: &Value) -> Result<Vec<u8>, CodecError> {
+    Err(CodecError::new().message("areyto never writes its configuration"))
+}
+
+/// TOML and JSON over one value, `.cfg` choosing by its first line and then TOML.
+fn formats() -> Result<&'static Formats<Value>, &'static String> {
+    static FORMATS: OnceLock<Result<Formats<Value>, String>> = OnceLock::new();
+    FORMATS
+        .get_or_init(|| {
+            let mut formats = Formats::new();
+            formats
+                .register(
+                    text::toml::NAME,
+                    ["toml"],
+                    Callbacks::new(
+                        |bytes: &[u8]| {
+                            text::toml::from_str(
+                                utf8(bytes)?,
+                                Alloc::rust(),
+                                Presentation::default(),
+                            )
+                            .map_err(failure)
+                        },
+                        never_written,
+                    ),
+                )
+                .and_then(|()| {
+                    formats.register(
+                        text::json::NAME,
+                        ["json"],
+                        Callbacks::new(
+                            |bytes: &[u8]| {
+                                text::json::from_str(
+                                    utf8(bytes)?,
+                                    Alloc::rust(),
+                                    Presentation::default(),
+                                )
+                                .map_err(failure)
+                            },
+                            never_written,
+                        ),
+                    )
+                })
+                .and_then(|()| formats.register_auto(["cfg"], text::toml::NAME))
+                .map(|()| formats)
+                .map_err(|e| e.to_string())
+        })
+        .as_ref()
+}

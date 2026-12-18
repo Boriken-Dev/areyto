@@ -1,0 +1,176 @@
+# `areyto-server` — API header
+
+Header-file-style reference for the `areyto-server` crate and its `areyto` binary: every public item with its
+signature, contract and gotchas, and every HTTP route, so the server can be used without reading its source. It ships
+inside the package and is self-contained. Development documentation lives with the source at
+<https://github.com/Boriken-Dev/areyto>.
+
+No Cargo features. MSRV: Rust 1.100. Depends on `areyto-api`, `areyto-core`, Guatiao (with its loader),
+`guatiao-serde`, `guatiao-intake`, coqui-access (`coqui-access`, `-acl`, `-key`, `-kit`, `-password`), anycfg, axum 0.8,
+tokio, clap, serde, serde_json and base64. No `unsafe`.
+
+## The binary
+
+```text
+areyto [--config PATH] check                 # prints the file read, listen, state and catalog paths
+areyto [--config PATH] serve                 # prints `listening on http://ADDR` once bound, then serves
+areyto [--config PATH] key NAME [--group G]  # makes a bearer key (`ck_…`) for a new account; prints it once
+areyto [--config PATH] grant SUBJECT RIGHT…  # SUBJECT: group:<g> | account:<name> | person:<id> | any
+```
+
+Exit 0 on success, 1 with `areyto: <why>` on standard error. A fresh state directory grants `group:admin` → `full`.
+
+## Configuration (`config`)
+
+```rust
+pub const FILE: &str = "areyto/areyto.cfg";   pub const VARIABLE: &str = "AREYTO_CONFIG";
+pub const EXTENSIONS: [&str; 3] = ["cfg", "toml", "json"];
+pub const LISTEN: &str = "127.0.0.1:8650";    pub const CATALOG: &str = "catalog.db";
+pub struct Config { pub database: Database, pub server: Server, pub plugins: Plugins, pub node: Node }
+pub struct Database { pub path: Option<String> }                      // in the state directory
+pub struct Server { pub listen: String, pub state_dir: Option<String>, pub public_url: Option<String> }
+pub struct Plugins { pub path: Vec<String> }
+pub struct Node { pub devices: Vec<DeviceLimit> }
+pub struct Loaded { pub file: Option<PathBuf>, pub config: Config }
+impl Loaded { pub fn state_dir(&self) -> PathBuf; pub fn database(&self) -> PathBuf;
+              pub fn plugin_path(&self, exe: &Path) -> Vec<PathBuf>; }
+pub fn find(explicit: Option<&Path>) -> Result<Option<PathBuf>, ConfigError>;
+pub fn load(explicit: Option<&Path>) -> Result<Loaded, ConfigError>;
+pub fn parse(path: &Path, text: &str) -> Result<Config, ConfigError>;
+pub fn default_state_dir() -> PathBuf;
+```
+
+- Search: `explicit`, then `AREYTO_CONFIG` (set but empty is unset), then the user's file, then the system's; a named
+  file that is missing is an error naming it; none found is `Loaded::default()`. The working directory is never
+  searched.
+- `.cfg` is TOML unless its first line is `#!json`; `.toml`/`.json` by extension; others refused listing
+  `EXTENSIONS`. Every section and `Config` deny unknown keys; a refusal names the key or position, never a value.
+- `public_url`: what the stream URLs handed to clients start with (behind a proxy, the proxy's); default the
+  address it listens on.
+- Relative paths are taken from the file's folder. `plugin_path` with none configured: `exe`'s folder, and its
+  `plugins` folder when it exists. Default state directory: `$XDG_DATA_HOME`/`~/.local/share` or `%LOCALAPPDATA%`,
+  then `areyto`.
+
+## Plugins (`plugins`)
+
+```rust
+pub const KIND_PREFIXES: [&str; 2] = ["areyto_", "coqui_"];
+pub struct PluginHost;
+impl PluginHost {
+    pub fn scan(path: &[PathBuf]) -> PluginHost;
+    pub fn summary(&self) -> &ScanSummary;              // searched, loaded, skipped, failed (FileOutcome { file, detail })
+    pub fn providers(&self) -> Vec<PluginProvider>;     // { id, library, kinds, unavailable, configured }
+    pub fn provider_schema(&self, id: &str) -> Option<(Option<Value>, Option<Map>)>;
+    pub fn settings_keys(&self, id: &str) -> Option<Option<Vec<String>>>;
+    pub fn build<K: ?Sized + Kind>(&self, id: &str, settings: Option<&Value>) -> Result<Arc<K>, PluginError>;
+    pub fn assemble(&self, settings: &BTreeMap<String, Value>) -> Assembled;
+}
+pub enum PluginError { NotFound(String), WrongKind(String), Unavailable(String) }
+pub struct Assembled { pub providers: Providers, pub tiles: Vec<(String, Arc<dyn Tiles>)>,
+                       pub vocabularies: Vec<(String, Arc<dyn Vocabulary>)>, pub notices: Vec<String> }
+```
+
+- One registry for the life of the process; a library is mapped only when it declares a kind starting with one of
+  `KIND_PREFIXES`; libraries are never unmapped. A copy of a loaded library under another name is in `skipped`.
+- `build`: a provider with a settings type is built from `settings` (an empty map when `None`), else its own instance.
+- `assemble` builds content types, metadata, enrichers, the geocoder, play targets, tiles and vocabularies (not
+  sources); a provider that cannot be built is a notice `<id>: <why>`. The core files each under the id it
+  describes (`pcap`, `replay`), not its provider id (`areyto_content_pcap`).
+
+## People and rights (`access`)
+
+```rust
+pub mod rights { LIST, VIEW, VIEW_SENSITIVE, PLAY, CAST, STREAM, SHARE, REPLAY, EXPORT, DOWNLOAD, EDIT_METADATA,
+                 CLASSIFY, REPLICATE, MANAGE: &str; READ ("list, view, play"), FULL: &str; ALL: [&str; 14];
+                 pub fn schema() -> &'static RightsSchema; }
+pub struct Who { pub person: String, pub name: String, pub groups: Vec<String> }
+pub struct Grant { pub subject: String, pub rights: Vec<String> }
+pub struct Access;   // Send + Sync; Debug shows no secret
+impl Access {
+    pub fn open(dir: &Path) -> Result<Access, AccessError>;   // keys.json, passwords.json, grants.json (private files)
+    pub fn in_memory() -> Access;
+    pub fn add_key(&self, name: &str, groups: &[&str]) -> Result<String, AccessError>;   // the key, once
+    pub fn add_password(&self, name: &str, password: &str, groups: &[&str]) -> Result<(), AccessError>;
+    pub fn by_key(&self, key: &str) -> Result<Option<Who>, AccessError>;
+    pub fn by_password(&self, name: &str, password: &str) -> Result<Option<Who>, AccessError>;
+    pub fn grant(&self, subject: &str, rights: &[&str]) -> Result<(), AccessError>;   // merges per subject
+    pub fn grants(&self) -> Vec<Grant>;
+    pub fn rights(&self, who: &Who) -> Vec<String>;   // in ALL order; empty when the check fails
+    pub fn allows(&self, who: &Who, right: &str) -> bool;
+}
+```
+
+- A name is one account across keys and passwords. Grants are catalog-wide; an unknown right or subject is refused
+  by name. No error or `Debug` holds a key, password or hash.
+
+## The node, tickets and errors (`node`, `tickets`, `error`, `forms`)
+
+- `Node::new(store, host, access)` builds the providers at once; `rebuild() -> Result<(), ApiError>` again after
+  settings change, one at a time; a read failure keeps the providers last built. Sources come from
+  `family::SOURCE` records (`SourceSetting { provider, settings }`), provider settings from `family::PROVIDER`.
+  Families: `LIBRARY`, `SOURCE`, `PROVIDER`, `PLAY_PROFILE` (by account id; else `PlayProfile::default()`).
+- `check_source` refuses an unknown provider, a key its schema does not name, or settings it will not build;
+  `check_provider(id, settings)` the same for a provider's own settings (`NotFound` for an unknown one);
+  `check_library` an unknown source or content type; `libraries_using(source)`. `store()` locks the one catalog
+  connection.
+- `base()` is where the node reaches itself (loopback for a wildcard bind): play targets' inputs. `public_base()`
+  is `set_public_url`'s, else `base()`: the URLs handed to clients.
+- `send(Audience, &json)` numbers an event (`seq`, from 1) and sends it; `Audience::{Everyone, Owner(person),
+  Managers}`, `hears(person, rights)`: an owner's events reach the owner and `manage` holders.
+- Sessions are `Kept { owner, item, ticket, session }` under a random id (`new_id()`, 32 hex digits).
+  `session_states(person, manages)` answers the ones the person may see and forgets an ended or failed one after
+  answering it; `stop_session(id, person, manages)` sends `cancel`, drops it and revokes its ticket.
+- Tasks: `task_started(id, kind, about)`, `task_finished(id, Ok(report) | Err(why))` (sends `task.done` to
+  managers), `task(id)`; the last `TASKS_KEPT` (256) finished ones are kept. `scanning()` holds scans to one.
+- `Tickets`: 32 random bytes in hex, bound to one item and person, kept as SHA-256, lasting `tickets::LASTS` (an
+  hour) unless `set_lasts`. `check(ticket, item)` answers only for that item before expiry; `revoke(ticket)`.
+  `tickets::random_hex(n)`.
+- `ApiError::{BadRequest, Unauthorized, Forbidden(right), NotFound, Conflict, Provider, Internal}` → 400, 401,
+  403, 404, 409, 502, 500, body `{"error": "<why>", "code": "<code>"}` (`right` too on 403; `WWW-Authenticate:
+  Bearer` on 401); `code()` is `bad_request`, `unauthorized`, `forbidden`, `not_found`, `conflict`,
+  `provider_failed`, `internal`. From `areyto_core::Error`: `Invalid` 400, `NotFound` 404, `Provider` 502.
+- `forms::provider(host, id)` and `forms::of_family(name)` answer a form and its schema; `forms::layout` the groups.
+
+## HTTP (`api`)
+
+`api::router(Arc<Node>) -> Router`; `api::Running::start(node, listen) -> io::Result<Running>` serves on its own
+thread (`addr()`, `url()`, `wait()`; dropping it stops the server) and sets the node's base URL.
+`api::item_ref(id)` is an item's ref (base64url of its id, no padding), the only form a path names an item by;
+`item_id(ref)` reverses it; `item_json(&Item)` adds `ref`. `escape(text)` escapes a query value; `scrub(text)`
+replaces every `ticket=` value with `…`; `to_json`/`from_json` convert values.
+
+Every route needs `Authorization: Bearer <key>` (the scheme in any case), except a stream with `?ticket=`. The
+right each needs is in brackets. `{ref}` is an item's ref. Every refusal, axum's own included and an unknown route,
+is `{"error", "code"}` JSON; every answer has `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` and
+`Cache-Control: no-store` unless the route sets its own.
+
+| Route | Answer |
+| --- | --- |
+| `GET /api/v1/plugins` [manage] | `{scan, providers, notices}` |
+| `PUT /api/v1/providers/{id}/settings` [manage] | 204, checked like a source's; the providers are rebuilt |
+| `GET /api/v1/providers/{id}/form` [manage] | `{form, schema, layout, settings}`; `form` null when it takes none |
+| `GET /api/v1/forms/{library,source,play_profile}` [manage] | `{form, schema, layout}` |
+| `GET /api/v1/sources`, `PUT`/`DELETE /api/v1/sources/{id}` [manage] | `{sources, notices}`; 204; 409 while a library names it |
+| `GET /api/v1/libraries` [list], `GET`/`PUT /api/v1/libraries/{id}` [list/manage] | a `Library` value |
+| `POST /api/v1/libraries/{id}/scans` [manage] | 202 `{task}`, `Location: /api/v1/tasks/{task}`; scans run one at a time, with their enrichers |
+| `GET /api/v1/tasks/{task}` [manage] | `{task, kind, state: running\|done\|failed, report \| error, ...}`; a scan's report: `{new, changed, unchanged, gone, unrecognised, notices, jobs}`, items as refs |
+| `GET /api/v1/items?q=&offset=&limit=` [list] | `{total, items, counts: [{facet, value, count}], views}`; each item with its `ref`; at most 100 a page |
+| `GET /api/v1/items/{ref}` [view] | `{item, values, parts: [{id, ref}]}` |
+| `GET /api/v1/items/{ref}/parts` [list] | `{parts}`, each with its `ref` |
+| `POST /api/v1/items/{ref}/ticket` [play.stream] | `{ticket, seconds, url, path}`; `url` starts with the public URL |
+| `GET /api/v1/items/{ref}/stream` [ticket, or play.stream] | the bytes; a part's are its slice; `Range` → 206, past the end → 416; `Accept-Ranges` only with a known size |
+| `GET /api/v1/items/{ref}/targets` [play] | `{targets: [Offer]}` |
+| `POST /api/v1/items/{ref}/play` [play and the target's right] | 201 `{session}`; body `{target, destination, options}` |
+| `GET /api/v1/sessions`, `DELETE /api/v1/sessions/{id}` [play] | the person's own (every one with manage): `{sessions: [{session, item, state}]}`; 204, else 404 |
+| `GET /api/v1/map?q=&zoom=&box=w,s,e,n` [list] | `{zoom, clusters: [{x, y, count, lat, lon}]}` |
+| `GET /api/v1/tiles` [list] | `{sets: [{set, id, title, format, min_zoom, max_zoom, attribution, offline}]}` |
+| `GET /api/v1/tiles/{set}/{z}/{x}/{y}` [list] | that set's tile, `Cache-Control: private, max-age=3600` |
+| `GET /api/v1/events` [list] | a WebSocket of JSON events, each with `seq`: `item.added`, `item.changed` (`item` a ref); to managers `task.done`; to a session's owner and managers `play.state`, `play.progress`, `play.ended`, `play.failed` (`session`, `item`); `lagged` `{missed}` to one that fell behind; pinged every 30 s |
+
+## Gotchas
+
+- The core is synchronous and the catalog one connection: requests run on blocking threads and take turns on it; a
+  scan, on its own thread, holds it until its enrichers finish.
+- A play target's input is the node's own stream URL with a ticket, so `Running::start` (or `set_base`) must run
+  before a session starts. A part's input is its slice; the request's selector is information.
+- A target's reasons are scrubbed of tickets before any client sees them.

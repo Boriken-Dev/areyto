@@ -1,0 +1,1244 @@
+//! The HTTP API under `/api/v1`, JSON in and out.
+//!
+//! Every route needs a person: `Authorization: Bearer <key>`. A stream also takes the ticket
+//! its URL carries (`?ticket=`), which is all a player or a play target holds. Bytes are proxied:
+//! a client never reaches a source. An item is named in a path by its ref ([`item_ref`]), and
+//! every refusal is `{"error", "code"}` JSON.
+
+use alloc::collections::BTreeMap;
+use alloc::sync::Arc;
+use core::net::SocketAddr;
+use core::time::Duration;
+
+use areyto_api::guatiao::{Map, ToValue, Value};
+use areyto_api::kinds::play_target::{Input, SessionState};
+use areyto_api::{ByteStream, PlayEvents};
+use areyto_core::jobs::Scheduler;
+use areyto_core::library::Library;
+use areyto_core::play::{self, Opening};
+use areyto_core::query::{Query, Term, text};
+use areyto_core::{Item, Store};
+use axum::body::Body;
+use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::{FromRequestParts, Path, Query as Params, State};
+use axum::http::request::Parts;
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post, put};
+use axum::{Json, Router};
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use guatiao_serde::{Presentation, text as formats};
+use serde_json::{Value as Json_, json};
+
+use crate::access::{Who, rights};
+use crate::error::ApiError;
+use crate::node::{Audience, Kept, Node, SourceSetting, family};
+
+extern crate alloc;
+
+type Shared = Arc<Node>;
+type Answer = Result<Response, ApiError>;
+
+/// The items a page answers unless `limit` says otherwise, and the most it answers.
+pub const PAGE: usize = 100;
+/// The bytes read from a source at a time while streaming.
+pub const CHUNK: usize = 64 * 1024;
+/// How often the event stream pings a quiet client.
+pub const PING: Duration = Duration::from_secs(30);
+/// The most of a refusal's text body read to turn it into JSON.
+const REFUSAL: usize = 16 * 1024;
+
+/// The API's routes over `node`.
+pub fn router(node: Shared) -> Router {
+    Router::new()
+        .route("/api/v1/plugins", get(plugins))
+        .route(
+            "/api/v1/providers/{id}/settings",
+            put(put_provider_settings),
+        )
+        .route("/api/v1/providers/{id}/form", get(provider_form))
+        .route("/api/v1/forms/{family}", get(family_form))
+        .route("/api/v1/sources", get(sources))
+        .route(
+            "/api/v1/sources/{id}",
+            put(put_source).delete(delete_source),
+        )
+        .route("/api/v1/libraries", get(libraries))
+        .route("/api/v1/libraries/{id}", put(put_library).get(get_library))
+        .route("/api/v1/libraries/{id}/scans", post(scan))
+        .route("/api/v1/tasks/{id}", get(task))
+        .route("/api/v1/items", get(items))
+        .route("/api/v1/items/{id}", get(item))
+        .route("/api/v1/items/{id}/parts", get(parts))
+        .route("/api/v1/items/{id}/ticket", post(ticket))
+        .route("/api/v1/items/{id}/stream", get(stream))
+        .route("/api/v1/items/{id}/targets", get(targets))
+        .route("/api/v1/items/{id}/play", post(start_play))
+        .route("/api/v1/sessions", get(sessions))
+        .route("/api/v1/sessions/{id}", axum::routing::delete(stop_session))
+        .route("/api/v1/map", get(map))
+        .route("/api/v1/tiles", get(tile_sets))
+        .route("/api/v1/tiles/{set}/{z}/{x}/{y}", get(tile))
+        .route("/api/v1/events", get(events))
+        .fallback(no_route)
+        .layer(axum::middleware::map_response(refusals_as_json))
+        .with_state(node)
+}
+
+async fn no_route() -> ApiError {
+    ApiError::NotFound("such route".to_string())
+}
+
+/// The code a refusal with `status` carries when no route set one.
+fn code_of(status: StatusCode) -> &'static str {
+    match status.as_u16() {
+        401 => "unauthorized",
+        403 => "forbidden",
+        404 => "not_found",
+        405 => "method_not_allowed",
+        409 => "conflict",
+        413 => "too_large",
+        415 => "unsupported_media_type",
+        416 => "range_not_satisfiable",
+        502 => "provider_failed",
+        500..=599 => "internal",
+        _ => "bad_request",
+    }
+}
+
+/// Every answer: no sniffing, no referrer (a stream URL carries a ticket), not cached unless the
+/// route says so; and a refusal that is not JSON (axum's own: a bad body, a wrong method) turned
+/// into `{"error", "code"}`.
+async fn refusals_as_json(response: Response) -> Response {
+    let (mut parts, body) = response.into_parts();
+    let headers = &mut parts.headers;
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+    if !headers.contains_key(header::CACHE_CONTROL) {
+        headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    }
+    let is_json = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.starts_with("application/json"));
+    if !(parts.status.is_client_error() || parts.status.is_server_error()) || is_json {
+        return Response::from_parts(parts, body);
+    }
+    let text = axum::body::to_bytes(body, REFUSAL)
+        .await
+        .map(|b| String::from_utf8_lossy(&b).trim().to_string())
+        .unwrap_or_default();
+    let text = if text.is_empty() {
+        parts
+            .status
+            .canonical_reason()
+            .unwrap_or("refused")
+            .to_lowercase()
+    } else {
+        text
+    };
+    let body = json!({ "error": text, "code": code_of(parts.status) }).to_string();
+    parts.headers.remove(header::CONTENT_LENGTH);
+    parts.headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json"),
+    );
+    Response::from_parts(parts, Body::from(body))
+}
+
+impl From<JsonRejection> for ApiError {
+    fn from(e: JsonRejection) -> Self {
+        ApiError::BadRequest(e.body_text())
+    }
+}
+
+impl From<PathRejection> for ApiError {
+    fn from(e: PathRejection) -> Self {
+        ApiError::BadRequest(e.body_text())
+    }
+}
+
+impl From<QueryRejection> for ApiError {
+    fn from(e: QueryRejection) -> Self {
+        ApiError::BadRequest(e.body_text())
+    }
+}
+
+/// A value as JSON.
+pub fn to_json<T: ToValue>(model: &T) -> Json_ {
+    model
+        .to_value()
+        .ok()
+        .and_then(|v| formats::json::to_string(&v, Presentation::default()).ok())
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or(Json_::Null)
+}
+
+/// JSON as a value.
+///
+/// # Errors
+///
+/// [`ApiError::BadRequest`] for JSON with no value form.
+pub fn from_json(json: &Json_) -> Result<Value, ApiError> {
+    formats::json::from_str(
+        &json.to_string(),
+        areyto_api::guatiao::Alloc::rust(),
+        Presentation::default(),
+    )
+    .map_err(|e| ApiError::BadRequest(e.to_string()))
+}
+
+/// An item's ref: its id as base64url without padding, the one form a path names it by. Ids hold
+/// `/` and a source's paths; a ref passes every proxy as one segment and keeps paths out of logs.
+pub fn item_ref(id: &str) -> String {
+    URL_SAFE_NO_PAD.encode(id)
+}
+
+/// The id a ref names.
+///
+/// # Errors
+///
+/// [`ApiError::NotFound`] for text that is not a ref.
+pub fn item_id(item: &str) -> Result<String, ApiError> {
+    URL_SAFE_NO_PAD
+        .decode(item)
+        .ok()
+        .and_then(|b| String::from_utf8(b).ok())
+        .ok_or_else(|| ApiError::NotFound(format!("item {item}")))
+}
+
+/// An item as JSON, with its `ref`.
+pub fn item_json(item: &Item) -> Json_ {
+    let mut out = to_json(item);
+    if let Some(object) = out.as_object_mut() {
+        object.insert("ref".to_string(), item_ref(&item.id).into());
+    }
+    out
+}
+
+/// Text as one URL query value or path segment: every byte but the unreserved ones escaped.
+pub fn escape(id: &str) -> String {
+    let mut out = String::with_capacity(id.len());
+    for byte in id.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+/// Runs `work` on a blocking thread: the core and the providers are synchronous.
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, ApiError> + Send + 'static,
+) -> Result<T, ApiError> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|e| ApiError::Internal(e.to_string()))?
+}
+
+/// The person a request's key names, with their rights.
+#[derive(Debug, Clone)]
+pub struct Person {
+    /// Who they are.
+    pub who: Who,
+    /// Every right they hold.
+    pub rights: Vec<String>,
+}
+
+impl Person {
+    fn needs(&self, right: &str) -> Result<(), ApiError> {
+        if self.rights.iter().any(|r| r == right) {
+            Ok(())
+        } else {
+            Err(ApiError::Forbidden(right.to_string()))
+        }
+    }
+}
+
+fn bearer(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| {
+            let (scheme, key) = v.split_once(' ')?;
+            scheme.eq_ignore_ascii_case("bearer").then_some(key)
+        })
+        .map(str::trim)
+}
+
+fn person_of(node: &Node, headers: &HeaderMap) -> Result<Person, ApiError> {
+    let key = bearer(headers).ok_or(ApiError::Unauthorized)?;
+    let who = node
+        .access
+        .by_key(key)
+        .map_err(|e| ApiError::Internal(e.to_string()))?
+        .ok_or(ApiError::Unauthorized)?;
+    let rights = node.access.rights(&who);
+    Ok(Person { who, rights })
+}
+
+impl FromRequestParts<Shared> for Person {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, node: &Shared) -> Result<Self, ApiError> {
+        // Reading the key records and checking a key is blocking work.
+        let node = Arc::clone(node);
+        let headers = parts.headers.clone();
+        blocking(move || person_of(&node, &headers)).await
+    }
+}
+
+fn json(value: Json_) -> Response {
+    Json(value).into_response()
+}
+
+async fn plugins(State(node): State<Shared>, person: Person) -> Answer {
+    person.needs(rights::MANAGE)?;
+    let built = node.built();
+    let mut notices = built.assembled.notices.clone();
+    notices.extend(built.notices.iter().cloned());
+    Ok(json(json!({
+        "scan": to_json(node.host().summary()),
+        "providers": node.host().providers().iter().map(to_json).collect::<Vec<_>>(),
+        "notices": notices,
+    })))
+}
+
+async fn put_provider_settings(
+    State(node): State<Shared>,
+    person: Person,
+    Path(id): Path<String>,
+    body: Result<Json<Json_>, JsonRejection>,
+) -> Answer {
+    person.needs(rights::MANAGE)?;
+    let Json(body) = body?;
+    let value = from_json(&body)?;
+    blocking(move || {
+        node.check_provider(&id, &value)?;
+        node.store().put_setting(family::PROVIDER, &id, &value)?;
+        node.rebuild()?;
+        Ok(StatusCode::NO_CONTENT.into_response())
+    })
+    .await
+}
+
+async fn provider_form(
+    State(node): State<Shared>,
+    person: Person,
+    Path(id): Path<String>,
+) -> Answer {
+    person.needs(rights::MANAGE)?;
+    blocking(move || {
+        let current = node.store().setting(family::PROVIDER, &id)?;
+        let answer = match crate::forms::provider(node.host(), &id)? {
+            Some((form, schema)) => json!({
+                "form": to_json(&form),
+                "schema": to_json(&schema),
+                "layout": layout_json(&schema, &form),
+                "settings": current.as_ref().map(to_json),
+            }),
+            None => json!({ "form": null, "schema": null, "layout": [], "settings": null }),
+        };
+        Ok(json(answer))
+    })
+    .await
+}
+
+async fn family_form(
+    State(node): State<Shared>,
+    person: Person,
+    Path(name): Path<String>,
+) -> Answer {
+    person.needs(rights::MANAGE)?;
+    drop(node);
+    let (form, schema) = crate::forms::of_family(&name)?;
+    Ok(json(json!({
+        "form": to_json(&form),
+        "schema": to_json(&schema),
+        "layout": layout_json(&schema, &form),
+    })))
+}
+
+fn layout_json(schema: &Value, form: &Value) -> Json_ {
+    crate::forms::layout(schema, form)
+        .into_iter()
+        .map(|g| json!({ "section": g.section, "fields": g.fields }))
+        .collect()
+}
+
+async fn sources(State(node): State<Shared>, person: Person) -> Answer {
+    person.needs(rights::MANAGE)?;
+    blocking(move || {
+        let list = node.store().settings(family::SOURCE)?;
+        let notices = node.built().notices.clone();
+        let sources: BTreeMap<String, Json_> = list
+            .iter()
+            .map(|(id, v)| (id.clone(), to_json(v)))
+            .collect();
+        Ok(json(json!({ "sources": sources, "notices": notices })))
+    })
+    .await
+}
+
+async fn put_source(
+    State(node): State<Shared>,
+    person: Person,
+    Path(id): Path<String>,
+    body: Result<Json<Json_>, JsonRejection>,
+) -> Answer {
+    person.needs(rights::MANAGE)?;
+    let Json(body) = body?;
+    let value = from_json(&body)?;
+    blocking(move || {
+        use areyto_api::guatiao::FromValue as _;
+        let setting =
+            SourceSetting::from_value(&value).map_err(|e| ApiError::BadRequest(e.to_string()))?;
+        node.check_source(&setting)?;
+        let value = setting
+            .to_value()
+            .map_err(|e| ApiError::Internal(e.to_string()))?;
+        node.store().put_setting(family::SOURCE, &id, &value)?;
+        node.rebuild()?;
+        Ok(StatusCode::NO_CONTENT.into_response())
+    })
+    .await
+}
+
+async fn delete_source(
+    State(node): State<Shared>,
+    person: Person,
+    Path(id): Path<String>,
+) -> Answer {
+    person.needs(rights::MANAGE)?;
+    blocking(move || {
+        if let Some(library) = node.libraries_using(&id)?.first() {
+            return Err(ApiError::Conflict(format!(
+                "library `{library}` uses source `{id}`"
+            )));
+        }
+        if !node.store().remove_setting(family::SOURCE, &id)? {
+            return Err(ApiError::NotFound(format!("source {id}")));
+        }
+        node.rebuild()?;
+        Ok(StatusCode::NO_CONTENT.into_response())
+    })
+    .await
+}
+
+async fn libraries(State(node): State<Shared>, person: Person) -> Answer {
+    person.needs(rights::LIST)?;
+    blocking(move || {
+        let list = node.store().settings(family::LIBRARY)?;
+        Ok(json(json!({
+            "libraries": list.iter().map(|(_, v)| to_json(v)).collect::<Vec<_>>()
+        })))
+    })
+    .await
+}
+
+async fn get_library(State(node): State<Shared>, person: Person, Path(id): Path<String>) -> Answer {
+    person.needs(rights::LIST)?;
+    blocking(move || Ok(json(to_json(&node.library(&id)?)))).await
+}
+
+async fn put_library(
+    State(node): State<Shared>,
+    person: Person,
+    Path(id): Path<String>,
+    body: Result<Json<Json_>, JsonRejection>,
+) -> Answer {
+    person.needs(rights::MANAGE)?;
+    let Json(body) = body?;
+    let value = from_json(&body)?;
+    blocking(move || {
+        use areyto_api::guatiao::FromValue as _;
+        let mut library =
+            Library::from_value(&value).map_err(|e| ApiError::BadRequest(e.to_string()))?;
+        library.id = id.clone();
+        node.check_library(&library)?;
+        let value = library
+            .to_value()
+            .map_err(|e| ApiError::Internal(e.to_string()))?;
+        node.store().put_setting(family::LIBRARY, &id, &value)?;
+        Ok(StatusCode::NO_CONTENT.into_response())
+    })
+    .await
+}
+
+async fn scan(State(node): State<Shared>, person: Person, Path(id): Path<String>) -> Answer {
+    person.needs(rights::MANAGE)?;
+    let task = blocking({
+        let node = Arc::clone(&node);
+        move || {
+            let library = node.library(&id)?;
+            let task = node.new_id()?;
+            node.task_started(&task, "scan", json!({ "library": id }));
+            let worker = Arc::clone(&node);
+            let named = task.clone();
+            std::thread::Builder::new()
+                .name("areyto-scan".to_string())
+                .spawn(move || {
+                    let outcome = run_scan(&worker, &library).map_err(|e| e.to_string());
+                    worker.task_finished(&named, outcome);
+                })
+                .map_err(|e| ApiError::Internal(e.to_string()))?;
+            Ok(task)
+        }
+    })
+    .await?;
+    let location = format!("/api/v1/tasks/{task}");
+    let mut response = (StatusCode::ACCEPTED, Json(json!({ "task": task }))).into_response();
+    if let Ok(v) = HeaderValue::from_str(&location) {
+        response.headers_mut().insert(header::LOCATION, v);
+    }
+    Ok(response)
+}
+
+/// Scans `library` and runs the enrichment jobs its new and changed items queue; one scan at a
+/// time. The report: `{new, changed, unchanged, gone, unrecognised, notices, jobs}`.
+fn run_scan(node: &Node, library: &Library) -> Result<Json_, ApiError> {
+    let _one = node.scanning();
+    let built = node.built();
+    let providers = built.providers();
+    let (report, run) = {
+        let mut store = node.store();
+        let report = areyto_core::scan::scan(&mut *store, providers, library)?;
+        let scheduler = Scheduler::new(node.compute());
+        let mut queued: Vec<String> = report.new.clone();
+        queued.extend(report.changed.iter().cloned());
+        scheduler.queue_new(&mut *store, providers, &queued)?;
+        let run = scheduler.run(&mut *store, providers, false)?;
+        (report, run)
+    };
+    for id in &report.new {
+        node.send(
+            Audience::Everyone,
+            &json!({ "type": "item.added", "item": item_ref(id) }),
+        );
+    }
+    for id in &report.changed {
+        node.send(
+            Audience::Everyone,
+            &json!({ "type": "item.changed", "item": item_ref(id) }),
+        );
+    }
+    let refs = |ids: &[String]| ids.iter().map(|id| item_ref(id)).collect::<Vec<_>>();
+    Ok(json!({
+        "new": refs(&report.new),
+        "changed": refs(&report.changed),
+        "unchanged": report.unchanged,
+        "gone": report.gone,
+        "unrecognised": report.unrecognised,
+        "notices": report.notices.iter().map(to_json).collect::<Vec<_>>(),
+        "jobs": { "done": run.done, "failed": run.failed, "blocked": run.blocked },
+    }))
+}
+
+async fn task(State(node): State<Shared>, person: Person, Path(id): Path<String>) -> Answer {
+    person.needs(rights::MANAGE)?;
+    node.task(&id)
+        .map(json)
+        .ok_or_else(|| ApiError::NotFound(format!("task {id}")))
+}
+
+/// `q` (the text query), `offset` and `limit`.
+#[derive(Debug, Default, serde::Deserialize)]
+struct Page {
+    q: Option<String>,
+    offset: Option<usize>,
+    limit: Option<usize>,
+}
+
+fn parsed(q: Option<&str>) -> Result<Query, ApiError> {
+    q.map_or_else(|| Ok(Query::default()), |q| Ok(text::parse(q)?))
+}
+
+async fn items(
+    State(node): State<Shared>,
+    person: Person,
+    page: Result<Params<Page>, QueryRejection>,
+) -> Answer {
+    person.needs(rights::LIST)?;
+    let Params(page) = page?;
+    blocking(move || {
+        let query = parsed(page.q.as_deref())?;
+        let store = node.store();
+        let result = store.query(&query)?;
+        let offset = page.offset.unwrap_or(0);
+        let limit = page.limit.unwrap_or(PAGE).min(PAGE);
+        let mut items = Vec::new();
+        for id in result.ids.iter().skip(offset).take(limit) {
+            if let Some(item) = store.item(id)? {
+                items.push(item_json(&item));
+            }
+        }
+        let counts: Vec<Json_> = result
+            .counts
+            .iter()
+            .map(|c| json!({ "facet": c.facet, "value": c.value, "count": c.count }))
+            .collect();
+        Ok(json(json!({
+            "total": result.ids.len(),
+            "items": items,
+            "counts": counts,
+            "views": result.views,
+        })))
+    })
+    .await
+}
+
+fn known(node: &Node, id: &str) -> Result<Item, ApiError> {
+    node.store()
+        .item(id)?
+        .ok_or_else(|| ApiError::NotFound(format!("item {id}")))
+}
+
+async fn item(State(node): State<Shared>, person: Person, Path(id): Path<String>) -> Answer {
+    person.needs(rights::VIEW)?;
+    let id = item_id(&id)?;
+    blocking(move || {
+        let item = known(&node, &id)?;
+        let store = node.store();
+        let values = store.values(&id)?;
+        let parts: Vec<Json_> = store
+            .parts(&id)?
+            .into_iter()
+            .map(|p| json!({ "id": p.id, "ref": item_ref(&p.id) }))
+            .collect();
+        Ok(json(json!({
+            "item": item_json(&item),
+            "values": values.iter().map(to_json).collect::<Vec<_>>(),
+            "parts": parts,
+        })))
+    })
+    .await
+}
+
+async fn parts(State(node): State<Shared>, person: Person, Path(id): Path<String>) -> Answer {
+    person.needs(rights::LIST)?;
+    let id = item_id(&id)?;
+    blocking(move || {
+        known(&node, &id)?;
+        let parts = node.store().parts(&id)?;
+        let parts: Vec<Json_> = parts
+            .iter()
+            .map(|p| {
+                let mut part = to_json(p);
+                if let Some(object) = part.as_object_mut() {
+                    object.insert("ref".to_string(), item_ref(&p.id).into());
+                }
+                part
+            })
+            .collect();
+        Ok(json(json!({ "parts": parts })))
+    })
+    .await
+}
+
+/// The path that streams item `id` with `ticket`.
+fn stream_path(id: &str, ticket: &str) -> String {
+    format!("/api/v1/items/{}/stream?ticket={ticket}", item_ref(id))
+}
+
+fn issue(node: &Node, id: &str, person: &str) -> Result<(String, Duration), ApiError> {
+    node.tickets.issue(id, person).map_err(ApiError::Internal)
+}
+
+async fn ticket(State(node): State<Shared>, person: Person, Path(id): Path<String>) -> Answer {
+    person.needs(rights::STREAM)?;
+    let id = item_id(&id)?;
+    blocking(move || {
+        known(&node, &id)?;
+        let (ticket, lasts) = issue(&node, &id, &person.who.person)?;
+        let path = stream_path(&id, &ticket);
+        Ok(json(json!({
+            "ticket": ticket,
+            "seconds": lasts.as_secs(),
+            "url": format!("{}{path}", node.public_base()),
+            "path": path,
+        })))
+    })
+    .await
+}
+
+#[derive(Debug, Default, serde::Deserialize)]
+struct TicketParam {
+    ticket: Option<String>,
+}
+
+/// A request's byte range over a stream of `size` bytes: `Ok(None)` for the whole.
+fn range(headers: &HeaderMap, size: u64) -> Result<Option<(u64, u64)>, ()> {
+    let Some(spec) = headers
+        .get(header::RANGE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("bytes="))
+    else {
+        return Ok(None);
+    };
+    if spec.contains(',') {
+        return Ok(None);
+    }
+    let (from, to) = spec.split_once('-').ok_or(())?;
+    let last = size.checked_sub(1).ok_or(())?;
+    let (start, end) = if from.is_empty() {
+        let n: u64 = to.parse().map_err(|_| ())?;
+        (size.saturating_sub(n), last)
+    } else {
+        let start: u64 = from.parse().map_err(|_| ())?;
+        let end = if to.is_empty() {
+            last
+        } else {
+            to.parse::<u64>().map_err(|_| ())?.min(last)
+        };
+        (start, end)
+    };
+    if start > end || start > last {
+        return Err(());
+    }
+    Ok(Some((start, end)))
+}
+
+async fn stream(
+    State(node): State<Shared>,
+    Path(id): Path<String>,
+    param: Result<Params<TicketParam>, QueryRejection>,
+    headers: HeaderMap,
+) -> Answer {
+    let Params(param) = param?;
+    let id = item_id(&id)?;
+    match param.ticket.as_deref() {
+        Some(ticket) => {
+            node.tickets
+                .check(ticket, &id)
+                .ok_or(ApiError::Unauthorized)?;
+        }
+        None => {
+            let (node, headers) = (Arc::clone(&node), headers.clone());
+            blocking(move || person_of(&node, &headers))
+                .await?
+                .needs(rights::STREAM)?;
+        }
+    }
+    let opened = blocking({
+        let node = Arc::clone(&node);
+        let id = id.clone();
+        move || {
+            let item = known(&node, &id)?;
+            let built = node.built();
+            let mut stream = play::bytes(&*node.store(), built.providers(), &item)?;
+            let size =
+                ByteStream::size(&mut *stream).map_err(|e| ApiError::Provider(e.to_string()))?;
+            Ok((item, stream, size))
+        }
+    })
+    .await?;
+    let (item, mut source, size) = opened;
+    let size = u64::try_from(size).ok();
+    let wanted = match size {
+        Some(size) => range(&headers, size),
+        None => Ok(None),
+    };
+    let Ok(wanted) = wanted else {
+        let mut refused = StatusCode::RANGE_NOT_SATISFIABLE.into_response();
+        if let Some(size) = size
+            && let Ok(v) = HeaderValue::from_str(&format!("bytes */{size}"))
+        {
+            refused.headers_mut().insert(header::CONTENT_RANGE, v);
+        }
+        return Ok(refused);
+    };
+    let (start, length) = match (wanted, size) {
+        (Some((start, end)), _) => (start, Some(end - start + 1)),
+        (None, size) => (0, size),
+    };
+    let (sender, receiver) = tokio::sync::mpsc::channel::<Result<Vec<u8>, std::io::Error>>(4);
+    tokio::task::spawn_blocking(move || {
+        let failed = |e: String| std::io::Error::other(e);
+        if start > 0 && ByteStream::seek(&mut *source, start).is_err() {
+            // A stream that cannot seek is read up to the start.
+            let mut skip = start;
+            let mut buf = vec![0_u8; CHUNK];
+            while skip > 0 {
+                let want = usize::try_from(skip).unwrap_or(CHUNK).min(CHUNK);
+                match ByteStream::read(&mut *source, &mut buf[..want]) {
+                    Ok(n) if n > 0 => skip -= n.unsigned_abs(),
+                    Ok(_) => return,
+                    Err(e) => {
+                        let _ = sender.blocking_send(Err(failed(e.to_string())));
+                        return;
+                    }
+                }
+            }
+        }
+        let mut left = length;
+        let mut buf = vec![0_u8; CHUNK];
+        loop {
+            let want = left.map_or(CHUNK, |l| usize::try_from(l).unwrap_or(CHUNK).min(CHUNK));
+            if want == 0 {
+                return;
+            }
+            match ByteStream::read(&mut *source, &mut buf[..want]) {
+                Ok(n) if n > 0 => {
+                    let n = usize::try_from(n).unwrap_or(0);
+                    left = left.map(|l| l - n as u64);
+                    if sender.blocking_send(Ok(buf[..n].to_vec())).is_err() {
+                        return;
+                    }
+                }
+                Ok(_) => return,
+                Err(e) => {
+                    let _ = sender.blocking_send(Err(failed(e.to_string())));
+                    return;
+                }
+            }
+        }
+    });
+    let body = Body::from_stream(tokio_stream::wrappers::ReceiverStream::new(receiver));
+    let mut response = Response::new(body);
+    let headers = response.headers_mut();
+    if size.is_some() {
+        headers.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+    }
+    headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, no-store"),
+    );
+    let format = item
+        .format
+        .unwrap_or_else(|| "application/octet-stream".to_string());
+    if let Ok(v) = HeaderValue::from_str(&format) {
+        headers.insert(header::CONTENT_TYPE, v);
+    }
+    if let Some(length) = length
+        && let Ok(v) = HeaderValue::from_str(&length.to_string())
+    {
+        headers.insert(header::CONTENT_LENGTH, v);
+    }
+    if let (Some((start, end)), Some(size)) = (wanted, size) {
+        *response.status_mut() = StatusCode::PARTIAL_CONTENT;
+        if let Ok(v) = HeaderValue::from_str(&format!("bytes {start}-{end}/{size}")) {
+            response.headers_mut().insert(header::CONTENT_RANGE, v);
+        }
+    }
+    Ok(response)
+}
+
+async fn targets(State(node): State<Shared>, person: Person, Path(id): Path<String>) -> Answer {
+    person.needs(rights::PLAY)?;
+    let id = item_id(&id)?;
+    blocking(move || {
+        let item = known(&node, &id)?;
+        let built = node.built();
+        let profile = node.play_profile(&person.who);
+        let offers = play::offers(built.providers(), &item, &person.rights, &profile)?;
+        Ok(json(
+            json!({ "targets": offers.iter().map(to_json).collect::<Vec<_>>() }),
+        ))
+    })
+    .await
+}
+
+/// What starting a play session takes.
+#[derive(Debug, serde::Deserialize)]
+struct PlayBody {
+    target: String,
+    #[serde(default)]
+    destination: String,
+    #[serde(default)]
+    options: Option<Json_>,
+}
+
+/// `text` with every ticket a URL in it carries replaced by `…`: a target's reasons quote the
+/// input URL it failed to read.
+pub fn scrub(text: &str) -> String {
+    const MARK: &str = "ticket=";
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(MARK) {
+        let (before, after) = rest.split_at(at + MARK.len());
+        out.push_str(before);
+        out.push('…');
+        let end = after
+            .find(|c: char| !c.is_ascii_alphanumeric())
+            .unwrap_or(after.len());
+        rest = &after[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// A session's state as JSON, its reason scrubbed of tickets.
+fn state_json(state: &SessionState) -> Json_ {
+    let mut state = state.clone();
+    state.reason = state.reason.as_deref().map(scrub);
+    to_json(&state)
+}
+
+/// Forwards a session's events to its owner (and managers) on the event stream.
+#[derive(Debug)]
+struct Forward {
+    node: Shared,
+    session: String,
+    owner: String,
+    item: String,
+}
+
+impl Forward {
+    fn send(&self, kind: &str, mut event: Json_) {
+        if let Some(object) = event.as_object_mut() {
+            object.insert("type".to_string(), kind.into());
+            object.insert("session".to_string(), self.session.clone().into());
+            object.insert("item".to_string(), self.item.clone().into());
+        }
+        self.node.send(Audience::Owner(self.owner.clone()), &event);
+    }
+}
+
+impl PlayEvents for Forward {
+    fn state_changed(
+        &mut self,
+        state: SessionState,
+    ) -> Result<(), areyto_api::guatiao::library::ProviderError> {
+        self.send("play.state", json!({ "state": state_json(&state) }));
+        Ok(())
+    }
+    fn progress(
+        &mut self,
+        done: u64,
+        of: u64,
+    ) -> Result<(), areyto_api::guatiao::library::ProviderError> {
+        self.send("play.progress", json!({ "done": done, "of": of }));
+        Ok(())
+    }
+    fn ended(&mut self) -> Result<(), areyto_api::guatiao::library::ProviderError> {
+        self.send("play.ended", json!({}));
+        Ok(())
+    }
+    fn failed(&mut self, reason: &str) -> Result<(), areyto_api::guatiao::library::ProviderError> {
+        self.send("play.failed", json!({ "reason": scrub(reason) }));
+        Ok(())
+    }
+}
+
+async fn start_play(
+    State(node): State<Shared>,
+    person: Person,
+    Path(id): Path<String>,
+    body: Result<Json<PlayBody>, JsonRejection>,
+) -> Answer {
+    person.needs(rights::PLAY)?;
+    let id = item_id(&id)?;
+    let Json(body) = body?;
+    let options = match &body.options {
+        Some(o) => Map::try_from(from_json(o)?)
+            .map_err(|_| ApiError::BadRequest("options must be a map".to_string()))?,
+        None => Map::new(),
+    };
+    blocking(move || {
+        use areyto_api::PlayEvents as _;
+        let item = known(&node, &id)?;
+        let built = node.built();
+        let target = built
+            .providers()
+            .target(&body.target)
+            .ok_or_else(|| ApiError::NotFound(format!("play target {}", body.target)))?;
+        person.needs(&target.info.right)?;
+        let (ticket, lasts) = issue(&node, &id, &person.who.person)?;
+        let session = node.new_id()?;
+        let events = Forward {
+            node: Arc::clone(&node),
+            session: session.clone(),
+            owner: person.who.person.clone(),
+            item: item_ref(&id),
+        }
+        .into_object();
+        let opening = Opening {
+            person: person.who.person.clone(),
+            rights: person.rights.clone(),
+            profile: node.play_profile(&person.who),
+            target: body.target.clone(),
+            destination: body.destination.clone(),
+            input: Input {
+                url: format!("{}{}", node.base(), stream_path(&id, &ticket)),
+                expires_s: Some(lasts.as_secs()),
+            },
+            start: None,
+            options,
+        };
+        let opened = play::open(
+            &mut *node.store(),
+            built.providers(),
+            &item,
+            opening,
+            events,
+        )?;
+        node.keep_session(
+            &session,
+            Kept {
+                owner: person.who.person.clone(),
+                item: id,
+                ticket,
+                session: opened,
+            },
+        );
+        Ok((StatusCode::CREATED, Json(json!({ "session": session }))).into_response())
+    })
+    .await
+}
+
+async fn sessions(State(node): State<Shared>, person: Person) -> Answer {
+    person.needs(rights::PLAY)?;
+    blocking(move || {
+        let manages = person.rights.iter().any(|r| r == rights::MANAGE);
+        let states: Vec<Json_> = node
+            .session_states(&person.who.person, manages)
+            .into_iter()
+            .map(|(id, item, state)| {
+                json!({
+                    "session": id,
+                    "item": item_ref(&item),
+                    "state": state.as_ref().map(state_json),
+                })
+            })
+            .collect();
+        Ok(json(json!({ "sessions": states })))
+    })
+    .await
+}
+
+async fn stop_session(
+    State(node): State<Shared>,
+    person: Person,
+    Path(id): Path<String>,
+) -> Answer {
+    person.needs(rights::PLAY)?;
+    blocking(move || {
+        let manages = person.rights.iter().any(|r| r == rights::MANAGE);
+        if node.stop_session(&id, &person.who.person, manages) {
+            Ok(StatusCode::NO_CONTENT.into_response())
+        } else {
+            Err(ApiError::NotFound(format!("session {id}")))
+        }
+    })
+    .await
+}
+
+/// `q`, `zoom` and `box` (`west,south,east,north` degrees).
+#[derive(Debug, serde::Deserialize)]
+struct MapParams {
+    q: Option<String>,
+    zoom: u8,
+    #[serde(rename = "box")]
+    bounds: Option<String>,
+}
+
+async fn map(
+    State(node): State<Shared>,
+    person: Person,
+    p: Result<Params<MapParams>, QueryRejection>,
+) -> Answer {
+    person.needs(rights::LIST)?;
+    let Params(p) = p?;
+    blocking(move || {
+        let mut query = parsed(p.q.as_deref())?;
+        if let Some(bounds) = &p.bounds {
+            query.all.push(Term::new(
+                areyto_core::query::field::ANY_PLACE,
+                areyto_core::query::op::WITHIN,
+                bounds,
+            ));
+        }
+        let clusters = node.store().clusters(&query, p.zoom)?;
+        let cells: Vec<Json_> = clusters
+            .iter()
+            .map(|c| json!({ "x": c.x, "y": c.y, "count": c.count, "lat": c.lat, "lon": c.lon }))
+            .collect();
+        Ok(json(json!({ "zoom": p.zoom, "clusters": cells })))
+    })
+    .await
+}
+
+async fn tile_sets(State(node): State<Shared>, person: Person) -> Answer {
+    person.needs(rights::LIST)?;
+    blocking(move || {
+        let built = node.built();
+        let sets: Vec<Json_> = built
+            .assembled
+            .tiles
+            .iter()
+            .map(|(id, tiles)| match tiles.describe() {
+                Ok(info) => {
+                    let mut set = to_json(&info);
+                    set["set"] = id.clone().into();
+                    set
+                }
+                Err(e) => json!({ "set": id, "error": e.to_string() }),
+            })
+            .collect();
+        Ok(json(json!({ "sets": sets })))
+    })
+    .await
+}
+
+async fn tile(
+    State(node): State<Shared>,
+    person: Person,
+    path: Result<Path<(String, u8, u32, u32)>, PathRejection>,
+) -> Answer {
+    person.needs(rights::LIST)?;
+    let Path((set, z, x, y)) = path?;
+    blocking(move || {
+        let built = node.built();
+        let (_, tiles) = built
+            .assembled
+            .tiles
+            .iter()
+            .find(|(id, _)| *id == set)
+            .ok_or_else(|| ApiError::NotFound(format!("tile set {set}")))?;
+        let image = tiles
+            .tile(z, x, y)
+            .map_err(|e| ApiError::Provider(e.to_string()))?;
+        let mut response = Response::new(Body::from(image.bytes.as_ref().to_vec()));
+        if let Ok(v) = HeaderValue::from_str(&image.mime) {
+            response.headers_mut().insert(header::CONTENT_TYPE, v);
+        }
+        response.headers_mut().insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("private, max-age=3600"),
+        );
+        Ok(response)
+    })
+    .await
+}
+
+async fn events(State(node): State<Shared>, person: Person, upgrade: WebSocketUpgrade) -> Answer {
+    person.needs(rights::LIST)?;
+    let receiver = node.listen();
+    Ok(upgrade.on_upgrade(move |socket| relay(socket, receiver, person)))
+}
+
+/// Sends `person` the events they hear; a client that falls behind hears `lagged` with how many
+/// it missed. A quiet socket is pinged every [`PING`]; a close or a read error ends it.
+async fn relay(
+    mut socket: WebSocket,
+    mut receiver: tokio::sync::broadcast::Receiver<Arc<crate::node::Event>>,
+    person: Person,
+) {
+    use tokio::sync::broadcast::error::RecvError;
+    let mut ping = tokio::time::interval(PING);
+    ping.tick().await;
+    loop {
+        let text = tokio::select! {
+            event = receiver.recv() => match event {
+                Ok(event) => {
+                    if !event.audience.hears(&person.who.person, &person.rights) {
+                        continue;
+                    }
+                    event.text.clone()
+                }
+                Err(RecvError::Lagged(missed)) => {
+                    json!({ "type": "lagged", "missed": missed }).to_string()
+                }
+                Err(RecvError::Closed) => return,
+            },
+            incoming = socket.recv() => match incoming {
+                Some(Ok(Message::Close(_)) | Err(_)) | None => return,
+                Some(Ok(_)) => continue,
+            },
+            _ = ping.tick() => {
+                if socket.send(Message::Ping(Vec::new().into())).await.is_err() {
+                    return;
+                }
+                continue;
+            }
+        };
+        if socket.send(Message::Text(text.into())).await.is_err() {
+            return;
+        }
+    }
+}
+
+/// A server running on its own thread, until stopped or dropped.
+#[derive(Debug)]
+pub struct Running {
+    addr: SocketAddr,
+    stop: Option<tokio::sync::oneshot::Sender<()>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Running {
+    /// Serves `node` on `listen` (`address:port`; port 0 takes a free one).
+    ///
+    /// # Errors
+    ///
+    /// When the runtime cannot start or the address cannot be bound.
+    pub fn start(node: Shared, listen: &str) -> std::io::Result<Running> {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()?;
+        let listener = runtime.block_on(tokio::net::TcpListener::bind(listen))?;
+        let addr = listener.local_addr()?;
+        // A wildcard address cannot be connected to: the node reaches itself on loopback.
+        let reach = match addr.ip() {
+            core::net::IpAddr::V4(ip) if ip.is_unspecified() => {
+                SocketAddr::from((core::net::Ipv4Addr::LOCALHOST, addr.port()))
+            }
+            core::net::IpAddr::V6(ip) if ip.is_unspecified() => {
+                SocketAddr::from((core::net::Ipv6Addr::LOCALHOST, addr.port()))
+            }
+            _ => addr,
+        };
+        node.set_base(&format!("http://{reach}"));
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        let app = router(node);
+        let thread = std::thread::spawn(move || {
+            runtime.block_on(async move {
+                let _ = axum::serve(listener, app)
+                    .with_graceful_shutdown(async move {
+                        let _ = stopped.await;
+                    })
+                    .await;
+            });
+        });
+        Ok(Running {
+            addr,
+            stop: Some(stop),
+            thread: Some(thread),
+        })
+    }
+
+    /// The address it listens on.
+    pub fn addr(&self) -> SocketAddr {
+        self.addr
+    }
+
+    /// `http://<addr>`.
+    pub fn url(&self) -> String {
+        format!("http://{}", self.addr)
+    }
+
+    /// Blocks until it stops.
+    pub fn wait(mut self) {
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
+    }
+}

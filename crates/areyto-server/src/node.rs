@@ -1,0 +1,535 @@
+//! One running node: its catalog, its plugins, the providers built from them and the settings
+//! records, its people, its stream tickets and its events.
+//!
+//! The core is synchronous and its store serves one caller at a time; the API calls into a
+//! [`Node`] from blocking threads.
+
+use alloc::collections::{BTreeMap, VecDeque};
+use alloc::sync::Arc;
+use core::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError, RwLock};
+
+use areyto_api::guatiao::library::Object;
+use areyto_api::guatiao::{FromValue, Map, Schema, ToValue, Value};
+use areyto_api::kinds::play_target::{Command, SessionState};
+use areyto_api::names;
+use areyto_api::{PlaySession, Source};
+use areyto_core::library::Library;
+use areyto_core::play::PlayProfile;
+use areyto_core::profile::ComputeProfile;
+use areyto_core::registry::Providers;
+use areyto_core::{SqliteStore, Store};
+use tokio::sync::broadcast;
+
+use crate::access::{Access, Who, rights};
+use crate::error::ApiError;
+use crate::plugins::{Assembled, PluginHost};
+use crate::tickets::{Tickets, random_hex};
+
+extern crate alloc;
+
+/// Settings families kept in the catalog.
+pub mod family {
+    /// A library, by id: [`areyto_core::library::Library`].
+    pub const LIBRARY: &str = "library";
+    /// A source, by id: [`super::SourceSetting`].
+    pub const SOURCE: &str = "source";
+    /// A provider's settings, by provider id: whatever its schema describes.
+    pub const PROVIDER: &str = "provider";
+    /// A person's play profile, by account id: [`areyto_core::play::PlayProfile`].
+    pub const PLAY_PROFILE: &str = "play_profile";
+}
+
+/// A source as a library names it: which provider serves it, with what settings.
+#[derive(Debug, Clone, PartialEq, ToValue, FromValue, Schema)]
+#[map(crate = ::areyto_api::guatiao, deny_unknown_fields)]
+pub struct SourceSetting {
+    /// The provider's id (`areyto_source_fs`).
+    pub provider: String,
+    /// Its settings, as its schema describes them.
+    #[map(default = Map::new().into())]
+    pub settings: Value,
+}
+
+/// The providers as last built from the plugins and the settings records.
+#[derive(Debug, Default)]
+pub struct Built {
+    /// What the plugin host assembled, with each source registered under its id.
+    pub assembled: Assembled,
+    /// Sources that could not be built, `<id>: <why>`.
+    pub notices: Vec<String>,
+}
+
+impl Built {
+    /// The core's providers.
+    pub fn providers(&self) -> &Providers {
+        &self.assembled.providers
+    }
+}
+
+/// Who hears an event.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Audience {
+    /// Everyone listening (who holds `list`).
+    Everyone,
+    /// The person it concerns, and those holding `manage`.
+    Owner(String),
+    /// Those holding `manage`.
+    Managers,
+}
+
+impl Audience {
+    /// Whether `person`, holding `held`, hears it.
+    pub fn hears(&self, person: &str, held: &[String]) -> bool {
+        let manages = held.iter().any(|r| r == rights::MANAGE);
+        match self {
+            Self::Everyone => true,
+            Self::Owner(owner) => manages || owner == person,
+            Self::Managers => manages,
+        }
+    }
+}
+
+/// An event on the event stream: JSON text carrying its `seq`, and who hears it.
+#[derive(Debug, Clone)]
+pub struct Event {
+    /// Its place in the node's events, from 1; a gap means events were missed.
+    pub seq: u64,
+    /// Who hears it.
+    pub audience: Audience,
+    /// The event, as JSON text.
+    pub text: String,
+}
+
+/// A play session kept open, with the person who started it and the ticket its target reads with.
+#[derive(Debug)]
+pub struct Kept {
+    /// The account that started it.
+    pub owner: String,
+    /// The item's id.
+    pub item: String,
+    /// The ticket its input URL carries; revoked when it stops.
+    pub ticket: String,
+    /// The target's session.
+    pub session: Object<dyn PlaySession>,
+}
+
+/// The finished tasks a node remembers, beside those running.
+pub const TASKS_KEPT: usize = 256;
+
+/// A running node.
+#[derive(Debug)]
+pub struct Node {
+    store: Mutex<SqliteStore>,
+    host: PluginHost,
+    built: RwLock<Arc<Built>>,
+    /// Who may do what.
+    pub access: Access,
+    /// Stream tickets.
+    pub tickets: Tickets,
+    events: broadcast::Sender<Arc<Event>>,
+    seq: AtomicU64,
+    sessions: Mutex<BTreeMap<String, Kept>>,
+    tasks: Mutex<VecDeque<(String, serde_json::Value)>>,
+    scanning: Mutex<()>,
+    rebuilding: Mutex<()>,
+    base: OnceLock<String>,
+    public: OnceLock<String>,
+    compute: Mutex<ComputeProfile>,
+}
+
+fn unpoisoned<T>(r: Result<T, PoisonError<T>>) -> T {
+    r.unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Node {
+    /// A node over `store`, `host`'s plugins and `access`; providers are built at once.
+    pub fn new(store: SqliteStore, host: PluginHost, access: Access) -> Node {
+        let (events, _) = broadcast::channel(256);
+        let node = Node {
+            store: Mutex::new(store),
+            host,
+            built: RwLock::new(Arc::new(Built::default())),
+            access,
+            tickets: Tickets::default(),
+            events,
+            seq: AtomicU64::new(0),
+            sessions: Mutex::new(BTreeMap::new()),
+            tasks: Mutex::new(VecDeque::new()),
+            scanning: Mutex::new(()),
+            rebuilding: Mutex::new(()),
+            base: OnceLock::new(),
+            public: OnceLock::new(),
+            compute: Mutex::new(ComputeProfile::default()),
+        };
+        // A catalog whose records cannot be read builds nothing; every route then says why.
+        let _ = node.rebuild();
+        node
+    }
+
+    /// The catalog, for one caller at a time.
+    pub fn store(&self) -> MutexGuard<'_, SqliteStore> {
+        unpoisoned(self.store.lock())
+    }
+
+    /// The plugin host.
+    pub fn host(&self) -> &PluginHost {
+        &self.host
+    }
+
+    /// The providers as last built.
+    pub fn built(&self) -> Arc<Built> {
+        Arc::clone(&self.built.read().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// Builds the providers again from the plugins and the settings records: after a source's or
+    /// a provider's settings change. One rebuild runs at a time, so the last settings written win.
+    ///
+    /// # Errors
+    ///
+    /// When the records cannot be read; the providers last built stay.
+    pub fn rebuild(&self) -> Result<(), ApiError> {
+        let _one = unpoisoned(self.rebuilding.lock());
+        let (provider_settings, sources) = {
+            let store = self.store();
+            (
+                store.settings(family::PROVIDER)?,
+                store.settings(family::SOURCE)?,
+            )
+        };
+        let settings: BTreeMap<String, Value> = provider_settings.into_iter().collect();
+        let mut built = Built {
+            assembled: self.host.assemble(&settings),
+            notices: Vec::new(),
+        };
+        for (id, value) in sources {
+            let added = SourceSetting::from_value(&value)
+                .map_err(|e| e.to_string())
+                .and_then(|s| {
+                    self.host
+                        .build::<dyn Source>(&s.provider, Some(&s.settings))
+                        .map_err(|e| e.to_string())
+                })
+                .and_then(|source| {
+                    built
+                        .assembled
+                        .providers
+                        .add_source(&id, source)
+                        .map_err(|e| e.to_string())
+                });
+            if let Err(why) = added {
+                built.notices.push(format!("{id}: {why}"));
+            }
+        }
+        *unpoisoned(self.built.write()) = Arc::new(built);
+        Ok(())
+    }
+
+    /// Refuses `settings` for provider `id` when a key is one its schema does not name.
+    fn check_keys(&self, id: &str, settings: &Value) -> Result<(), ApiError> {
+        let known = self
+            .host
+            .settings_keys(id)
+            .ok_or_else(|| ApiError::NotFound(format!("provider {id}")))?;
+        let map = Map::try_from(settings.clone())
+            .map_err(|_| ApiError::BadRequest("settings must be a map".to_string()))?;
+        if let Some(keys) = known
+            && let Some(unknown) = map.keys().find(|k| !keys.iter().any(|known| known == k))
+        {
+            return Err(ApiError::BadRequest(format!(
+                "{id}: unknown key `{unknown}`; it takes {}",
+                keys.join(", ")
+            )));
+        }
+        Ok(())
+    }
+
+    /// Checks a provider's settings before they are kept: every key is one its schema names, and
+    /// the provider builds from them.
+    ///
+    /// # Errors
+    ///
+    /// [`ApiError::NotFound`] for an unknown provider, [`ApiError::BadRequest`] naming the key or
+    /// why it would not build.
+    pub fn check_provider(&self, id: &str, settings: &Value) -> Result<(), ApiError> {
+        self.check_keys(id, settings)?;
+        let mut all: BTreeMap<String, Value> = self
+            .store()
+            .settings(family::PROVIDER)?
+            .into_iter()
+            .collect();
+        all.insert(id.to_string(), settings.clone());
+        let prefix = format!("{id}: ");
+        match self
+            .host
+            .assemble(&all)
+            .notices
+            .into_iter()
+            .find(|n| n.starts_with(&prefix))
+        {
+            Some(notice) => Err(ApiError::BadRequest(notice)),
+            None => Ok(()),
+        }
+    }
+
+    /// Checks a source's settings before they are kept: the provider exists and serves sources,
+    /// every key is one its schema names, and it builds.
+    ///
+    /// # Errors
+    ///
+    /// [`ApiError::BadRequest`] naming the provider or the key.
+    pub fn check_source(&self, setting: &SourceSetting) -> Result<(), ApiError> {
+        self.check_keys(&setting.provider, &setting.settings)
+            .map_err(|e| match e {
+                ApiError::NotFound(_) => {
+                    ApiError::BadRequest(format!("no provider {}", setting.provider))
+                }
+                other => other,
+            })?;
+        self.host
+            .build::<dyn Source>(&setting.provider, Some(&setting.settings))
+            .map(|_| ())
+            .map_err(|e| ApiError::BadRequest(e.to_string()))
+    }
+
+    /// Checks a library: every source and content type it names exists.
+    ///
+    /// # Errors
+    ///
+    /// [`ApiError::BadRequest`] naming the first unknown one.
+    pub fn check_library(&self, library: &Library) -> Result<(), ApiError> {
+        let built = self.built();
+        let providers = built.providers();
+        if let Some(missing) = library
+            .sources
+            .iter()
+            .find(|s| providers.source(s).is_none())
+        {
+            return Err(ApiError::BadRequest(format!("no source `{missing}`")));
+        }
+        if let Some(missing) = library
+            .content_types
+            .iter()
+            .find(|t| providers.content_type(t).is_none())
+        {
+            return Err(ApiError::BadRequest(format!("no content type `{missing}`")));
+        }
+        Ok(())
+    }
+
+    /// The libraries that name source `id`.
+    ///
+    /// # Errors
+    ///
+    /// When the records cannot be read.
+    pub fn libraries_using(&self, id: &str) -> Result<Vec<String>, ApiError> {
+        Ok(self
+            .store()
+            .settings(family::LIBRARY)?
+            .iter()
+            .filter_map(|(library, v)| {
+                Library::from_value(v)
+                    .ok()
+                    .filter(|l| l.sources.iter().any(|s| s == id))
+                    .map(|_| library.clone())
+            })
+            .collect())
+    }
+
+    /// A library from the settings records.
+    ///
+    /// # Errors
+    ///
+    /// [`ApiError::NotFound`], or a record that no longer reads.
+    pub fn library(&self, id: &str) -> Result<Library, ApiError> {
+        let value = self
+            .store()
+            .setting(family::LIBRARY, id)?
+            .ok_or_else(|| ApiError::NotFound(format!("library {id}")))?;
+        Library::from_value(&value).map_err(|e| ApiError::Internal(e.to_string()))
+    }
+
+    /// The play profile of `who`: their own record, else the default.
+    pub fn play_profile(&self, who: &Who) -> PlayProfile {
+        self.store()
+            .setting(family::PLAY_PROFILE, &who.person)
+            .ok()
+            .flatten()
+            .and_then(|v| PlayProfile::from_value(&v).ok())
+            .unwrap_or_default()
+    }
+
+    /// Sends `event` (a JSON object) to the clients in `audience`, numbered with its `seq`.
+    pub fn send(&self, audience: Audience, event: &serde_json::Value) {
+        let seq = self.seq.fetch_add(1, Ordering::SeqCst) + 1;
+        let mut event = event.clone();
+        if let Some(object) = event.as_object_mut() {
+            object.insert("seq".to_string(), seq.into());
+        }
+        let _ = self.events.send(Arc::new(Event {
+            seq,
+            audience,
+            text: event.to_string(),
+        }));
+    }
+
+    /// The URL this node reaches itself at (`http://host:port`): its play targets' inputs.
+    pub fn base(&self) -> &str {
+        self.base.get().map_or("", String::as_str)
+    }
+
+    /// Sets [`Node::base`], once; later calls change nothing.
+    pub fn set_base(&self, base: &str) {
+        let _ = self.base.set(base.trim_end_matches('/').to_string());
+    }
+
+    /// The URL clients reach this node at, which the stream URLs it hands out start with:
+    /// `server.public_url`, else [`Node::base`].
+    pub fn public_base(&self) -> &str {
+        self.public
+            .get()
+            .map_or_else(|| self.base(), String::as_str)
+    }
+
+    /// Sets [`Node::public_base`], once; later calls change nothing.
+    pub fn set_public_url(&self, url: &str) {
+        let _ = self.public.set(url.trim_end_matches('/').to_string());
+    }
+
+    /// The compute profile scans and jobs run under.
+    pub fn compute(&self) -> ComputeProfile {
+        unpoisoned(self.compute.lock()).clone()
+    }
+
+    /// Sets the compute profile: this host's devices from `areyto.cfg`.
+    pub fn set_compute(&self, compute: ComputeProfile) {
+        *unpoisoned(self.compute.lock()) = compute;
+    }
+
+    /// A new id for a session or a task: 16 random bytes in hex.
+    ///
+    /// # Errors
+    ///
+    /// When the system gives no random bytes.
+    pub fn new_id(&self) -> Result<String, ApiError> {
+        random_hex(16).map_err(ApiError::Internal)
+    }
+
+    /// Keeps a session open under `id`.
+    pub fn keep_session(&self, id: &str, kept: Kept) {
+        unpoisoned(self.sessions.lock()).insert(id.to_string(), kept);
+    }
+
+    /// The sessions `person` may see (their own; every one with `manage`), with each one's item
+    /// and state (`None` when it would not say). One that has ended or failed is answered once,
+    /// then forgotten and its ticket revoked.
+    pub fn session_states(
+        &self,
+        person: &str,
+        manages: bool,
+    ) -> Vec<(String, String, Option<SessionState>)> {
+        let mut sessions = unpoisoned(self.sessions.lock());
+        let mut out = Vec::new();
+        let mut finished = Vec::new();
+        for (id, kept) in sessions.iter_mut() {
+            if !manages && kept.owner != person {
+                continue;
+            }
+            let state = PlaySession::state(&mut *kept.session).ok();
+            if state
+                .as_ref()
+                .is_some_and(|s| s.state == names::state::ENDED || s.state == names::state::FAILED)
+            {
+                finished.push(id.clone());
+            }
+            out.push((id.clone(), kept.item.clone(), state));
+        }
+        for id in finished {
+            if let Some(kept) = sessions.remove(&id) {
+                self.tickets.revoke(&kept.ticket);
+            }
+        }
+        out
+    }
+
+    /// Stops session `id` when `person` may (their own; any with `manage`): the target is told
+    /// to cancel, the session dropped and its ticket revoked. Whether there was one to stop.
+    pub fn stop_session(&self, id: &str, person: &str, manages: bool) -> bool {
+        let kept = {
+            let mut sessions = unpoisoned(self.sessions.lock());
+            match sessions.get(id) {
+                Some(kept) if manages || kept.owner == person => sessions.remove(id),
+                _ => None,
+            }
+        };
+        let Some(mut kept) = kept else {
+            return false;
+        };
+        // A target without `cancel` ends when its session is dropped.
+        let _ = PlaySession::command(&mut *kept.session, Command::new(names::command::CANCEL));
+        self.tickets.revoke(&kept.ticket);
+        true
+    }
+
+    /// Records task `id` as running: `{task, kind, state: "running", ...about}`.
+    pub fn task_started(&self, id: &str, kind: &str, about: serde_json::Value) {
+        let mut task = serde_json::json!({ "task": id, "kind": kind, "state": "running" });
+        if let (Some(task), Some(about)) = (task.as_object_mut(), about.as_object()) {
+            for (k, v) in about {
+                task.insert(k.clone(), v.clone());
+            }
+        }
+        let mut tasks = unpoisoned(self.tasks.lock());
+        tasks.push_back((id.to_string(), task));
+        while tasks.len() > TASKS_KEPT {
+            let Some(at) = tasks.iter().position(|(_, t)| t["state"] != "running") else {
+                break;
+            };
+            tasks.remove(at);
+        }
+    }
+
+    /// Records task `id` as finished: `done` with its `report`, or `failed` with `error`; sends
+    /// `task.done` to those holding `manage`.
+    pub fn task_finished(&self, id: &str, outcome: Result<serde_json::Value, String>) {
+        let task = {
+            let mut tasks = unpoisoned(self.tasks.lock());
+            let Some((_, task)) = tasks.iter_mut().find(|(t, _)| t == id) else {
+                return;
+            };
+            match outcome {
+                Ok(report) => {
+                    task["state"] = "done".into();
+                    task["report"] = report;
+                }
+                Err(error) => {
+                    task["state"] = "failed".into();
+                    task["error"] = error.into();
+                }
+            }
+            task.clone()
+        };
+        self.send(
+            Audience::Managers,
+            &serde_json::json!({ "type": "task.done", "task": id, "state": task["state"] }),
+        );
+    }
+
+    /// Task `id` as last recorded.
+    pub fn task(&self, id: &str) -> Option<serde_json::Value> {
+        unpoisoned(self.tasks.lock())
+            .iter()
+            .find(|(t, _)| t == id)
+            .map(|(_, task)| task.clone())
+    }
+
+    /// Holds scans to one at a time.
+    pub fn scanning(&self) -> MutexGuard<'_, ()> {
+        unpoisoned(self.scanning.lock())
+    }
+
+    /// A receiver for the events sent from now on.
+    pub fn listen(&self) -> broadcast::Receiver<Arc<Event>> {
+        self.events.subscribe()
+    }
+}

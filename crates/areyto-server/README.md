@@ -1,0 +1,61 @@
+# areyto-server
+
+[![Version](https://img.shields.io/badge/version-planned-lightgrey.svg)](https://github.com/Boriken-Dev/areyto/blob/main/CHANGELOG.md#unreleased)
+[![Rust version](https://img.shields.io/badge/rust-1.100%2B-blue.svg)](https://github.com/Boriken-Dev/areyto/blob/main/Cargo.toml)
+[![Docs](https://img.shields.io/badge/docs-site-blue.svg)](https://boriken-dev.github.io/areyto/rust/areyto_server/)
+[![CI](https://img.shields.io/github/actions/workflow/status/Boriken-Dev/areyto/test.yml)](https://github.com/Boriken-Dev/areyto/actions/workflows/test.yml)
+
+The areyto server, as the `areyto` binary: the one place clients, sources and play targets meet. Documentation:
+<https://boriken-dev.github.io/areyto/>.
+
+## Configuration
+
+`areyto` starts from `areyto.cfg`, which holds only what launching needs; libraries, profiles and people are
+records in the catalog. The file is the one `--config` names, else the one `AREYTO_CONFIG` names, else the user's
+`areyto/areyto.cfg` (`$XDG_CONFIG_HOME` or `~/.config`; `%APPDATA%` on Windows), else the system's (`/etc`;
+`%PROGRAMDATA%`). None is a single node with every default.
+
+```toml
+[database]
+path = "catalog.db"              # in the state directory
+
+[server]
+listen = "127.0.0.1:8650"
+state_dir = "/var/lib/areyto"    # default: the user's data directory's `areyto`
+
+[plugins]
+path = ["/usr/lib/areyto"]       # default: the executable's folder and its `plugins`
+
+[[node.devices]]
+device = "cpu"
+concurrency = 2
+```
+
+A `.cfg` file is TOML unless its first line is `#!json`; `.toml` and `.json` files are read by their extension.
+An unknown key is refused, naming the key; no refusal quotes a value. `areyto check` reads the file and prints
+where the server would keep its state.
+
+## Running
+
+```sh
+areyto key admin --group admin     # a bearer key for a new account, printed once
+areyto serve                       # `listening on http://127.0.0.1:8650`
+```
+
+A fresh node grants the `admin` group every right; `areyto grant group:staff read` gives others theirs.
+
+## What it serves
+
+- **Plugins**: provider libraries from the plugin path, mapped only when they declare an areyto or coqui kind;
+  `GET /api/v1/plugins` says what loaded, what was skipped and why.
+- **Libraries and sources** as records, each source's settings checked against its provider's schema (an unknown key
+  is a `400` naming it), and every settings form made from a schema.
+- **Items**: queries with facet counts, parts, map clusters and tiles.
+- **Scans** as tasks: `POST /api/v1/libraries/{id}/scans` answers at once, and the task's report follows.
+- **Bytes, proxied**: `GET /api/v1/items/{ref}/stream` with a short-lived ticket or a key holding `play.stream`, with
+  ranges; a part streams as its own slice.
+- **Play**: an item's targets for the person asking, their sessions, and an audit of what left.
+- **Events** on a WebSocket, each numbered, a session's only to its owner.
+
+Every route needs `Authorization: Bearer <key>`; every refusal is `{"error", "code"}` JSON. An item is named in a
+path by its ref, which every answer carries. The routes, their rights and answers are in `AGENTS.md`.

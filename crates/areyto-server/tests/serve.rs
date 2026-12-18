@@ -1,0 +1,83 @@
+//! The binary: a key made with `areyto key`, then `areyto serve` answering with it.
+
+mod support;
+
+use std::io::{BufRead as _, BufReader};
+use std::process::{Command, Stdio};
+
+/// Kills the server when the test ends, however it ends.
+struct Child(std::process::Child);
+
+impl Drop for Child {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[test]
+fn a_key_made_by_the_binary_opens_the_api_it_serves() {
+    let plugins = support::plugins("serve-plugins");
+    let state = support::Folder::new("serve-state");
+    let config = state.file(
+        "areyto.cfg",
+        format!(
+            "[server]\nlisten = \"127.0.0.1:0\"\nstate_dir = \"state\"\n\n[plugins]\npath = [{:?}]\n",
+            plugins.0.to_string_lossy()
+        )
+        .as_bytes(),
+    );
+    let areyto = |args: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_areyto"));
+        command
+            .arg("--config")
+            .arg(&config)
+            .args(args)
+            .env_remove("AREYTO_CONFIG");
+        command
+    };
+    let made = areyto(&["key", "admin", "--group", "admin"])
+        .output()
+        .expect("areyto key");
+    assert!(
+        made.status.success(),
+        "{}",
+        String::from_utf8_lossy(&made.stderr)
+    );
+    let key = String::from_utf8(made.stdout)
+        .expect("UTF-8")
+        .trim()
+        .to_string();
+    assert!(key.starts_with("ck_"), "a bearer key");
+    let child = areyto(&["serve"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("areyto serve");
+    let mut child = Child(child);
+    let mut line = String::new();
+    BufReader::new(child.0.stdout.take().expect("its output"))
+        .read_line(&mut line)
+        .expect("a line");
+    let url = line
+        .trim()
+        .strip_prefix("listening on ")
+        .expect("the URL")
+        .to_string();
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .build()
+        .into();
+    let ok = agent
+        .get(&format!("{url}/api/v1/plugins"))
+        .header("Authorization", &format!("Bearer {key}"))
+        .call()
+        .expect("an answer");
+    assert_eq!(ok.status().as_u16(), 200);
+    let refused = agent
+        .get(&format!("{url}/api/v1/plugins"))
+        .call()
+        .expect("an answer");
+    assert_eq!(refused.status().as_u16(), 401);
+    assert!(state.0.join("state").join("catalog.db").is_file());
+}

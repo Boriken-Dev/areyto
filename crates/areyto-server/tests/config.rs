@@ -1,0 +1,193 @@
+//! `areyto.cfg`: found as the search says, read as TOML or JSON, and refused naming the key.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use areyto_server::config::{self, Config, Loaded};
+
+/// A fresh folder under the system's temporary folder, removed when dropped.
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new(name: &str) -> Folder {
+        let path =
+            std::env::temp_dir().join(format!("areyto-config-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).expect("a temporary folder");
+        Folder(path)
+    }
+
+    fn file(&self, name: &str, text: &str) -> PathBuf {
+        let path = self.0.join(name);
+        std::fs::write(&path, text).expect("a written file");
+        path
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+const TOML: &str = r#"
+[database]
+path = "lab.db"
+
+[server]
+listen = "127.0.0.1:0"
+state_dir = "state"
+
+[plugins]
+path = ["libs", "/opt/areyto/plugins"]
+
+[[node.devices]]
+device = "cpu"
+concurrency = 4
+"#;
+
+const JSON: &str = r##"#!json
+{
+  "database": { "path": "lab.db" },
+  "server": { "listen": "127.0.0.1:0", "state_dir": "state" },
+  "plugins": { "path": ["libs", "/opt/areyto/plugins"] },
+  "node": { "devices": [{ "device": "cpu", "concurrency": 4 }] }
+}
+"##;
+
+#[test]
+fn a_json_cfg_reads_the_same_as_its_toml_twin() {
+    let toml = config::parse(Path::new("areyto.cfg"), TOML).expect("TOML");
+    let json = config::parse(Path::new("areyto.cfg"), JSON).expect("JSON");
+    assert_eq!(toml, json);
+    assert_eq!(toml.server.listen, "127.0.0.1:0");
+    assert_eq!(toml.node.devices.len(), 1);
+    assert_eq!(toml.node.devices[0].concurrency, 4);
+    let by_extension = config::parse(
+        Path::new("areyto.json"),
+        JSON.trim_start_matches("#!json\n"),
+    )
+    .expect("JSON by extension");
+    assert_eq!(by_extension, toml);
+}
+
+#[test]
+fn a_misspelled_key_is_refused_naming_the_key_and_never_the_value() {
+    let text = "[server]\nlisten = \"127.0.0.1:0\"\nstate_dri = \"hunter2-is-a-secret\"\n";
+    let error = config::parse(Path::new("areyto.cfg"), text).expect_err("refused");
+    let words = error.to_string();
+    assert!(words.contains("state_dri"), "{words}");
+    assert!(!words.contains("hunter2"), "{words}");
+    let section = config::parse(Path::new("areyto.cfg"), "[sever]\nlisten = \"x\"\n")
+        .expect_err("an unknown section");
+    assert!(section.to_string().contains("sever"), "{section}");
+}
+
+#[test]
+fn a_value_of_the_wrong_kind_is_refused_without_quoting_it() {
+    let text = "[server]\nlisten = 8650\n";
+    let words = config::parse(Path::new("areyto.cfg"), text)
+        .expect_err("refused")
+        .to_string();
+    assert!(words.contains("listen"), "{words}");
+    let text = "[database]\npath = [\"hunter2-is-a-secret\"]\n";
+    let words = config::parse(Path::new("areyto.cfg"), text)
+        .expect_err("refused")
+        .to_string();
+    assert!(!words.contains("hunter2"), "{words}");
+}
+
+#[test]
+fn another_extension_is_refused_listing_the_accepted_ones() {
+    let words = config::parse(Path::new("areyto.yaml"), "a: 1\n")
+        .expect_err("refused")
+        .to_string();
+    assert!(words.contains("cfg, toml, json"), "{words}");
+}
+
+#[test]
+fn an_empty_file_is_every_default() {
+    assert_eq!(
+        config::parse(Path::new("areyto.cfg"), "").expect("empty"),
+        Config::default()
+    );
+    assert_eq!(Config::default().server.listen, config::LISTEN);
+}
+
+#[test]
+fn relative_paths_are_taken_from_the_files_folder() {
+    let folder = Folder::new("relative");
+    let file = folder.file("areyto.cfg", TOML);
+    let loaded = config::load(Some(&file)).expect("loaded");
+    assert_eq!(loaded.file.as_deref(), Some(file.as_path()));
+    assert_eq!(loaded.state_dir(), folder.0.join("state"));
+    assert_eq!(loaded.database(), folder.0.join("state").join("lab.db"));
+    let path = loaded.plugin_path(Path::new("/usr/bin/areyto"));
+    assert_eq!(path[0], folder.0.join("libs"));
+    assert_eq!(path[1], PathBuf::from("/opt/areyto/plugins"));
+}
+
+#[test]
+fn without_a_plugin_path_the_executables_folder_is_searched() {
+    let folder = Folder::new("exe");
+    let loaded = Loaded::default();
+    let exe = folder.0.join("areyto");
+    assert_eq!(loaded.plugin_path(&exe), vec![folder.0.clone()]);
+    std::fs::create_dir(folder.0.join("plugins")).expect("plugins");
+    assert_eq!(
+        loaded.plugin_path(&exe),
+        vec![folder.0.clone(), folder.0.join("plugins")]
+    );
+    assert_eq!(loaded.database(), loaded.state_dir().join(config::CATALOG));
+}
+
+fn check(args: &[&str], variable: Option<&Path>) -> (bool, String) {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_areyto"));
+    command.args(args).env_remove(config::VARIABLE);
+    if let Some(path) = variable {
+        command.env(config::VARIABLE, path);
+    }
+    let out = command.output().expect("areyto ran");
+    let text =
+        String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+    (out.status.success(), text)
+}
+
+#[test]
+fn the_variable_names_the_file_and_the_flag_wins_over_it() {
+    let folder = Folder::new("search");
+    let by_variable = folder.file("a.cfg", "[server]\nlisten = \"127.0.0.1:1\"\n");
+    let by_flag = folder.file("b.cfg", "[server]\nlisten = \"127.0.0.1:2\"\n");
+    let (ok, text) = check(&["check"], Some(&by_variable));
+    assert!(ok && text.contains("listen: 127.0.0.1:1"), "{text}");
+    let flag = by_flag.to_str().expect("a UTF-8 path");
+    let (ok, text) = check(&["--config", flag, "check"], Some(&by_variable));
+    assert!(ok && text.contains("listen: 127.0.0.1:2"), "{text}");
+}
+
+#[test]
+fn a_named_file_that_is_missing_is_an_error_naming_it() {
+    let folder = Folder::new("missing");
+    let missing = folder.0.join("nowhere.cfg");
+    let (ok, text) = check(
+        &["--config", missing.to_str().expect("UTF-8"), "check"],
+        None,
+    );
+    assert!(!ok);
+    assert!(text.contains("nowhere.cfg"), "{text}");
+    let (ok, text) = check(&["check"], Some(&missing));
+    assert!(!ok);
+    assert!(
+        text.contains("nowhere.cfg") && text.contains(config::VARIABLE),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_refused_file_stops_the_binary_naming_the_key() {
+    let folder = Folder::new("refused");
+    let file = folder.file("areyto.cfg", "[plugins]\npaths = [\"x\"]\n");
+    let (ok, text) = check(&["--config", file.to_str().expect("UTF-8"), "check"], None);
+    assert!(!ok);
+    assert!(text.contains("paths"), "{text}");
+}

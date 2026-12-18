@@ -57,6 +57,7 @@ nav:
       - areyto-target-replay: https://boriken-dev.github.io/areyto/rust/areyto_target_replay/index.html
       - areyto-target-wireshark: https://boriken-dev.github.io/areyto/rust/areyto_target_wireshark/index.html
       - areyto-target-export: https://boriken-dev.github.io/areyto/rust/areyto_target_export/index.html
+      - areyto-server: https://boriken-dev.github.io/areyto/rust/areyto_server/index.html
       - Shared crates:
           - Guatiao: https://boriken-dev.github.io/guatiao/
   - Changelog: changelog.md
