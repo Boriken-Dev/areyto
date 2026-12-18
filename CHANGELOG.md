@@ -86,13 +86,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Parts: entries inside an item (a track, a chapter, a capture's flow) kept as items of their whole, their bytes the
   whole's sliced by a selector. A content type's probe, a metadata record and an enricher report parts as their own
   layer, replaced on each run; a person makes, edits and deletes their own parts (`parts::{create, edit, delete}`),
-  which no provider's rerun touches. A part has its own facets and times, is queried like any item (`part exists`
-  for parts), and its enrichers run on it with its slice in `Job::selector`.
+  which no provider's rerun touches. A provider's part is kept only once its type accepts the selector, and not when
+  another layer reports the same slice or when it is reported of a part. A part has its own facets and times, is
+  queried like any item (`part exists` for parts), and an enricher runs on it when its `Applies::selectors` names the
+  part's kind of slice, reading the slice given in `Job::selector`; it runs again when the slice changes.
 - Selectors: `time`, `units` and `region`, read and written plainly by `areyto_api::selector`; an item kind declares
   the slices its type makes (`SelectorDef`), and `ContentType::check_selector` and `ContentType::select` check a
   person's selector and cut the slice's bytes.
 - `areyto-content-pcap` slices: a capture is cut by time, by flow, or by a `tcpdump` capture filter compiled to BPF
-  and run in memory (`pktbaffle`, no libpcap), into a pcapng of the frames kept.
+  and run in memory (`pktbaffle`, no libpcap), into a capture of the frames kept in the whole's own format.
 - `areyto-kit` `Memory`, bytes a slot built answered as a stream that seeks.
 
 ### Changed

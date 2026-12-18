@@ -277,6 +277,8 @@ fn index(
         str::to_string,
     );
     let mut probed = Enrichment::default();
+    // A probe that failed says nothing: the type's layer and parts from before stay.
+    let mut probe_failed = false;
     match source
         .provider
         .open(&entry.key, 0)
@@ -289,9 +291,12 @@ fn index(
             probed.parts = p.parts;
         }
         Err(e) if error::is_unsupported(&e) => {}
-        Err(e) => report
-            .notices
-            .push(Notice::warning(&entry.key, format!("probing failed: {e}"))),
+        Err(e) => {
+            probe_failed = true;
+            report
+                .notices
+                .push(Notice::warning(&entry.key, format!("probing failed: {e}")));
+        }
     }
     let parent = match &recognition.group {
         Some(group) => Some(container(store, library, t, group, report)?),
@@ -322,8 +327,11 @@ fn index(
     };
     store.put_item(&item)?;
     let layer = names::source::of(names::source::TYPE, &t.info.id);
-    store.write_layer(&id, &layer, &probed)?;
-    crate::parts::write(store, providers, &id, &layer, &probed.parts)?;
+    if !probe_failed {
+        store.write_layer(&id, &layer, &probed)?;
+        let wrote = crate::parts::write(store, providers, &id, &layer, &probed.parts)?;
+        report.notices.extend(wrote.notices);
+    }
     report
         .notices
         .extend(pair::pair(store, providers, library, &item)?);

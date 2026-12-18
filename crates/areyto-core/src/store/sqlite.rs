@@ -4,10 +4,10 @@
 //! was written. A query compiles to one compound `SELECT` of item ids (`INTERSECT` for `all`, `UNION` within `any`,
 //! `EXCEPT` for `not`), which the counts, views, clusters, histogram and graph reuse as a subquery.
 
-use alloc::collections::BTreeSet;
+use alloc::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use areyto_api::facets::{Entity, FacetDef, FacetValue, Relation};
+use areyto_api::facets::{Entity, FacetDef, FacetValue, Relation, Selector};
 use areyto_api::guatiao::value::wire;
 use areyto_api::guatiao::{FromValue, ToValue, Value};
 use areyto_api::kinds::enricher::Enrichment;
@@ -538,22 +538,30 @@ impl Store for SqliteStore {
         parts: &[(Item, Enrichment)],
     ) -> Result<Vec<String>> {
         let tx = self.conn.transaction()?;
-        let before: BTreeSet<String> = {
-            let mut stmt =
-                tx.prepare_cached("SELECT id FROM items WHERE parent = ? AND part_layer = ?")?;
-            stmt.query_map([parent, layer], |row| row.get(0))?
-                .collect::<core::result::Result<_, _>>()?
+        let before: BTreeMap<String, Option<Selector>> = {
+            let mut stmt = tx
+                .prepare_cached("SELECT id, item FROM items WHERE parent = ? AND part_layer = ?")?;
+            let rows: Vec<(String, Vec<u8>)> = stmt
+                .query_map([parent, layer], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .collect::<core::result::Result<_, _>>()?;
+            rows.into_iter()
+                .map(|(id, bytes)| {
+                    let item: Item = decode(&bytes)?;
+                    Ok((id, item.part_of.map(|o| o.selector)))
+                })
+                .collect::<Result<_>>()?
         };
         let mut new = Vec::new();
         for (part, values) in parts {
             put_item_in(&tx, part)?;
             write_layer_in(&tx, &part.id, layer, values)?;
-            if !before.contains(&part.id) {
+            let selector = part.part_of.as_ref().map(|o| o.selector.clone());
+            if before.get(&part.id) != Some(&selector) {
                 new.push(part.id.clone());
             }
         }
         let kept: BTreeSet<&str> = parts.iter().map(|(p, _)| p.id.as_str()).collect();
-        for gone in before.iter().filter(|id| !kept.contains(id.as_str())) {
+        for gone in before.keys().filter(|id| !kept.contains(id.as_str())) {
             remove_in(&tx, gone)?;
         }
         tx.commit()?;
@@ -580,7 +588,8 @@ impl Store for SqliteStore {
             let part_of = p.part_of.as_ref();
             let start = part_of.and_then(|o| o.selector.start()).unwrap_or(u64::MAX);
             let key = part_of.map(|o| o.key.clone()).unwrap_or_default();
-            (position, start, key)
+            // Numbered keys (a person's 1, 2, ... 10) in number order.
+            (position, start, key.parse::<u64>().unwrap_or(u64::MAX), key)
         });
         Ok(parts)
     }

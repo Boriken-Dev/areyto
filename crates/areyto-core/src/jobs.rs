@@ -83,13 +83,20 @@ pub struct RunReport {
     pub blocked: usize,
 }
 
-/// Whether `applies` covers `item`: no entry covers everything; an entry covers an item when each of its non-empty
-/// lists names it.
+/// Whether `applies` covers `item`: no entry covers every whole; an entry covers an item when each of its non-empty
+/// lists names it. A part is covered only by an entry whose `selectors` names its selector's kind: an enricher reads a
+/// part's slice itself, so it says which slices it reads.
 pub fn applies(applies: &[Applies], item: &Item) -> bool {
     let names = |list: &[String], value: &str| list.is_empty() || list.iter().any(|v| v == value);
-    applies.is_empty()
+    let reads = |a: &Applies| {
+        item.part_of
+            .as_ref()
+            .is_none_or(|p| a.selectors.contains(&p.selector.kind))
+    };
+    (applies.is_empty() && item.part_of.is_none())
         || applies.iter().any(|a| {
-            names(&a.content_types, &item.content_type)
+            reads(a)
+                && names(&a.content_types, &item.content_type)
                 && names(&a.item_kinds, &item.item_kind)
                 && names(&a.structures, &item.shape.structure)
                 && names(&a.temporalities, &item.shape.temporality)
@@ -421,17 +428,27 @@ impl Scheduler {
         });
         drop(send);
         for (mut job, outcome) in receive {
+            if store.item(&job.item)?.is_none() {
+                // A part its whole's rerun no longer reports went while its job ran: its job went with it.
+                continue;
+            }
             match outcome {
                 Outcome::Enriched(mut enrichment, version) => {
                     crate::geocode::name_layer(providers, &mut enrichment);
                     store.write_layer(&job.item, &job.task, &enrichment)?;
-                    new_parts.extend(crate::parts::write(
+                    let wrote = crate::parts::write(
                         store,
                         providers,
                         &job.item,
                         &job.task,
                         &enrichment.parts,
-                    )?);
+                    )?;
+                    new_parts.extend(wrote.new);
+                    if !wrote.notices.is_empty() {
+                        let texts: Vec<&str> =
+                            wrote.notices.iter().map(|n| n.text.as_str()).collect();
+                        job.reason = Some(texts.join("; "));
+                    }
                     job.model_version = version;
                     job.state = state::DONE.to_string();
                     report.done += 1;

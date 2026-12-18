@@ -20,7 +20,8 @@ packet to its last. A capture is a recorded stream on the wall clock, one `packe
 - **Flows**: a frame's TCP or UDP conversation as a key both directions share
   (`tcp 10.0.0.1:80 10.0.0.2:49152`), and the frames a key selects; the dissector names its flow parts by these keys.
 - **Slices as parts**: a capture is cut by time, by flow, or by a `tcpdump` capture filter (`dst host 93.184.215.14`),
-  compiled to BPF and run in memory without libpcap; the slice is written as a pcapng of the kept frames.
+  compiled to BPF and run in memory without libpcap; the slice is written in the capture's own format, pcap or
+  pcapng.
 - **No dissection**: protocols, applications and hosts come from an enricher, not from this type.
 
 ## Installation

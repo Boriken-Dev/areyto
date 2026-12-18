@@ -175,10 +175,12 @@ pub trait EnrichInput: Send {
 
 - `EnricherInfo { id, title, applies_to: Vec<Applies>, produces: Vec<FacetDef>, requires: Vec<String>, input
   (names::input), compute: Vec<String> (names::compute), sends_content, model: Option<ModelInfo { name, version,
-  licence }>, when (names::when) }`. `Applies { content_types, item_kinds, structures, temporalities, formats }`
-  matches an item when every non-empty list names it.
+  licence }>, when (names::when) }`. `Applies { content_types, item_kinds, structures, temporalities, formats,
+  selectors }` matches a whole when every non-empty list names it, and a part only when `selectors` also names the
+  kind of its slice (an enricher reads a part's slice itself; empty `selectors`: wholes only).
 - `Job { id, item: ItemRef, device, options: Map, selector: Option<Selector> }`: `selector` is set when the item is a
-  part, whose bytes `input` serves as its whole's; the enricher reads only its slice. `Enrichment { facets, entities,
+  part, of a kind its `Applies::selectors` names; `input` serves the whole's bytes and the enricher reads only the
+  slice. `Enrichment { facets, entities,
   relations, places, times, parts: Vec<Part>, sensitivity: Option<Sensitivity>, notices }`; a part an enricher reports
   is kept until its next run stops reporting it. Every value is of a facet in `produces` and names
   `enricher:<id>` as its source (`names::source::of`). `FrameSpec { edge, count, every_ms, units }`; `FrameList {

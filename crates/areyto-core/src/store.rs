@@ -80,7 +80,7 @@ pub trait Store: Send {
 
     /// Replaces the parts `layer` reported of `parent` with `parts`: each is stored as an item with its own values
     /// written as `layer`'s; a part `layer` no longer reports is removed with all that was said about it. Answers the
-    /// ids of the parts new to the store.
+    /// ids of the parts new to the store or whose selector changed.
     fn put_parts(
         &mut self,
         parent: &str,

@@ -97,6 +97,10 @@ pub struct Applies {
     /// Formats, patterns allowed.
     #[map(default)]
     pub formats: Vec<String>,
+    /// The selector kinds ([`names::selector`](crate::names::selector)) of the parts it runs on, reading its slice of
+    /// the whole's bytes by [`Job::selector`]. Empty: it runs on wholes only.
+    #[map(default)]
+    pub selectors: Vec<String>,
 }
 
 /// A model an enricher runs.
@@ -122,7 +126,8 @@ pub struct Job {
     /// The enricher's settings for this job.
     #[map(default)]
     pub options: Map,
-    /// When the item is a part, the slice of its parent's bytes it is; the input serves the parent's bytes.
+    /// When the item is a part, the slice of its parent's bytes it is, of a kind the enricher's `applies_to` lists;
+    /// the input serves the whole's bytes and the enricher reads only the slice.
     pub selector: Option<Selector>,
 }
 

@@ -133,7 +133,7 @@
             "type": "object",
             "kind": "areyto_byte_stream"
           },
-          "doc": "The bytes of the slice `selector` makes of an item of `item_kind`, in the item's format, for a type that can\ncut its own format (a capture's frames that match a filter)."
+          "doc": "The bytes of the slice `selector` makes of an item of `item_kind`, in the item's format (the part's format is the\nwhole's), for a type that can\ncut its own format (a capture's frames that match a filter)."
         }
       ]
     },

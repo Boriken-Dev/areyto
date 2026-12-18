@@ -87,7 +87,8 @@ pub trait Store: Send {
   `MetaLink` per item and provider. `write_layer` clears the layer's stale mark.
 - `put_parts` replaces the parts `layer` reported of `parent` in one transaction: each `(Item, Enrichment)` is stored
   with its values as `layer`'s, a part `layer` no longer reports is removed, and the ids of parts new to the store are
-  answered. `parts(item)` answers an item's parts by first position (decimal index), then `Selector::start`, then key.
+  answered, with those whose selector changed. `parts(item)` answers an item's parts by first position (decimal index),
+  then `Selector::start`, then a numeric key by number, then key.
   `remove_item` removes an item, its parts, and every row about it (values, texts, relations, times, places, records,
   links, stale marks, jobs, collection memberships, personal state). A catalog made before parts gains the
   `part_layer` column when opened.
@@ -124,7 +125,8 @@ container has no `source`. A part's id is `<whole>#<layer>#<key>` (`parts::id`);
 pub fn id(parent: &str, layer: &str, key: &str) -> String;
 pub fn item(providers: &Providers, parent: &Item, layer: &str, part: &Part) -> (Item, Enrichment);
 pub fn write(store: &mut dyn Store, providers: &Providers, parent: &str, layer: &str, parts: &[Part])
-    -> Result<Vec<String>>;
+    -> Result<Written>;
+pub struct Written { pub new: Vec<String>, pub notices: Vec<Notice> }
 pub fn check(providers: &Providers, whole: &Item, selector: Selector) -> Result<Selector>;
 pub fn create(store: &mut dyn Store, providers: &Providers, person: &str, parent: &str, title: &str,
     selector: Selector) -> Result<Item>;
@@ -135,12 +137,17 @@ pub fn delete(store: &mut dyn Store, person: &str, id: &str) -> Result<()>;
 
 - A provider's parts (`Probed::parts` as `type:<id>`, `Record::parts` as `metadata:<id>`, `Enrichment::parts` as
   `enricher:<id>`) are written by `write` after their layer: the part's shape is its item kind's (the whole's when
-  the type does not describe that kind), its facets and times its own values under the same layer.
+  the type does not describe that kind), its facets and times its own values under the same layer. Each selector is
+  checked as a person's (`check`) and stored plain; a refused part is a notice in `Written::notices`, not an error.
+  A part whose kind and slice another layer of the whole already reports is left to that layer (an embedded cue
+  sheet and one beside the file give one set of tracks). Parts reported of a part are not kept (a notice); parts of
+  an item no longer in the store are an empty `Written`, or `NotFound` when there are some. `Written::new` lists the
+  parts new to the store or whose slice changed. A probe that fails writes neither the type's layer nor its parts.
 - `check`: a selector kind the whole's item kind does not declare is `Error::Invalid` naming the kind and the
   declared ones; then the type's `check_selector` answers its plain form (`bad_value` or `unsupported` is
   `Error::Invalid`, anything else `Error::Provider`).
-- `create` makes a part of the whole's item kind, keyed `1`, `2`, … in `person`'s layer (`person:<id>`); a part of a
-  part is `Error::Invalid`. `edit` and `delete` change only parts `person` made: another's, or a provider's, is
+- `create` makes a part of the whole's item kind, keyed `1`, `2`, … in `person`'s layer (`person:<id>`; any other
+  layer is `Error::Invalid`); a part of a part is `Error::Invalid`. Queue its enrichers with `queue_new`. `edit` and `delete` change only parts `person` made: another's, or a provider's, is
   `Error::Invalid`; a provider's part changes when the provider runs again.
 
 ## Queries (`query`, `query::text`)
@@ -270,8 +277,9 @@ pub fn hash::of_stream(stream: &mut dyn ByteStream) -> Result<String, ProviderEr
 - `task` is `jobs::HASH` or `enricher:<id>`. `state::{QUEUED, RUNNING, DONE, FAILED, STALE, BLOCKED}`;
   `priority::{PERSON (20), INGEST (10), IDLE (0)}`.
 - `queue_new` queues, for each item with bytes, the hash and every `ingest` enricher whose `applies_to` covers it,
-  skipping a job already queued; a part gets no hash (its bytes are its whole's). `applies`: an empty list covers everything; an entry covers an item when each of
-  its non-empty lists names it (formats by `formats::matches`).
+  skipping a job already queued; a part gets no hash (its bytes are its whole's). `applies`: an empty list covers every
+  whole; an entry covers an item when each of its non-empty lists names it (formats by `formats::matches`), and a
+  part only when its `selectors` names the part's kind of slice.
 - `refresh_models` asks each enricher's `describe` anew; each done job with another model version becomes `stale`,
   its layer is marked stale, and a rerun is queued at `IDLE`.
 - `run` runs queued jobs, idle ones only when `idle`. An enricher that `sends_content` under a profile that forbids
@@ -279,7 +287,8 @@ pub fn hash::of_stream(stream: &mut dyn ByteStream) -> Result<String, ProviderEr
   of those it `requires`, for the same item), each device on as many threads as its concurrency; the store is
   written from the calling thread. Results become the layer `enricher:<id>`, its places named first by
   `geocode::name_layer`, its parts written by `parts::write`; the hash fills `Item::hash`. The jobs queued for new
-  parts run before `run` returns. A job on a part carries the part's selector in `enricher::Job::selector`, and its
+  parts run before `run` returns; the result of a job whose item went meanwhile (a part its whole's rerun dropped)
+  is dropped, and the parts' notices are the job's `reason`. A job on a part carries the part's selector in `enricher::Job::selector`, and its
   input serves the whole's bytes.
 
 ## Access (`access`)

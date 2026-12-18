@@ -36,8 +36,9 @@ pub mod facet { LINK_TYPE = "link_type", PACKETS = "packets", INTERFACES = "inte
   text, either endpoint first) or `filter` (a capture filter, its words joined by one space) in its plain form. Any
   other kind, a value that does not read (the filter compiler's message names the word it stopped at), or an item
   kind other than `capture` is `bad_value`.
-- `select("capture", input, selector)`: the frames the slice keeps, in file order, as a pcapng held in memory (one
-  interface per input interface with a kept frame, its link type kept, nanosecond times). A time slice reads the
+- `select("capture", input, selector)`: the frames the slice keeps, in file order, held in memory in the input's
+  format: a legacy pcap as a little-endian nanosecond pcap with the input's link type (even with no frame kept); a
+  pcapng as a pcapng with one interface per input interface with a kept frame, its link type kept, nanosecond times. A time slice reads the
   capture twice, so `input` must seek. Past `slice::MAX_SLICE` it is `refused`.
 
 ## The walk (`walk`)

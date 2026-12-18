@@ -185,7 +185,9 @@ pub fn pair(
                 };
                 crate::geocode::name_layer(providers, &mut layer);
                 store.write_layer(&item.id, &layer_of(id), &layer)?;
-                crate::parts::write(store, providers, &item.id, &layer_of(id), &record.parts)?;
+                let wrote =
+                    crate::parts::write(store, providers, &item.id, &layer_of(id), &record.parts)?;
+                notices.extend(wrote.notices);
             }
             Err(e) => notices.push(Notice::warning(
                 &item.id,

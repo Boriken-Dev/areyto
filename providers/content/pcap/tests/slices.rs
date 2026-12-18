@@ -66,8 +66,9 @@ fn check(value: Selector) -> Result<Selector, areyto_api::guatiao::library::Prov
     Pcap.check_selector(kind::CAPTURE.to_string(), value)
 }
 
-/// The frames of the slice `value` cuts, with the slice's link types.
-fn cut(bytes: &[u8], value: Selector) -> (Vec<Vec<u8>>, Vec<i32>) {
+/// The frames of the slice `value` cuts, with the slice's link types; the slice is in the
+/// capture's own format, `format`.
+fn cut_as(bytes: &[u8], value: Selector, format: &str) -> (Vec<Vec<u8>>, Vec<i32>) {
     let input = MockStream::new(bytes.to_vec()).into_object();
     let mut out = Pcap
         .select(kind::CAPTURE.to_string(), input, value)
@@ -87,8 +88,68 @@ fn cut(bytes: &[u8], value: Selector) -> (Vec<Vec<u8>>, Vec<i32>) {
         true
     })
     .expect("the slice is a capture");
-    assert_eq!(found.format, "pcapng");
+    assert_eq!(found.format, format);
     (frames, found.interfaces.iter().map(|i| i.link).collect())
+}
+
+fn cut(bytes: &[u8], value: Selector) -> (Vec<Vec<u8>>, Vec<i32>) {
+    cut_as(bytes, value, "pcap")
+}
+
+/// The capture as a pcapng: one interface, Ethernet, microsecond times.
+fn pcapng(frames: &[(u32, Vec<u8>)]) -> Vec<u8> {
+    let block = |out: &mut Vec<u8>, kind: u32, body: &[u8]| {
+        let length = u32::try_from(12 + body.len()).expect("a short block");
+        out.extend_from_slice(&kind.to_le_bytes());
+        out.extend_from_slice(&length.to_le_bytes());
+        out.extend_from_slice(body);
+        out.extend_from_slice(&length.to_le_bytes());
+    };
+    let mut out = Vec::new();
+    let mut header = 0x1A2B_3C4D_u32.to_le_bytes().to_vec();
+    header.extend_from_slice(&[1, 0, 0, 0]);
+    header.extend_from_slice(&(-1i64).to_le_bytes());
+    block(&mut out, 0x0A0D_0D0A, &header);
+    block(&mut out, 1, &[1, 0, 0, 0, 0, 0, 0, 0]);
+    for (second, data) in frames {
+        let micros = u64::from(1_700_000_000 + second) * 1_000_000;
+        let mut body = 0u32.to_le_bytes().to_vec();
+        body.extend_from_slice(&u32::try_from(micros >> 32).expect("high").to_le_bytes());
+        body.extend_from_slice(
+            &u32::try_from(micros & 0xFFFF_FFFF)
+                .expect("low")
+                .to_le_bytes(),
+        );
+        let length = u32::try_from(data.len()).expect("a short frame");
+        body.extend_from_slice(&length.to_le_bytes());
+        body.extend_from_slice(&length.to_le_bytes());
+        body.extend_from_slice(data);
+        body.resize(body.len().next_multiple_of(4), 0);
+        block(&mut out, 6, &body);
+    }
+    out
+}
+
+#[test]
+fn a_pcapng_s_slice_is_a_pcapng_keeping_its_times() {
+    let frames: Vec<(u32, Vec<u8>)> = (0..3)
+        .map(|i| {
+            (
+                i,
+                ethernet(
+                    CLIENT,
+                    SERVER,
+                    49152,
+                    80,
+                    &[b'a' + u8::try_from(i).expect("small")],
+                ),
+            )
+        })
+        .collect();
+    let bytes = pcapng(&frames);
+    let (sliced, links) = cut_as(&bytes, Selector::time(1000, None), "pcapng");
+    assert_eq!(sliced, [frames[1].1.clone(), frames[2].1.clone()]);
+    assert_eq!(links, [1]);
 }
 
 #[test]
@@ -163,7 +224,11 @@ fn a_filter_slice_keeps_exactly_the_frames_to_its_host() {
     );
     let (none, links) = cut(&bytes, selector("filter", "udp"));
     assert!(none.is_empty());
-    assert!(links.is_empty(), "no frame, no interface");
+    assert_eq!(
+        links,
+        [1],
+        "a legacy capture's header names its link type, frames or none"
+    );
 }
 
 #[test]

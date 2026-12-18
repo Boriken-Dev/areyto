@@ -215,6 +215,8 @@ pub mod index {
         pub writes: Arc<AtomicUsize>,
         /// Places every record it reads holds, as a photo's embedded metadata would.
         pub places: Vec<areyto_api::place::PlaceValue>,
+        /// Parts every record it reads reports, as a cue sheet's tracks would.
+        pub parts: Vec<areyto_api::facets::Part>,
     }
 
     impl Scored {
@@ -224,6 +226,7 @@ pub mod index {
                 confidence,
                 writes: Arc::default(),
                 places: Vec::new(),
+                parts: Vec::new(),
             }
         }
     }
@@ -253,6 +256,7 @@ pub mod index {
         ) -> Result<Record, ProviderError> {
             let mut record = self.inner.read(item, key, at)?;
             record.places.extend(self.places.iter().cloned());
+            record.parts.extend(self.parts.iter().cloned());
             Ok(record)
         }
 

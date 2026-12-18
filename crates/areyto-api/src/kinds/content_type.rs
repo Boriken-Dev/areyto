@@ -55,7 +55,8 @@ pub trait ContentType: Send + Sync {
         ))
     }
 
-    /// The bytes of the slice `selector` makes of an item of `item_kind`, in the item's format, for a type that can
+    /// The bytes of the slice `selector` makes of an item of `item_kind`, in the item's format (the part's format is the
+    /// whole's), for a type that can
     /// cut its own format (a capture's frames that match a filter).
     fn select(
         &self,

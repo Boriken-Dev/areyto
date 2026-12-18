@@ -41,6 +41,31 @@ fn scene(key: &str, start: u64, end: u64, mood: &str) -> Part {
     }
 }
 
+/// Applies to scenes, reporting a part of each: what no part may have.
+struct Nester;
+
+impl Enricher for Nester {
+    fn describe(&self) -> Result<EnricherInfo, ProviderError> {
+        Ok(EnricherInfo {
+            id: "nester".to_string(),
+            applies_to: vec![Applies {
+                item_kinds: vec!["mockscene".to_string()],
+                selectors: vec![names::selector::TIME.to_string()],
+                ..Applies::default()
+            }],
+            ..MockEnricher.describe()?
+        })
+    }
+
+    fn enrich(&self, job: Job, input: &mut dyn EnrichInput) -> Result<Enrichment, ProviderError> {
+        let _ = (job, input);
+        Ok(Enrichment {
+            parts: vec![scene("inner", 0, 10, "deep")],
+            ..Enrichment::default()
+        })
+    }
+}
+
 /// Reports the parts it is given, under a model version that can be bumped to make it run again.
 struct Cutter {
     parts: Arc<Mutex<Vec<Part>>>,
@@ -84,6 +109,7 @@ impl Enricher for Watcher {
             id: "watcher".to_string(),
             applies_to: vec![Applies {
                 item_kinds: vec!["mockscene".to_string()],
+                selectors: vec![names::selector::TIME.to_string()],
                 ..Applies::default()
             }],
             ..MockEnricher.describe()?
@@ -509,8 +535,11 @@ fn an_enricher_for_parts_runs_once_per_part_told_its_slice() {
     assert!(!tasks.iter().any(|t| t == HASH));
 }
 
-/// The mock type, whose probe of a clip reports two chapters.
-struct Chaptered;
+/// The mock type, whose probe of a clip reports two chapters, or fails once `fail` is set.
+#[derive(Default)]
+struct Chaptered {
+    fail: Arc<core::sync::atomic::AtomicBool>,
+}
 
 impl ContentType for Chaptered {
     fn describe(&self) -> Result<ContentTypeInfo, ProviderError> {
@@ -525,7 +554,18 @@ impl ContentType for Chaptered {
         MockContentType.icon(item)
     }
 
+    fn check_selector(
+        &self,
+        item_kind: String,
+        selector: Selector,
+    ) -> Result<Selector, ProviderError> {
+        MockContentType.check_selector(item_kind, selector)
+    }
+
     fn probe(&self, stream: &mut dyn ByteStream) -> Result<Probed, ProviderError> {
+        if self.fail.load(core::sync::atomic::Ordering::SeqCst) {
+            return Err(areyto_api::error::internal("the probe failed"));
+        }
         let mut probed = MockContentType.probe(stream)?;
         probed.parts = vec![
             Part {
@@ -550,7 +590,7 @@ fn a_type_s_probe_reports_parts_that_scan_with_their_whole() {
         .add_source(SOURCE, Arc::new(src.clone()))
         .expect("the source");
     providers
-        .add_content_type(Arc::new(Chaptered), 0)
+        .add_content_type(Arc::new(Chaptered::default()), 0)
         .expect("the type");
     let mut s = store();
     let report = run_scan(&mut s, &providers, &library());
@@ -602,4 +642,310 @@ fn a_catalog_made_before_parts_opens_and_takes_them() {
     assert_eq!(keys(&s.parts("whole").expect("parts")), ["1"]);
     drop(s);
     std::fs::remove_dir_all(&dir).expect("cleaned");
+}
+
+#[test]
+fn an_enricher_runs_on_a_part_only_when_it_reads_that_kind_of_slice() {
+    let w = world(vec![scene("a", 0, 1000, "calm")]);
+    let part = w
+        .store
+        .item(&parts::id(&w.clip, CUTTER, "a"))
+        .expect("a lookup")
+        .expect("the part");
+    let reads = |selectors: &[&str]| {
+        areyto_core::jobs::applies(
+            &[Applies {
+                item_kinds: vec!["mockscene".to_string()],
+                selectors: selectors.iter().map(|s| (*s).to_string()).collect(),
+                ..Applies::default()
+            }],
+            &part,
+        )
+    };
+    assert!(reads(&["time"]));
+    assert!(
+        !reads(&[]),
+        "an enricher that names no slice runs on wholes only"
+    );
+    assert!(!reads(&["units"]));
+    assert!(
+        !areyto_core::jobs::applies(&[], &part),
+        "no entry covers every whole, not parts"
+    );
+    let whole = w.store.item(&w.clip).expect("a lookup").expect("the clip");
+    assert!(areyto_core::jobs::applies(&[], &whole));
+}
+
+#[test]
+fn a_part_whose_slice_changed_is_enriched_again() {
+    let mut w = world(vec![scene("a", 0, 1000, "calm")]);
+    assert_eq!(w.seen.lock().expect("seen").len(), 1);
+    *w.parts.lock().expect("the parts") = vec![scene("a", 0, 1500, "calm")];
+    rerun(&mut w);
+    assert_eq!(
+        w.seen.lock().expect("seen").last().cloned().flatten(),
+        Some(Selector::time(0, Some(1500)))
+    );
+}
+
+#[test]
+fn a_part_removed_while_its_job_runs_is_skipped_and_the_run_goes_on() {
+    let mut w = world(vec![
+        scene("a", 0, 1000, "calm"),
+        scene("b", 1000, 2000, "tense"),
+    ]);
+    let b = parts::id(&w.clip, CUTTER, "b");
+    *w.parts.lock().expect("the parts") = vec![scene("a", 0, 1000, "calm")];
+    *w.version.lock().expect("the version") = "2".to_string();
+    let scheduler = Scheduler::new(ComputeProfile::default());
+    scheduler
+        .refresh_models(&mut w.store, &w.providers)
+        .expect("refreshed");
+    // Queued after the cutter's rerun, so it runs once b is gone.
+    w.store
+        .put_job(&areyto_core::jobs::Job {
+            item: b.clone(),
+            task: "enricher:watcher".to_string(),
+            state: areyto_core::jobs::state::QUEUED.to_string(),
+            priority: areyto_core::jobs::priority::IDLE,
+            ..areyto_core::jobs::Job::default()
+        })
+        .expect("the watcher queued on b");
+    scheduler
+        .run(&mut w.store, &w.providers, true)
+        .expect("the run goes on");
+    assert_eq!(w.store.item(&b).expect("a lookup"), None);
+    assert!(
+        w.store.values(&b).expect("values").is_empty(),
+        "nothing written about b"
+    );
+    let jobs = w.store.jobs(None).expect("jobs");
+    assert!(jobs.iter().all(|j| j.item != b), "{jobs:?}");
+    assert!(
+        jobs.iter()
+            .all(|j| j.state != areyto_core::jobs::state::RUNNING),
+        "{jobs:?}"
+    );
+}
+
+#[test]
+fn parts_of_a_part_are_not_kept_and_the_run_ends() {
+    let mut w = world(Vec::new());
+    w.providers
+        .add_enricher(Arc::new(Nester))
+        .expect("the nester");
+    *w.parts.lock().expect("the parts") = vec![scene("a", 0, 1000, "calm")];
+    rerun(&mut w);
+    let part = parts::id(&w.clip, CUTTER, "a");
+    assert!(w.store.parts(&part).expect("parts").is_empty());
+    let nester = w
+        .store
+        .jobs(None)
+        .expect("jobs")
+        .into_iter()
+        .find(|j| j.task == "enricher:nester")
+        .expect("the nester ran");
+    assert!(
+        nester
+            .reason
+            .as_deref()
+            .is_some_and(|r| r.contains("parts of a part")),
+        "{nester:?}"
+    );
+}
+
+#[test]
+fn a_provider_s_part_with_a_slice_the_type_refuses_is_not_kept() {
+    let w = world(vec![
+        scene("a", 0, 1000, "calm"),
+        Part {
+            selector: Selector {
+                kind: names::selector::TIME.to_string(),
+                value: "900-300".to_string(),
+            },
+            ..scene("backwards", 0, 0, "x")
+        },
+        Part {
+            selector: Selector {
+                kind: names::selector::REGION.to_string(),
+                value: "0,0,1,1".to_string(),
+            },
+            ..scene("corner", 0, 0, "x")
+        },
+        Part {
+            selector: Selector {
+                kind: names::selector::TIME.to_string(),
+                value: "0010-20".to_string(),
+            },
+            ..scene("padded", 0, 0, "x")
+        },
+    ]);
+    let found = w.store.parts(&w.clip).expect("parts");
+    assert_eq!(keys(&found), ["a", "padded"]);
+    assert_eq!(
+        found[1].part_of.as_ref().map(|o| o.selector.value.as_str()),
+        Some("10-20"),
+        "written plainly"
+    );
+    let cutter = w
+        .store
+        .jobs(None)
+        .expect("jobs")
+        .into_iter()
+        .find(|j| j.task == CUTTER)
+        .expect("the cutter ran");
+    let reason = cutter.reason.unwrap_or_default();
+    assert!(
+        reason.contains("backwards") && reason.contains("corner"),
+        "{reason}"
+    );
+}
+
+#[test]
+fn a_slice_another_layer_reports_is_that_layer_s() {
+    let src = source(&[("clip.mock", "red fox")]);
+    let mut providers = Providers::default();
+    providers
+        .add_source(SOURCE, Arc::new(src.clone()))
+        .expect("the source");
+    providers
+        .add_content_type(Arc::new(Chaptered::default()), 0)
+        .expect("the type");
+    providers
+        .add_enricher(Arc::new(Cutter {
+            parts: Arc::new(Mutex::new(vec![
+                scene("same", 0, 500, "again"),
+                scene("own", 0, 250, "new"),
+            ])),
+            version: Arc::new(Mutex::new("1".to_string())),
+        }))
+        .expect("the cutter");
+    let mut s = store();
+    let report = run_scan(&mut s, &providers, &library());
+    let scheduler = Scheduler::new(ComputeProfile::default());
+    scheduler
+        .queue_new(&mut s, &providers, &report.new)
+        .expect("queued");
+    scheduler.run(&mut s, &providers, false).expect("ran");
+    let clip = id_of(&s, "clip.mock");
+    let layers: Vec<(String, String)> = s
+        .parts(&clip)
+        .expect("parts")
+        .into_iter()
+        .filter_map(|p| p.part_of)
+        .map(|o| (o.layer, o.key))
+        .collect();
+    assert_eq!(
+        layers,
+        [
+            ("type:mock".to_string(), "1".to_string()),
+            (CUTTER.to_string(), "own".to_string()),
+            ("type:mock".to_string(), "2".to_string()),
+        ]
+    );
+}
+
+#[test]
+fn a_probe_that_fails_on_a_rescan_keeps_the_type_s_parts() {
+    let src = source(&[("clip.mock", "red fox")]);
+    let mut providers = Providers::default();
+    providers
+        .add_source(SOURCE, Arc::new(src.clone()))
+        .expect("the source");
+    let fail = Arc::new(core::sync::atomic::AtomicBool::new(false));
+    providers
+        .add_content_type(
+            Arc::new(Chaptered {
+                fail: Arc::clone(&fail),
+            }),
+            0,
+        )
+        .expect("the type");
+    let mut s = store();
+    run_scan(&mut s, &providers, &library());
+    let clip = id_of(&s, "clip.mock");
+    assert_eq!(s.parts(&clip).expect("parts").len(), 2);
+    fail.store(true, core::sync::atomic::Ordering::SeqCst);
+    areyto_api::Source::write(&src, "clip.mock", b"red fox, edited").expect("rewritten");
+    let report = run_scan(&mut s, &providers, &library());
+    assert_eq!(report.changed, core::slice::from_ref(&clip));
+    assert!(
+        report
+            .notices
+            .iter()
+            .any(|n| n.text.contains("probing failed"))
+    );
+    assert_eq!(s.parts(&clip).expect("parts").len(), 2);
+}
+
+#[test]
+fn only_a_person_s_layer_makes_a_person_s_parts() {
+    let mut w = world(Vec::new());
+    for layer in ["enricher:cutter", "ana", "person"] {
+        let refused = parts::create(
+            &mut w.store,
+            &w.providers,
+            layer,
+            &w.clip,
+            "x",
+            Selector::time(0, None),
+        );
+        assert!(matches!(refused, Err(Error::Invalid(_))), "{layer}");
+    }
+}
+
+#[test]
+fn a_person_s_numbered_parts_sort_by_number() {
+    let mut w = world(Vec::new());
+    for _ in 0..10 {
+        parts::create(
+            &mut w.store,
+            &w.providers,
+            PERSON,
+            &w.clip,
+            "",
+            Selector::time(0, None),
+        )
+        .expect("a part");
+    }
+    let found = keys(&w.store.parts(&w.clip).expect("parts"));
+    assert_eq!(found, ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]);
+}
+
+#[test]
+fn a_metadata_record_s_parts_are_parts_of_the_paired_item() {
+    let src = source(&[("clip.mock", "red fox"), ("clip.mock.meta", "title=Live\n")]);
+    let mut providers = providers(&src);
+    let mut sidecar = common::index::Scored::sidecar(90);
+    sidecar.parts = vec![
+        scene("1", 0, 400, "open"),
+        scene("2", 400, 900, "close"),
+        scene("3", 900, 100, "backwards"),
+    ];
+    providers
+        .add_metadata(Arc::new(sidecar))
+        .expect("the sidecar");
+    let mut s = store();
+    let report = run_scan(&mut s, &providers, &library());
+    let clip = id_of(&s, "clip.mock");
+    let found = s.parts(&clip).expect("parts");
+    assert_eq!(keys(&found), ["1", "2"]);
+    let layer = found[0]
+        .part_of
+        .as_ref()
+        .map(|o| o.layer.clone())
+        .unwrap_or_default();
+    assert!(layer.starts_with("metadata:"), "{layer}");
+    assert!(
+        report.new.contains(&found[1].id),
+        "the scan reports the parts as new"
+    );
+    assert!(
+        report
+            .notices
+            .iter()
+            .any(|n| n.text.contains("'3' is not kept")),
+        "{:?}",
+        report.notices
+    );
 }

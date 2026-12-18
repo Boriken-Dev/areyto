@@ -10,6 +10,8 @@ use areyto_api::facets::{Part, Selector};
 use areyto_api::guatiao::Status;
 use areyto_api::guatiao::library::ProviderError;
 use areyto_api::kinds::enricher::Enrichment;
+use areyto_api::models::Notice;
+use areyto_api::names;
 
 use crate::model::{Item, PartOf};
 use crate::registry::Providers;
@@ -55,27 +57,76 @@ pub fn item(providers: &Providers, parent: &Item, layer: &str, part: &Part) -> (
     (item, values)
 }
 
-/// Writes the parts `layer` reports of `parent`, replacing those it reported before. Answers the ids of the parts
-/// new to the store, for the scheduler to enrich.
+/// What [`write()`] did.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Written {
+    /// The parts new to the store, or whose slice changed: their enrichers run.
+    pub new: Vec<String>,
+    /// The parts it did not keep, and why.
+    pub notices: Vec<Notice>,
+}
+
+/// Writes the parts `layer` reports of `parent`, replacing those it reported before. Each part's selector is checked
+/// as a person's is ([`check`]); a part whose slice another layer already reports is the other layer's; a part of a
+/// part is not kept. A refused part is a notice.
 ///
 /// # Errors
 ///
-/// When `parent` is not in the store, or the store fails.
+/// When the store fails, or `parent` is not in the store and `parts` is not empty.
 pub fn write(
     store: &mut dyn Store,
     providers: &Providers,
     parent: &str,
     layer: &str,
     parts: &[Part],
-) -> Result<Vec<String>> {
-    let whole = store
-        .item(parent)?
-        .ok_or_else(|| Error::NotFound(format!("item '{parent}'")))?;
-    let items: Vec<(Item, Enrichment)> = parts
-        .iter()
-        .map(|p| item(providers, &whole, layer, p))
+) -> Result<Written> {
+    let mut written = Written::default();
+    let Some(whole) = store.item(parent)? else {
+        return if parts.is_empty() {
+            Ok(written)
+        } else {
+            Err(Error::NotFound(format!("item '{parent}'")))
+        };
+    };
+    if whole.part_of.is_some() {
+        if !parts.is_empty() {
+            written.notices.push(Notice::warning(
+                parent,
+                format!("'{layer}' reported parts of a part: a part is cut from its whole"),
+            ));
+        }
+        return Ok(written);
+    }
+    let elsewhere: Vec<(String, Selector)> = store
+        .parts(parent)?
+        .into_iter()
+        .filter_map(|p| p.part_of.map(|o| (p.item_kind, o)))
+        .filter(|(_, o)| o.layer != layer)
+        .map(|(kind, o)| (kind, o.selector))
         .collect();
-    store.put_parts(parent, layer, &items)
+    let mut items = Vec::new();
+    for part in parts {
+        let selector = match check(providers, &whole, part.selector.clone()) {
+            Ok(selector) => selector,
+            Err(e) => {
+                written.notices.push(Notice::warning(
+                    parent,
+                    format!("'{layer}' part '{}' is not kept: {e}", part.key),
+                ));
+                continue;
+            }
+        };
+        if elsewhere.contains(&(part.item_kind.clone(), selector.clone())) {
+            continue;
+        }
+        let checked = Part {
+            selector,
+            ..part.clone()
+        };
+        items.push(item(providers, &whole, layer, &checked));
+    }
+    written.new = store.put_parts(parent, layer, &items)?;
+    Ok(written)
 }
 
 /// What a content type's refusal becomes: a selector it does not accept is the caller's mistake.
@@ -121,11 +172,13 @@ pub fn check(providers: &Providers, whole: &Item, selector: Selector) -> Result<
         .map_err(|e| refused(&e))
 }
 
-/// A part `person` (`person:<id>`) makes of `parent`: `title`, the slice `selector`, and the whole's item kind.
+/// A part `person` (`person:<id>`) makes of `parent`: `title`, the slice `selector`, and the whole's item kind. Queue
+/// its enrichers with [`Scheduler::queue_new`](crate::jobs::Scheduler::queue_new).
 ///
 /// # Errors
 ///
-/// `NotFound` for an unknown item; `Invalid` for a part of a part or a selector [`check`] refuses.
+/// `NotFound` for an unknown item; `Invalid` for a layer that is not a person's, a part of a part, or a selector
+/// [`check`] refuses.
 pub fn create(
     store: &mut dyn Store,
     providers: &Providers,
@@ -134,6 +187,11 @@ pub fn create(
     title: &str,
     selector: Selector,
 ) -> Result<Item> {
+    if !person.starts_with(&format!("{}:", names::source::PERSON)) {
+        return Err(Error::Invalid(format!(
+            "'{person}' is not a person's layer: person:<id>"
+        )));
+    }
     let whole = store
         .item(parent)?
         .ok_or_else(|| Error::NotFound(format!("item '{parent}'")))?;

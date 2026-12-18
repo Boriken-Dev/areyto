@@ -202,47 +202,110 @@ fn packet(out: &mut Vec<u8>, interface: u32, frame: &walk::Frame<'_>) {
     block(out, 6, &body);
 }
 
-/// Writes the frames of the capture `reader` reads that `slice` keeps, in file order, as a
-/// pcapng into `out`; a time slice counts from `origin`, the capture's earliest frame. Answers
-/// how many frames it kept.
+/// A reader whose reads fill the buffer unless the input ends: the capture reader takes a short
+/// first read for a truncated header, and the peeked bytes would make one.
+struct Full<R>(R);
+
+impl<R: Read> Read for Full<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let mut filled = 0;
+        while filled < buf.len() {
+            match self.0.read(&mut buf[filled..])? {
+                0 => break,
+                n => filled += n,
+            }
+        }
+        Ok(filled)
+    }
+}
+
+fn legacy_record(out: &mut Vec<u8>, frame: &walk::Frame<'_>) {
+    let (seconds, nanos) = frame.at.unwrap_or((0, 0));
+    let captured = u32::try_from(frame.data.len()).unwrap_or(u32::MAX);
+    out.extend_from_slice(&u32::try_from(seconds).unwrap_or(0).to_le_bytes());
+    out.extend_from_slice(&nanos.to_le_bytes());
+    out.extend_from_slice(&captured.to_le_bytes());
+    out.extend_from_slice(&frame.original.max(captured).to_le_bytes());
+    out.extend_from_slice(frame.data);
+}
+
+fn legacy_header(out: &mut Vec<u8>, link: i32) {
+    // The nanosecond magic, little-endian.
+    out.extend_from_slice(&0xA1B2_3C4D_u32.to_le_bytes());
+    out.extend_from_slice(&2u16.to_le_bytes());
+    out.extend_from_slice(&4u16.to_le_bytes());
+    out.extend_from_slice(&[0; 8]);
+    out.extend_from_slice(&262_144u32.to_le_bytes());
+    out.extend_from_slice(&u32::try_from(link).unwrap_or(0).to_le_bytes());
+}
+
+/// Writes the frames of the capture `reader` reads that `slice` keeps, in file order, in the
+/// capture's own format: a legacy capture as a legacy pcap with nanosecond times, a pcapng as a
+/// pcapng with one interface per input interface that has a kept frame. A time slice counts
+/// from `origin`, the capture's earliest frame. Answers how many frames it kept.
 ///
 /// # Errors
 ///
 /// Why the walk stopped; [`Stop::TooLarge`] when the slice passes [`MAX_SLICE`].
 pub fn cut(
-    reader: impl Read + Send,
+    mut reader: impl Read + Send,
     slice: &mut Slice,
     origin: Option<(i64, u32)>,
     out: &mut Vec<u8>,
 ) -> Result<u64, Stop> {
-    section_header(out);
+    let mut head = [0u8; 4];
+    let mut got = 0;
+    while got < head.len() {
+        match reader.read(&mut head[got..]) {
+            Ok(0) => break,
+            Ok(n) => got += n,
+            Err(_) => return Err(Stop::Read),
+        }
+    }
+    let legacy = walk::magic(&head[..got]) == Some("pcap");
+    let reader = Full(std::io::Cursor::new(head[..got].to_vec()).chain(reader));
+    let mut body = Vec::new();
     let mut interfaces: BTreeMap<usize, u32> = BTreeMap::new();
     let mut kept = 0u64;
     let mut failed = None;
-    walk::frames(reader, |frame| {
+    if !legacy {
+        section_header(&mut body);
+    }
+    let found = walk::frames(reader, |frame| {
         if !slice.keeps(&frame, origin) {
             return true;
         }
-        let next = u32::try_from(interfaces.len()).unwrap_or(u32::MAX);
-        let id = match interfaces.get(&frame.interface) {
-            Some(id) => *id,
-            None => {
-                let Ok(link) = u16::try_from(frame.link) else {
-                    failed = Some(Stop::Malformed(format!("link type {}", frame.link)));
-                    return false;
-                };
-                interface(out, link);
-                interfaces.insert(frame.interface, next);
-                next
-            }
-        };
-        packet(out, id, &frame);
+        if legacy {
+            legacy_record(&mut body, &frame);
+        } else {
+            let next = u32::try_from(interfaces.len()).unwrap_or(u32::MAX);
+            let id = match interfaces.get(&frame.interface) {
+                Some(id) => *id,
+                None => {
+                    let Ok(link) = u16::try_from(frame.link) else {
+                        failed = Some(Stop::Malformed(format!("link type {}", frame.link)));
+                        return false;
+                    };
+                    interface(&mut body, link);
+                    interfaces.insert(frame.interface, next);
+                    next
+                }
+            };
+            packet(&mut body, id, &frame);
+        }
         kept += 1;
-        if out.len() > MAX_SLICE {
+        if body.len() > MAX_SLICE {
             failed = Some(Stop::TooLarge);
             return false;
         }
         true
     })?;
-    failed.map_or(Ok(kept), Err)
+    if let Some(stop) = failed {
+        return Err(stop);
+    }
+    if legacy {
+        legacy_header(out, found.interfaces.first().map_or(1, |i| i.link));
+    }
+    out.extend_from_slice(&body);
+    Ok(kept)
 }
