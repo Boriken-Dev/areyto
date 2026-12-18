@@ -7,12 +7,16 @@
 //! - [`from_io`]: an [`std::io::Error`] as a [`ProviderError`] of the matching meaning.
 //! - [`dates`]: a calendar date written in metadata (`2010`, `2010-07`, `2010-07-16`,
 //!   `2010:07:16 12:30:00`) as the span of time it names.
+//! - `fetch` (feature `fetch`): a data file downloaded once from a pinned address, kept only
+//!   when its SHA-256 and size are the pinned ones.
 //!
 //! A provider depends on this crate and on `areyto-api`, never on the core.
 
 #![forbid(unsafe_code)]
 
 pub mod dates;
+#[cfg(feature = "fetch")]
+pub mod fetch;
 
 use std::io::{self, Read, Seek, SeekFrom};
 

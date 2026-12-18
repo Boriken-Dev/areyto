@@ -17,6 +17,8 @@ What areyto's providers share, so each format crate reads a source's bytes the w
   (not found, refused, unsupported, bad value, busy).
 - **Dates as spans**: `dates::parse` reads `2010`, `2010-07`, `2010-07-16` or a date with a time of day (also as EXIF
   writes it, `2010:07:16 12:30:00`) as the span of time it names, with its precision.
+- **Pinned downloads** (feature `fetch`): a model or a data set a provider needs, downloaded once and kept only when
+  its SHA-256 and size are the pinned ones; a file already there and correct is not fetched again.
 
 ## Installation
 
@@ -25,7 +27,7 @@ What areyto's providers share, so each format crate reads a source's bytes the w
 areyto-kit = { git = "https://github.com/Boriken-Dev/areyto" }
 ```
 
-No Cargo features.
+Feature `fetch` (off by default) adds the `fetch` module, with `ureq` over rustls and `sha2`.
 
 ## Quick start
 
@@ -52,6 +54,7 @@ assert_eq!(tail, "789");
 | `KeyReader` | a key of a lent `SourceAccess` as `Read + Seek`: `new`, `position` |
 | `from_io` | an `io::Error` as a `ProviderError` |
 | `dates::parse`, `dates::date`, `dates::Span`, `dates::day` | a written date as the span it names: start, end, precision; a time as its day |
+| `fetch::fetch`, `Pinned`, `Fetched`, `sha256`, `verify` | (feature `fetch`) a file from a pinned address, checked before it is kept |
 
 The full surface is in `AGENTS.md` beside this file.
 

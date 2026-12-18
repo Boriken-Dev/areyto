@@ -4,7 +4,8 @@ Header-file-style reference for the `areyto-kit` crate: every public item with i
 the crate can be used without reading its source. It ships inside the package and is self-contained. Development
 documentation lives with the source at <https://github.com/Boriken-Dev/areyto>.
 
-No Cargo features. MSRV: Rust 1.100. Depends on `areyto-api` only. No `unsafe`: `#![forbid(unsafe_code)]`.
+Feature `fetch` (off by default): the `fetch` module, adding `ureq` 3.6 (rustls) and `sha2` 0.10. MSRV: Rust 1.100.
+Without it, depends on `areyto-api` only. No `unsafe`: `#![forbid(unsafe_code)]`.
 
 ## `Reader`
 
@@ -72,6 +73,23 @@ pub fn day(at: Timestamp) -> String;
   followed by `T` or a space and `HH:MM` or `HH:MM:SS`, which makes a one-second span of precision `second`. The time
   is read as UTC: a zone or fraction after it is ignored. Anything else is `None`.
 - `day`: the UTC day `at` falls on, `YYYY-MM-DD` (four digits of year up to 9999).
+
+## `fetch` (feature `fetch`)
+
+```rust
+pub struct Pinned<'a> { pub url: &'a str, pub sha256: &'a str, pub size: u64 }   // Copy, Eq; sha256 lowercase hex
+pub enum Fetched { Kept, Downloaded }                                          // Copy, Eq
+pub fn fetch(pin: &Pinned<'_>, dest: &Path) -> io::Result<Fetched>;
+pub fn verify(pin: &Pinned<'_>, path: &Path) -> io::Result<bool>;
+pub fn sha256(reader: impl Read) -> io::Result<(String, u64)>;                  // lowercase hex, size
+```
+
+- `fetch`: `Kept` when `dest` already has the pinned size and digest (no request is made). Otherwise creates `dest`'s
+  folders, downloads into `<dest>.part` reading at most `size + 1` bytes, and renames it to `dest` when size and
+  digest match: `Downloaded`. A mismatch deletes the `.part` file and is `InvalidData`, naming the URL, the pinned and
+  the received size and digest; a failed request is an `Other` error naming the URL. `fetch` writes nothing to `dest`
+  but the pinned file; a stale `dest` stays until a download succeeds.
+- Redirects are followed (GitHub's release and LFS addresses redirect); the body is read without a gzip layer.
 
 ## Gotchas
 

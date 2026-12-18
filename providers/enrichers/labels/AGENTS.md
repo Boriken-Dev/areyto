@@ -1,0 +1,91 @@
+# `areyto-enricher-labels` — API header
+
+Header-file-style reference for the `areyto-enricher-labels` crate: every public item with its signature, contract and
+gotchas, so the crate can be used without reading its source. It ships inside the package and is self-contained.
+Development documentation lives with the source at <https://github.com/Boriken-Dev/areyto>.
+
+No Cargo features. MSRV: Rust 1.100. Depends on `areyto-api`, `areyto-kit`, `ort` =2.0.0-rc.15 (features `std`,
+`load-dynamic`, `api-22`, `qnn`, `cuda`, `directml`) and `sha2` 0.10. No `unsafe`. A build script sets the cfg
+`labels_ready` for the crate's tests (below). `plugin/` beside it is the `cdylib` areyto loads:
+`areyto_api::guatiao::providers!(areyto_enricher_labels::Labels)`.
+
+## Items
+
+```rust
+pub const ID: &str = "labels";
+pub const SIDE: u32 = 224;
+pub const TOP: usize = 5;
+pub mod facet { LABELS = "labels" }
+pub mod model {
+    NAME = "mobilenetv2-12", VERSION = "c0c3f76d", LICENCE = "Apache-2.0",
+    URL, SHA256, SIZE: u64 = 13_964_571,                 // the ONNX model zoo's file, pinned by commit
+    LABELS_URL, LABELS_SHA256, LABELS_SIZE: u64 = 31_675, // synset.txt
+    CLASSES: usize = 1000,
+}
+pub mod paths {
+    MODELS_ENV = "AREYTO_MODELS", RUNTIME_ENV = "ORT_DYLIB_PATH",
+    MODEL_DIR = "mobilenetv2-12", MODEL_FILE = "model.onnx", LABELS_FILE = "synset.txt", RUNTIME_DIR = "onnxruntime",
+    pub fn library_name(os: &str) -> &'static str;       // onnxruntime.dll, libonnxruntime.dylib, libonnxruntime.so
+    pub fn models_dir() -> Option<PathBuf>;              // $AREYTO_MODELS, set and not empty
+    pub fn model_files(models: &Path) -> (PathBuf, PathBuf);   // <models>/mobilenetv2-12/{model.onnx, synset.txt}
+    pub fn runtime_library(os: &str) -> PathBuf;
+}
+
+pub fn edge(width: u32, height: u32) -> u32;
+pub fn tensor(bgrx: &[u8], width: u32, height: u32) -> Vec<f32>;
+pub fn class_names(text: &str) -> Vec<String>;
+pub fn ranked(logits: &[f32], classes: &[String]) -> Vec<(String, u8)>;
+pub fn verify_model(path: &Path) -> Result<(), ProviderError>;
+
+#[derive(Debug, Clone, Default, Provider)]   // Guatiao provider id `areyto_enricher_labels`, kind Enricher
+pub struct Labels;
+```
+
+- `edge`: the longer side to ask frames at so the shorter is `SIDE`, rounded up; at least `SIDE`, at most `4 * SIDE`
+  (a wider panorama is cropped more). A zero side counts as one.
+- `tensor`: BGRX rows, top down, as `[1, 3, SIDE, SIDE]` floats: the centre square, red, green and blue planes, each
+  `(byte / 255 - mean) / std` with ImageNet's mean `[0.485, 0.456, 0.406]` and deviation `[0.229, 0.224, 0.225]`. A
+  frame smaller than the square is centred on zeros (the mean).
+- `class_names`: one name a non-empty line, the first after the synset id and before a comma.
+- `ranked`: softmax over `logits`; at most `TOP` classes by probability, ties in class order, each its percentage
+  rounded, those under 1 dropped. Logits past the classes given are ignored.
+- `verify_model`: `refused` naming the digest found when the file's SHA-256 is not `model::SHA256`; an unreadable file
+  is the `from_io` error.
+- `paths::runtime_library`: `$ORT_DYLIB_PATH` when set and not empty; else `<models>/onnxruntime/lib/<library_name>`
+  when that file exists; else the bare file name, for the system's library search.
+
+## `Labels` as an `Enricher`
+
+- `describe`: applies to content type `pictures`, item kind `photo`; produces `labels` (term, multi, applies to
+  `photo`); input `frames`; compute `cpu`, `npu`, `gpu`; when `ingest`; sends no content; model `mobilenetv2-12`
+  version `c0c3f76d`, licence `Apache-2.0`.
+- `enrich`, in order:
+  1. The job's `device` (`""` is `cpu`; `cpu`, `npu:N`, `gpu:N`, the index 0 when left out); anything else is
+     `bad_value`.
+  2. ONNX Runtime is loaded from `paths::runtime_library` if it is not yet. A failure is `unsupported`:
+     `<device> is not available: ONNX Runtime could not be loaded (<why>); …`. For `npu:N` (QNN, backend
+     `QnnHtp.dll` or `libQnnHtp.so`, device N) and `gpu:N` (DirectML on Windows, else CUDA, device N), a runtime
+     built without that provider is `unsupported`: `<device> is not available: the ONNX Runtime at <path> has no
+     <provider name>`. A provider that fails to register fails the job; it never falls back to the CPU.
+  3. The session for the device is opened on first use: `$AREYTO_MODELS` unset or the model or class names missing
+     are `unsupported` with the fetch command; a model of another digest, or class names that are not 1000, are
+     `refused`.
+  4. Frames: one frame at edge `SIDE`, then, if its shape needs it, again at `edge(width, height)`. No frame answers
+     no labels and a warning notice `frames`. A frame whose bytes are not `width × height × 4` is `bad_value`.
+  5. `progress(0.5)`; `false` is `gone` (cancelled). Then the model runs, and `progress(1.0)`.
+  Answers `labels` values from `ranked`, each with its confidence, source `enricher:labels` and model
+  `mobilenetv2-12@c0c3f76d`.
+
+## Tests
+
+`build.rs` sets `labels_ready` when `$AREYTO_MODELS` holds the model and class names and `paths::runtime_library` is
+an existing file at build time; it reruns when either variable or those files change. Without it the tests that run
+the model are `#[ignore]`d, with the reason, and counted as ignored.
+
+## Gotchas
+
+- ONNX Runtime allows one environment per process: this crate keeps its own for the process's life. Another
+  provider in the same process that builds one first makes `enrich` fail with ort's error.
+- Jobs on one process run one at a time: the sessions sit behind one lock.
+- A runtime loaded once stays loaded: a changed `ORT_DYLIB_PATH` takes effect in a new process. A failed load is
+  tried again by the next job.

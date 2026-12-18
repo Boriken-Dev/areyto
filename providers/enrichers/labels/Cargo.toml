@@ -1,0 +1,26 @@
+[package]
+name = "areyto-enricher-labels"
+description = "Labels for pictures from a small ImageNet classifier on ONNX Runtime, loaded at run time, on the CPU, NPU or GPU"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+readme = "README.md"
+exclude = [".*", "*.local.*"]
+build = "build.rs"
+
+[dependencies]
+areyto-api = { workspace = true }
+areyto-kit = { workspace = true }
+ort = { workspace = true }
+sha2 = { workspace = true, features = ["std"] }
+
+[dev-dependencies]
+areyto-api = { workspace = true, features = ["testing"] }
+areyto-kit = { workspace = true, features = ["fetch"] }
+flate2 = { workspace = true }
+tar = { workspace = true }
+zip = { workspace = true }
+
+[lints]
+workspace = true

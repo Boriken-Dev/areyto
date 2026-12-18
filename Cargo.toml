@@ -43,6 +43,14 @@ tls-parser = { version = "0.12", default-features = false }
 httparse = { version = "1.10", default-features = false, features = ["std"] }
 # DNS messages, for names asked and answered.
 simple-dns = { version = "0.13", default-features = false, features = ["std"] }
+# HTTP for pinned data files, over rustls.
+ureq = { version = "3.6", default-features = false, features = ["rustls"] }
+# ONNX Runtime, loaded from a library file at run time: never linked or downloaded at build time.
+# `api-22` accepts ONNX Runtime 1.22 or newer; the provider features only name the providers.
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-22", "qnn", "cuda", "directml"] }
+# Archives a fetch unpacks: gzip through zlib-rs, and tar.
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+tar = { version = "0.4", default-features = false }
 # JSON test vectors.
 serde_json = { version = "1", default-features = false, features = ["std"] }
 # Content hashes for exact duplicates: SHA-256, pure Rust.
