@@ -3,7 +3,7 @@ resolver = "3"
 # An extension is two crates: the implementation, an ordinary library, and `plugin/`
 # beside it, which only names its providers for Guatiao. Extensions live under
 # `providers/<group>/<name>`.
-members = ["crates/*"]
+members = ["crates/*", "providers/*/*", "providers/*/*/plugin"]
 
 [workspace.package]
 version = "0.0.0"
@@ -14,8 +14,11 @@ publish = false
 
 [workspace.dependencies]
 areyto-api = { path = "crates/areyto-api" }
+areyto-kit = { path = "crates/areyto-kit" }
 # SQLite built from source: one version on every platform, with FTS5 and R*Tree compiled in.
 rusqlite = { version = "0.41", default-features = false, features = ["bundled", "cache"] }
+# Packet captures: pcap and pcapng read block by block into a buffer of a fixed size.
+pcap-parser = { version = "0.17", default-features = false }
 # Content hashes for exact duplicates: SHA-256, pure Rust.
 sha2 = { version = "0.10", default-features = false }
 

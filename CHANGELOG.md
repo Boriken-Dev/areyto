@@ -35,6 +35,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `write_metadata` is on), icons from a chain of sources, enrichment and content-hash jobs on the devices a compute
   profile allows (concurrency per device, `requires` order, idle reruns after a model changes, nothing sending
   content unless allowed), exact duplicates, playlists and each person's state of an item.
+- `areyto-kit`, what providers share: a source's byte stream read through `std::io`, and io errors as provider
+  errors of the same meaning.
+- `areyto-content-pcap`, packet captures as items: pcap and pcapng recognised by their magic, ring-buffer files
+  grouped into a capture session, and a probe of link types, interfaces, packet count and capture time that reads
+  through a fixed buffer and refuses a block larger than it.
 
 ### Changed
 

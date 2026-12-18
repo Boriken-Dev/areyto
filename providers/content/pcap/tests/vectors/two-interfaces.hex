@@ -1,0 +1,18 @@
+# pcapng section header, little-endian, version 1.0, length unknown
+0a 0d 0d 0a 1c 00 00 00 4d 3c 2b 1a 01 00 00 00
+ff ff ff ff ff ff ff ff 1c 00 00 00
+# interface 0: link type 1 (ethernet), microseconds
+01 00 00 00 14 00 00 00 01 00 00 00 00 00 04 00
+14 00 00 00
+# interface 1: link type 113 (linux_sll), microseconds
+01 00 00 00 14 00 00 00 71 00 00 00 00 00 04 00
+14 00 00 00
+# packet on interface 0 at 1800000000.000000
+06 00 00 00 30 00 00 00 00 00 00 00 17 65 06 00
+00 80 98 28 0e 00 00 00 0e 00 00 00 ff ff ff ff
+ff ff 02 00 00 00 00 01 08 00 00 00 30 00 00 00
+# packet on interface 1 at 1800000002.250000
+06 00 00 00 34 00 00 00 01 00 00 00 17 65 06 00
+10 d5 ba 28 14 00 00 00 14 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 ff ff ff ff
+34 00 00 00

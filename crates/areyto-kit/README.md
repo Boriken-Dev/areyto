@@ -1,0 +1,65 @@
+# areyto-kit
+
+[![Version](https://img.shields.io/badge/version-planned-lightgrey.svg)](https://github.com/Boriken-Dev/areyto/blob/main/CHANGELOG.md#unreleased)
+[![Rust version](https://img.shields.io/badge/rust-1.100%2B-blue.svg)](https://github.com/Boriken-Dev/areyto/blob/main/Cargo.toml)
+[![Docs](https://img.shields.io/badge/docs-site-blue.svg)](https://boriken-dev.github.io/areyto/rust/areyto_kit/)
+[![CI](https://img.shields.io/github/actions/workflow/status/Boriken-Dev/areyto/test.yml)](https://github.com/Boriken-Dev/areyto/actions/workflows/test.yml)
+
+What areyto's providers share, so each format crate reads a source's bytes the way it reads a file. Documentation:
+<https://boriken-dev.github.io/areyto/>.
+
+## Features
+
+- **A stream as a reader**: `Reader` lends a `ByteStream` as `std::io::Read` and `Seek`; a stream that cannot seek
+  still reads forward, and a seek on it says `Unsupported`.
+- **Errors that keep their meaning**: `from_io` turns an `std::io::Error` into the provider error of the same meaning
+  (not found, refused, unsupported, bad value, busy).
+
+## Installation
+
+```toml
+[dependencies]
+areyto-kit = { git = "https://github.com/Boriken-Dev/areyto" }
+```
+
+No Cargo features.
+
+## Quick start
+
+```rust
+use std::io::{Read, Seek, SeekFrom};
+
+use areyto_api::testing::mocks::MockStream;
+use areyto_kit::Reader;
+
+let mut stream = MockStream::new(b"0123456789".to_vec());
+let mut reader = Reader::new(&mut stream);
+reader.seek(SeekFrom::End(-3))?;
+let mut tail = String::new();
+reader.read_to_string(&mut tail)?;
+assert_eq!(tail, "789");
+# Ok::<(), std::io::Error>(())
+```
+
+## API overview
+
+| item | what |
+| --- | --- |
+| `Reader` | a lent `ByteStream` as `Read + Seek`: `new`, `at`, `position`, `size` |
+| `from_io` | an `io::Error` as a `ProviderError` |
+
+The full surface is in `AGENTS.md` beside this file.
+
+## Development
+
+```sh
+cargo test -p areyto-kit
+```
+
+### Releasing
+
+Not released: no licence has been chosen, and the crate is `publish = false`.
+
+## License
+
+No licence has been chosen; all rights are reserved.

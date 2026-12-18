@@ -1,0 +1,5 @@
+# pcap header: little-endian, microseconds, link type 1 (ethernet)
+d4 c3 b2 a1 02 00 04 00 00 00 00 00 00 00 00 00
+00 00 04 00 01 00 00 00
+# a frame claiming 1 GiB captured; the test serves zeros after it
+00 d2 49 6b 00 00 00 00 00 00 00 40 00 00 00 40

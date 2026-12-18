@@ -1,0 +1,44 @@
+# `areyto-kit` — API header
+
+Header-file-style reference for the `areyto-kit` crate: every public item with its signature, contract and gotchas, so
+the crate can be used without reading its source. It ships inside the package and is self-contained. Development
+documentation lives with the source at <https://github.com/Boriken-Dev/areyto>.
+
+No Cargo features. MSRV: Rust 1.100. Depends on `areyto-api` only. No `unsafe`: `#![forbid(unsafe_code)]`.
+
+## `Reader`
+
+```rust
+pub struct Reader<'a>;   // Debug (shows the offset only)
+impl<'a> Reader<'a> {
+    pub fn new(stream: &'a mut dyn ByteStream) -> Reader<'a>;          // the stream is at offset 0
+    pub fn at(stream: &'a mut dyn ByteStream, at: u64) -> Reader<'a>;  // the stream is already at `at`
+    pub fn position(&self) -> u64;                                     // where the next read starts
+    pub fn size(&mut self) -> io::Result<Option<u64>>;                 // None: the stream does not know
+}
+impl Read for Reader<'_>;
+impl Seek for Reader<'_>;
+```
+
+- `read` passes the stream's answer through; a stream answering a negative length or more than was asked is
+  `InvalidData`.
+- `seek` uses the stream's `seek` slot, and `SeekFrom::End` also its size. A stream without the slot answers
+  `Unsupported`, as does `End` on a stream of unknown size; reading forward still works. A seek to the current
+  offset calls nothing. A seek before the start is `InvalidInput`.
+- A provider error crossing into `io` becomes `Unsupported` when it was `unsupported`, otherwise `Other`, with the
+  error's text.
+
+## `from_io`
+
+```rust
+pub fn from_io(e: &io::Error) -> ProviderError;
+```
+
+`NotFound` → `not_found`; `PermissionDenied` → `refused`; `Unsupported` → `unsupported`; `InvalidData`,
+`InvalidInput` and `UnexpectedEof` → `bad_value`; `WouldBlock`, `Interrupted` and `TimedOut` → `busy`; anything else
+→ `internal`. The `io::Error`'s text is kept as the message.
+
+## Gotchas
+
+- `Reader` borrows the stream for its life: drop it before using the stream again.
+- A format crate that buffers reads ahead leaves the stream, and the reader's `position`, past where it parsed.

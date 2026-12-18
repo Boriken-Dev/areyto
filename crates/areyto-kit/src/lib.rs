@@ -1,0 +1,127 @@
+//! What areyto's providers share.
+//!
+//! - [`Reader`]: a lent [`ByteStream`] as [`std::io::Read`] and [`std::io::Seek`], so a format crate
+//!   that reads from a reader can read a source's bytes.
+//! - [`from_io`]: an [`std::io::Error`] as a [`ProviderError`] of the matching meaning.
+//!
+//! A provider depends on this crate and on `areyto-api`, never on the core.
+
+#![forbid(unsafe_code)]
+
+use std::io::{self, Read, Seek, SeekFrom};
+
+use areyto_api::guatiao::library::ProviderError;
+use areyto_api::{ByteStream, error};
+
+/// A lent [`ByteStream`] read through [`std::io`].
+///
+/// Seeking needs the stream's `seek` slot; seeking from the end also needs its size. Without
+/// them, a seek is an [`io::ErrorKind::Unsupported`] error, and reading forward still works.
+pub struct Reader<'a> {
+    stream: &'a mut dyn ByteStream,
+    at: u64,
+}
+
+impl core::fmt::Debug for Reader<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Reader")
+            .field("at", &self.at)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<'a> Reader<'a> {
+    /// A reader over `stream`, which is at offset 0.
+    pub fn new(stream: &'a mut dyn ByteStream) -> Reader<'a> {
+        Reader { stream, at: 0 }
+    }
+
+    /// A reader over `stream`, which is already at offset `at`.
+    pub fn at(stream: &'a mut dyn ByteStream, at: u64) -> Reader<'a> {
+        Reader { stream, at }
+    }
+
+    /// The offset the next read starts at.
+    pub fn position(&self) -> u64 {
+        self.at
+    }
+
+    /// The stream's size, when it knows it.
+    pub fn size(&mut self) -> io::Result<Option<u64>> {
+        let size = self.stream.size().map_err(to_io)?;
+        Ok(u64::try_from(size).ok())
+    }
+}
+
+impl Read for Reader<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.stream.read(buf).map_err(to_io)?;
+        let n = usize::try_from(n)
+            .ok()
+            .filter(|n| *n <= buf.len())
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "a stream answered a read length out of range",
+                )
+            })?;
+        self.at += n as u64;
+        Ok(n)
+    }
+}
+
+impl Seek for Reader<'_> {
+    fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
+        let target = match pos {
+            SeekFrom::Start(offset) => Some(offset),
+            SeekFrom::Current(delta) => self.at.checked_add_signed(delta),
+            SeekFrom::End(delta) => {
+                let size = self.size()?.ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::Unsupported, "the stream's size is unknown")
+                })?;
+                size.checked_add_signed(delta)
+            }
+        }
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "a seek before the start"))?;
+        if target == self.at {
+            return Ok(target);
+        }
+        self.at = self.stream.seek(target).map_err(to_io)?;
+        Ok(self.at)
+    }
+}
+
+/// An [`io::Error`] as a provider error of the same meaning.
+///
+/// The error's own text is kept: a provider writes messages that name what failed, never the
+/// bytes read.
+pub fn from_io(e: &io::Error) -> ProviderError {
+    let text = e.to_string();
+    match e.kind() {
+        io::ErrorKind::NotFound => error::not_found(&text),
+        io::ErrorKind::PermissionDenied => error::refused(&text),
+        io::ErrorKind::Unsupported => error::unsupported(&text),
+        io::ErrorKind::InvalidData | io::ErrorKind::InvalidInput | io::ErrorKind::UnexpectedEof => {
+            error::bad_value(&text)
+        }
+        io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted | io::ErrorKind::TimedOut => {
+            error::busy(&text)
+        }
+        _ => error::internal(&text),
+    }
+}
+
+/// A provider error as an [`io::Error`], for a reader handed to a format crate.
+fn to_io(e: ProviderError) -> io::Error {
+    let kind = if error::is_unsupported(&e) {
+        io::ErrorKind::Unsupported
+    } else {
+        io::ErrorKind::Other
+    };
+    io::Error::new(kind, e.to_string())
+}
+
+/// The README's examples, compiled and run as doctests so they stay true.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;

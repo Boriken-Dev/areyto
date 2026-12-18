@@ -1,0 +1,18 @@
+[package]
+name = "areyto-kit"
+description = "What areyto's providers share: a ByteStream as std::io::Read and Seek, and io errors as provider errors"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+readme = "README.md"
+exclude = [".*", "*.local.*"]
+
+[dependencies]
+areyto-api = { workspace = true }
+
+[dev-dependencies]
+areyto-api = { workspace = true, features = ["testing"] }
+
+[lints]
+workspace = true
