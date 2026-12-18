@@ -12,8 +12,10 @@ use guatiao::library::{Object, ProviderError};
 use guatiao::{List, Map, ToValue};
 
 use super::read_all;
-use crate::facets::{FacetDef, FacetValue, Sensitivity};
-use crate::kinds::content_type::{ContentTypeInfo, ItemKindInfo, Probe, Probed, Recognition};
+use crate::facets::{FacetDef, FacetValue, Selector, Sensitivity};
+use crate::kinds::content_type::{
+    ContentTypeInfo, ItemKindInfo, Probe, Probed, Recognition, SelectorDef,
+};
 use crate::kinds::converter::{ConverterInfo, Cost, Edge};
 use crate::kinds::enricher::{EnricherInfo, Enrichment, FrameList, FrameSpec, Job};
 use crate::kinds::geocoder::GeocoderInfo;
@@ -158,8 +160,23 @@ impl ContentType for MockContentType {
             }),
             ..Shape::new(shape::temporality::RECORDED, shape::structure::STREAM)
         };
-        let mut clip_kind = Self::kind("mockclip", "Mock clip", names::card::WIDE, clip);
+        let mut clip_kind = Self::kind("mockclip", "Mock clip", names::card::WIDE, clip.clone());
         clip_kind.parent = Some("mockset".to_string());
+        clip_kind.selectors = vec![SelectorDef {
+            kind: names::selector::TIME.to_string(),
+            title: "Time".to_string(),
+            syntax: "START_MS-END_MS".to_string(),
+            examples: vec!["0-1000".to_string(), "500-".to_string()],
+        }];
+        let mut scene = Self::kind("mockscene", "Mock scene", names::card::WIDE, clip);
+        scene.parent = Some("mockclip".to_string());
+        let mut book_kind = Self::kind("mockbook", "Mock book", names::card::PORTRAIT, book);
+        book_kind.selectors = vec![SelectorDef {
+            kind: names::selector::UNITS.to_string(),
+            title: "Pages".to_string(),
+            syntax: "FIRST-LAST".to_string(),
+            examples: vec!["0-1".to_string()],
+        }];
         Ok(ContentTypeInfo {
             id: MOCK_TYPE.to_string(),
             title: "Mock".to_string(),
@@ -171,8 +188,9 @@ impl ContentType for MockContentType {
                     names::card::SQUARE,
                     Shape::new(shape::temporality::STATIC, shape::structure::SINGLE),
                 ),
-                Self::kind("mockbook", "Mock book", names::card::PORTRAIT, book),
+                book_kind,
                 clip_kind,
+                scene,
                 Self::kind(
                     "mockset",
                     "Mock set",
@@ -234,6 +252,26 @@ impl ContentType for MockContentType {
     fn icon(&self, item: &Map) -> Result<IconRef, ProviderError> {
         let record = ItemRecord::from_map(item).map_err(|e| error::bad_value(&format!("{e:?}")))?;
         Ok(IconRef::symbol(&record.item_kind))
+    }
+
+    fn check_selector(
+        &self,
+        item_kind: String,
+        selector: Selector,
+    ) -> Result<Selector, ProviderError> {
+        let info = self.describe()?;
+        let declared = info
+            .item_kinds
+            .iter()
+            .find(|k| k.id == item_kind)
+            .is_some_and(|k| k.selectors.iter().any(|d| d.kind == selector.kind));
+        if !declared {
+            return Err(error::bad_value(&format!(
+                "a {item_kind} is not cut by '{}'",
+                selector.kind
+            )));
+        }
+        crate::selector::normalise(&selector)
     }
 
     fn probe(&self, stream: &mut dyn ByteStream) -> Result<Probed, ProviderError> {

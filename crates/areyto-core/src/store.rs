@@ -78,6 +78,22 @@ pub trait Store: Send {
     /// across items and replaced by id. Every value's source is `source`.
     fn write_layer(&mut self, item: &str, source: &str, layer: &Enrichment) -> Result<()>;
 
+    /// Replaces the parts `layer` reported of `parent` with `parts`: each is stored as an item with its own values
+    /// written as `layer`'s; a part `layer` no longer reports is removed with all that was said about it. Answers the
+    /// ids of the parts new to the store.
+    fn put_parts(
+        &mut self,
+        parent: &str,
+        layer: &str,
+        parts: &[(Item, Enrichment)],
+    ) -> Result<Vec<String>>;
+
+    /// The parts of `item`, in order: by their first position, then where their selector starts, then by key.
+    fn parts(&self, item: &str) -> Result<Vec<Item>>;
+
+    /// Removes an item, all that was said about it, its jobs and its parts.
+    fn remove_item(&mut self, id: &str) -> Result<()>;
+
     /// A person (`source`, `person:<id>`) says `item`'s `facet` is not `value`.
     fn reject(&mut self, item: &str, facet: &str, value: &str, source: &str) -> Result<()>;
 

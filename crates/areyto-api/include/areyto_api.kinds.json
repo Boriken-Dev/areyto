@@ -2,7 +2,7 @@
   "kinds": [
     {
       "name": "areyto_content_type",
-      "floor_hash": 2036089789,
+      "floor_hash": 479291988,
       "object": false,
       "doc": "What an item is.",
       "slots": [
@@ -85,6 +85,55 @@
             "type": "value"
           },
           "doc": "A thumbnail no larger than `edge` pixels on its longer side."
+        },
+        {
+          "name": "check_selector",
+          "required": false,
+          "fallible": true,
+          "args": [
+            {
+              "name": "item_kind",
+              "type": "value",
+              "pass": "borrowed"
+            },
+            {
+              "name": "selector",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "`selector`, checked as a slice of an item of `item_kind` and answered in its plain form, before a part is made\nwith it. A type checks every kind its item kind declares; the core's kinds through\n[`crate::selector::normalise`]."
+        },
+        {
+          "name": "select",
+          "required": false,
+          "fallible": true,
+          "args": [
+            {
+              "name": "item_kind",
+              "type": "value",
+              "pass": "borrowed"
+            },
+            {
+              "name": "input",
+              "type": "object",
+              "kind": "areyto_byte_stream",
+              "pass": "taken"
+            },
+            {
+              "name": "selector",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "answer": {
+            "type": "object",
+            "kind": "areyto_byte_stream"
+          },
+          "doc": "The bytes of the slice `selector` makes of an item of `item_kind`, in the item's format, for a type that can\ncut its own format (a capture's frames that match a filter)."
         }
       ]
     },

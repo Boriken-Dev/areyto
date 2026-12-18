@@ -1,5 +1,6 @@
 //! An item, as the catalog holds it.
 
+use areyto_api::facets::Selector;
 use areyto_api::guatiao::{FromValue, Schema, ToValue};
 use areyto_api::models::{IconRef, ItemRecord, ItemRef};
 use areyto_api::shape::{Position, Shape};
@@ -20,8 +21,10 @@ pub struct Item {
     pub title: Option<String>,
     /// The library it belongs to.
     pub library: Option<String>,
-    /// The container it is in (a season, a volume).
+    /// The container it is in (a season, a volume), or the whole it is a part of.
     pub parent: Option<String>,
+    /// When it is a part of its parent: which layer made it and which slice it is.
+    pub part_of: Option<PartOf>,
     /// Where its bytes are; a container has none.
     pub source: Option<SourceRef>,
     /// Its format, a MIME type.
@@ -33,6 +36,18 @@ pub struct Item {
     /// Where it sits in its sets (an episode of a season).
     #[map(default)]
     pub positions: Vec<Position>,
+}
+
+/// What makes an item a part: its bytes are its parent's, sliced by its selector.
+#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(crate = ::areyto_api::guatiao)]
+pub struct PartOf {
+    /// The layer that reports it (`enricher:pcap-dissect`, `type:pcap`), or `person` for one a person made.
+    pub layer: String,
+    /// Its key within that layer.
+    pub key: String,
+    /// The slice of the parent it is.
+    pub selector: Selector,
 }
 
 /// Where an item's bytes are: an entry of a source, as of one stamp.

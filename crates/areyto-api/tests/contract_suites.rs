@@ -2,6 +2,7 @@
 //! to catch: a check is trusted only once it has been seen to fail.
 #![cfg(feature = "testing")]
 
+use areyto_api::facets::Selector;
 use areyto_api::guatiao::Map;
 use areyto_api::guatiao::library::{Object, ProviderError};
 use areyto_api::kinds::content_type::{ContentTypeInfo, Probe, Probed, Recognition};
@@ -92,6 +93,9 @@ enum Fault {
     ConfidenceOver100,
     UndescribedItemKind,
     ItemKindWithoutShape,
+    SelectorExampleRefused,
+    SelectorNotPlain,
+    SelectorWithoutExample,
 }
 
 impl ContentType for Planted {
@@ -99,6 +103,13 @@ impl ContentType for Planted {
         let mut info = self.inner.describe()?;
         if self.fault == Fault::ItemKindWithoutShape {
             info.item_kinds[0].shape = Shape::default();
+        }
+        if self.fault == Fault::SelectorWithoutExample {
+            for kind in &mut info.item_kinds {
+                for def in &mut kind.selectors {
+                    def.examples.clear();
+                }
+            }
         }
         Ok(info)
     }
@@ -109,7 +120,7 @@ impl ContentType for Planted {
             match self.fault {
                 Fault::ConfidenceOver100 => recognition.confidence = 101,
                 Fault::UndescribedItemKind => recognition.item_kind = "mockunheard".to_string(),
-                Fault::ItemKindWithoutShape => {}
+                _ => {}
             }
         }
         Ok(recognition)
@@ -122,6 +133,21 @@ impl ContentType for Planted {
     fn probe(&self, stream: &mut dyn ByteStream) -> Result<Probed, ProviderError> {
         self.inner.probe(stream)
     }
+
+    fn check_selector(
+        &self,
+        item_kind: String,
+        selector: Selector,
+    ) -> Result<Selector, ProviderError> {
+        match self.fault {
+            Fault::SelectorExampleRefused => Err(areyto_api::error::bad_value("refused")),
+            Fault::SelectorNotPlain => Ok(Selector {
+                value: format!("{} ", selector.value),
+                ..selector
+            }),
+            _ => self.inner.check_selector(item_kind, selector),
+        }
+    }
 }
 
 #[test]
@@ -130,6 +156,9 @@ fn each_planted_content_type_fault_fails_its_suite() {
         (Fault::ConfidenceOver100, "confidence"),
         (Fault::UndescribedItemKind, "item kind"),
         (Fault::ItemKindWithoutShape, "shape"),
+        (Fault::SelectorExampleRefused, "check_selector"),
+        (Fault::SelectorNotPlain, "checks again to itself"),
+        (Fault::SelectorWithoutExample, "gives an example"),
     ] {
         let planted = Planted {
             inner: mocks::MockContentType,

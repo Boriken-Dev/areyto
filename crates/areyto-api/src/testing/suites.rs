@@ -212,6 +212,52 @@ pub fn content_type(
                 kind.id.clone()
             });
         }
+        for def in &kind.selectors {
+            r.check(
+                is_id(&def.kind),
+                "a declared selector's kind is a lowercase word",
+                || format!("{}: {}", kind.id, def.kind),
+            );
+            r.check(
+                !def.examples.is_empty(),
+                "a declared selector gives an example",
+                || format!("{}: {}", kind.id, def.kind),
+            );
+            for example in &def.examples {
+                let asked = crate::facets::Selector {
+                    kind: def.kind.clone(),
+                    value: example.clone(),
+                };
+                let Some(plain) = r.answer(
+                    "check_selector",
+                    provider.check_selector(kind.id.clone(), asked),
+                ) else {
+                    continue;
+                };
+                r.check(
+                    plain.kind == def.kind,
+                    "a checked selector keeps its kind",
+                    || format!("{}: {example} became {}", kind.id, plain.kind),
+                );
+                let again = provider.check_selector(kind.id.clone(), plain.clone());
+                r.check(
+                    again.as_ref().ok() == Some(&plain),
+                    "a checked selector checks again to itself",
+                    || {
+                        format!(
+                            "{}: {example} became {} then {again:?}",
+                            kind.id, plain.value
+                        )
+                    },
+                );
+            }
+        }
+        let twice = repeats(kind.selectors.iter().map(|d| d.kind.as_str()));
+        r.check(
+            twice.is_empty(),
+            "each selector kind is declared once per item kind",
+            || format!("{}: {twice:?}", kind.id),
+        );
     }
     let mut recognised = 0;
     for probe in probes {
@@ -536,6 +582,7 @@ pub fn enricher(provider: &dyn Enricher, input: &mut dyn EnrichInput) -> Report 
         item,
         device: names::compute::CPU.to_string(),
         options: Map::new(),
+        selector: None,
     };
     let Some(found) = r.answer("enrich", provider.enrich(job, input)) else {
         return r;

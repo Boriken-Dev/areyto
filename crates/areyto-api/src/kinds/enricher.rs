@@ -6,7 +6,7 @@
 use guatiao::library::{Object, ProviderError};
 use guatiao::{FromValue, Map, Schema, ToValue};
 
-use crate::facets::{DerivedPart, Entity, FacetDef, FacetValue, Relation, Sensitivity};
+use crate::facets::{Entity, FacetDef, FacetValue, Part, Relation, Selector, Sensitivity};
 use crate::kinds::source::ByteStream;
 use crate::models::{ItemRef, Notice};
 use crate::place::PlaceValue;
@@ -122,6 +122,8 @@ pub struct Job {
     /// The enricher's settings for this job.
     #[map(default)]
     pub options: Map,
+    /// When the item is a part, the slice of its parent's bytes it is; the input serves the parent's bytes.
+    pub selector: Option<Selector>,
 }
 
 /// What a job found.
@@ -144,7 +146,7 @@ pub struct Enrichment {
     pub times: Vec<TimeValue>,
     /// Parts it found.
     #[map(default)]
-    pub parts: Vec<DerivedPart>,
+    pub parts: Vec<Part>,
     /// How sensitive the item is.
     pub sensitivity: Option<Sensitivity>,
     /// What went wrong without failing the job.

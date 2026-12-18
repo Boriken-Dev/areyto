@@ -286,6 +286,7 @@ impl ContentType for Pictures {
             shape: Some(photo_shape()),
             times: taken_time(&shot, source.clone()).into_iter().collect(),
             facets,
+            ..Probed::default()
         })
     }
 }

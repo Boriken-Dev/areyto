@@ -35,8 +35,9 @@ const SCHEMA: &str = r"
 CREATE TABLE IF NOT EXISTS items (
     id TEXT PRIMARY KEY, content_type TEXT NOT NULL, item_kind TEXT NOT NULL,
     temporality TEXT NOT NULL, structure TEXT NOT NULL, title TEXT, library TEXT, parent TEXT, hash TEXT,
-    item BLOB NOT NULL);
+    part_layer TEXT, item BLOB NOT NULL);
 CREATE INDEX IF NOT EXISTS items_hash ON items (hash);
+CREATE INDEX IF NOT EXISTS items_parent ON items (parent);
 CREATE TABLE IF NOT EXISTS entries (
     source TEXT NOT NULL, key TEXT NOT NULL, stamp TEXT NOT NULL, item TEXT, gone INTEGER, PRIMARY KEY (source, key));
 CREATE TABLE IF NOT EXISTS records (item TEXT NOT NULL, layer TEXT NOT NULL, record BLOB NOT NULL, PRIMARY KEY (item, layer));
@@ -127,6 +128,17 @@ impl SqliteStore {
     }
 
     fn with(conn: Connection, settings: Settings) -> Result<SqliteStore> {
+        // A catalog made before parts lacks the column `CREATE TABLE IF NOT EXISTS` would not add.
+        let columns: Vec<String> = match conn.prepare("SELECT name FROM pragma_table_info('items')")
+        {
+            Ok(mut stmt) => stmt
+                .query_map([], |row| row.get(0))?
+                .collect::<core::result::Result<_, _>>()?,
+            Err(_) => Vec::new(),
+        };
+        if !columns.is_empty() && !columns.iter().any(|c| c == "part_layer") {
+            conn.execute_batch("ALTER TABLE items ADD COLUMN part_layer TEXT")?;
+        }
         conn.execute_batch(SCHEMA)?;
         Ok(SqliteStore { conn, settings })
     }
@@ -149,6 +161,7 @@ impl SqliteStore {
             field::KIND => Some("item_kind"),
             field::TEMPORALITY => Some("temporality"),
             field::STRUCTURE => Some("structure"),
+            field::PART => Some("part_layer"),
             _ => None,
         };
         if let Some(column) = column {
@@ -261,7 +274,7 @@ impl SqliteStore {
                     vec!["?"; values.len()].join(", ")
                 )
             }
-            op::EXISTS => "SELECT id FROM items".to_string(),
+            op::EXISTS => format!("SELECT id FROM items WHERE {column} IS NOT NULL"),
             other => {
                 return Err(Error::Invalid(format!(
                     "'{other}' does not apply to '{}'",
@@ -301,26 +314,173 @@ impl SqliteStore {
     }
 }
 
-impl Store for SqliteStore {
-    fn put_item(&mut self, item: &Item) -> Result<()> {
-        self.conn.execute(
-            "INSERT OR REPLACE INTO items \
-             (id, content_type, item_kind, temporality, structure, title, library, parent, hash, item) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+fn put_item_in(conn: &Connection, item: &Item) -> Result<()> {
+    conn.execute(
+        "INSERT OR REPLACE INTO items \
+         (id, content_type, item_kind, temporality, structure, title, library, parent, hash, part_layer, item) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        params![
+            item.id,
+            item.content_type,
+            item.item_kind,
+            item.shape.temporality,
+            item.shape.structure,
+            item.title,
+            item.library,
+            item.parent,
+            item.hash,
+            item.part_of.as_ref().map(|p| p.layer.as_str()),
+            encode(item)?
+        ],
+    )?;
+    Ok(())
+}
+
+/// Removes `id` and what is said about it; its parts first.
+fn remove_in(conn: &Connection, id: &str) -> Result<()> {
+    let parts: Vec<String> = {
+        let mut stmt = conn
+            .prepare_cached("SELECT id FROM items WHERE parent = ? AND part_layer IS NOT NULL")?;
+        stmt.query_map([id], |row| row.get(0))?
+            .collect::<core::result::Result<_, _>>()?
+    };
+    for part in &parts {
+        remove_in(conn, part)?;
+    }
+    conn.execute(
+        "DELETE FROM place_index WHERE id IN (SELECT id FROM places WHERE item = ?)",
+        [id],
+    )?;
+    for table in [
+        "facet_values",
+        "texts",
+        "relations",
+        "times",
+        "places",
+        "records",
+        "links",
+        "stale",
+        "jobs",
+        "members",
+        "user_state",
+    ] {
+        conn.execute(&format!("DELETE FROM {table} WHERE item = ?"), [id])?;
+    }
+    conn.execute("DELETE FROM items WHERE id = ?", [id])?;
+    Ok(())
+}
+
+/// Replaces what `source` said about `item`, inside `tx`.
+fn write_layer_in(tx: &Connection, item: &str, source: &str, layer: &Enrichment) -> Result<()> {
+    tx.execute(
+        "DELETE FROM facet_values WHERE item = ? AND source = ? AND rejected = 0",
+        [item, source],
+    )?;
+    tx.execute(
+        "DELETE FROM texts WHERE item = ? AND source = ?",
+        [item, source],
+    )?;
+    for value in &layer.facets {
+        let (indexed_text, number) = indexed(&value.value)?;
+        let stored = FacetValue {
+            source: source.to_string(),
+            ..value.clone()
+        };
+        tx.execute(
+            "INSERT INTO facet_values (item, facet, source, text, num, rejected, value) \
+                 VALUES (?, ?, ?, ?, ?, 0, ?)",
             params![
-                item.id,
-                item.content_type,
-                item.item_kind,
-                item.shape.temporality,
-                item.shape.structure,
-                item.title,
-                item.library,
-                item.parent,
-                item.hash,
-                encode(item)?
+                item,
+                value.facet,
+                source,
+                indexed_text,
+                number,
+                encode(&stored)?
             ],
         )?;
-        Ok(())
+        if number.is_none() {
+            tx.execute(
+                "INSERT INTO texts (item, facet, source, body) VALUES (?, ?, ?, ?)",
+                params![item, value.facet, source, indexed_text],
+            )?;
+        }
+    }
+    for entity in &layer.entities {
+        tx.execute(
+            "INSERT OR REPLACE INTO entities (id, kind, label, entity) VALUES (?, ?, ?, ?)",
+            params![entity.id, entity.kind, entity.label, encode(entity)?],
+        )?;
+    }
+    tx.execute(
+        "DELETE FROM relations WHERE item = ? AND source = ?",
+        [item, source],
+    )?;
+    for relation in &layer.relations {
+        tx.execute(
+                "INSERT INTO relations (item, source, from_id, to_id, kind, relation) VALUES (?, ?, ?, ?, ?, ?)",
+                params![item, source, relation.from, relation.to, relation.kind, encode(relation)?],
+            )?;
+    }
+    tx.execute(
+        "DELETE FROM times WHERE item = ? AND source = ?",
+        [item, source],
+    )?;
+    for time in &layer.times {
+        let stored = areyto_api::time::TimeValue {
+            source: source.to_string(),
+            ..time.clone()
+        };
+        tx.execute(
+                "INSERT INTO times (item, source, reason, start, stop, value) VALUES (?, ?, ?, ?, ?, ?)",
+                params![
+                    item,
+                    source,
+                    time.reason,
+                    time.start.seconds(),
+                    time.end.map(|e| e.seconds()),
+                    encode(&stored)?
+                ],
+            )?;
+    }
+    tx.execute(
+        "DELETE FROM place_index WHERE id IN (SELECT id FROM places WHERE item = ? AND source = ?)",
+        [item, source],
+    )?;
+    tx.execute(
+        "DELETE FROM places WHERE item = ? AND source = ?",
+        [item, source],
+    )?;
+    for place in &layer.places {
+        let b = Bounds::of(&place.geometry)?;
+        tx.execute(
+            "INSERT INTO places (item, source, reason, min_lat, max_lat, min_lon, max_lon, value) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            params![
+                item,
+                source,
+                place.reason,
+                b.south,
+                b.north,
+                b.west,
+                b.east,
+                encode(place)?
+            ],
+        )?;
+        tx.execute(
+                "INSERT INTO place_index (id, min_lon, max_lon, min_lat, max_lat) VALUES (?, ?, ?, ?, ?)",
+                params![tx.last_insert_rowid(), b.west, b.east, b.south, b.north],
+            )?;
+    }
+    tx.execute(
+        "DELETE FROM stale WHERE item = ? AND source = ?",
+        [item, source],
+    )?;
+    Ok(())
+}
+
+impl Store for SqliteStore {
+    fn put_item(&mut self, item: &Item) -> Result<()> {
+        put_item_in(&self.conn, item)
     }
 
     fn item(&self, id: &str) -> Result<Option<Item>> {
@@ -366,100 +526,68 @@ impl Store for SqliteStore {
 
     fn write_layer(&mut self, item: &str, source: &str, layer: &Enrichment) -> Result<()> {
         let tx = self.conn.transaction()?;
-        tx.execute(
-            "DELETE FROM facet_values WHERE item = ? AND source = ? AND rejected = 0",
-            [item, source],
-        )?;
-        tx.execute(
-            "DELETE FROM texts WHERE item = ? AND source = ?",
-            [item, source],
-        )?;
-        for value in &layer.facets {
-            let (indexed_text, number) = indexed(&value.value)?;
-            let stored = FacetValue {
-                source: source.to_string(),
-                ..value.clone()
-            };
-            tx.execute(
-                "INSERT INTO facet_values (item, facet, source, text, num, rejected, value) \
-                 VALUES (?, ?, ?, ?, ?, 0, ?)",
-                params![
-                    item,
-                    value.facet,
-                    source,
-                    indexed_text,
-                    number,
-                    encode(&stored)?
-                ],
-            )?;
-            if number.is_none() {
-                tx.execute(
-                    "INSERT INTO texts (item, facet, source, body) VALUES (?, ?, ?, ?)",
-                    params![item, value.facet, source, indexed_text],
-                )?;
+        write_layer_in(&tx, item, source, layer)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn put_parts(
+        &mut self,
+        parent: &str,
+        layer: &str,
+        parts: &[(Item, Enrichment)],
+    ) -> Result<Vec<String>> {
+        let tx = self.conn.transaction()?;
+        let before: BTreeSet<String> = {
+            let mut stmt =
+                tx.prepare_cached("SELECT id FROM items WHERE parent = ? AND part_layer = ?")?;
+            stmt.query_map([parent, layer], |row| row.get(0))?
+                .collect::<core::result::Result<_, _>>()?
+        };
+        let mut new = Vec::new();
+        for (part, values) in parts {
+            put_item_in(&tx, part)?;
+            write_layer_in(&tx, &part.id, layer, values)?;
+            if !before.contains(&part.id) {
+                new.push(part.id.clone());
             }
         }
-        for entity in &layer.entities {
-            tx.execute(
-                "INSERT OR REPLACE INTO entities (id, kind, label, entity) VALUES (?, ?, ?, ?)",
-                params![entity.id, entity.kind, entity.label, encode(entity)?],
-            )?;
+        let kept: BTreeSet<&str> = parts.iter().map(|(p, _)| p.id.as_str()).collect();
+        for gone in before.iter().filter(|id| !kept.contains(id.as_str())) {
+            remove_in(&tx, gone)?;
         }
-        tx.execute(
-            "DELETE FROM relations WHERE item = ? AND source = ?",
-            [item, source],
-        )?;
-        for relation in &layer.relations {
-            tx.execute(
-                "INSERT INTO relations (item, source, from_id, to_id, kind, relation) VALUES (?, ?, ?, ?, ?, ?)",
-                params![item, source, relation.from, relation.to, relation.kind, encode(relation)?],
-            )?;
-        }
-        tx.execute(
-            "DELETE FROM times WHERE item = ? AND source = ?",
-            [item, source],
-        )?;
-        for time in &layer.times {
-            let stored = areyto_api::time::TimeValue {
-                source: source.to_string(),
-                ..time.clone()
-            };
-            tx.execute(
-                "INSERT INTO times (item, source, reason, start, stop, value) VALUES (?, ?, ?, ?, ?, ?)",
-                params![
-                    item,
-                    source,
-                    time.reason,
-                    time.start.seconds(),
-                    time.end.map(|e| e.seconds()),
-                    encode(&stored)?
-                ],
-            )?;
-        }
-        tx.execute(
-            "DELETE FROM place_index WHERE id IN (SELECT id FROM places WHERE item = ? AND source = ?)",
-            [item, source],
-        )?;
-        tx.execute(
-            "DELETE FROM places WHERE item = ? AND source = ?",
-            [item, source],
-        )?;
-        for place in &layer.places {
-            let b = Bounds::of(&place.geometry)?;
-            tx.execute(
-                "INSERT INTO places (item, source, reason, min_lat, max_lat, min_lon, max_lon, value) \
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                params![item, source, place.reason, b.south, b.north, b.west, b.east, encode(place)?],
-            )?;
-            tx.execute(
-                "INSERT INTO place_index (id, min_lon, max_lon, min_lat, max_lat) VALUES (?, ?, ?, ?, ?)",
-                params![tx.last_insert_rowid(), b.west, b.east, b.south, b.north],
-            )?;
-        }
-        tx.execute(
-            "DELETE FROM stale WHERE item = ? AND source = ?",
-            [item, source],
-        )?;
+        tx.commit()?;
+        Ok(new)
+    }
+
+    fn parts(&self, item: &str) -> Result<Vec<Item>> {
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT item FROM items WHERE parent = ? AND part_layer IS NOT NULL")?;
+        let bytes: Vec<Vec<u8>> = stmt
+            .query_map([item], |row| row.get(0))?
+            .collect::<core::result::Result<_, _>>()?;
+        let mut parts = bytes
+            .iter()
+            .map(|b| decode::<Item>(b))
+            .collect::<Result<Vec<Item>>>()?;
+        parts.sort_by_cached_key(|p| {
+            let position = p
+                .positions
+                .first()
+                .and_then(|pos| pos.index.parse::<u64>().ok())
+                .unwrap_or(u64::MAX);
+            let part_of = p.part_of.as_ref();
+            let start = part_of.and_then(|o| o.selector.start()).unwrap_or(u64::MAX);
+            let key = part_of.map(|o| o.key.clone()).unwrap_or_default();
+            (position, start, key)
+        });
+        Ok(parts)
+    }
+
+    fn remove_item(&mut self, id: &str) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        remove_in(&tx, id)?;
         tx.commit()?;
         Ok(())
     }

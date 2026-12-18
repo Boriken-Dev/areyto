@@ -19,9 +19,7 @@ use core::net::{IpAddr, SocketAddr};
 use core::sync::atomic::{AtomicU64, Ordering};
 use std::io::Read;
 
-use areyto_api::facets::{
-    DerivedPart, Entity, FacetDef, FacetValue, Relation, Selector, Sensitivity,
-};
+use areyto_api::facets::{Entity, FacetDef, FacetValue, Part, Relation, Selector, Sensitivity};
 use areyto_api::guatiao::library::ProviderError;
 use areyto_api::guatiao::{List, Map, Provider, Value};
 use areyto_api::kinds::enricher::{Applies, EnrichInput, Enricher, EnricherInfo, Enrichment, Job};
@@ -492,7 +490,7 @@ fn enrichment(mut found: Dissection, mut notices: Vec<Notice>) -> Enrichment {
             .app
             .or(service.as_deref().map(|_| key.transport))
             .unwrap_or(key.transport);
-        parts.push(DerivedPart {
+        parts.push(Part {
             key: key.to_string(),
             title: format!("{} → {} {what}", flow.client, flow.server),
             item_kind: areyto_content_pcap::kind::FLOW.to_string(),
@@ -501,6 +499,7 @@ fn enrichment(mut found: Dissection, mut notices: Vec<Notice>) -> Enrichment {
                 value: key.to_string(),
             },
             facets,
+            ..Part::default()
         });
     }
     let mut facets: Vec<FacetValue> = found

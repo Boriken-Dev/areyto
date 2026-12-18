@@ -27,6 +27,7 @@ pub mod library;
 pub mod merge;
 pub mod model;
 pub mod pair;
+pub mod parts;
 pub mod places;
 pub mod playlists;
 pub mod profile;
@@ -45,7 +46,7 @@ use areyto_api::guatiao::{FromValue, Schema, ToValue};
 #[doc = include_str!("../README.md")]
 struct ReadmeDoctests;
 
-pub use model::Item;
+pub use model::{Item, PartOf};
 pub use store::sqlite::SqliteStore;
 pub use store::{EntryRow, FacetCount, QueryResult, Store};
 

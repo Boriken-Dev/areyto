@@ -636,6 +636,7 @@ impl ContentType for Books {
                     ..FacetValue::default()
                 })
                 .collect(),
+            ..Probed::default()
         })
     }
 }

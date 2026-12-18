@@ -157,11 +157,11 @@ pub struct Sensitivity {
     pub source: String,
 }
 
-/// A part of an item an enricher found: a capture's flow, a scanned book's chapter. It becomes an item whose bytes
-/// are its parent's, sliced by its selector.
+/// A part of an item: a CD's track, a video's or a book's chapter, a capture's flow, a person's cut. It becomes an
+/// item of its own whose parent is the whole and whose bytes are the whole's, sliced by its selector.
 #[derive(Debug, Clone, Default, PartialEq, ToValue, FromValue, Schema)]
-pub struct DerivedPart {
-    /// Its key, stable across runs of the same enricher.
+pub struct Part {
+    /// Its key, stable across runs of the provider that reports it.
     pub key: String,
     /// What to show.
     pub title: String,
@@ -169,9 +169,15 @@ pub struct DerivedPart {
     pub item_kind: String,
     /// The slice of the parent it is.
     pub selector: Selector,
-    /// Its facets.
+    /// Where it sits in its parent's sets: `{axis: track, index: "3"}`.
+    #[map(default)]
+    pub positions: Vec<crate::shape::Position>,
+    /// Its own facet values: a track's title and performer, a flow's protocols.
     #[map(default)]
     pub facets: Vec<FacetValue>,
+    /// Its own times.
+    #[map(default)]
+    pub times: Vec<crate::time::TimeValue>,
 }
 
 /// A slice of an item: [`names::selector`](crate::names::selector).

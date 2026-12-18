@@ -114,6 +114,7 @@ struct Ready {
     key: String,
     reference: areyto_api::models::ItemRef,
     record: Map,
+    selector: Option<areyto_api::facets::Selector>,
 }
 
 enum Outcome {
@@ -136,7 +137,7 @@ impl Scheduler {
     }
 
     /// Queues the hash and every `ingest` enricher that applies, for each of `items` with bytes, unless that job is
-    /// already queued. Answers how many it queued.
+    /// already queued; a part gets its enrichers and no hash. Answers how many it queued.
     ///
     /// # Errors
     ///
@@ -160,7 +161,12 @@ impl Scheduler {
             if item.source.is_none() {
                 continue;
             }
-            let mut tasks = vec![HASH.to_string()];
+            // A part's bytes are its whole's: hashing them again would make every part a duplicate of it.
+            let mut tasks = if item.part_of.is_none() {
+                vec![HASH.to_string()]
+            } else {
+                Vec::new()
+            };
             tasks.extend(
                 providers
                     .enrichers
@@ -224,7 +230,8 @@ impl Scheduler {
     }
 
     /// Runs the queued jobs (idle ones only when `idle`), highest priority first; a job whose enricher requires
-    /// another runs after that one's job for the same item.
+    /// another runs after that one's job for the same item. Parts an enricher reports are written, and the jobs
+    /// queued for the new ones run in the same call.
     ///
     /// # Errors
     ///
@@ -236,6 +243,24 @@ impl Scheduler {
         idle: bool,
     ) -> Result<RunReport> {
         let mut report = RunReport::default();
+        loop {
+            let mut new_parts = Vec::new();
+            self.run_queued(store, providers, idle, &mut report, &mut new_parts)?;
+            if new_parts.is_empty() || self.queue_new(store, providers, &new_parts)? == 0 {
+                return Ok(report);
+            }
+        }
+    }
+
+    /// One pass over the jobs queued now.
+    fn run_queued(
+        &self,
+        store: &mut dyn Store,
+        providers: &Providers,
+        idle: bool,
+        report: &mut RunReport,
+        new_parts: &mut Vec<String>,
+    ) -> Result<()> {
         let mut pending: Vec<Ready> = Vec::new();
         for mut job in store.jobs(Some(state::QUEUED))? {
             if job.priority <= priority::IDLE && !idle {
@@ -283,10 +308,10 @@ impl Scheduler {
                 }
                 break;
             }
-            self.run_wave(store, providers, wave, &mut report)?;
+            self.run_wave(store, providers, wave, report, new_parts)?;
             pending = later;
         }
-        Ok(report)
+        Ok(())
     }
 
     /// What `job` needs to run, or the state it ends in and why.
@@ -345,6 +370,7 @@ impl Scheduler {
             key: reference.key,
             reference: item.reference(),
             record,
+            selector: item.part_of.map(|p| p.selector),
         })
     }
 
@@ -355,6 +381,7 @@ impl Scheduler {
         providers: &Providers,
         wave: Vec<Ready>,
         report: &mut RunReport,
+        new_parts: &mut Vec<String>,
     ) -> Result<()> {
         let mut by_device: Vec<(String, u32, VecDeque<Ready>)> = Vec::new();
         for mut ready in wave {
@@ -398,6 +425,13 @@ impl Scheduler {
                 Outcome::Enriched(mut enrichment, version) => {
                     crate::geocode::name_layer(providers, &mut enrichment);
                     store.write_layer(&job.item, &job.task, &enrichment)?;
+                    new_parts.extend(crate::parts::write(
+                        store,
+                        providers,
+                        &job.item,
+                        &job.task,
+                        &enrichment.parts,
+                    )?);
                     job.model_version = version;
                     job.state = state::DONE.to_string();
                     report.done += 1;
@@ -441,6 +475,7 @@ fn execute(providers: &Providers, ready: &Ready) -> Outcome {
         item: ready.reference.clone(),
         device: ready.device.clone(),
         options: Map::new(),
+        selector: ready.selector.clone(),
     };
     let mut input = Input::new(Arc::clone(&ready.source), &ready.key, ready.record.clone());
     let version = enricher

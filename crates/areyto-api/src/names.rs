@@ -86,16 +86,19 @@ pub mod relation {
     pub const PART_OF: &str = "part_of";
 }
 
-/// The kind of a [`Selector`](crate::facets::Selector): which slice of an item a derived part is.
+/// The kind of a [`Selector`](crate::facets::Selector): which slice of an item a part is. The core reads `time`,
+/// `units` and `region` ([`crate::selector`]); the others are the content type's.
 pub mod selector {
-    /// A filter expression over the item's records (a capture filter).
-    pub const FILTER: &str = "filter";
-    /// A time range, `START_MS-END_MS`.
+    /// A time range from the item's start, `START_MS-END_MS`; `START_MS-` runs to the end.
     pub const TIME: &str = "time";
-    /// A page range, `FIRST-LAST`, from zero.
-    pub const PAGES: &str = "pages";
+    /// A range of a sequence's units, `FIRST-LAST`, from zero, both included: pages, an EPUB's spine documents.
+    pub const UNITS: &str = "units";
+    /// A rectangle of a picture, `X,Y,W,H` as fractions of its width and height.
+    pub const REGION: &str = "region";
     /// One flow of a capture, by its key.
     pub const FLOW: &str = "flow";
+    /// A filter expression in the content type's own syntax (a capture filter).
+    pub const FILTER: &str = "filter";
 }
 
 /// What a [`FacetDef`](crate::facets::FacetDef)'s values are.

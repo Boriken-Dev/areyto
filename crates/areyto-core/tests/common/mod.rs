@@ -198,6 +198,14 @@ pub mod index {
         fn probe(&self, stream: &mut dyn ByteStream) -> Result<Probed, ProviderError> {
             MockContentType.probe(stream)
         }
+
+        fn check_selector(
+            &self,
+            item_kind: String,
+            selector: areyto_api::facets::Selector,
+        ) -> Result<areyto_api::facets::Selector, ProviderError> {
+            MockContentType.check_selector(item_kind, selector)
+        }
     }
 
     /// A metadata provider wrapping the mock's, answering its candidates at `confidence` and counting `write`.

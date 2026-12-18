@@ -59,6 +59,9 @@ pub mod field {
     pub const TEMPORALITY: &str = "temporality";
     /// The shape's structure.
     pub const STRUCTURE: &str = "structure";
+    /// The layer that made a part (`enricher:pcap-dissect`, `person:<id>`): `part exists` matches parts, a `not` of it
+    /// the wholes.
+    pub const PART: &str = "part";
     /// Any text value.
     pub const ANY_TEXT: &str = "*";
     /// A time of any reason.

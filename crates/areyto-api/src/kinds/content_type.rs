@@ -3,10 +3,10 @@
 //! A content type names its item kinds and their default [`Shape`], recognises entries by name (and the first bytes
 //! when its name hints match), gives an item's icon, and may read technical facts and a thumbnail through a stream.
 
-use guatiao::library::ProviderError;
+use guatiao::library::{Object, ProviderError};
 use guatiao::{Bytes, FromValue, Map, Schema, ToValue};
 
-use crate::facets::{FacetDef, FacetValue};
+use crate::facets::{FacetDef, FacetValue, Part, Selector};
 use crate::kinds::source::ByteStream;
 use crate::models::{GroupKey, IconRef, Image};
 use crate::shape::{Position, Shape};
@@ -38,6 +38,34 @@ pub trait ContentType: Send + Sync {
         let _ = (stream, edge);
         Err(crate::error::unsupported(
             "this content type makes no thumbnails",
+        ))
+    }
+
+    /// `selector`, checked as a slice of an item of `item_kind` and answered in its plain form, before a part is made
+    /// with it. A type checks every kind its item kind declares; the core's kinds through
+    /// [`crate::selector::normalise`].
+    fn check_selector(
+        &self,
+        item_kind: String,
+        selector: Selector,
+    ) -> Result<Selector, ProviderError> {
+        let _ = (item_kind, selector);
+        Err(crate::error::unsupported(
+            "this content type makes no parts",
+        ))
+    }
+
+    /// The bytes of the slice `selector` makes of an item of `item_kind`, in the item's format, for a type that can
+    /// cut its own format (a capture's frames that match a filter).
+    fn select(
+        &self,
+        item_kind: String,
+        input: Object<dyn ByteStream>,
+        selector: Selector,
+    ) -> Result<Object<dyn ByteStream>, ProviderError> {
+        let _ = (item_kind, input, selector);
+        Err(crate::error::unsupported(
+            "this content type cuts no slices",
         ))
     }
 }
@@ -89,6 +117,24 @@ pub struct ItemKindInfo {
     /// Facet ids shown on its detail page, in order.
     #[map(default)]
     pub detail: Vec<String>,
+    /// The slices its type can make of it, for parts a person makes.
+    #[map(default)]
+    pub selectors: Vec<SelectorDef>,
+}
+
+/// A kind of slice a content type can make of an item kind.
+#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+pub struct SelectorDef {
+    /// [`names::selector`](crate::names::selector).
+    pub kind: String,
+    /// What to show.
+    pub title: String,
+    /// How a value is written, for a person: `START_MS-END_MS`, a capture filter.
+    #[map(default)]
+    pub syntax: String,
+    /// Values it accepts, as a person would write them; the content type suite checks each.
+    #[map(default)]
+    pub examples: Vec<String>,
 }
 
 /// An entry, as a content type is asked about it.
@@ -152,4 +198,7 @@ pub struct Probed {
     /// Facet values with an anchor or a confidence.
     #[map(default)]
     pub facets: Vec<FacetValue>,
+    /// Parts the bytes hold: a video's chapters, a cue sheet's tracks, a book's table of contents.
+    #[map(default)]
+    pub parts: Vec<Part>,
 }

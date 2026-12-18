@@ -21,6 +21,7 @@ areyto-vocabulary-basic = { path = "providers/vocabularies/basic" }
 rusqlite = { version = "0.41", default-features = false, features = ["bundled", "cache"] }
 # Packet captures: pcap and pcapng read block by block into a buffer of a fixed size.
 pcap-parser = { version = "0.17", default-features = false }
+pktbaffle = { version = "0.2", default-features = false, features = ["vm"] }
 # Extended attributes on Unix file systems (`user.*`), through the platform calls.
 xattr = { version = "1.7", default-features = false }
 # XML read as events and written back: NFO, EPUB packages, ComicInfo.

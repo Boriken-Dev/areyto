@@ -25,7 +25,7 @@ use crate::{Error, Result};
 /// What a scan did.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ScanReport {
-    /// Items made from new entries.
+    /// Items made from new entries, and the parts of new or changed ones.
     pub new: Vec<String>,
     /// Items whose entries changed.
     pub changed: Vec<String>,
@@ -286,6 +286,7 @@ fn index(
             shape = refine(&shape, p.shape.as_ref())?;
             probed.facets = p.facets;
             probed.times = p.times;
+            probed.parts = p.parts;
         }
         Err(e) if error::is_unsupported(&e) => {}
         Err(e) => report
@@ -305,6 +306,7 @@ fn index(
         title: previous.and_then(|p| p.title),
         library: Some(library.id.clone()),
         parent,
+        part_of: None,
         source: Some(SourceRef {
             source: source_id.to_string(),
             key: entry.key.clone(),
@@ -319,14 +321,16 @@ fn index(
         positions: recognition.positions,
     };
     store.put_item(&item)?;
-    store.write_layer(
-        &id,
-        &names::source::of(names::source::TYPE, &t.info.id),
-        &probed,
-    )?;
+    let layer = names::source::of(names::source::TYPE, &t.info.id);
+    store.write_layer(&id, &layer, &probed)?;
+    crate::parts::write(store, providers, &id, &layer, &probed.parts)?;
     report
         .notices
         .extend(pair::pair(store, providers, library, &item)?);
+    // Its parts, from the probe or a paired record, are new or changed with it: their enrichers run again.
+    report
+        .new
+        .extend(store.parts(&id)?.into_iter().map(|p| p.id));
     let mut item = store.item(&id)?.unwrap_or(item);
     item.icon = Some(icon(
         store,

@@ -9,7 +9,7 @@ use areyto_api::guatiao::{FromValue, List, Map};
 use areyto_api::kinds::enricher::{Enrichment, FrameList, FrameSpec, Job};
 use areyto_api::testing::mocks::{MemoryInput, MemorySource};
 use areyto_api::testing::suites;
-use areyto_api::{ByteStream, EnrichInput, Enricher};
+use areyto_api::{ByteStream, ContentType, EnrichInput, Enricher};
 use areyto_content_pcap::flow::{self, FlowKey};
 use areyto_enricher_pcap_dissect::{Dissect, inspect};
 use etherparse::PacketBuilder;
@@ -234,6 +234,29 @@ fn each_flow_selects_exactly_its_frames() {
         ["eth/ipv4/tcp/http"],
         "every segment of the flow is HTTP"
     );
+    let dns: Vec<&str> = found
+        .parts
+        .iter()
+        .filter(|p| {
+            p.facets.iter().any(|f| {
+                f.facet == "application"
+                    && String::from_value(&f.value).ok().as_deref() == Some("dns")
+            })
+        })
+        .map(|p| p.key.as_str())
+        .collect();
+    assert_eq!(dns.len(), 1, "only the DNS flow is DNS: {dns:?}");
+    assert!(dns[0].starts_with("udp "), "{dns:?}");
+    for part in &found.parts {
+        let checked = areyto_content_pcap::Pcap
+            .check_selector("capture".to_string(), part.selector.clone())
+            .ok();
+        assert_eq!(
+            checked.as_ref(),
+            Some(&part.selector),
+            "the capture type takes it as written"
+        );
+    }
 }
 
 #[test]

@@ -12,6 +12,7 @@ exclude = [".*", "*.local.*"]
 areyto-api = { workspace = true }
 areyto-kit = { workspace = true }
 pcap-parser = { workspace = true }
+pktbaffle = { workspace = true }
 etherparse = { workspace = true }
 
 [dev-dependencies]

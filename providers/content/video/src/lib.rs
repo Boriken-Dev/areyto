@@ -296,6 +296,7 @@ impl ContentType for Video {
             shape: Some(stream_shape(streams)),
             times: Vec::new(),
             facets: Vec::new(),
+            ..Probed::default()
         })
     }
 }

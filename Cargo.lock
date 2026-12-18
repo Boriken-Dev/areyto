@@ -45,6 +45,7 @@ dependencies = [
  "areyto-kit",
  "etherparse",
  "pcap-parser",
+ "pktbaffle",
 ]
 
 [[package]]
@@ -1096,6 +1097,12 @@ name = "pkg-config"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
+
+[[package]]
+name = "pktbaffle"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ad854f1556559801a58faf1f8c36f4ebf461533b27df3d5877c104058bb0bf9a"
 
 [[package]]
 name = "pmtiles"

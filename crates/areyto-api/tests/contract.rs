@@ -3,19 +3,21 @@
 //! An extension built against this crate keeps working with a newer core only while two things hold, and neither is
 //! checked by the compiler:
 //!
-//! - the **tables**: each kind's name and the hash Guatiao takes over its required methods' names and argument and
-//!   return types as written;
+//! - the **tables**: each kind's name and the hash Guatiao takes over every slot's name and argument and return types
+//!   as written, defaulted slots included;
 //! - the **required keys** of each model: a field that is neither an `Option` nor defaulted.
 //!
 //! These tests record both. A failure here is not a test to update in passing: it means every extension already
 //! built stops loading (a table) or starts failing at its first call (a key).
 
 use areyto_api::facets::{
-    Anchor, DerivedPart, Entity, FacetDef, FacetValue, Relation, Selector, Sensitivity,
+    Anchor, Entity, FacetDef, FacetValue, Part, Relation, Selector, Sensitivity,
 };
 use areyto_api::guatiao::library::Kind;
 use areyto_api::guatiao::{Map, Schema, Value};
-use areyto_api::kinds::content_type::{ContentTypeInfo, ItemKindInfo, Probe, Probed, Recognition};
+use areyto_api::kinds::content_type::{
+    ContentTypeInfo, ItemKindInfo, Probe, Probed, Recognition, SelectorDef,
+};
 use areyto_api::kinds::converter::{ConverterInfo, Cost, Edge};
 use areyto_api::kinds::enricher::{
     Applies, EnricherInfo, Enrichment, FrameInfo, FrameList, FrameSpec, Job, ModelInfo,
@@ -66,13 +68,13 @@ fn every_kind_has_the_table_built_extensions_were_built_against() {
     ];
     assert_eq!(
         tables, PINNED,
-        "a required method of a kind changed, or a type one of them names was renamed: every extension built \
-         before this change is now refused at load. Add a method with a default body after the required ones instead."
+        "a slot of a kind was added, removed or changed, or a type one of them names was renamed: every extension \
+         built before this change is now refused at load, whether or not the slot has a default body."
     );
 }
 
 const PINNED: [(&str, bool, u32); 15] = [
-    ("areyto_content_type", false, 2036089789),
+    ("areyto_content_type", false, 479291988),
     ("areyto_metadata", false, 2567925309),
     ("areyto_source", false, 3956919109),
     ("areyto_vocabulary", false, 1364776248),
@@ -154,7 +156,7 @@ fn every_model_requires_the_keys_built_extensions_send() {
         Entity => ["id", "type", "label"],
         Relation => ["from", "to", "kind"],
         Sensitivity => ["level", "source"],
-        DerivedPart => ["key", "title", "item_kind", "selector"],
+        Part => ["key", "title", "item_kind", "selector"],
         Selector => ["kind", "value"],
         // time and place
         TimeValue => ["start", "reason", "source"],
@@ -170,6 +172,7 @@ fn every_model_requires_the_keys_built_extensions_send() {
         Probe => ["name", "key"],
         Recognition => ["item_kind", "confidence"],
         Probed => [],
+        SelectorDef => ["kind", "title"],
         // metadata
         MetadataInfo => ["id", "title", "location"],
         Candidate => ["key", "title", "confidence"],
