@@ -11,7 +11,7 @@ use areyto_api::{ContentType, Source};
 use areyto_server::plugins::{PluginError, PluginHost};
 
 /// The provider libraries in this workspace, one per `providers/*/*/plugin` crate.
-const LIBRARIES: usize = 18;
+const LIBRARIES: usize = 19;
 
 #[test]
 fn every_provider_library_loads_from_the_plugin_path() {
@@ -22,6 +22,7 @@ fn every_provider_library_loads_from_the_plugin_path() {
     assert!(summary.failed.is_empty(), "{summary:#?}");
     let ids: Vec<String> = host.providers().into_iter().map(|p| p.id).collect();
     for id in [
+        "areyto_content_games",
         "areyto_content_pcap",
         "areyto_content_video",
         "areyto_enricher_pcap_dissect",

@@ -117,6 +117,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "areyto-content-games"
+version = "0.0.0"
+dependencies = [
+ "areyto-api",
+ "areyto-kit",
+ "zip",
+]
+
+[[package]]
+name = "areyto-content-games-plugin"
+version = "0.0.0"
+dependencies = [
+ "areyto-api",
+ "areyto-content-games",
+]
+
+[[package]]
 name = "areyto-content-pcap"
 version = "0.0.0"
 dependencies = [
@@ -349,6 +366,7 @@ dependencies = [
  "areyto-api",
  "areyto-content-audio-plugin",
  "areyto-content-books-plugin",
+ "areyto-content-games-plugin",
  "areyto-content-pcap-plugin",
  "areyto-content-pictures-plugin",
  "areyto-content-video-plugin",

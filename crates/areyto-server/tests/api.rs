@@ -86,7 +86,7 @@ fn plugins_lists_what_loaded() {
     let body = answer.json();
     assert_eq!(
         body["scan"]["loaded"].as_array().map(Vec::len),
-        Some(18),
+        Some(19),
         "{body}"
     );
     assert!(

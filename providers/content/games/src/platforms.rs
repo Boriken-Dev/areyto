@@ -1,0 +1,292 @@
+//! The platforms a game is known for: their makers, generations and launch years, the extensions their
+//! images carry and the folder names a collection files them under.
+
+/// One platform.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Platform {
+    /// Its id, a lowercase word: `gbc`, `ps1`.
+    pub id: &'static str,
+    /// What to show.
+    pub title: &'static str,
+    /// Its maker, a lowercase word: the first level of the `platform` facet.
+    pub maker: &'static str,
+    /// Its console generation, by the usual count (the NES is the third).
+    pub generation: u8,
+    /// The year it was first sold.
+    pub year: u16,
+    /// Extensions only its images carry.
+    pub extensions: &'static [&'static str],
+    /// Folder names, lowercased, a collection files its games under.
+    pub folders: &'static [&'static str],
+}
+
+impl Platform {
+    /// Its term in the hierarchical `platform` facet: `<maker>/<id>`.
+    pub fn term(&self) -> String {
+        format!("{}/{}", self.maker, self.id)
+    }
+}
+
+const fn p(
+    id: &'static str,
+    title: &'static str,
+    maker: &'static str,
+    generation: u8,
+    year: u16,
+    extensions: &'static [&'static str],
+    folders: &'static [&'static str],
+) -> Platform {
+    Platform {
+        id,
+        title,
+        maker,
+        generation,
+        year,
+        extensions,
+        folders,
+    }
+}
+
+/// Every platform known, by maker then launch year.
+pub const PLATFORMS: &[Platform] = &[
+    p(
+        "atari2600",
+        "Atari 2600",
+        "atari",
+        2,
+        1977,
+        &["a26"],
+        &["atari2600", "atari 2600", "2600"],
+    ),
+    p(
+        "lynx",
+        "Atari Lynx",
+        "atari",
+        4,
+        1989,
+        &["lnx"],
+        &["lynx", "atari lynx"],
+    ),
+    p(
+        "ws",
+        "WonderSwan",
+        "bandai",
+        5,
+        1999,
+        &["ws", "wsc"],
+        &["ws", "wsc", "wonderswan"],
+    ),
+    p(
+        "pce",
+        "PC Engine",
+        "nec",
+        4,
+        1987,
+        &["pce"],
+        &["pce", "pc engine", "tg16", "turbografx", "turbografx-16"],
+    ),
+    p(
+        "nes",
+        "Nintendo Entertainment System",
+        "nintendo",
+        3,
+        1983,
+        &["nes", "fds", "unf"],
+        &["nes", "famicom", "fc"],
+    ),
+    p(
+        "gb",
+        "Game Boy",
+        "nintendo",
+        4,
+        1989,
+        &["gb"],
+        &["gb", "gameboy", "game boy"],
+    ),
+    p(
+        "snes",
+        "Super Nintendo",
+        "nintendo",
+        4,
+        1990,
+        &["sfc", "smc"],
+        &["snes", "sfc", "super nintendo", "super famicom"],
+    ),
+    p(
+        "n64",
+        "Nintendo 64",
+        "nintendo",
+        5,
+        1996,
+        &["n64", "z64", "v64"],
+        &["n64", "nintendo 64"],
+    ),
+    p(
+        "gbc",
+        "Game Boy Color",
+        "nintendo",
+        5,
+        1998,
+        &["gbc"],
+        &["gbc", "game boy color", "gameboy color"],
+    ),
+    p(
+        "gba",
+        "Game Boy Advance",
+        "nintendo",
+        6,
+        2001,
+        &["gba"],
+        &["gba", "game boy advance", "gameboy advance"],
+    ),
+    p(
+        "gc",
+        "GameCube",
+        "nintendo",
+        6,
+        2001,
+        &["gcm", "gcz"],
+        &["gc", "gamecube", "ngc"],
+    ),
+    p(
+        "nds",
+        "Nintendo DS",
+        "nintendo",
+        7,
+        2004,
+        &["nds"],
+        &["nds", "ds", "nintendo ds"],
+    ),
+    p(
+        "wii",
+        "Wii",
+        "nintendo",
+        7,
+        2006,
+        &["wbfs", "rvz", "wad"],
+        &["wii"],
+    ),
+    p(
+        "n3ds",
+        "Nintendo 3DS",
+        "nintendo",
+        8,
+        2011,
+        &["3ds", "cia"],
+        &["3ds", "n3ds", "nintendo 3ds"],
+    ),
+    p(
+        "sms",
+        "Master System",
+        "sega",
+        3,
+        1985,
+        &["sms"],
+        &["sms", "master system", "mastersystem"],
+    ),
+    p(
+        "md",
+        "Mega Drive",
+        "sega",
+        4,
+        1988,
+        &["md", "gen", "smd"],
+        &["md", "genesis", "megadrive", "mega drive"],
+    ),
+    p(
+        "gg",
+        "Game Gear",
+        "sega",
+        4,
+        1990,
+        &["gg"],
+        &["gg", "gamegear", "game gear"],
+    ),
+    p(
+        "saturn",
+        "Saturn",
+        "sega",
+        5,
+        1994,
+        &[],
+        &["saturn", "sega saturn"],
+    ),
+    p(
+        "dc",
+        "Dreamcast",
+        "sega",
+        6,
+        1998,
+        &["gdi", "cdi"],
+        &["dc", "dreamcast"],
+    ),
+    p(
+        "ngp",
+        "Neo Geo Pocket",
+        "snk",
+        5,
+        1998,
+        &["ngp", "ngc"],
+        &["ngp", "ngpc", "neo geo pocket"],
+    ),
+    p(
+        "ps1",
+        "PlayStation",
+        "sony",
+        5,
+        1994,
+        &[],
+        &["ps1", "psx", "playstation", "playstation 1"],
+    ),
+    p(
+        "ps2",
+        "PlayStation 2",
+        "sony",
+        6,
+        2000,
+        &[],
+        &["ps2", "playstation 2"],
+    ),
+    p(
+        "psp",
+        "PlayStation Portable",
+        "sony",
+        7,
+        2004,
+        &["cso"],
+        &["psp", "playstation portable"],
+    ),
+];
+
+/// Extensions of disc images and dumps any of several platforms use: their platform comes from the folder.
+pub const SHARED_EXTENSIONS: &[&str] = &[
+    "iso", "cue", "chd", "bin", "img", "pbp", "ccd", "mds", "rom",
+];
+
+/// Archives a collection packs one game in: their platform comes from the entry inside, or the folder.
+pub const ARCHIVE_EXTENSIONS: &[&str] = &["zip", "7z", "rar"];
+
+/// The platform `id` names.
+pub fn by_id(id: &str) -> Option<&'static Platform> {
+    PLATFORMS.iter().find(|p| p.id == id)
+}
+
+/// The platform whose images alone carry `extension` (lowercase).
+pub fn by_extension(extension: &str) -> Option<&'static Platform> {
+    PLATFORMS.iter().find(|p| p.extensions.contains(&extension))
+}
+
+/// The platform a folder named `folder` holds, case ignored.
+pub fn by_folder(folder: &str) -> Option<&'static Platform> {
+    let folder = folder.trim().to_lowercase();
+    PLATFORMS
+        .iter()
+        .find(|p| p.folders.contains(&folder.as_str()))
+}
+
+/// The platform the folders of `key` (a source key, `/`-separated) name, the nearest folder first.
+pub fn by_path(key: &str) -> Option<&'static Platform> {
+    let mut folders: Vec<&str> = key.split('/').collect();
+    folders.pop();
+    folders.into_iter().rev().find_map(by_folder)
+}

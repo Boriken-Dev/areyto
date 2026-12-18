@@ -46,6 +46,7 @@ ureq = { workspace = true }
 # Every provider library, so Cargo builds each beside the tests that load it.
 areyto-content-audio-plugin = { path = "../../providers/content/audio/plugin" }
 areyto-content-books-plugin = { path = "../../providers/content/books/plugin" }
+areyto-content-games-plugin = { path = "../../providers/content/games/plugin" }
 areyto-content-pcap-plugin = { path = "../../providers/content/pcap/plugin" }
 areyto-content-pictures-plugin = { path = "../../providers/content/pictures/plugin" }
 areyto-content-video-plugin = { path = "../../providers/content/video/plugin" }

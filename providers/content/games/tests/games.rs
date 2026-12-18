@@ -1,0 +1,340 @@
+//! The games content type: names, platforms from extensions, archives and folders, headers, and the suite.
+
+use std::io::{Cursor, Write};
+
+use areyto_api::ContentType;
+use areyto_api::guatiao::{Bytes, FromValue, List, Map};
+use areyto_api::kinds::content_type::{Probe, Recognition};
+use areyto_api::testing::mocks::MockStream;
+use areyto_api::testing::suites;
+use areyto_content_games::{Games, facet, kind, parse, read_header, zip_entries};
+use zip::ZipWriter;
+use zip::write::SimpleFileOptions;
+
+fn zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut w = ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, bytes) in entries {
+        w.start_file(*name, SimpleFileOptions::default())
+            .expect("an entry");
+        w.write_all(bytes).expect("its bytes");
+    }
+    w.finish().expect("an archive").into_inner()
+}
+
+/// A Game Boy image: Nintendo's logo, a title, and a colour flag when `color`.
+fn game_boy(title: &str, color: bool) -> Vec<u8> {
+    let mut rom = vec![0u8; 0x8000];
+    rom[0x104..0x10C].copy_from_slice(&[0xCE, 0xED, 0x66, 0x66, 0xCC, 0x0D, 0x00, 0x0B]);
+    rom[0x134..0x134 + title.len()].copy_from_slice(title.as_bytes());
+    if color {
+        rom[0x13F..0x143].copy_from_slice(b"AXVE");
+        rom[0x143] = 0x80;
+    }
+    rom
+}
+
+fn advance(title: &str, code: &str) -> Vec<u8> {
+    let mut rom = vec![0u8; 0x200];
+    rom[0x04..0x0C].copy_from_slice(&[0x24, 0xFF, 0xAE, 0x51, 0x69, 0x9A, 0xA2, 0x21]);
+    rom[0xA0..0xA0 + title.len()].copy_from_slice(title.as_bytes());
+    rom[0xAC..0xB0].copy_from_slice(code.as_bytes());
+    rom[0xB0..0xB2].copy_from_slice(b"01");
+    rom
+}
+
+fn probe(key: &str, head: Option<&[u8]>, siblings: &[&str]) -> Probe {
+    Probe {
+        name: key.rsplit('/').next().unwrap_or(key).to_string(),
+        key: key.to_string(),
+        head: head.map(|h| Bytes::from(h[..h.len().min(65536)].to_vec())),
+        siblings: siblings.iter().map(|s| s.to_string()).collect(),
+        ..Probe::default()
+    }
+}
+
+fn recognise(key: &str, head: Option<&[u8]>, siblings: &[&str]) -> Recognition {
+    Games
+        .recognise(probe(key, head, siblings))
+        .expect("a recognition")
+}
+
+fn text(hints: &Map, key: &str) -> Option<String> {
+    hints.get(key).and_then(|v| String::from_value(v).ok())
+}
+
+fn number(hints: &Map, key: &str) -> Option<i64> {
+    hints.get(key).and_then(|v| i64::from_value(v).ok())
+}
+
+fn words(hints: &Map, key: &str) -> Vec<String> {
+    hints
+        .get(key)
+        .and_then(|v| List::from_value(v).ok())
+        .map(|l| {
+            l.iter()
+                .filter_map(|v| String::from_value(v).ok())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[test]
+fn passes_the_content_type_suite() {
+    let rom = game_boy("TETRIS", false);
+    let probes = [
+        probe("gb/Tetris (W) [!].gb", Some(&rom), &[]),
+        probe("psx/Game (USA).cue", None, &["Game (USA) (Track 01).bin"]),
+        probe("Movies/Film (2010).mkv", None, &[]),
+    ];
+    suites::content_type(&Games, &probes).assert_ok();
+}
+
+#[test]
+fn goodtools_names_say_title_regions_and_flags() {
+    let name = parse("Addams Family, The (U) [!]");
+    assert_eq!(name.title, "The Addams Family");
+    assert_eq!(name.regions, ["usa"]);
+    assert_eq!(name.flags, ["verified"]);
+
+    let name = parse("1636 - Pokemon Fire Red (U)(Squirrels)");
+    assert_eq!(name.release, Some(1636));
+    assert_eq!(name.title, "Pokemon Fire Red");
+    assert_eq!(name.regions, ["usa"]);
+    assert!(name.flags.is_empty(), "a group's name is no flag: {name:?}");
+
+    let name = parse("Zelda no Densetsu (J) [T+Eng1.0_DD] [b2]");
+    assert_eq!(name.regions, ["japan"]);
+    assert_eq!(name.languages, ["en"]);
+    assert_eq!(name.flags, ["translation", "bad"]);
+
+    let name = parse("007 - The World is Not Enough (U) (C)");
+    assert_eq!(name.title, "007 - The World is Not Enough");
+    assert_eq!(name.release, None);
+    assert_eq!(name.flags, ["color"]);
+}
+
+#[test]
+fn no_intro_names_say_regions_languages_revision_and_disc() {
+    let name = parse("Diddy Kong Racing (USA) (En,Fr)");
+    assert_eq!(name.title, "Diddy Kong Racing");
+    assert_eq!(name.regions, ["usa"]);
+    assert_eq!(name.languages, ["en", "fr"]);
+
+    let name = parse("Legend of Zelda, The - A Link to the Past (USA, Europe) (Rev 1)");
+    assert_eq!(name.title, "The Legend of Zelda - A Link to the Past");
+    assert_eq!(name.regions, ["usa", "europe"]);
+    assert_eq!(name.revision.as_deref(), Some("1"));
+
+    let name = parse("Final Fantasy VII (USA) (Disc 2)");
+    assert_eq!(name.disc, Some(2));
+    let name = parse("Some Game (Japan) (Beta) (Proto)");
+    assert_eq!(name.flags, ["beta", "prototype"]);
+    // A title that only starts with digits keeps them.
+    assert_eq!(parse("10-Pin Bowling (U) (C)").title, "10-Pin Bowling");
+    assert_eq!(parse("1942 (J)").title, "1942");
+}
+
+#[test]
+fn a_platforms_own_extension_files_the_game_under_it() {
+    let r = recognise("roms/Banjo-Kazooie (USA).n64", None, &[]);
+    assert_eq!(r.item_kind, kind::GAME);
+    assert_eq!(r.confidence, 80);
+    let group = r.group.expect("a platform");
+    assert_eq!(
+        (group.kind.as_str(), group.key.as_str()),
+        (kind::PLATFORM, "n64")
+    );
+    assert_eq!(group.title, "Nintendo 64");
+    assert_eq!(text(&r.hints, "title").as_deref(), Some("Banjo-Kazooie"));
+    assert_eq!(
+        text(&r.hints, facet::PLATFORM).as_deref(),
+        Some("nintendo/n64")
+    );
+    assert_eq!(number(&r.hints, facet::GENERATION), Some(5));
+    assert_eq!(number(&r.hints, facet::LAUNCHED), Some(1996));
+    assert_eq!(words(&r.hints, facet::REGION), ["usa"]);
+}
+
+#[test]
+fn a_zip_is_filed_by_the_entry_inside_then_by_its_folder() {
+    let archive = zip(&[
+        ("readme.txt", b"hi"),
+        ("Wario Land 3 (J).gbc", &game_boy("WARIO", true)),
+    ]);
+    assert_eq!(
+        zip_entries(&archive),
+        ["readme.txt", "Wario Land 3 (J).gbc"]
+    );
+    let r = recognise("anything/Wario Land 3 (J).zip", Some(&archive), &[]);
+    assert_eq!(r.confidence, 75);
+    assert_eq!(r.group.expect("a platform").key, "gbc");
+
+    // The inside says nothing; the folder does.
+    let unknown = zip(&[("game.dat", b"x")]);
+    let r = recognise(
+        "public/games/gamegear/Aah! Harimanada (J).zip",
+        Some(&unknown),
+        &[],
+    );
+    assert_eq!(r.confidence, 60);
+    assert_eq!(r.group.expect("a platform").key, "gg");
+
+    // Neither does: not a game.
+    assert_eq!(
+        recognise("Documents/taxes.zip", Some(&unknown), &[]).confidence,
+        0
+    );
+}
+
+#[test]
+fn disc_images_need_their_folder_and_claim_their_tracks() {
+    let siblings = [
+        "Game (USA) (Track 01).bin",
+        "Game (USA) (Track 02).bin",
+        "Other.bin",
+        "cover.jpg",
+    ];
+    let r = recognise("PSX/Game (USA).cue", None, &siblings);
+    assert_eq!(r.group.expect("a platform").key, "ps1");
+    assert_eq!(
+        r.parts,
+        ["Game (USA) (Track 01).bin", "Game (USA) (Track 02).bin"]
+    );
+    // A track is its sheet's, not a game of its own.
+    let track = recognise("PSX/Game (USA) (Track 01).bin", None, &["Game (USA).cue"]);
+    assert_eq!(track.confidence, 0);
+    // An ISO outside a platform's folder may be anything.
+    assert_eq!(recognise("Downloads/linux.iso", None, &[]).confidence, 0);
+    assert_eq!(
+        recognise("ps2/Game (Europe).iso", None, &[])
+            .group
+            .expect("ps2")
+            .key,
+        "ps2"
+    );
+}
+
+#[test]
+fn the_first_disc_claims_the_later_ones() {
+    let siblings = [
+        "FF7 (USA) (Disc 2).chd",
+        "FF7 (USA) (Disc 3).chd",
+        "Other (USA) (Disc 2).chd",
+    ];
+    let first = recognise("psx/FF7 (USA) (Disc 1).chd", None, &siblings);
+    assert_eq!(
+        first.parts,
+        ["FF7 (USA) (Disc 2).chd", "FF7 (USA) (Disc 3).chd"]
+    );
+    assert_eq!(number(&first.hints, facet::DISC), Some(1));
+    let second = recognise(
+        "psx/FF7 (USA) (Disc 2).chd",
+        None,
+        &["FF7 (USA) (Disc 1).chd"],
+    );
+    assert_eq!(second.confidence, 50);
+}
+
+#[test]
+fn saves_collections_and_other_files_are_not_games() {
+    for key in [
+        "gba/1636 - Pokemon Fire Red (U)(Squirrels).srm",
+        "nes/NES Complete Romset.rar",
+        "wii/apps/boot.dol",
+        "Movies/Film (2010).mkv",
+        "gbc/readme",
+    ] {
+        assert_eq!(recognise(key, None, &[]).confidence, 0, "{key}");
+    }
+}
+
+#[test]
+fn headers_say_platform_title_and_code() {
+    let gb = read_header(&game_boy("TETRIS", false)).expect("a Game Boy header");
+    assert_eq!((gb.platform, gb.title.as_deref()), ("gb", Some("TETRIS")));
+    let gbc = read_header(&game_boy("POKEMON", true)).expect("a colour header");
+    assert_eq!((gbc.platform, gbc.code.as_deref()), ("gbc", Some("AXVE")));
+    let gba = read_header(&advance("POKEMON FIRE", "BPRE")).expect("an Advance header");
+    assert_eq!(
+        (gba.platform, gba.title.as_deref(), gba.code.as_deref()),
+        ("gba", Some("POKEMON FIRE"), Some("BPRE"))
+    );
+
+    let mut nes = vec![0u8; 16];
+    nes[..4].copy_from_slice(b"NES\x1a");
+    nes[6] = 0x10;
+    nes[7] = 0x20;
+    let nes = read_header(&nes).expect("an iNES header");
+    assert_eq!((nes.platform, nes.mapper), ("nes", Some(0x21)));
+
+    // A Nintendo 64 image in each byte order reads the same title.
+    let mut z64 = vec![0u8; 0x40];
+    z64[..4].copy_from_slice(&[0x80, 0x37, 0x12, 0x40]);
+    z64[0x20..0x2D].copy_from_slice(b"BANJO KAZOOIE");
+    z64[0x3B..0x3F].copy_from_slice(b"NBKE");
+    let v64: Vec<u8> = z64.chunks(2).flat_map(|c| [c[1], c[0]]).collect();
+    let n64: Vec<u8> = z64
+        .chunks(4)
+        .flat_map(|c| [c[3], c[2], c[1], c[0]])
+        .collect();
+    for image in [&z64, &v64, &n64] {
+        let h = read_header(image).expect("an N64 header");
+        assert_eq!(
+            (h.title.as_deref(), h.code.as_deref()),
+            (Some("BANJO KAZOOIE"), Some("NBKE"))
+        );
+    }
+
+    let mut gg = vec![0u8; 0x8000];
+    gg[0x7FF0..0x7FF8].copy_from_slice(b"TMR SEGA");
+    gg[0x7FFF] = 0x6C;
+    assert_eq!(read_header(&gg).expect("a Sega header").platform, "gg");
+    gg[0x7FFF] = 0x4C;
+    assert_eq!(read_header(&gg).expect("a Sega header").platform, "sms");
+
+    assert!(read_header(b"not a cartridge").is_none());
+}
+
+#[test]
+fn probing_reads_the_header_inside_a_zip() {
+    let archive = zip(&[
+        ("info.txt", b"x"),
+        ("Pokemon (U).gba", &advance("POKEMON FIRE", "BPRE")),
+    ]);
+    let probed = Games.probe(&mut MockStream::new(archive)).expect("probed");
+    assert_eq!(
+        text(&probed.facts, "entry").as_deref(),
+        Some("Pokemon (U).gba")
+    );
+    assert_eq!(text(&probed.facts, "format").as_deref(), Some("gba"));
+    assert_eq!(text(&probed.facts, facet::CODE).as_deref(), Some("BPRE"));
+    let platform = probed
+        .facets
+        .iter()
+        .find(|f| f.facet == facet::PLATFORM)
+        .expect("a platform");
+    assert_eq!(
+        String::from_value(&platform.value).ok().as_deref(),
+        Some("nintendo/gba")
+    );
+
+    let probed = Games
+        .probe(&mut MockStream::new(game_boy("TETRIS", false)))
+        .expect("probed");
+    assert_eq!(
+        text(&probed.facts, facet::INTERNAL_TITLE).as_deref(),
+        Some("TETRIS")
+    );
+    // An image with no header this knows is still probed, with no facts.
+    let bare = Games
+        .probe(&mut MockStream::new(b"homebrew".to_vec()))
+        .expect("probed");
+    assert!(bare.facts.is_empty() && bare.facets.is_empty());
+    let zipped = zip(&[("Frogs (PD).gg", b"homebrew")]);
+    let probed = Games.probe(&mut MockStream::new(zipped)).expect("probed");
+    assert_eq!(
+        text(&probed.facts, "entry").as_deref(),
+        Some("Frogs (PD).gg")
+    );
+    assert!(probed.facts.get("format").is_none());
+}

@@ -18,7 +18,7 @@ is no app or release yet.
 Planned:
 
 - **Any content type as an extension**, each a provider of [Guatiao](https://github.com/Boriken-Dev/guatiao) kinds,
-  written in Rust or any language Guatiao loads. The first are photos, books and comics, video, and packet captures.
+  written in Rust or any language Guatiao loads. The first are photos, books and comics, video, games, and packet captures.
 - **One shape for presenting anything**: live, recorded or static; a single item, a sequence of pages, a stream on a
   clock, or a container of parts. The app's player and views follow the shape, not the type.
 - **Classification each type chooses**: genre for films, protocol for captures, writer and story arc for comics,

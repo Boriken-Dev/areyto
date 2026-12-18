@@ -61,6 +61,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - `areyto-content-books`, books and comics as items: EPUBs as reflowable sequences of sections with their table of
   contents, direction and series; CBZ comics as fixed pages in pairs after the cover, with covers, double pages and
   bookmarks from `ComicInfo.xml`, placed in their series, volume and story arc; CBR and PDF recognised.
+- `areyto-content-games`, games as items: cartridge images, zipped images and disc images filed under their
+  platform (23, Atari 2600 to Nintendo 3DS) by extension, archive entry or folder, with the platform's maker,
+  generation and launch year as facets; GoodTools and No-Intro names read for title, regions, languages, revision,
+  disc and dump flags; a cue sheet's tracks and later discs as parts; cartridge headers (iNES, Game Boy, Advance,
+  DS, Nintendo 64, Mega Drive, Master System and Game Gear) read for the internal title and code, inside ZIPs too.
 - `areyto-content-video`, videos as items: movies, episodes placed in their seasons and series, and other videos,
   told apart by their release names; subtitles and further discs as parts; tracks, codecs, languages and length
   from Matroska, WebM, MP4 and QuickTime, passing over the media data.
