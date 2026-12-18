@@ -35,9 +35,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `write_metadata` is on), icons from a chain of sources, enrichment and content-hash jobs on the devices a compute
   profile allows (concurrency per device, `requires` order, idle reruns after a model changes, nothing sending
   content unless allowed), exact duplicates, playlists and each person's state of an item.
-- `areyto-kit`, what providers share: a source's byte stream read through `std::io`, io errors as provider errors
-  of the same meaning, and a written date (`2010`, `2010-07-16`, `2010:07:16 12:30:00`) as the span of time it names
-  and back.
+- `areyto-kit`, what providers share: a source's byte stream, or a key of the source lent to a metadata provider,
+  read through `std::io`; errors that keep their meaning across `std::io` in both directions; and a written date
+  (`2010`, `2010-07-16`, `2010:07:16 12:30:00`) as the span of time it names, and back.
 - `areyto-content-pcap`, packet captures as items: pcap and pcapng recognised by their magic, ring-buffer files
   grouped into a capture session, and a probe of link types, interfaces, packet count and capture time that reads
   through a fixed buffer and refuses a block larger than it.
@@ -49,6 +49,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - `areyto-metadata-nfo`, Kodi-style NFO files: found beside a film, an episode or a series folder; titles, plot,
   year, genres, tags, studios, ids, cast and crew, dates and an episode's season and number read; and written back
   changing only the elements the record speaks for.
+- `areyto-content-pictures`, pictures as items: JPEG, PNG, TIFF and RAW, WebP, HEIF, AVIF and GIF told by their
+  first bytes; a RAW and its JPEG grouped into a stack; the time taken, camera, lens, focal length, aperture and
+  ISO from EXIF; and, as embedded metadata, the GPS point the picture was taken at.
 
 ### Changed
 
