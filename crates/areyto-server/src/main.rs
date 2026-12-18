@@ -14,7 +14,9 @@ use areyto_server::api::Running;
 use areyto_server::config::{self, Loaded};
 use areyto_server::node::Node;
 use areyto_server::plugins::PluginHost;
+use areyto_server::worker::{self, Worker};
 use clap::{Parser, Subcommand};
+use core::sync::atomic::AtomicBool;
 
 /// The areyto media and capture catalog server.
 #[derive(Debug, Parser)]
@@ -42,6 +44,9 @@ enum Command {
         #[arg(long = "group")]
         groups: Vec<String>,
     },
+    /// Works for the server `[worker]` names: claims the jobs this node can run, runs them and sends back what they
+    /// found, until stopped.
+    Worker,
     /// Grants rights (`read`, `full`, `play.replay`, ...) to `group:<g>`, `account:<name>` or `any`.
     Grant {
         /// Who: `group:<g>`, `account:<name>`, `person:<id>` or `any`.
@@ -130,6 +135,50 @@ fn hold_leader(node: Arc<Node>, catalog: PathBuf, id: String, ttl: Duration) -> 
         .map_err(|e| e.to_string())
 }
 
+fn work(loaded: &Loaded) -> Result<(), String> {
+    let server = loaded
+        .config
+        .worker
+        .server
+        .clone()
+        .ok_or("`[worker] server` names no server")?;
+    let file = loaded
+        .worker_key_file()
+        .ok_or("`[worker] key_file` names no key file")?;
+    let key = std::fs::read_to_string(&file)
+        .map_err(|e| format!("{}: {e}", file.display()))?
+        .trim()
+        .to_string();
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let host = PluginHost::scan(&loaded.plugin_path(&exe));
+    let (providers, notices) = worker::providers(&host, &loaded.config.node.sources);
+    for notice in notices {
+        eprintln!("areyto: {notice}");
+    }
+    let devices = loaded.config.node.devices.clone();
+    let profile = if devices.is_empty() {
+        ComputeProfile::default()
+    } else {
+        ComputeProfile {
+            devices,
+            ..ComputeProfile::default()
+        }
+    };
+    let worker = Worker::new(
+        &server,
+        key,
+        loaded.config.node.identity(),
+        loaded.config.node.lease(),
+        profile,
+        Arc::new(providers),
+    );
+    let idle = Duration::from_secs(loaded.config.worker.idle_s.unwrap_or(5).max(1));
+    println!("working for {server} as {}", worker.node().id);
+    worker
+        .run_until(&AtomicBool::new(false), idle)
+        .map_err(|e| e.to_string())
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let loaded = match config::load(cli.config.as_deref()) {
@@ -152,6 +201,7 @@ fn main() -> ExitCode {
             Ok(())
         }
         Command::Serve => serve(&loaded),
+        Command::Worker => work(&loaded),
         Command::Key { name, groups } => access(&loaded).and_then(|access| {
             let groups: Vec<&str> = groups.iter().map(String::as_str).collect();
             let key = access.add_key(&name, &groups).map_err(|e| e.to_string())?;

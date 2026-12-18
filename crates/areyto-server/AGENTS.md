@@ -14,6 +14,7 @@ tokio, clap, serde, serde_json and base64. No `unsafe`.
 ```text
 areyto [--config PATH] check                 # prints the file read, listen, state and catalog paths
 areyto [--config PATH] serve                 # prints `listening on http://ADDR` once bound, then serves
+areyto [--config PATH] worker                # prints `working for URL as ID`, then claims and runs jobs until stopped
 areyto [--config PATH] key NAME [--group G]  # makes a bearer key (`ck_…`) for a new account; prints it once
 areyto [--config PATH] grant SUBJECT RIGHT…  # SUBJECT: group:<g> | account:<name> | person:<id> | any
 ```
@@ -26,16 +27,21 @@ Exit 0 on success, 1 with `areyto: <why>` on standard error. A fresh state direc
 pub const FILE: &str = "areyto/areyto.cfg";   pub const VARIABLE: &str = "AREYTO_CONFIG";
 pub const EXTENSIONS: [&str; 3] = ["cfg", "toml", "json"];
 pub const LISTEN: &str = "127.0.0.1:8650";    pub const CATALOG: &str = "catalog.db";
-pub struct Config { pub database: Database, pub server: Server, pub plugins: Plugins, pub node: Node }
+pub struct Config { pub database: Database, pub server: Server, pub plugins: Plugins, pub node: Node,
+                    pub worker: Worker }
 pub struct Database { pub path: Option<String> }                      // in the state directory
 pub struct Server { pub listen: String, pub state_dir: Option<String>, pub public_url: Option<String> }
 pub struct Plugins { pub path: Vec<String> }
 pub struct Node { pub id: String /* default_node_id() */, pub devices: Vec<DeviceLimit>, pub interfaces: Vec<Interface>,
-                  pub networks: Vec<String>, pub converters: Vec<String>, pub lease_s: u64 /* 60 */ }
+                  pub networks: Vec<String>, pub converters: Vec<String>, pub lease_s: u64 /* 60 */,
+                  pub sources: Vec<NodeSource> }   // a worker's own; a server's are its catalog's
+pub struct NodeSource { pub id: String, pub provider: String, pub settings: Value }
+pub struct Worker { pub server: Option<String>, pub key_file: Option<String>, pub idle_s: Option<u64> /* 5 */ }
 impl Node { pub fn identity(&self) -> areyto_core::nodes::Node; pub fn lease(&self) -> Duration /* >= 1 s */; }
 pub fn default_node_id() -> String;   // /etc/hostname, HOSTNAME or COMPUTERNAME, lowercased; else "local"
 pub struct Loaded { pub file: Option<PathBuf>, pub config: Config }
 impl Loaded { pub fn state_dir(&self) -> PathBuf; pub fn database(&self) -> PathBuf;
+              pub fn worker_key_file(&self) -> Option<PathBuf>;
               pub fn plugin_path(&self, exe: &Path) -> Vec<PathBuf>; }
 pub fn find(explicit: Option<&Path>) -> Result<Option<PathBuf>, ConfigError>;
 pub fn load(explicit: Option<&Path>) -> Result<Loaded, ConfigError>;
@@ -67,6 +73,8 @@ impl PluginHost {
     pub fn settings_keys(&self, id: &str) -> Option<Option<Vec<String>>>;
     pub fn build<K: ?Sized + Kind>(&self, id: &str, settings: Option<&Value>) -> Result<Arc<K>, PluginError>;
     pub fn assemble(&self, settings: &BTreeMap<String, Value>) -> Assembled;
+    pub fn register_local(&mut self, name: &str,
+                          library: fn(Host) -> Option<LibraryParts>) -> Result<(), String>;   // `local_providers!`'s
 }
 pub enum PluginError { NotFound(String), WrongKind(String), Unavailable(String) }
 pub struct Assembled { pub providers: Providers, pub tiles: Vec<(String, Arc<dyn Tiles>)>,
@@ -84,7 +92,8 @@ pub struct Assembled { pub providers: Providers, pub tiles: Vec<(String, Arc<dyn
 
 ```rust
 pub mod rights { LIST, VIEW, VIEW_SENSITIVE, PLAY, CAST, STREAM, SHARE, REPLAY, EXPORT, DOWNLOAD, EDIT_METADATA,
-                 CLASSIFY, REPLICATE, MANAGE: &str; READ ("list, view, play"), FULL: &str; ALL: [&str; 14];
+                 CLASSIFY, REPLICATE, MANAGE, NODE_WORK: &str; READ ("list, view, play"), FULL: &str;
+                 ALL: [&str; 15];
                  pub fn schema() -> &'static RightsSchema; }
 pub struct Who { pub person: String, pub name: String, pub groups: Vec<String> }
 pub struct Grant { pub subject: String, pub rights: Vec<String> }
@@ -179,6 +188,40 @@ is `{"error", "code"}` JSON; every answer has `X-Content-Type-Options: nosniff`,
 | `GET /api/v1/tiles` [list] | `{sets: [{set, id, title, format, min_zoom, max_zoom, attribution, offline}]}` |
 | `GET /api/v1/tiles/{set}/{z}/{x}/{y}` [list] | that set's tile, `Cache-Control: private, max-age=3600` |
 | `GET /api/v1/events` [list] | a WebSocket of JSON events, each with `seq`: `item.added`, `item.changed` (`item` a ref); to managers `task.done`; to a session's owner and managers `play.state`, `play.progress`, `play.ended`, `play.failed` (`session`, `item`); `lagged` `{missed}` to one that fell behind; pinged every 30 s |
+
+Worker routes, each [node.work]. A job's answer is taken only from the node holding its claim; any other gets 409 and
+the next holder's answer stands.
+
+| Route | Answer |
+| --- | --- |
+| `POST /api/v1/nodes/{id}/checkin` | 204; body a node record (`areyto_core::nodes::Node`) whose `id` is the path's |
+| `POST /api/v1/nodes/{id}/claim` | `{jobs: [{work, path}]}`; body `{limit, lease_s, idle}`; `work` a `jobs::Work`; `path` a ticketed stream of `work.bytes` when the node did not name `work.source`, else null; 404 before it checks in. The node is taken to reach every source the server has, through that stream |
+| `POST /api/v1/jobs/{id}/renew` | 204, 409; body `{node, lease_s}` |
+| `POST /api/v1/jobs/{id}/result` | 204, 409; body `{node, enrichment, model_version}` or `{node, hash}`; new parts get their jobs |
+| `POST /api/v1/jobs/{id}/fail` | 204, 409; body `{node, reason}` |
+
+A `node.work` key may act as any node id.
+
+## A worker (`worker`)
+
+```rust
+pub fn providers(host: &PluginHost, sources: &[NodeSource]) -> (Providers, Vec<String>);   // default settings
+pub struct Worker;
+impl Worker {
+    pub fn new(server: &str, key: String, node: areyto_core::nodes::Node, lease: Duration,
+               profile: ComputeProfile, providers: Arc<Providers>) -> Worker;   // node's devices: the profile's if none
+    pub fn node(&self) -> &areyto_core::nodes::Node;
+    pub fn check_in(&self) -> Result<(), WorkerError>;
+    pub fn work_once(&self) -> Result<usize, WorkerError>;          // jobs claimed; 0 when none it can run is left
+    pub fn run_until(&self, stop: &AtomicBool, idle: Duration) -> Result<(), WorkerError>;   // checks in first
+}
+pub enum WorkerError { Unreachable(String), Refused { status: u16, error: String } }   // never holds the key
+```
+
+- A batch is at most the node's total concurrency; each device's jobs run on as many threads as its concurrency;
+  claims are renewed every third of the lease while they run; a job whose claim lapsed is not answered.
+- Bytes come from a source in `[[node.sources]]`, built from its own settings, else through the stream `path` with
+  its ticket (ranges; a seek asks again). A job it cannot run (enricher not loaded, no device) is sent back failed.
 
 ## Gotchas
 

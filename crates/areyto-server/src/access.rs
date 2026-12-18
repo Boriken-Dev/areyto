@@ -59,8 +59,10 @@ pub mod rights {
     pub const REPLICATE: &str = "replicate";
     /// Change people, grants and the node's settings.
     pub const MANAGE: &str = "manage";
+    /// Work as a node: check in, claim jobs, read their items and send back what they found.
+    pub const NODE_WORK: &str = "node.work";
     /// Every right, in bit order.
-    pub const ALL: [&str; 14] = [
+    pub const ALL: [&str; 15] = [
         LIST,
         VIEW,
         VIEW_SENSITIVE,
@@ -75,6 +77,7 @@ pub mod rights {
         CLASSIFY,
         REPLICATE,
         MANAGE,
+        NODE_WORK,
     ];
     /// The alias for [`LIST`], [`VIEW`] and [`PLAY`].
     pub const READ: &str = "read";

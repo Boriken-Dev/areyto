@@ -34,6 +34,8 @@ serde_json = { workspace = true }
 sha2 = { workspace = true }
 tokio = { workspace = true }
 tokio-stream = { workspace = true }
+# `areyto worker`: the server's API and its streams.
+ureq = { workspace = true }
 
 [dev-dependencies]
 areyto-api = { workspace = true, features = ["testing"] }
@@ -42,7 +44,6 @@ etherparse = { workspace = true }
 pmtiles = { workspace = true, features = ["write"] }
 simple-dns = { workspace = true }
 tungstenite = { workspace = true }
-ureq = { workspace = true }
 # Every provider library, so Cargo builds each beside the tests that load it.
 areyto-content-audio-plugin = { path = "../../providers/content/audio/plugin" }
 areyto-content-books-plugin = { path = "../../providers/content/books/plugin" }

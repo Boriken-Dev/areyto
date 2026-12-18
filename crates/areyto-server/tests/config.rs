@@ -224,3 +224,36 @@ networks = ["lab"]
     assert!(!empty.node.identity().id.is_empty());
     assert_eq!(empty.node.lease(), core::time::Duration::from_secs(60));
 }
+
+#[test]
+fn a_worker_names_its_server_key_file_and_own_sources() {
+    let text = r#"
+[node]
+id = "gpu-box"
+
+[[node.sources]]
+id = "media"
+provider = "areyto_source_fs"
+settings = { root = "/mnt/media" }
+
+[worker]
+server = "http://media.lan:8650"
+key_file = "worker.key"
+"#;
+    let parsed = config::parse(Path::new("areyto.cfg"), text).expect("parsed");
+    assert_eq!(
+        parsed.worker.server.as_deref(),
+        Some("http://media.lan:8650")
+    );
+    assert_eq!(parsed.node.sources[0].provider, "areyto_source_fs");
+    // The node reaches the sources it names; the key file is taken from the file's folder.
+    assert_eq!(parsed.node.identity().sources, ["media"]);
+    let loaded = config::Loaded {
+        file: Some(std::path::PathBuf::from("/etc/areyto/areyto.cfg")),
+        config: parsed,
+    };
+    assert_eq!(
+        loaded.worker_key_file(),
+        Some(std::path::PathBuf::from("/etc/areyto/worker.key"))
+    );
+}

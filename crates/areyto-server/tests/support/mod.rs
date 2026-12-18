@@ -237,9 +237,15 @@ impl Answer {
 impl Lab {
     /// A node with no library yet.
     pub fn empty(name: &str) -> Lab {
+        Lab::linking(name, |_| {})
+    }
+
+    /// A node with no library yet whose plugin host also has what `link` registers.
+    pub fn linking(name: &str, link: fn(&mut PluginHost)) -> Lab {
         let plugins = plugins(&format!("{name}-plugins"));
         let media = Folder::new(&format!("{name}-media"));
-        let host = PluginHost::scan(core::slice::from_ref(&plugins.0));
+        let mut host = PluginHost::scan(core::slice::from_ref(&plugins.0));
+        link(&mut host);
         let store = SqliteStore::in_memory(Settings::default()).expect("a catalog");
         let access = Access::in_memory();
         let admin = access.add_key("admin", &["admin"]).expect("an admin key");
@@ -262,22 +268,27 @@ impl Lab {
     /// A node whose library `lab` holds `files`, scanned.
     pub fn with(name: &str, files: &[(&str, &[u8])]) -> Lab {
         let lab = Lab::empty(name);
+        lab.library(files);
+        lab.scan();
+        lab
+    }
+
+    /// Writes `files` and makes the source and the library `lab` over them, unscanned.
+    pub fn library(&self, files: &[(&str, &[u8])]) {
         for (file, bytes) in files {
-            lab.media.file(file, bytes);
+            self.media.file(file, bytes);
         }
-        let root = lab.media.0.to_string_lossy().into_owned();
-        let put = lab.put(
+        let root = self.media.0.to_string_lossy().into_owned();
+        let put = self.put(
             "/api/v1/sources/lab",
             &serde_json::json!({ "provider": "areyto_source_fs", "settings": { "root": root } }),
         );
         assert_eq!(put.status, 204, "{}", put.text());
-        let put = lab.put(
+        let put = self.put(
             "/api/v1/libraries/lab",
             &serde_json::json!({ "id": "lab", "name": "Lab", "sources": ["lab"] }),
         );
         assert_eq!(put.status, 204, "{}", put.text());
-        lab.scan();
-        lab
     }
 
     /// Scans the library `lab` and waits for the task; its report.

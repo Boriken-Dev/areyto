@@ -51,6 +51,9 @@ A fresh node grants the `admin` group every right; `areyto grant group:staff rea
 - **Libraries and sources** as records, each source's settings checked against its provider's schema (an unknown key
   is a `400` naming it), and every settings form made from a schema.
 - **Items**: queries with facet counts, parts, map clusters and tiles.
+- **Workers**: `areyto worker` is a node with no catalog. It checks in with a server, claims the jobs it can run
+  (a GPU box beside a NAS), reads their bytes from a mount it shares or through the stream API, and sends back what
+  they found, with a key holding `node.work`.
 - **Scans** as tasks: `POST /api/v1/libraries/{id}/scans` answers at once, and the task's report follows.
 - **Bytes, proxied**: `GET /api/v1/items/{ref}/stream` with a short-lived ticket or a key holding `play.stream`, with
   ranges; a part streams as its own slice.

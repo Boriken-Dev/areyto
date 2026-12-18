@@ -44,6 +44,8 @@ pub struct Config {
     pub plugins: Plugins,
     /// What this host offers to jobs.
     pub node: Node,
+    /// For `areyto worker`: the server it works for.
+    pub worker: Worker,
 }
 
 /// `[database]`.
@@ -88,7 +90,7 @@ pub struct Plugins {
 }
 
 /// `[node]`: this server as a node of its catalog.
-#[derive(Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Debug, Clone, PartialEq, ToValue, FromValue, Schema)]
 #[map(crate = ::areyto_api::guatiao, deny_unknown_fields, default)]
 pub struct Node {
     /// Its id among the catalog's nodes; unique per catalog. Default: the host's name ([`default_node_id`]).
@@ -104,6 +106,33 @@ pub struct Node {
     /// How long a job's claim, and the leader lease, last unless renewed, in seconds; renewed every third of it.
     /// Default 60.
     pub lease_s: u64,
+    /// For `areyto worker`: the catalog's sources it reads directly (a shared mount), each built here from its own
+    /// settings. A source not named is read through the server's stream API. A server's sources are its catalog's.
+    pub sources: Vec<NodeSource>,
+}
+
+/// `[[node.sources]]`: a source of the catalog, as this worker reaches it.
+#[derive(Debug, Clone, Default, PartialEq, ToValue, FromValue, Schema)]
+#[map(crate = ::areyto_api::guatiao, deny_unknown_fields, default)]
+pub struct NodeSource {
+    /// The catalog's id for it.
+    pub id: String,
+    /// The provider that reads it (`areyto_source_fs`).
+    pub provider: String,
+    /// That provider's settings, as here (`{ root = "/mnt/media" }`).
+    pub settings: Value,
+}
+
+/// `[worker]`: the server `areyto worker` claims jobs from.
+#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(crate = ::areyto_api::guatiao, deny_unknown_fields, default)]
+pub struct Worker {
+    /// The server's URL (`http://media.lan:8650`).
+    pub server: Option<String>,
+    /// A file holding a bearer key with the right `node.work`; relative to the configuration file's folder.
+    pub key_file: Option<String>,
+    /// How long it waits before asking again when no job is left, in seconds. Default 5.
+    pub idle_s: Option<u64>,
 }
 
 impl Default for Node {
@@ -115,6 +144,7 @@ impl Default for Node {
             networks: Vec::new(),
             converters: Vec::new(),
             lease_s: 60,
+            sources: Vec::new(),
         }
     }
 }
@@ -139,6 +169,7 @@ impl Node {
             interfaces: self.interfaces.clone(),
             networks: self.networks.clone(),
             converters: self.converters.clone(),
+            sources: self.sources.iter().map(|s| s.id.clone()).collect(),
             ..areyto_core::nodes::Node::default()
         }
     }
@@ -183,6 +214,15 @@ impl Loaded {
             Some(beside) if path.is_relative() => beside.join(path),
             _ => path,
         }
+    }
+
+    /// The worker's key file, resolved.
+    pub fn worker_key_file(&self) -> Option<PathBuf> {
+        self.config
+            .worker
+            .key_file
+            .as_deref()
+            .map(|f| self.resolve(f))
     }
 
     /// The state directory: the file's, else the user's data directory's `areyto`.

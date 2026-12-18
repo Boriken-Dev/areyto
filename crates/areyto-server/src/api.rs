@@ -37,6 +37,8 @@ use crate::node::{Audience, Kept, Node, SourceSetting, family};
 
 extern crate alloc;
 
+mod nodes;
+
 type Shared = Arc<Node>;
 type Answer = Result<Response, ApiError>;
 
@@ -82,6 +84,7 @@ pub fn router(node: Shared) -> Router {
         .route("/api/v1/tiles/{set}/{z}/{x}/{y}", get(tile))
         .route("/api/v1/events", get(events))
         .merge(crate::health::routes())
+        .merge(nodes::routes())
         .fallback(no_route)
         .layer(axum::middleware::map_response(refusals_as_json))
         .with_state(node)

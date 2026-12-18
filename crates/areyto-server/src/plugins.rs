@@ -224,6 +224,25 @@ impl PluginHost {
         Ok(Arc::from(Box::<K>::from(instance)))
     }
 
+    /// Registers providers this process links rather than loads (the `library` that `local_providers!` writes),
+    /// under `<name>`, beside the libraries the scan loaded.
+    ///
+    /// # Errors
+    ///
+    /// The registry's refusal, as text.
+    pub fn register_local(
+        &mut self,
+        name: &str,
+        library: fn(
+            areyto_api::guatiao::library::Host,
+        ) -> Option<areyto_api::guatiao::library::kind::LibraryParts>,
+    ) -> Result<(), String> {
+        self.registry
+            .register_local(name, library)
+            .map(drop)
+            .map_err(|e| e.to_string())
+    }
+
     /// Builds every provider of the kinds the core and the API take, each from its `settings`
     /// entry when it has one. Sources are not built here: a library names its sources with their
     /// settings ([`PluginHost::build`]).

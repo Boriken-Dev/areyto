@@ -68,6 +68,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   leases (`lease`, the `leader`). The scheduler runs through claims. A file catalog uses WAL and waits on locks.
 - The server's `[node]` (id, interfaces, networks, converters, `lease_s`), recorded at start, with the `leader` lease
   held on its own connection; `/healthz` and `/readyz`, answered without a key.
+- Remote workers: `areyto worker` checks in with a server, claims the jobs it can run, reads their bytes from a
+  source it mounts itself or through the stream API, renews its claims and sends back each result, with a key
+  holding the new right `node.work`; the server's routes `nodes/{id}/checkin`, `nodes/{id}/claim`,
+  `jobs/{id}/renew`, `jobs/{id}/result` and `jobs/{id}/fail` take an answer only from the claim's holder. The core
+  describes a claimed job for a node with no catalog (`jobs::describe`, `Work`) and writes its answer
+  (`Scheduler::accept`). `PluginHost::register_local` adds providers a host links.
 - `areyto-content-games`, games as items: cartridge images, zipped images and disc images filed under their
   platform (23, Atari 2600 to Nintendo 3DS) by extension, archive entry or folder, with the platform's maker,
   generation and launch year as facets; GoodTools and No-Intro names read for title, regions, languages, revision,
