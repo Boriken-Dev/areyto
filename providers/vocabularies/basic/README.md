@@ -1,8 +1,8 @@
-# areyto-vocabularies-basic
+# areyto-vocabulary-basic
 
 [![Version](https://img.shields.io/badge/version-planned-lightgrey.svg)](https://github.com/Boriken-Dev/areyto/blob/main/CHANGELOG.md#unreleased)
 [![Rust version](https://img.shields.io/badge/rust-1.100%2B-blue.svg)](https://github.com/Boriken-Dev/areyto/blob/main/Cargo.toml)
-[![Docs](https://img.shields.io/badge/docs-site-blue.svg)](https://boriken-dev.github.io/areyto/rust/areyto_vocabularies_basic/)
+[![Docs](https://img.shields.io/badge/docs-site-blue.svg)](https://boriken-dev.github.io/areyto/rust/areyto_vocabulary_basic/)
 [![CI](https://img.shields.io/github/actions/workflow/status/Boriken-Dev/areyto/test.yml)](https://github.com/Boriken-Dev/areyto/actions/workflows/test.yml)
 
 The vocabularies areyto starts with: film genres, IANA's service names, and the tree of network protocols a
@@ -24,7 +24,7 @@ areyto loads the `plugin/` library beside this crate. To use the provider in Rus
 
 ```toml
 [dependencies]
-areyto-vocabularies-basic = { git = "https://github.com/Boriken-Dev/areyto" }
+areyto-vocabulary-basic = { git = "https://github.com/Boriken-Dev/areyto" }
 ```
 
 No Cargo features.
@@ -33,7 +33,7 @@ No Cargo features.
 
 ```rust
 use areyto_api::Vocabulary;
-use areyto_vocabularies_basic::{Basic, IANA_SERVICES, PROTOCOL};
+use areyto_vocabulary_basic::{Basic, IANA_SERVICES, PROTOCOL};
 
 let https = Basic.lookup(IANA_SERVICES, "443/tcp").unwrap();
 assert_eq!(https[0].id, "https");
@@ -55,7 +55,7 @@ The full surface is in `AGENTS.md` beside this file.
 ## Development
 
 ```sh
-cargo test -p areyto-vocabularies-basic
+cargo test -p areyto-vocabulary-basic
 ```
 
 `data/iana-services.txt` is written from IANA's CSV by `data/refresh_iana.py`; to refresh it, download

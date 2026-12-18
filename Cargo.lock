@@ -159,18 +159,18 @@ dependencies = [
 ]
 
 [[package]]
-name = "areyto-vocabularies-basic"
+name = "areyto-vocabulary-basic"
 version = "0.0.0"
 dependencies = [
  "areyto-api",
 ]
 
 [[package]]
-name = "areyto-vocabularies-basic-plugin"
+name = "areyto-vocabulary-basic-plugin"
 version = "0.0.0"
 dependencies = [
  "areyto-api",
- "areyto-vocabularies-basic",
+ "areyto-vocabulary-basic",
 ]
 
 [[package]]

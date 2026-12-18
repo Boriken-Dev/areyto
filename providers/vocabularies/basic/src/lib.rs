@@ -222,7 +222,7 @@ fn vocabulary(id: &str) -> Result<&'static [Term], ProviderError> {
 
 /// Film genres, IANA's service names and the protocol tree, as a vocabulary provider.
 #[derive(Debug, Clone, Default, Provider)]
-#[provider(Vocabulary, crate = ::areyto_api::guatiao, id = "areyto_vocabularies_basic", name = "Basic vocabularies")]
+#[provider(Vocabulary, crate = ::areyto_api::guatiao, id = "areyto_vocabulary_basic", name = "Basic vocabularies")]
 pub struct Basic;
 
 impl Vocabulary for Basic {

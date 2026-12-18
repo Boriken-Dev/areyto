@@ -1,11 +1,11 @@
-# `areyto-vocabularies-basic` — API header
+# `areyto-vocabulary-basic` — API header
 
-Header-file-style reference for the `areyto-vocabularies-basic` crate: every public item with its signature,
+Header-file-style reference for the `areyto-vocabulary-basic` crate: every public item with its signature,
 contract and gotchas, so the crate can be used without reading its source. It ships inside the package and is
 self-contained. Development documentation lives with the source at <https://github.com/Boriken-Dev/areyto>.
 
 No Cargo features. MSRV: Rust 1.100. Depends on `areyto-api` only. No `unsafe`. `plugin/` beside it is the `cdylib`
-areyto loads: `areyto_api::guatiao::providers!(areyto_vocabularies_basic::Basic)`.
+areyto loads: `areyto_api::guatiao::providers!(areyto_vocabulary_basic::Basic)`.
 
 ## Items
 
@@ -15,7 +15,7 @@ pub const IANA_SERVICES: &str = "iana.services";
 pub const PROTOCOL: &str = "protocol";
 pub const PAGE: usize = 500;
 
-#[derive(Debug, Clone, Default, Provider)]   // Guatiao provider id `areyto_vocabularies_basic`, kind Vocabulary
+#[derive(Debug, Clone, Default, Provider)]   // Guatiao provider id `areyto_vocabulary_basic`, kind Vocabulary
 pub struct Basic;
 ```
 

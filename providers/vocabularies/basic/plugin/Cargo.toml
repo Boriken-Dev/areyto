@@ -1,6 +1,6 @@
 [package]
-name = "areyto-vocabularies-basic-plugin"
-description = "areyto-vocabularies-basic as a library areyto loads"
+name = "areyto-vocabulary-basic-plugin"
+description = "areyto-vocabulary-basic as a library areyto loads"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -14,7 +14,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 areyto-api = { workspace = true }
-areyto-vocabularies-basic = { path = ".." }
+areyto-vocabulary-basic = { path = ".." }
 
 [lints]
 workspace = true

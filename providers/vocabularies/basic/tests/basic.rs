@@ -4,7 +4,7 @@ use areyto_api::Vocabulary;
 use areyto_api::guatiao::Status;
 use areyto_api::kinds::vocabulary::Term;
 use areyto_api::testing::suites;
-use areyto_vocabularies_basic::{Basic, GENRE_FILM, IANA_SERVICES, PAGE, PROTOCOL};
+use areyto_vocabulary_basic::{Basic, GENRE_FILM, IANA_SERVICES, PAGE, PROTOCOL};
 
 fn all(id: &str) -> Vec<Term> {
     let mut out = Vec::new();

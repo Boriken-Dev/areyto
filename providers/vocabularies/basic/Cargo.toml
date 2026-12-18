@@ -1,5 +1,5 @@
 [package]
-name = "areyto-vocabularies-basic"
+name = "areyto-vocabulary-basic"
 description = "The vocabularies areyto starts with: film genres, IANA's service names and the tree of network protocols"
 version.workspace = true
 edition.workspace = true
