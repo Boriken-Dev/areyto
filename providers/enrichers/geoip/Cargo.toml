@@ -1,0 +1,25 @@
+[package]
+name = "areyto-enricher-geoip"
+description = "Where a capture's hosts are, from DB-IP's IP to City Lite: a point per public host, the capture's source and destination places"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+readme = "README.md"
+exclude = [".*", "*.local.*"]
+
+[dependencies]
+areyto-api = { workspace = true }
+areyto-kit = { workspace = true }
+areyto-content-pcap = { workspace = true }
+csv = { workspace = true }
+flate2 = { workspace = true }
+
+[dev-dependencies]
+areyto-api = { workspace = true, features = ["testing"] }
+areyto-kit = { workspace = true, features = ["fetch"] }
+etherparse = { workspace = true }
+flate2 = { workspace = true }
+
+[lints]
+workspace = true
