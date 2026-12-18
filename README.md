@@ -10,7 +10,8 @@ type**. Photos, books, comics, films and packet captures are extensions: each sa
 are shaped, and the core indexes, classifies, presents, converts and plays whatever they describe. Documentation:
 <https://boriken-dev.github.io/areyto/>.
 
-**Status: being built.** Only the extension contract exists so far; there is no server or app to run.
+**Status: being built.** The extension contract, the core, the first extensions and the `areyto` server exist; there
+is no app or release yet.
 
 ## Features
 
@@ -34,11 +35,18 @@ Planned:
 
 ## Installation
 
-Nothing to install yet.
+Nothing to install yet: build from source (see Development).
 
 ## Quick start
 
-None yet.
+```sh
+cargo build --workspace                       # the server, and each extension's library beside it
+target/debug/areyto key admin --group admin   # prints a bearer key, once
+target/debug/areyto serve                     # prints `listening on http://127.0.0.1:8650`
+curl -H "Authorization: Bearer <key>" http://127.0.0.1:8650/api/v1/plugins
+```
+
+`examples/config/areyto.cfg` shows the launch configuration; the server's README lists its routes.
 
 ## API overview
 

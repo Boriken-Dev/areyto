@@ -35,6 +35,26 @@ extension, and calls every extension through the same tables whether it is built
 Calls are synchronous: the server runs them off its async workers. A kind grows only by appending optional methods,
 and a model only by optional fields, so an extension built against an older `areyto-api` keeps loading.
 
+## The server
+
+`areyto` is one process: a node. It reads `areyto.cfg` (only what launching needs: the catalog, the listen address, the
+state directory, the plugin path and this host's devices) and keeps everything else as records in its catalog.
+
+- **Plugins.** One Guatiao registry lives as long as the process. A library is mapped only when it declares an areyto
+  or coqui kind, read from the file before mapping; a copy under another name is reported, never loaded twice; a
+  provider that cannot be built is a notice and the others load.
+- **People.** Bearer keys and password accounts come from coqui-access; rights (`list`, `view`, `play`,
+  `play.replay`, `export`, `manage`, ...) are granted to groups and accounts. Every route needs a key.
+- **Bytes are proxied.** A client never reaches a source: the server opens the item's bytes (a part's are its slice)
+  and serves them with ranges. A stream URL carries a short-lived ticket bound to one item, which is all a player or a
+  play target holds; stopping a session revokes it. An item is named in a path by its ref, an encoding of its id, so
+  no source path reaches a URL.
+- **Settings are forms.** A provider's settings, a library and a source are edited as values; each form comes from its
+  schema, so the server never hand-writes a settings screen.
+- **Scans run as tasks**, one at a time; the request answers at once and the report follows.
+- **Events** (an item added or changed, a task done, a play session's state) go out on a WebSocket, numbered so a
+  client can tell it missed some; a session's events reach only its owner and managers.
+
 ## Layout
 
 | path | what |
@@ -42,5 +62,5 @@ and a model only by optional fields, so an extension built against an older `are
 | `crates/areyto-api/` | the kinds an extension implements and the values that cross them |
 | `crates/areyto-core/` | the index, facets and query, scanning, pairing, jobs, chains, the play broker |
 | `crates/areyto-server/` | the `areyto` server: loads extensions, serves the API, streams and proxies |
-| `providers/<group>/<name>/` | one extension each, and its loadable `plugin/` |
+| `providers/<group>/<name>/` | one extension each, its loadable `plugin/`, and a program it ships |
 | `clients/app/` | the Flutter app |

@@ -5,8 +5,8 @@ photos, books, comics, films and packet captures are all extensions, and the cor
 plays whatever they describe.
 
 !!! note "Status"
-    areyto is being built. `areyto-api` declares the contract every extension implements, and `areyto-core` stores and
-    queries the catalog. There is no server or app to install yet.
+    areyto is being built. `areyto-api` declares the contract every extension implements, `areyto-core` stores and
+    queries the catalog, and the `areyto` server serves it over HTTP. There is no app or release to install yet.
 
 ## What it does
 
