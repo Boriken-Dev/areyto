@@ -54,7 +54,7 @@ assert_eq!(recognition.item_kind, kind::CAPTURE);
 | `Pcap` | the content type `pcap` (a Guatiao provider) |
 | `kind`, `facet` | its item kinds (`capture`, `capture_session`, `flow`) and facets (`link_type`, `packets`, `interfaces`) |
 | `walk` | the block walk: `walk`, `frames` (each `Frame`), `magic`, `link_name`, `time`, `BUFFER` |
-| `flow` | flows: `FlowKey`, `key`, `select`, and `slice` for a frame's layers |
+| `flow` | flows: `FlowKey`, `key`, `select`, `orient` for which end opened one, and `slice` for a frame's layers |
 
 The full surface is in `AGENTS.md` beside this file.
 

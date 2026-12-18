@@ -304,3 +304,32 @@ fn a_flow_key_is_written_lower_endpoint_first_and_read_back() {
         assert_eq!(bad.parse::<FlowKey>(), Err(NotAKey), "{bad:?}");
     }
 }
+
+#[test]
+fn a_flow_s_client_is_the_end_that_opened_it() {
+    use areyto_content_pcap::flow::orient;
+    let end = |s: &str| s.parse::<core::net::SocketAddr>().unwrap();
+    let (high, low) = (end("10.0.0.2:49152"), end("8.8.8.8:53"));
+    assert_eq!(orient(high, low, Some((true, false))), (high, low), "SYN");
+    assert_eq!(
+        orient(low, high, Some((true, true))),
+        (high, low),
+        "SYN-ACK"
+    );
+    assert_eq!(
+        orient(low, high, None),
+        (high, low),
+        "a reply from a well-known port"
+    );
+    assert_eq!(
+        orient(high, low, Some((false, true))),
+        (high, low),
+        "mid-flow, toward the well-known port"
+    );
+    let (a, b) = (end("10.0.0.2:5000"), end("10.0.0.3:6000"));
+    assert_eq!(
+        orient(b, a, None),
+        (b, a),
+        "no clue: the first frame's source"
+    );
+}

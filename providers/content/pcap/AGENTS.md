@@ -68,6 +68,9 @@ pub struct NotAKey;            // std::error::Error
 pub fn slice(link: i32, data: &[u8]) -> Option<etherparse::LaxSlicedPacket<'_>>;
 pub fn addresses(packet: &LaxSlicedPacket<'_>) -> Option<(IpAddr, IpAddr)>;              // source, destination
 pub fn endpoints(packet: &LaxSlicedPacket<'_>) -> Option<(&'static str, SocketAddr, SocketAddr)>;
+pub fn syn(packet: &LaxSlicedPacket<'_>) -> Option<(bool, bool)>;                       // TCP SYN, ACK
+pub fn orient(source: SocketAddr, destination: SocketAddr, syn: Option<(bool, bool)>)
+    -> (SocketAddr, SocketAddr);                                                         // client, server
 pub fn key(link: i32, data: &[u8]) -> Option<FlowKey>;
 pub fn select(reader: impl Read + Send, flow: &FlowKey) -> Result<Vec<u64>, Stop>;   // frame indexes
 ```
@@ -79,6 +82,8 @@ pub fn select(reader: impl Read + Send, flow: &FlowKey) -> Result<Vec<u64>, Stop
   (0 and 108, a four-byte family 2, 24, 28 or 30 in either byte order) and raw IP (101, 228, 229); any other link, or
   a frame too short for its link header, is `None`. Layers past one that does not parse are absent: etherparse's
   `stop_err` says where it stopped.
+- `orient` takes a flow's first frame: the end that sent a SYN is the client, else the end a SYN-ACK went to, else
+  the end facing a port below 1024 from a higher one, else the frame's source.
 - `select` walks the whole capture and answers the indexes, as `Frame::index` counts them, of the frames whose `key`
   is the flow's.
 

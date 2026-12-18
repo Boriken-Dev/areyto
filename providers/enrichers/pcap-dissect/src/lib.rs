@@ -101,21 +101,6 @@ fn root(link: i32) -> Result<Option<&'static str>, ()> {
     }
 }
 
-/// Which end of a new flow is the server: the end a SYN went to, else a well-known port facing a
-/// higher one, else the first frame's destination.
-fn orient(
-    source: SocketAddr,
-    destination: SocketAddr,
-    syn: Option<(bool, bool)>,
-) -> (SocketAddr, SocketAddr) {
-    match syn {
-        Some((true, false)) => (source, destination),
-        Some((true, true)) => (destination, source),
-        _ if source.port() < 1024 && destination.port() >= 1024 => (destination, source),
-        _ => (source, destination),
-    }
-}
-
 impl Dissection {
     fn host(&mut self, address: IpAddr, bytes: u64) {
         if self.hosts.len() >= MAX_FLOWS && !self.hosts.contains_key(&address) {
@@ -205,7 +190,7 @@ impl Dissection {
             if self.flows.len() >= MAX_FLOWS {
                 self.unfollowed += 1;
             } else {
-                let (client, server) = orient(source, destination, syn);
+                let (client, server) = flow::orient(source, destination, syn);
                 self.flows.insert(
                     key,
                     Flow {

@@ -134,6 +134,30 @@ pub fn endpoints(packet: &LaxSlicedPacket<'_>) -> Option<(&'static str, SocketAd
     ))
 }
 
+/// A sliced frame's TCP SYN and ACK flags; `None` when it is not TCP.
+pub fn syn(packet: &LaxSlicedPacket<'_>) -> Option<(bool, bool)> {
+    match packet.transport.as_ref()? {
+        TransportSlice::Tcp(tcp) => Some((tcp.syn(), tcp.ack())),
+        _ => None,
+    }
+}
+
+/// Which end of a flow is its client, from the flow's first frame: `(client, server)`. The end
+/// that sent a SYN, else the end a SYN-ACK went to, else the end facing a well-known port (below
+/// 1024) from a higher one, else the first frame's source.
+pub fn orient(
+    source: SocketAddr,
+    destination: SocketAddr,
+    syn: Option<(bool, bool)>,
+) -> (SocketAddr, SocketAddr) {
+    match syn {
+        Some((true, false)) => (source, destination),
+        Some((true, true)) => (destination, source),
+        _ if source.port() < 1024 && destination.port() >= 1024 => (destination, source),
+        _ => (source, destination),
+    }
+}
+
 /// A frame's flow key, when it is TCP or UDP over IP.
 pub fn key(link: i32, data: &[u8]) -> Option<FlowKey> {
     let packet = slice(link, data)?;
