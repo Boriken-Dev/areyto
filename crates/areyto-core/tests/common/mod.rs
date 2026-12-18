@@ -1,5 +1,9 @@
-//! What every core test builds on: a store in memory, items of the mock type, and layers written as an enricher or a
-//! person writes them.
+//! What every core test builds on: a store, items of the mock type, and layers written as an enricher or a person
+//! writes them.
+//!
+//! The store is SQLite in memory, or, when `AREYTO_TEST_POSTGRES_URL` names a PostgreSQL server whose user may create
+//! schemas, a schema of the test's own on that server, dropped when the store is: every suite runs on the backend
+//! the run chooses.
 #![allow(dead_code)]
 
 use areyto_api::facets::FacetValue;
@@ -9,13 +13,36 @@ use areyto_api::names;
 use areyto_api::place::{Geometry, PlaceValue};
 use areyto_api::shape::{Shape, structure, temporality};
 use areyto_api::time::TimeValue;
-use areyto_core::{Item, Settings, SqliteStore, Store};
+use areyto_core::{Item, Settings, SqlStore, Store};
 
 pub const ENRICHER: &str = "enricher:mock";
 pub const PERSON: &str = "person:a";
 
-pub fn store() -> SqliteStore {
-    SqliteStore::in_memory(Settings::default()).expect("a store in memory")
+/// The variable naming the PostgreSQL server the suites run on instead of SQLite.
+pub const POSTGRES_URL: &str = "AREYTO_TEST_POSTGRES_URL";
+
+/// The PostgreSQL server this run uses, if any.
+pub fn postgres_url() -> Option<String> {
+    std::env::var(POSTGRES_URL)
+        .ok()
+        .filter(|url| !url.is_empty())
+}
+
+pub fn store() -> SqlStore {
+    store_with(Settings::default())
+}
+
+/// A store of the test's own with `settings`, on the backend this run uses.
+pub fn store_with(settings: Settings) -> SqlStore {
+    match postgres_url() {
+        Some(url) => {
+            let schema = coqui_db::testing::TestSchema::create(&url).expect("a test schema");
+            SqlStore::connect(schema.location().as_str(), settings)
+                .expect("a store on PostgreSQL")
+                .holding(schema)
+        }
+        None => SqlStore::in_memory(settings).expect("a store in memory"),
+    }
 }
 
 /// An item of the mock content type.
@@ -28,7 +55,7 @@ pub fn item(id: &str) -> Item {
     )
 }
 
-pub fn add(store: &mut SqliteStore, ids: &[&str]) {
+pub fn add(store: &mut SqlStore, ids: &[&str]) {
     for id in ids {
         store.put_item(&item(id)).expect("the item is stored");
     }
@@ -107,7 +134,7 @@ pub mod index {
     use areyto_core::library::Library;
     use areyto_core::registry::Providers;
     use areyto_core::scan::{ScanReport, scan};
-    use areyto_core::{SqliteStore, Store};
+    use areyto_core::{SqlStore, Store};
 
     pub const SOURCE: &str = "mem";
     pub const LIBRARY: &str = "lib";
@@ -132,16 +159,12 @@ pub mod index {
         providers
     }
 
-    pub fn run_scan(
-        store: &mut SqliteStore,
-        providers: &Providers,
-        library: &Library,
-    ) -> ScanReport {
+    pub fn run_scan(store: &mut SqlStore, providers: &Providers, library: &Library) -> ScanReport {
         scan(store, providers, library).expect("a scan")
     }
 
     /// The id of the item scanned from `key`.
-    pub fn id_of(store: &SqliteStore, key: &str) -> String {
+    pub fn id_of(store: &SqlStore, key: &str) -> String {
         store
             .entries(SOURCE)
             .expect("entries")
@@ -412,26 +435,41 @@ pub mod index {
     }
 }
 
-/// A database file of a test's own, removed when the test ends, pass or fail.
-pub struct TempDb(pub std::path::PathBuf);
+/// A catalog of a test's own that several connections open: a SQLite file, or a schema on the PostgreSQL server this
+/// run uses. Removed when the test ends, pass or fail.
+pub struct TempDb {
+    path: std::path::PathBuf,
+    schema: Option<coqui_db::testing::TestSchema>,
+}
 
 impl TempDb {
     pub fn new(name: &str) -> TempDb {
         let path =
             std::env::temp_dir().join(format!("areyto-core-{name}-{}.sqlite", std::process::id()));
-        let db = TempDb(path);
+        let schema = postgres_url()
+            .map(|url| coqui_db::testing::TestSchema::create(&url).expect("a test schema"));
+        let db = TempDb { path, schema };
         db.remove();
         db
     }
 
     /// Another connection to the same catalog.
-    pub fn open(&self) -> SqliteStore {
-        SqliteStore::open(&self.0, areyto_core::Settings::default()).expect("a store on disk")
+    pub fn open(&self) -> SqlStore {
+        self.open_with(Settings::default())
+    }
+
+    /// Another connection to the same catalog, with `settings`.
+    pub fn open_with(&self, settings: Settings) -> SqlStore {
+        match &self.schema {
+            Some(schema) => SqlStore::connect(schema.location().as_str(), settings)
+                .expect("a store on PostgreSQL"),
+            None => SqlStore::open(&self.path, settings).expect("a store on disk"),
+        }
     }
 
     fn remove(&self) {
         for suffix in ["", "-wal", "-shm", "-journal"] {
-            let mut path = self.0.clone().into_os_string();
+            let mut path = self.path.clone().into_os_string();
             path.push(suffix);
             let _ = std::fs::remove_file(path);
         }

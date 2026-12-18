@@ -23,7 +23,7 @@ use areyto_core::jobs::{HASH, Scheduler};
 use areyto_core::profile::ComputeProfile;
 use areyto_core::query::{Query, Term, field, op};
 use areyto_core::registry::Providers;
-use areyto_core::{Error, Item, SqliteStore, Store, parts};
+use areyto_core::{Error, Item, SqlStore, Store, parts};
 use common::index::*;
 use common::{store, text};
 
@@ -128,7 +128,7 @@ impl Enricher for Watcher {
 }
 
 struct World {
-    store: SqliteStore,
+    store: SqlStore,
     providers: Providers,
     clip: String,
     parts: Arc<Mutex<Vec<Part>>>,
@@ -172,7 +172,7 @@ fn world(cut: Vec<Part>) -> World {
     }
 }
 
-fn ids(store: &SqliteStore, query: &Query) -> Vec<String> {
+fn ids(store: &SqlStore, query: &Query) -> Vec<String> {
     let mut ids = store.query(query).expect("a query").ids;
     ids.sort();
     ids
@@ -619,15 +619,21 @@ fn a_catalog_made_before_parts_opens_and_takes_them() {
     std::fs::create_dir_all(&dir).expect("a folder");
     let path = dir.join("old.db");
     {
-        let conn = rusqlite::Connection::open(&path).expect("a database");
-        conn.execute_batch(
-            "CREATE TABLE items (id TEXT PRIMARY KEY, content_type TEXT NOT NULL, item_kind TEXT NOT NULL, \
-             temporality TEXT NOT NULL, structure TEXT NOT NULL, title TEXT, library TEXT, parent TEXT, \
-             hash TEXT, item BLOB NOT NULL);",
-        )
+        let location =
+            coqui_db::Location::parse(&format!("sqlite://{}", path.display())).expect("a location");
+        let db = coqui_db::Database::builder(location)
+            .open()
+            .expect("a database");
+        db.write(|tx| {
+            tx.batch(
+                "CREATE TABLE items (id TEXT PRIMARY KEY, content_type TEXT NOT NULL, item_kind TEXT NOT NULL, \
+                 temporality TEXT NOT NULL, structure TEXT NOT NULL, title TEXT, library TEXT, parent TEXT, \
+                 hash TEXT, item BLOB NOT NULL);",
+            )
+        })
         .expect("the old table");
     }
-    let mut s = SqliteStore::open(&path, areyto_core::Settings::default()).expect("opened");
+    let mut s = SqlStore::open(&path, areyto_core::Settings::default()).expect("opened");
     common::add(&mut s, &["whole"]);
     let part = Item {
         part_of: Some(areyto_core::PartOf {

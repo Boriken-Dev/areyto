@@ -1,6 +1,10 @@
 //! The store every part of the core reads and writes through.
 
+mod postgres;
+pub mod sql;
 pub mod sqlite;
+
+pub use coqui_db::Dialect;
 
 use core::time::Duration;
 
@@ -214,7 +218,7 @@ pub trait Store: Send {
     /// whose needs `node` meets and none of whose `requires` is queued or running for its item;
     /// idle-priority jobs only when `idle`. A claimed job is `running`, held by `node` until now
     /// plus `lease`, its `attempts` counted. First, every claim that lapsed returns its job to the
-    /// queue. One claim at a time across every connection to the catalog.
+    /// queue. Times are the database's clock. No two claims, on any connections to the catalog, take one job.
     fn claim(&mut self, node: &Node, lease: Duration, limit: usize, idle: bool)
     -> Result<Vec<Job>>;
 

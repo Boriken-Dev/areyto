@@ -8,13 +8,22 @@ publish.workspace = true
 readme = "README.md"
 exclude = [".*", "*.local.*"]
 
+[features]
+default = ["sqlite"]
+# The catalog in a SQLite file or in memory.
+sqlite = ["coqui-db/sqlite"]
+# The catalog on a PostgreSQL server (`postgres://...`).
+postgres = ["coqui-db/postgres"]
+
 [dependencies]
 areyto-api = { workspace = true }
-rusqlite = { workspace = true }
+coqui-db = { workspace = true }
 sha2 = { workspace = true }
 
 [dev-dependencies]
 areyto-api = { workspace = true, features = ["testing"] }
+# A schema of each test's own on the PostgreSQL server `AREYTO_TEST_POSTGRES_URL` names.
+coqui-db = { workspace = true, features = ["sqlite", "testing"] }
 guatiao-serde = { workspace = true }
 
 [lints]

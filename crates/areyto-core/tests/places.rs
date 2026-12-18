@@ -4,7 +4,7 @@ mod common;
 
 use areyto_api::kinds::enricher::Enrichment;
 use areyto_core::query::{Query, Term, op};
-use areyto_core::{SqliteStore, Store};
+use areyto_core::{SqlStore, Store};
 use common::*;
 
 const POINTS: usize = 1_000;
@@ -23,7 +23,7 @@ fn points() -> Vec<(f64, f64)> {
         .collect()
 }
 
-fn catalog() -> (SqliteStore, Vec<(f64, f64)>) {
+fn catalog() -> (SqlStore, Vec<(f64, f64)>) {
     let mut s = store();
     let points = points();
     for (i, (lat, lon)) in points.iter().enumerate() {

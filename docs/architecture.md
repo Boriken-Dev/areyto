@@ -52,6 +52,8 @@ state directory, the plugin path and what this node has) and keeps everything el
   stops runs again elsewhere. One node at a time holds the `leader` lease for work that must run once. A worker (`areyto worker`) is a node with
   no catalog: it claims through the server's API with a key holding `node.work`, reads bytes from a mount it shares
   or through the stream API, and sends results back; a GPU box beside a NAS needs no shared database.
+- **The catalog.** One schema on SQLite (a file, in WAL) or PostgreSQL, through coqui-db; claims and leases are judged
+  on the database's clock, so nodes on several hosts sharing a PostgreSQL catalog agree on when a claim lapsed.
 - **Content fingerprints.** Duplicates are found by a fingerprint of three 1 MiB samples of each file (its start,
   middle and end) and its size, never by reading a file whole.
 - **Bytes are proxied.** A client never reaches a source: the server opens the item's bytes (a part's are its slice)

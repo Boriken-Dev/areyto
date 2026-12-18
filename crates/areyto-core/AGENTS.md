@@ -4,18 +4,19 @@ Header-file-style reference for the `areyto-core` crate: every public item with 
 so the crate can be used without reading its source. It ships inside the package and is self-contained. Development
 documentation lives with the source at <https://github.com/Boriken-Dev/areyto>.
 
-No Cargo features. MSRV: Rust 1.100. Depends on `areyto-api`, `rusqlite` 0.41 (SQLite bundled: built from source,
-FTS5 and R*Tree compiled in) and `sha2` 0.10.
+Features: `sqlite` (default; SQLite bundled through `coqui-db` and `rusqlite` 0.41: built from source, FTS5 and R*Tree
+compiled in) and `postgres` (PostgreSQL through `coqui-db`'s `tokio-postgres`; nothing of it is built without the
+feature). MSRV: Rust 1.100. Depends on `areyto-api`, `coqui-db` (pinned by commit) and `sha2` 0.10.
 
-Imports: the root re-exports `Item`, `PartOf`, `SqliteStore`, `Store`, `EntryRow`, `QueryResult`, `FacetCount`, and defines
+Imports: the root re-exports `Item`, `PartOf`, `SqlStore`, `SqliteStore`, `Store`, `EntryRow`, `QueryResult`, `FacetCount`, and defines
 `Error`, `Result` and `Settings`. Public modules: `access`, `collections`, `entities`, `facets`, `geocode`, `hash`, `icon`, `jobs`,
 `lease`, `library`, `merge`, `model`, `nodes`, `pair`, `parts`, `places`, `playlists`, `profile`, `query` (with `query::text`), `registry`,
-`scan`, `state`, `store` (with `store::sqlite`), `times`, `views`. The core names no content type: a test fails if its
+`scan`, `state`, `store` (with `store::sql`, `store::sqlite` and `store::Dialect`, coqui-db's), `times`, `views`. The core names no content type: a test fails if its
 source quotes one. It takes providers as the kinds' traits, never through a loader, and never opens a path.
 
 No `unsafe`: `#![forbid(unsafe_code)]`.
 
-## Store (`areyto_core::Store`, `store::sqlite::SqliteStore`)
+## Store (`areyto_core::Store`, `store::sql::SqlStore`)
 
 ```rust
 pub trait Store: Send {
@@ -115,15 +116,28 @@ pub trait Store: Send {
   returns its job to `queued`; then up to `limit` queued jobs, highest
   priority then oldest, whose `needs` `node` meets and none of whose `requires` is queued or running for its item
   (idle-priority ones only when `idle`), become `running`, held by `node.id` until now plus `lease`, `attempts` + 1
-  (a lapsed run counts, so its re-claim shows 2). Each claim, renewal, finish and lease change is one IMMEDIATE
-  transaction, so connections to one catalog never claim a job twice. `finish` writes the job as given, keeps its
-  `node` and clears `lease_until`, only while `node` holds it. `hold_lease` renews for its holder and, with
-  `take`, takes a free or lapsed lease.
+  (a lapsed run counts, so its re-claim shows 2). Each claim, renewal, finish and lease change is one write
+  transaction (IMMEDIATE on SQLite, READ COMMITTED on PostgreSQL), so connections to one catalog never claim a job
+  twice: on PostgreSQL a claim reads its candidates `FOR UPDATE SKIP LOCKED` (rows another claim holds are passed
+  over, so a claim meeting only those answers none) and writes each only while it is still `queued`; renewals,
+  finishes and leases lock their row. Times (`lease_until`, a lease's end, a node's `seen`) are the database's clock
+  in ms. `finish` writes the job as given, keeps its `node` and clears `lease_until`, only while `node` holds it.
+  `hold_lease` renews for its holder and, with `take`, takes a free or lapsed lease.
 - A file catalog uses WAL, writes in IMMEDIATE transactions, and waits up to 10 s for a lock held by another
   connection (opening included); one made before nodes gains
-  the `nodes` and `leases` tables and the jobs' `node` and `lease_until` columns when opened.
-- `SqliteStore::open(path: &Path, settings: Settings) -> Result<SqliteStore>` (the file is created if missing),
-  `SqliteStore::in_memory(settings)`, `compile_options() -> Result<Vec<String>>`.
+  the `nodes` and `leases` tables and the jobs' `node` and `lease_until` columns when opened, and a catalog made
+  before the schema was versioned opens as it is and gains the version table `catalog_version`. A newer build's
+  catalog is `Error::Database` (`SchemaNewer`).
+- `SqlStore::connect(location: &str, settings) -> Result<SqlStore>` takes `sqlite:PATH`, `sqlite::memory:` or
+  `postgres://user:password@host:port/db?sslmode=...` (coqui-db's locations; `verify-full` by default);
+  `SqlStore::open(path: &Path, settings)` (a SQLite file, created if missing), `SqlStore::in_memory(settings)`,
+  `dialect() -> Dialect`, `compile_options() -> Result<Vec<String>>` (SQLite's; empty on PostgreSQL).
+  `SqliteStore` is `SqlStore`'s other name. A database whose feature was not built is `Error::Database`
+  (`Unsupported`).
+- On PostgreSQL every text column is `COLLATE "C"` (orders by byte, as SQLite), text search is a `tsvector` with the
+  `simple` configuration (no stemming; a phrase is the words in order, but its words split where PostgreSQL's parser
+  splits them, which keeps a path or an address whole, and accents count), and places a `box` with a GiST index.
+  `UNDER` is `LIKE`, which SQLite matches ignoring ASCII case and PostgreSQL does not.
 
 ## Items and settings (`model`, root)
 
@@ -453,12 +467,15 @@ pub fn name_layer(providers: &Providers, layer: &mut Enrichment);
 
 ## Errors
 
-`Error::{Database(rusqlite::Error), Value(String), Invalid(String), NotFound(String), Provider(String)}`, `Display`
+`Error::{Database(coqui_db::Error), Value(String), Invalid(String), NotFound(String), Provider(String)}`, `Display`
 and `core::error::Error`; `Result<T>` is `Result<T, Error>`.
 
 ## Gotchas
 
-- A `Store` is `Send`, not `Sync`: one connection, one caller at a time.
+- A `Store` is `Send`, not `Sync`: one connection, one caller at a time. Its calls block; async code calls them
+  through `spawn_blocking`.
+- The tests run every suite on SQLite in memory, or on the PostgreSQL server `AREYTO_TEST_POSTGRES_URL` names (a
+  schema of each test's own); `tests/backends.rs` holds what differs and skips its PostgreSQL cases without it.
 - `NE` matches items with no value for the facet as well.
 - Times and buckets are UTC; a time zone in a `TimeValue` is kept but not applied.
 - An item's id is built from its library, source and key: moving an entry to another key makes another item.

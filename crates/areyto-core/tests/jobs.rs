@@ -11,7 +11,7 @@ use core::sync::atomic::Ordering;
 use areyto_core::jobs::{Scheduler, priority, state};
 use areyto_core::profile::{ComputeProfile, DeviceLimit};
 use areyto_core::registry::Providers;
-use areyto_core::{SqliteStore, Store};
+use areyto_core::{SqlStore, Store};
 use common::index::*;
 use common::store;
 
@@ -25,7 +25,7 @@ const FILES: [(&str, &str); 4] = [
 fn with(
     enrichers: Vec<TestEnricher>,
     files: &[(&str, &str)],
-) -> (SqliteStore, Providers, Vec<String>) {
+) -> (SqlStore, Providers, Vec<String>) {
     let src = source(files);
     let mut providers = providers(&src);
     for enricher in enrichers {

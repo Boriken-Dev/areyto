@@ -2,11 +2,9 @@
 
 mod common;
 
-use std::path::PathBuf;
-
+use areyto_core::Store;
 use areyto_core::collections::Collection;
 use areyto_core::query::{Query, Term, op};
-use areyto_core::{Settings, SqliteStore, Store};
 use common::*;
 
 #[test]
@@ -35,45 +33,18 @@ fn a_smart_collection_answers_its_query() {
     );
 }
 
-/// A database file of this test's own, removed when the test ends, pass or fail.
-struct TempDb(PathBuf);
-
-impl TempDb {
-    fn new(name: &str) -> TempDb {
-        let path =
-            std::env::temp_dir().join(format!("areyto-core-{name}-{}.sqlite", std::process::id()));
-        let db = TempDb(path);
-        db.remove();
-        db
-    }
-
-    fn remove(&self) {
-        for suffix in ["", "-wal", "-shm", "-journal"] {
-            let mut path = self.0.clone().into_os_string();
-            path.push(suffix);
-            let _ = std::fs::remove_file(path);
-        }
-    }
-}
-
-impl Drop for TempDb {
-    fn drop(&mut self) {
-        self.remove();
-    }
-}
-
 #[test]
 fn a_manual_collection_keeps_its_order_after_a_reopen() {
     let db = TempDb::new("collections");
     {
-        let mut s = SqliteStore::open(&db.0, Settings::default()).expect("a store on disk");
+        let mut s = db.open();
         add(&mut s, &["a", "b", "c"]);
         s.put_collection(&Collection::manual("mix", "Mix", true))
             .expect("stored");
         s.set_members("mix", &["c".to_string(), "a".to_string(), "b".to_string()])
             .expect("members");
     }
-    let s = SqliteStore::open(&db.0, Settings::default()).expect("reopened");
+    let s = db.open();
     assert_eq!(s.collection_items("mix").expect("members"), ["c", "a", "b"]);
     assert_eq!(
         s.collection("mix").expect("read").map(|c| c.name),

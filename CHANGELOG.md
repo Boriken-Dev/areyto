@@ -164,3 +164,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   reaches the map and the timeline.
 - The README describes areyto as a catalog of content of any kind rather than a media library; captures, books and
   comics are among its first content types.
+- `areyto-core`'s store is `SqlStore` over coqui-db, on SQLite (feature `sqlite`, the default; `SqliteStore` names it
+  there) or PostgreSQL (feature `postgres`, `SqlStore::connect("postgres://...")`): text by FTS5 or a `tsvector`,
+  places by an R*Tree or a `box`, claims and leases on the database's clock, the schema versioned. Catalog files open
+  unchanged. `Error::Database` holds a `coqui_db::Error`.

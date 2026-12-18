@@ -1,7 +1,9 @@
 //! Settings records: libraries, sources' settings and profiles kept in the catalog, one per family and id.
 
+mod common;
+
 use areyto_api::guatiao::{Map, Value};
-use areyto_core::{Settings, SqliteStore, Store};
+use areyto_core::Store;
 
 fn value(root: &str) -> Value {
     let mut map = Map::new();
@@ -11,7 +13,7 @@ fn value(root: &str) -> Value {
 
 #[test]
 fn a_setting_is_kept_replaced_listed_by_family_and_removed() {
-    let mut store = SqliteStore::in_memory(Settings::default()).expect("a store");
+    let mut store = common::store();
     assert_eq!(store.setting("source", "media").expect("read"), None);
     store
         .put_setting("source", "media", &value("/a"))
@@ -47,19 +49,16 @@ fn a_setting_is_kept_replaced_listed_by_family_and_removed() {
 
 #[test]
 fn settings_survive_reopening_the_catalog() {
-    let path = std::env::temp_dir().join(format!("areyto-settings-{}.db", std::process::id()));
-    let _ = std::fs::remove_file(&path);
+    let db = common::TempDb::new("settings");
     {
-        let mut store = SqliteStore::open(&path, Settings::default()).expect("a store");
+        let mut store = db.open();
         store
             .put_setting("library", "lab", &value("/lab"))
             .expect("put");
     }
-    let store = SqliteStore::open(&path, Settings::default()).expect("reopened");
+    let store = db.open();
     assert_eq!(
         store.setting("library", "lab").expect("read"),
         Some(value("/lab"))
     );
-    drop(store);
-    let _ = std::fs::remove_file(&path);
 }

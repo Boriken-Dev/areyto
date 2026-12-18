@@ -5,7 +5,8 @@
 //! replaces only its own and a person's rejection hides a value whoever wrote it, and answers one [`Query`](query::Query)
 //! model for search, filters, smart collections, the map, the timeline and the graph.
 //!
-//! [`SqliteStore`] is the store: SQLite with full-text search for text values and an R*Tree for places.
+//! [`SqlStore`] is the store, on SQLite (the `sqlite` feature, the default) or PostgreSQL (the `postgres` feature),
+//! with full-text search for text values and a spatial index for places; [`SqliteStore`] is its name on SQLite.
 //!
 //! Items come from [`scan`](scan::scan): a library's sources listed and diffed, each entry recognised by the content
 //! type surest of it, paired with metadata by the library's profile ([`pair`]), and given jobs that a
@@ -50,14 +51,15 @@ use areyto_api::guatiao::{FromValue, Schema, ToValue};
 struct ReadmeDoctests;
 
 pub use model::{Item, PartOf};
+pub use store::sql::SqlStore;
 pub use store::sqlite::SqliteStore;
 pub use store::{EntryRow, FacetCount, QueryResult, Store};
 
 /// What went wrong in the store.
 #[derive(Debug)]
 pub enum Error {
-    /// The database refused.
-    Database(rusqlite::Error),
+    /// The database refused, could not be reached, or its schema does not fit this build.
+    Database(coqui_db::Error),
     /// A value could not be written or read as a Guatiao value.
     Value(String),
     /// An argument the store does not accept: an unknown operator, a malformed range, a zoom past the setting.
@@ -89,8 +91,8 @@ impl core::error::Error for Error {
     }
 }
 
-impl From<rusqlite::Error> for Error {
-    fn from(e: rusqlite::Error) -> Error {
+impl From<coqui_db::Error> for Error {
+    fn from(e: coqui_db::Error) -> Error {
         Error::Database(e)
     }
 }

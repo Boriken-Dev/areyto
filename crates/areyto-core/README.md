@@ -30,7 +30,8 @@ the graph. Documentation:
   in `requires` order; a new model version queues reruns for idle time; exact duplicates by hash.
 - **Collections and playlists**: smart (a saved query) or manual collections, ordered playlists, each person's state
   of an item.
-- **SQLite**: built from source, with FTS5 for text and an R*Tree for places.
+- **SQLite or PostgreSQL**: SQLite built from source, with FTS5 for text and an R*Tree for places; or a PostgreSQL
+  server, with a `tsvector` for text and a `box` for places. Claims and leases keep the database's clock.
 
 ## Installation
 
@@ -39,7 +40,10 @@ the graph. Documentation:
 areyto-core = { git = "https://github.com/Boriken-Dev/areyto" }
 ```
 
-No Cargo features.
+| feature | what |
+| --- | --- |
+| `sqlite` (default) | the catalog in a SQLite file or in memory |
+| `postgres` | the catalog on a PostgreSQL server: `SqlStore::connect("postgres://...", settings)` |
 
 ## Quick start
 
@@ -65,7 +69,7 @@ assert_eq!(store.query(&text::parse("type:note label:dog")?)?.ids, ["a"]);
 
 | module | holds |
 | --- | --- |
-| `store` | the `Store` trait, `QueryResult`, `FacetCount`; `store::sqlite::SqliteStore` |
+| `store` | the `Store` trait, `QueryResult`, `FacetCount`; `store::sql::SqlStore` (also named `SqliteStore`) |
 | `model` | `Item` |
 | `query` | `Query`, `Term`, the operators and fields; `query::text` parses the text form |
 | `facets` | how values are indexed, and where a second meaning of a facet id is filed |

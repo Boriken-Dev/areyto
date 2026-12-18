@@ -3,9 +3,9 @@
 mod common;
 
 use areyto_api::guatiao::Timestamp;
+use areyto_core::Store;
 use areyto_core::playlists::{Playlist, PlaylistEntry};
 use areyto_core::state::UserState;
-use areyto_core::{Settings, SqliteStore, Store};
 
 fn entry(item: &str) -> PlaylistEntry {
     PlaylistEntry {
@@ -14,24 +14,11 @@ fn entry(item: &str) -> PlaylistEntry {
     }
 }
 
-fn path(name: &str) -> std::path::PathBuf {
-    std::env::temp_dir().join(format!("areyto-core-{name}-{}.sqlite", std::process::id()))
-}
-
-fn remove(path: &std::path::Path) {
-    for suffix in ["", "-wal", "-shm", "-journal"] {
-        let mut p = path.as_os_str().to_owned();
-        p.push(suffix);
-        let _ = std::fs::remove_file(p);
-    }
-}
-
 #[test]
 fn a_reordered_playlist_keeps_its_order_after_a_reopen() {
-    let db = path("playlists");
-    remove(&db);
+    let db = common::TempDb::new("playlists");
     {
-        let mut s = SqliteStore::open(&db, Settings::default()).expect("a store");
+        let mut s = db.open();
         let mut list = Playlist {
             id: "trip".to_string(),
             owner: Some("person:a".to_string()),
@@ -54,7 +41,7 @@ fn a_reordered_playlist_keeps_its_order_after_a_reopen() {
         };
         s.put_user_state(&state).expect("state");
     }
-    let s = SqliteStore::open(&db, Settings::default()).expect("reopened");
+    let s = db.open();
     let list = s.playlist("trip").expect("read").expect("the playlist");
     let order: Vec<&str> = list.entries.iter().map(|e| e.item.as_str()).collect();
     assert_eq!(order, ["c", "a", "b"]);
@@ -73,6 +60,4 @@ fn a_reordered_playlist_keeps_its_order_after_a_reopen() {
         (Some(42_000), 2, true, Some(4))
     );
     assert!(s.user_state("person:b", "a").expect("read").is_none());
-    drop(s);
-    remove(&db);
 }

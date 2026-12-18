@@ -6,10 +6,10 @@ use areyto_api::kinds::enricher::Enrichment;
 use areyto_api::names;
 use areyto_core::query::{Query, Term, op};
 use areyto_core::times::unit;
-use areyto_core::{SqliteStore, Store};
+use areyto_core::{SqlStore, Store};
 use common::*;
 
-fn catalog() -> SqliteStore {
+fn catalog() -> SqlStore {
     let mut s = store();
     add(&mut s, &["nov", "dec1", "dec2", "span"]);
     let times = [
@@ -112,11 +112,10 @@ fn during_matches_a_span_that_overlaps() {
 
 #[test]
 fn more_buckets_than_the_setting_are_refused() {
-    let mut s = SqliteStore::in_memory(areyto_core::Settings {
+    let mut s = store_with(areyto_core::Settings {
         max_buckets: 2,
         ..areyto_core::Settings::default()
-    })
-    .expect("a store");
+    });
     add(&mut s, &["long"]);
     let layer = Enrichment {
         times: vec![time(
