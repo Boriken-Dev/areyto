@@ -1,0 +1,19 @@
+[package]
+name = "areyto-metadata-xattr"
+description = "areyto metadata kept in extended attributes: user.areyto.<facet> read and written, user.xdg.* and user.dublincore.* read"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+readme = "README.md"
+exclude = [".*", "*.local.*"]
+
+[dependencies]
+areyto-api = { workspace = true }
+
+[dev-dependencies]
+areyto-api = { workspace = true, features = ["testing"] }
+areyto-source-fs = { path = "../../sources/fs" }
+
+[lints]
+workspace = true
