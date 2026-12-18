@@ -1,0 +1,108 @@
+//! Keys and the walk: a key is a path below the root, `/` between components, and the walk visits
+//! keys in the order of their components, so it can resume after any key.
+
+use std::fs::{self, Metadata};
+use std::io;
+use std::path::{Path, PathBuf};
+
+use areyto_api::error;
+use areyto_api::guatiao::library::ProviderError;
+
+/// Refuses a key that could name something outside the root: empty, a leading `/`, a backslash,
+/// a NUL, or an empty, `.` or `..` component.
+pub fn check(key: &str) -> Result<(), ProviderError> {
+    let bad = key.is_empty()
+        || key.contains(['\\', '\0'])
+        || key
+            .split('/')
+            .any(|part| part.is_empty() || part == "." || part == "..")
+        || (cfg!(windows) && key.contains(':'));
+    if bad {
+        return Err(error::bad_value(
+            "a key must be a relative path of plain names joined by '/'",
+        ));
+    }
+    Ok(())
+}
+
+/// The path `key` names below `root`, once the key is checked.
+pub fn path_of(root: &Path, key: &str) -> Result<PathBuf, ProviderError> {
+    check(key)?;
+    Ok(key
+        .split('/')
+        .fold(root.to_path_buf(), |path, part| path.join(part)))
+}
+
+/// A folder's children that are not symbolic links, and are named in UTF-8, by name.
+fn children(dir: &Path) -> io::Result<Vec<(String, Metadata)>> {
+    let mut found = Vec::new();
+    for item in fs::read_dir(dir)? {
+        let item = item?;
+        let Ok(name) = item.file_name().into_string() else {
+            continue;
+        };
+        // A write in progress: its bytes are not the file's until it is renamed into place.
+        if name.starts_with('.') && name.ends_with(".part") {
+            continue;
+        }
+        let meta = fs::symlink_metadata(item.path())?;
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        found.push((name, meta));
+    }
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(found)
+}
+
+/// Visits up to `limit` keys that come after `after` (every key when it is empty), in order.
+pub fn walk_after(
+    root: &Path,
+    after: &str,
+    limit: usize,
+    visit: &mut dyn FnMut(&str, &Metadata),
+) -> io::Result<()> {
+    let after: Vec<&str> = if after.is_empty() {
+        Vec::new()
+    } else {
+        after.split('/').collect()
+    };
+    let mut left = limit;
+    walk_dir(root, "", &after, &mut left, visit)
+}
+
+/// One folder's part of the walk. `after` is what is left of the resume key below this folder:
+/// children before its first component are skipped, the one equal to it is not listed again but
+/// its folder is descended with the rest, and later ones are visited whole.
+fn walk_dir(
+    dir: &Path,
+    prefix: &str,
+    after: &[&str],
+    left: &mut usize,
+    visit: &mut dyn FnMut(&str, &Metadata),
+) -> io::Result<()> {
+    for (name, meta) in children(dir)? {
+        if *left == 0 {
+            return Ok(());
+        }
+        let key = if prefix.is_empty() {
+            name.clone()
+        } else {
+            format!("{prefix}/{name}")
+        };
+        // A folder comes before its contents, so the resume key's own folders were listed already.
+        let (listed, rest): (bool, &[&str]) = match after.split_first() {
+            Some((first, _)) if name.as_str() < *first => continue,
+            Some((first, rest)) if name.as_str() == *first => (true, rest),
+            _ => (false, &[]),
+        };
+        if !listed {
+            visit(&key, &meta);
+            *left -= 1;
+        }
+        if meta.is_dir() {
+            walk_dir(&dir.join(&name), &key, rest, left, visit)?;
+        }
+    }
+    Ok(())
+}

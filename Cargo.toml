@@ -19,6 +19,8 @@ areyto-kit = { path = "crates/areyto-kit" }
 rusqlite = { version = "0.41", default-features = false, features = ["bundled", "cache"] }
 # Packet captures: pcap and pcapng read block by block into a buffer of a fixed size.
 pcap-parser = { version = "0.17", default-features = false }
+# Extended attributes on Unix file systems (`user.*`), through the platform calls.
+xattr = { version = "1.7", default-features = false }
 # Content hashes for exact duplicates: SHA-256, pure Rust.
 sha2 = { version = "0.10", default-features = false }
 
