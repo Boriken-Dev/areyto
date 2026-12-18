@@ -137,7 +137,7 @@ fn into_place(dest: &Path, write: impl FnOnce(&Path) -> io::Result<()>) -> io::R
 ///
 /// # Errors
 ///
-/// When the request fails or the answer is not a success, naming the URL and never the key.
+/// When the request fails or the answer is not a success, naming the URL without its query, and never the key.
 pub fn open(url: &str, bearer: Option<&str>) -> io::Result<impl Read + Send + 'static + use<>> {
     let mut request = ureq::get(url);
     if let Some(key) = bearer {
@@ -145,7 +145,7 @@ pub fn open(url: &str, bearer: Option<&str>) -> io::Result<impl Read + Send + 's
     }
     let response = request
         .call()
-        .map_err(|e| io::Error::other(format!("{url}: {e}")))?;
+        .map_err(|e| io::Error::other(format!("{}: {e}", shown(url))))?;
     Ok(response
         .into_body()
         .into_with_config()
@@ -153,10 +153,15 @@ pub fn open(url: &str, bearer: Option<&str>) -> io::Result<impl Read + Send + 's
         .reader())
 }
 
+/// `url` without its query, as an error names it: a query can carry a ticket.
+fn shown(url: &str) -> &str {
+    url.split_once('?').map_or(url, |(path, _)| path)
+}
+
 fn download(url: &str, part: &Path, limit: u64) -> io::Result<(String, u64)> {
     let mut response = ureq::get(url)
         .call()
-        .map_err(|e| io::Error::other(format!("{url}: {e}")))?;
+        .map_err(|e| io::Error::other(format!("{}: {e}", shown(url))))?;
     let mut body = response.body_mut().with_config().limit(limit).reader();
     let mut out = File::create(part)?;
     let mut hasher = Sha256::new();

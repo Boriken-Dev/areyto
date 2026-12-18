@@ -121,11 +121,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - `areyto_kit::capture` (feature `capture`): the capture walk and the pcapng and pcap writers, shared by the pcap type
   and the targets; `areyto_kit::fetch::open`, a URL's body read as it arrives.
 - `areyto_api::testing::http`, a test HTTP server, and `suites::EventLog`, a recording `PlayEvents`.
+- `areyto_kit::fetch` names a URL in an error without its query.
 - `areyto-core` settings records (`Store::put_setting`, `setting`, `settings`, `remove_setting`): libraries, sources
   and profiles kept in the catalog.
+- `areyto-target-export` takes its folder from its settings (`ExportConfig`), else `AREYTO_EXPORT_DIR`.
 
 ### Changed
 
+- `areyto-extcap` lists captures by item kind (`kind:capture`; `type` is a content type's id) and names each by its
+  ref.
 - The map's clusters count items, once per cell, rather than places.
 - `areyto-content-pcap`'s `walk` is `areyto_kit::capture`, re-exported.
 - `DerivedPart` is `Part`, with positions and times; the `pages` selector is `units`. The content type kind gains two

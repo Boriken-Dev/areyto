@@ -117,9 +117,9 @@ impl Node {
             .map_err(|e| e.to_string())
     }
 
-    /// The person's captures: (id, title).
+    /// The person's captures: (ref, title); the title is the item's id when it has none.
     fn captures(&self) -> Result<Vec<(String, String)>, String> {
-        let body = self.get(&format!("/api/v1/items?q={}", escape("type:capture")))?;
+        let body = self.get(&format!("/api/v1/items?q={}", escape("kind:capture")))?;
         let mut text = Vec::new();
         body.take(MAX_LIST + 1)
             .read_to_end(&mut text)
@@ -136,13 +136,14 @@ impl Node {
         Ok(items
             .iter()
             .filter_map(|item| {
-                let id = item.get("id")?.as_str()?.to_string();
+                let item_ref = item.get("ref")?.as_str()?.to_string();
                 let title = item
                     .get("title")
+                    .or_else(|| item.get("id"))
                     .and_then(serde_json::Value::as_str)
-                    .unwrap_or(&id)
+                    .unwrap_or(&item_ref)
                     .to_string();
-                Some((id, title))
+                Some((item_ref, title))
             })
             .collect())
     }

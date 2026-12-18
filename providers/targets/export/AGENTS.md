@@ -11,6 +11,8 @@ No Cargo features. MSRV: Rust 1.100. Depends on `areyto-api` and `areyto-kit` (f
 #[derive(Debug, Clone, Provider)]   // Guatiao provider id `areyto_target_export`, kind PlayTarget
 pub struct Export { /* private */ }
 impl Default for Export;            // the folder AREYTO_EXPORT_DIR names
+pub struct ExportConfig { pub folder: Option<String> }   // its settings (`config =`)
+impl TryFrom<ExportConfig> for Export;   // `folder`, else Default's
 impl Export { pub fn new(folder: Option<PathBuf>) -> Export; }
 pub const ID: &str = "export";
 pub const FOLDER_ENV: &str = "AREYTO_EXPORT_DIR";

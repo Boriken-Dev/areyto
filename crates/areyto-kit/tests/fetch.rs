@@ -150,3 +150,18 @@ fn the_latest_version_is_downloaded_and_its_digest_answered() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_failed_open_names_the_url_without_its_query() {
+    let port = TcpListener::bind("127.0.0.1:0")
+        .and_then(|l| l.local_addr())
+        .expect("a free port")
+        .port();
+    let url = format!("http://127.0.0.1:{port}/stream?ticket=secret");
+    let Err(error) = areyto_kit::fetch::open(&url, Some("key")) else {
+        panic!("nothing listens there");
+    };
+    let text = error.to_string();
+    assert!(text.contains(&format!("127.0.0.1:{port}/stream")), "{text}");
+    assert!(!text.contains("secret") && !text.contains("key"), "{text}");
+}

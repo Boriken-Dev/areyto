@@ -9,7 +9,7 @@ use areyto_kit::capture::{Frame, write};
 
 const EXTCAP: &str = env!("CARGO_BIN_EXE_areyto-extcap");
 const KEY: &str = "areyto-test-key-0123";
-const LIST: &str = "/api/v1/items?q=type%3Acapture";
+const LIST: &str = "/api/v1/items?q=kind%3Acapture";
 
 fn capture() -> Vec<u8> {
     let mut out = Vec::new();
@@ -32,11 +32,10 @@ fn capture() -> Vec<u8> {
 }
 
 fn node() -> Server {
-    let list =
-        r#"{"items":[{"id":"item:7","title":"Lab {capture}"},{"id":"item:8"},{"title":"no id"}]}"#;
+    let list = r#"{"items":[{"ref":"aXRlbTo3","id":"item:7","title":"Lab {capture}"},{"ref":"aXRlbTo4","id":"item:8"},{"title":"no ref"}]}"#;
     Server::start(vec![
         Route::new(LIST, list).with_key(KEY),
-        Route::new("/api/v1/items/item%3A7/stream", capture()).with_key(KEY),
+        Route::new("/api/v1/items/aXRlbTo3/stream", capture()).with_key(KEY),
     ])
 }
 
@@ -80,8 +79,8 @@ fn it_lists_the_person_s_captures_as_interfaces() {
         lines(&out),
         [
             "extcap {version=0.0.0}{help=https://github.com/Boriken-Dev/areyto}",
-            "interface {value=areyto-item:7}{display=areyto: Lab  capture }",
-            "interface {value=areyto-item:8}{display=areyto: item:8}",
+            "interface {value=areyto-aXRlbTo3}{display=areyto: Lab  capture }",
+            "interface {value=areyto-aXRlbTo4}{display=areyto: item:8}",
         ]
     );
     assert_eq!(node.requests(), [format!("GET {LIST} HTTP/1.1")]);
@@ -115,7 +114,7 @@ fn a_refused_key_or_no_node_is_an_error_that_never_shows_the_key() {
 
 #[test]
 fn it_answers_its_link_type_and_its_options() {
-    let interface = ["--extcap-interface", "areyto-item:7"];
+    let interface = ["--extcap-interface", "areyto-aXRlbTo3"];
     let dlts = extcap(None, None, &[&["--extcap-dlts"][..], &interface].concat());
     assert_eq!(
         lines(&dlts),
@@ -174,7 +173,7 @@ fn a_capture_is_written_into_the_fifo_wireshark_names() {
         Some(KEY),
         &[
             "--extcap-interface",
-            "areyto-item:7",
+            "areyto-aXRlbTo3",
             "--capture",
             "--extcap-capture-filter",
             "tcp port 80",
@@ -188,6 +187,6 @@ fn a_capture_is_written_into_the_fifo_wireshark_names() {
     assert_eq!(reading.join().expect("the reader"), capture());
     assert_eq!(
         node.requests(),
-        ["GET /api/v1/items/item%3A7/stream HTTP/1.1"]
+        ["GET /api/v1/items/aXRlbTo3/stream HTTP/1.1"]
     );
 }

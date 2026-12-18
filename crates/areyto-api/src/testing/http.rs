@@ -9,7 +9,7 @@ use std::sync::Mutex;
 /// One path and what it answers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Route {
-    /// The path with its query, as the request line names it: `/api/v1/items?q=type%3Acapture`.
+    /// The path with its query, as the request line names it: `/api/v1/items?q=kind%3Acapture`.
     pub path: String,
     /// The bearer key a request must carry; `None` answers anyone.
     pub key: Option<String>,

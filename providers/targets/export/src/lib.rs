@@ -1,7 +1,7 @@
 //! An item exported to a folder: the play target `export`.
 //!
 //! It writes the bytes of its ticketed input (the item, or a part's slice as the server cuts it)
-//! as a new file in the one folder the operator named ([`FOLDER_ENV`]). A file is never
+//! as a new file in the one folder the operator named (its settings' `folder`, else [`FOLDER_ENV`]). A file is never
 //! overwritten, and a name is a plain file name, never a path. Exports into a source go through
 //! the core instead, which holds the sources.
 
@@ -41,13 +41,22 @@ pub struct Options {
     pub name: Option<String>,
 }
 
+/// How the export target is set up.
+#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(crate = ::areyto_api::guatiao)]
+pub struct ExportConfig {
+    /// The folder exports are written into; absent, the one [`FOLDER_ENV`] names.
+    pub folder: Option<String>,
+}
+
 /// The export target.
 #[derive(Debug, Clone, Provider)]
 #[provider(
     PlayTarget,
     crate = ::areyto_api::guatiao,
     id = "areyto_target_export",
-    name = "Export to a folder"
+    name = "Export to a folder",
+    config = ExportConfig
 )]
 pub struct Export {
     folder: Option<PathBuf>,
@@ -57,6 +66,18 @@ impl Default for Export {
     /// The folder [`FOLDER_ENV`] names.
     fn default() -> Export {
         Export::new(std::env::var_os(FOLDER_ENV).map(PathBuf::from))
+    }
+}
+
+impl TryFrom<ExportConfig> for Export {
+    type Error = ProviderError;
+
+    /// Its `folder`, else [`FOLDER_ENV`]'s.
+    fn try_from(config: ExportConfig) -> Result<Export, ProviderError> {
+        Ok(match config.folder {
+            Some(folder) => Export::new(Some(PathBuf::from(folder))),
+            None => Export::default(),
+        })
     }
 }
 
