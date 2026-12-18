@@ -114,3 +114,39 @@ fn a_stale_file_is_replaced() {
     assert_eq!(std::fs::read(&dest).unwrap(), BODY);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn the_latest_version_is_downloaded_and_its_digest_answered() {
+    use areyto_kit::fetch::{Latest, fetch_latest};
+    let dir = scratch("latest");
+    let dest = dir.join("cities.txt");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(&dest, b"yesterday's").unwrap();
+    let file = Latest {
+        url: &serve_once(BODY.to_vec()),
+        max_size: BODY.len() as u64,
+    };
+    assert_eq!(
+        fetch_latest(&file, &dest).unwrap(),
+        (digest(), BODY.len() as u64)
+    );
+    assert_eq!(std::fs::read(&dest).unwrap(), BODY);
+
+    let file = Latest {
+        url: &serve_once([BODY, b"!"].concat()),
+        max_size: BODY.len() as u64,
+    };
+    let error = fetch_latest(&file, &dest).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::InvalidData, "{error}");
+    assert_eq!(
+        std::fs::read(&dest).unwrap(),
+        BODY,
+        "the last good download stays"
+    );
+    assert_eq!(
+        std::fs::read_dir(&dir).unwrap().count(),
+        1,
+        "no partial file left"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

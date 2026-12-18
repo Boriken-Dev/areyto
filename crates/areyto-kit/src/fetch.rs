@@ -66,16 +66,63 @@ pub fn fetch(pin: &Pinned<'_>, dest: &Path) -> io::Result<Fetched> {
     if dest.is_file() && verify(pin, dest)? {
         return Ok(Fetched::Kept);
     }
+    into_place(dest, |part| {
+        // One byte past the pinned size is enough to know the file is not the pinned one.
+        let (digest, size) = download(pin.url, part, pin.size + 1)?;
+        if size != pin.size || digest != pin.sha256 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "{}: expected {} bytes with SHA-256 {}, got {}{size} bytes with SHA-256 {digest}",
+                    pin.url,
+                    pin.size,
+                    pin.sha256,
+                    if size > pin.size { "more than " } else { "" }
+                ),
+            ));
+        }
+        Ok(())
+    })?;
+    Ok(Fetched::Downloaded)
+}
+
+/// A file published only as its latest version (a data set regenerated daily), which no digest
+/// can pin: at most `max_size` bytes are accepted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Latest<'a> {
+    /// Where it is fetched from.
+    pub url: &'a str,
+    /// The most bytes it may have.
+    pub max_size: u64,
+}
+
+/// Downloads the latest version of a file into `dest`, replacing what was there only when the
+/// whole download arrived, and answers its SHA-256 and size so they can be recorded. A body past
+/// `max_size` is deleted and is an `InvalidData` error.
+pub fn fetch_latest(file: &Latest<'_>, dest: &Path) -> io::Result<(String, u64)> {
+    let mut found = (String::new(), 0);
+    into_place(dest, |part| {
+        let (digest, size) = download(file.url, part, file.max_size + 1)?;
+        if size > file.max_size {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("{}: more than {} bytes", file.url, file.max_size),
+            ));
+        }
+        found = (digest, size);
+        Ok(())
+    })?;
+    Ok(found)
+}
+
+/// Runs `write` on `<dest>.part` and moves it to `dest` when it succeeds; deletes it when not.
+fn into_place(dest: &Path, write: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent)?;
     }
     let part = partial(dest);
-    let result = download(pin, &part);
-    match result {
-        Ok(()) => {
-            fs::rename(&part, dest)?;
-            Ok(Fetched::Downloaded)
-        }
+    match write(&part) {
+        Ok(()) => fs::rename(&part, dest),
         Err(e) => {
             let _ = fs::remove_file(&part);
             Err(e)
@@ -83,16 +130,12 @@ pub fn fetch(pin: &Pinned<'_>, dest: &Path) -> io::Result<Fetched> {
     }
 }
 
-fn download(pin: &Pinned<'_>, part: &Path) -> io::Result<()> {
-    let mut response = ureq::get(pin.url)
+/// Downloads `url` into `part`, reading at most `limit` bytes, and answers its digest and size.
+fn download(url: &str, part: &Path, limit: u64) -> io::Result<(String, u64)> {
+    let mut response = ureq::get(url)
         .call()
-        .map_err(|e| io::Error::other(format!("{}: {e}", pin.url)))?;
-    // One byte past the pinned size is enough to know the file is not the pinned one.
-    let mut body = response
-        .body_mut()
-        .with_config()
-        .limit(pin.size + 1)
-        .reader();
+        .map_err(|e| io::Error::other(format!("{url}: {e}")))?;
+    let mut body = response.body_mut().with_config().limit(limit).reader();
     let mut out = File::create(part)?;
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 64 * 1024];
@@ -100,8 +143,8 @@ fn download(pin: &Pinned<'_>, part: &Path) -> io::Result<()> {
     loop {
         let n = match body.read(&mut buf) {
             Ok(n) => n,
-            // The body limit: more bytes than pinned.
-            Err(_) if size > pin.size => break,
+            // The body limit was reached: the caller sees a size at the limit.
+            Err(_) if size >= limit => break,
             Err(e) => return Err(e),
         };
         if n == 0 {
@@ -110,23 +153,10 @@ fn download(pin: &Pinned<'_>, part: &Path) -> io::Result<()> {
         hasher.update(&buf[..n]);
         out.write_all(&buf[..n])?;
         size += n as u64;
-        if size > pin.size {
+        if size >= limit {
             break;
         }
     }
     out.sync_all()?;
-    let digest = hex(&hasher.finalize());
-    if size != pin.size || digest != pin.sha256 {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!(
-                "{}: expected {} bytes with SHA-256 {}, got {}{size} bytes with SHA-256 {digest}",
-                pin.url,
-                pin.size,
-                pin.sha256,
-                if size > pin.size { "more than " } else { "" }
-            ),
-        ));
-    }
-    Ok(())
+    Ok((hex(&hasher.finalize()), size))
 }

@@ -82,6 +82,8 @@ pub enum Fetched { Kept, Downloaded }                                          /
 pub fn fetch(pin: &Pinned<'_>, dest: &Path) -> io::Result<Fetched>;
 pub fn verify(pin: &Pinned<'_>, path: &Path) -> io::Result<bool>;
 pub fn sha256(reader: impl Read) -> io::Result<(String, u64)>;                  // lowercase hex, size
+pub struct Latest<'a> { pub url: &'a str, pub max_size: u64 }                  // Copy, Eq
+pub fn fetch_latest(file: &Latest<'_>, dest: &Path) -> io::Result<(String, u64)>;   // digest, size
 ```
 
 - `fetch`: `Kept` when `dest` already has the pinned size and digest (no request is made). Otherwise creates `dest`'s
@@ -89,6 +91,9 @@ pub fn sha256(reader: impl Read) -> io::Result<(String, u64)>;                  
   digest match: `Downloaded`. A mismatch deletes the `.part` file and is `InvalidData`, naming the URL, the pinned and
   the received size and digest; a failed request is an `Other` error naming the URL. `fetch` writes nothing to `dest`
   but the pinned file; a stale `dest` stays until a download succeeds.
+- `fetch_latest`: for data published only as its latest version (regenerated daily), which no digest can pin. Always
+  downloads into `<dest>.part`, reading at most `max_size + 1` bytes; past `max_size` it is deleted and is
+  `InvalidData`, leaving `dest` as it was. Otherwise renames it to `dest` and answers its SHA-256 and size, to record.
 - Redirects are followed (GitHub's release and LFS addresses redirect); the body is read without a gzip layer.
 
 ## Gotchas

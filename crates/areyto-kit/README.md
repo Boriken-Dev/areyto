@@ -54,7 +54,7 @@ assert_eq!(tail, "789");
 | `KeyReader` | a key of a lent `SourceAccess` as `Read + Seek`: `new`, `position` |
 | `from_io` | an `io::Error` as a `ProviderError` |
 | `dates::parse`, `dates::date`, `dates::Span`, `dates::day` | a written date as the span it names: start, end, precision; a time as its day |
-| `fetch::fetch`, `Pinned`, `Fetched`, `sha256`, `verify` | (feature `fetch`) a file from a pinned address, checked before it is kept |
+| `fetch::fetch`, `Pinned`, `Fetched`, `fetch_latest`, `Latest`, `sha256`, `verify` | (feature `fetch`) a file from a pinned address, checked before it is kept |
 
 The full surface is in `AGENTS.md` beside this file.
 
