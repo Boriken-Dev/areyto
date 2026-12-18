@@ -1,0 +1,16 @@
+[
+  {"path": "Film Title (2010).mkv", "kind": "movie", "title": "Film Title", "year": 2010},
+  {"path": "Show/Season 1/Show S01E02.mkv", "kind": "episode", "title": "Show", "season": 1, "episodes": [2]},
+  {"path": "Show.1x02.mkv", "kind": "episode", "title": "Show", "season": 1, "episodes": [2]},
+  {"path": "Show/Season 01/Show - S01E02 - Pilot.mkv", "kind": "episode", "title": "Show", "season": 1, "episodes": [2], "episode_title": "Pilot"},
+  {"path": "Show (2019)/Season 2/Show (2019) S02E10E11.mkv", "kind": "episode", "title": "Show", "year": 2019, "season": 2, "episodes": [10, 11]},
+  {"path": "Show/Specials/Show S00E01.mkv", "kind": "episode", "title": "Show", "season": 0, "episodes": [1]},
+  {"path": "Anime/[Group] Anime - 12 [1080p].mkv", "kind": "episode", "title": "Anime", "episodes": [12]},
+  {"path": "Movies/Blade Runner 2049 (2017)/Blade Runner 2049 (2017).mkv", "kind": "movie", "title": "Blade Runner 2049", "year": 2017},
+  {"path": "2001 A Space Odyssey (1968).mkv", "kind": "movie", "title": "2001 A Space Odyssey", "year": 1968},
+  {"path": "Movie.2024.1080p.BluRay.x264-GROUP.mkv", "kind": "movie", "title": "Movie", "year": 2024},
+  {"path": "Film Title (2010)-cd2.avi", "kind": "movie", "title": "Film Title", "year": 2010, "disc": 2},
+  {"path": "Film Title (2010) - part1.mkv", "kind": "movie", "title": "Film Title", "year": 2010, "disc": 1},
+  {"path": "Documentary.2019.12.25.mkv", "kind": "video", "date": "2019-12-25"},
+  {"path": "Home video 2023-07-04.mp4", "kind": "video", "date": "2023-07-04"}
+]

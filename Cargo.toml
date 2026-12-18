@@ -27,6 +27,14 @@ quick-xml = { version = "0.42", default-features = false }
 kamadak-exif = { version = "0.6", default-features = false }
 # ZIP archives (EPUB, CBZ), deflate only, through zlib-rs: no C.
 zip = { version = "9.10", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+# Release names of movies and episodes (`Show S01E02`), without its command line.
+hunch = { version = "2.1", default-features = false }
+# Matroska and WebM headers and tracks.
+matroska-demuxer = { version = "0.8", default-features = false }
+# MP4 and QuickTime boxes, read (`moov`) and, in tests, written.
+mp4-atom = { version = "0.17", default-features = false }
+# JSON test vectors.
+serde_json = { version = "1", default-features = false, features = ["std"] }
 # Content hashes for exact duplicates: SHA-256, pure Rust.
 sha2 = { version = "0.10", default-features = false }
 

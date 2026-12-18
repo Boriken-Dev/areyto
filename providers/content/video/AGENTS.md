@@ -1,0 +1,106 @@
+# `areyto-content-video` — API header
+
+Header-file-style reference for the `areyto-content-video` crate: every public item with its signature, contract and
+gotchas, so the crate can be used without reading its source. It ships inside the package and is self-contained.
+Development documentation lives with the source at <https://github.com/Boriken-Dev/areyto>.
+
+No Cargo features. MSRV: Rust 1.100. Depends on `areyto-api`, `areyto-kit`, `hunch` 2.1 (without its command line),
+`matroska-demuxer` 0.8 and `mp4-atom` 0.17. No `unsafe`. `plugin/` beside it is the `cdylib` areyto loads:
+`areyto_api::guatiao::providers!(areyto_content_video::Video)`.
+
+## Constants
+
+```rust
+pub const ID: &str = "video";
+pub const EXTENSIONS: &[&str];           // mkv webm mp4 m4v mov avi ts m2ts mts wmv mpg mpeg flv ogv 3gp
+pub const SUBTITLE_EXTENSIONS: &[&str];  // srt ass ssa vtt sub idx sup
+pub const MAX_MOOV: u64 = 64 * 1024 * 1024;
+pub mod kind { MOVIE = "movie", EPISODE = "episode", SEASON = "season", SERIES = "series", VIDEO = "video" }
+```
+
+## Names
+
+```rust
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Name {
+    pub kind: &'static str,            // kind::MOVIE, EPISODE or VIDEO
+    pub title: Option<String>,         // the movie's, or the episode's series'
+    pub year: Option<i32>,
+    pub season: Option<u32>,
+    pub episodes: Vec<u32>,            // several for a file holding a run (`S02E10E11`)
+    pub episode_title: Option<String>,
+    pub date: Option<String>,          // `YYYY-MM-DD`
+    pub disc: Option<u32>,
+}
+pub fn parse(path: &str) -> Name;
+pub fn parts(file: &str, siblings: &[String]) -> Vec<String>;
+```
+
+- `parse`: `path` is a key with its folders (`Show/Season 1/Show S01E02.mkv`); hunch reads it, then:
+  - a file stem that is exactly `Title (YYYY)`, after any disc suffix, with no `SxxEyy` or `NxNN`, is a movie with
+    that title and year, whatever hunch read in the title (`Blade Runner 2049 (2017)` is no S20E49);
+  - an episode is one with at least one episode number; with a date and no season, the date's day is not one, so
+    `Show.2019.12.25` is a `video` with its date;
+  - a movie by hunch needs a title and either a year or more than low confidence; anything else is a `video`.
+  - `disc`: a stem ending `-cd2`, `.part1`, ` disc3` (`cd`, `dvd`, `disc`, `disk`, `part`, `pt`, after `-`, `_`,
+    `.` or a space, then one or two digits).
+- `parts(file, siblings)`: `file` is a bare file name, `siblings` the names beside it. A sibling with a subtitle
+  extension whose stem is `file`'s stem, or starts with it and a `.` (`.en.forced`), is a part; when `file` is disc 1,
+  the siblings with the same name up to the disc number and the same extension, numbered 2 or more, are parts.
+  `file` itself is never its own part. Order is the siblings' order.
+
+## The content type (`Video`)
+
+```rust
+#[derive(Debug, Clone, Default, Provider)]   // Guatiao provider id `areyto_content_video`, kind ContentType
+pub struct Video;
+```
+
+- `describe`: kinds `movie` (card `poster`), `episode` (card `wide`, parent `season`), `season` (parent `series`),
+  `series`, `video` (card `wide`); the three video kinds are `recorded`, `stream`, clock `media`; seasons and series
+  are `static` containers. Formats MKV and MP4; name hints `*.<ext>` for `EXTENSIONS`.
+- `recognise`: not mine unless the head is a known container or the extension is in `EXTENSIONS`, and never for
+  `m4a`, `m4b`, `m4r`, `mka`, `weba`. Kind from `parse(key)` (the name when the key is empty). Confidence 90 by
+  the head, 70 by the name alone, 50 for disc 2 or later (the first disc claims it). An episode with a season is
+  grouped in `{season "<series key>/<n>", title "<Title>, season <n>" (season 0: "<Title>, specials"),
+  index "<n>"}` and placed `{series <key>, axis season, <n>}` and `{season, axis episode, <e>}` for each episode;
+  without a season it is grouped in its series and placed `{series, axis episode, <e>}`. A series key is its
+  title's letters and digits, lowercased, words joined by a space, with ` (<year>)` when the year is known. Parts
+  from `parts(name, siblings)`. Hints: a movie or video's `title` and `year`; an episode's `series` and its
+  episode `title`.
+- `probe`: by the first 256 bytes. Matroska or WebM: duration from the segment information (scaled to ms), the
+  title, and each video, audio and subtitle track: codec (a short name for common Matroska codec ids such as
+  `hevc`, `opus`, `subrip`; others lowercased), detail `language` (BCP 47 when given, never `und`), `name`,
+  `default`, `forced`, `width` and `height` or `channels` and `sample_rate`. MP4 or QuickTime: the top-level
+  boxes are passed over by seeking until `moov` (at most 4096 boxes); duration from `mvhd` (else the longest
+  track); tracks by handler `vide`, `soun`, `subt`/`text`/`sbtl`/`clcp`, codec from the first sample entry
+  (`h264`, `hevc`, `vp8`, `vp9`, `av1`, `mjpeg`, `aac`, `mp3`, `opus`, `flac`, `ac3`, `eac3`, `tx3g`, `webvtt`, else
+  none), detail `language` from `mdhd`, `default` from the track being enabled, `width`/`height` or `channels`. AVI
+  and MPEG-TS: a stream with no tracks. Facts `format` (`matroska`, `webm`, `mp4`, `quicktime`, `avi`,
+  `mpegts`), `duration_ms`, the first video track's `width` and `height`, and Matroska's `title`.
+- Errors: not a known container, or one that does not parse, is `bad_value`; a `moov` over `MAX_MOOV` is
+  `refused`; the stream's own errors as `areyto_kit::from_io` maps them.
+
+## Containers
+
+```rust
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Container { Matroska, WebM, Mp4, QuickTime, Avi, MpegTs }
+impl Container { pub fn name(self) -> &'static str; }
+pub fn sniff(head: &[u8]) -> Option<Container>;
+#[derive(Debug, Clone, Default)]
+pub struct Streams { pub tracks: Vec<Track>, pub duration_ms: Option<u64>, pub size: Option<(u64, u64)>,
+                     pub title: Option<String> }
+```
+
+- `sniff`: EBML magic is Matroska, WebM when the EBML header's DocType says `webm`; `ftyp` at byte 4 is MP4, or
+  QuickTime with brand `qt  `; `moov`, `mdat`, `wide` or `free` at byte 4 is QuickTime; `RIFF`…`AVI ` is AVI;
+  `0x47` at bytes 0 and 188 is MPEG-TS.
+
+## Gotchas
+
+- matroska-demuxer reads an element of the header at its declared size, bounded only by the file's length: a
+  crafted file can make it allocate up to that much.
+- The core does not yet pass siblings to `recognise`, so parts are found only where a caller fills
+  `Probe::siblings`.
+- No embedded metadata provider yet: Matroska tags and MP4 `udta` titles are not read as records.

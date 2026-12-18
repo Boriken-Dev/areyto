@@ -1,0 +1,568 @@
+//! Videos recognised by name and probed by container, from files made here.
+
+use areyto_api::guatiao::{Bytes, FromValue, Status};
+use areyto_api::kinds::content_type::{Probe, Recognition};
+use areyto_api::shape::Shape;
+use areyto_api::testing::mocks::MockStream;
+use areyto_api::testing::suites;
+use areyto_api::{ContentType, names};
+use areyto_content_video::{Container, MAX_MOOV, Video, kind, parse, sniff};
+use mp4_atom::{
+    Audio, Codec, Encode, Esds, FixedPoint, Ftyp, Hdlr, Hvc1, Mdat, Mdhd, Mdia, Minf, Moov, Mp4a,
+    Mvhd, Smhd, Stbl, Stsd, Tkhd, Trak, Visual, Vmhd,
+};
+
+/// An EBML element with an eight-byte size.
+fn el(id: &[u8], body: &[u8]) -> Vec<u8> {
+    let mut out = id.to_vec();
+    out.push(0x01);
+    out.extend_from_slice(&(body.len() as u64).to_be_bytes()[1..]);
+    out.extend_from_slice(body);
+    out
+}
+
+fn uint(id: &[u8], v: u64) -> Vec<u8> {
+    el(id, &v.to_be_bytes())
+}
+
+fn float(id: &[u8], v: f64) -> Vec<u8> {
+    el(id, &v.to_be_bytes())
+}
+
+fn text(id: &[u8], v: &str) -> Vec<u8> {
+    el(id, v.as_bytes())
+}
+
+fn track(number: u64, kind: u64, codec: &str, rest: &[Vec<u8>]) -> Vec<u8> {
+    let mut body = [
+        uint(&[0xd7], number),
+        uint(&[0x73, 0xc5], number),
+        uint(&[0x83], kind),
+        text(&[0x86], codec),
+    ]
+    .concat();
+    body.extend(rest.concat());
+    el(&[0xae], &body)
+}
+
+/// A Matroska file: 90 minutes of HEVC 1920x1080, Spanish Opus 5.1, and forced English subtitles.
+fn mkv(doc_type: &str) -> Vec<u8> {
+    let header = el(
+        &[0x1a, 0x45, 0xdf, 0xa3],
+        &[
+            uint(&[0x42, 0x86], 1),
+            uint(&[0x42, 0xf7], 1),
+            uint(&[0x42, 0xf2], 4),
+            uint(&[0x42, 0xf3], 8),
+            text(&[0x42, 0x82], doc_type),
+            uint(&[0x42, 0x87], 4),
+            uint(&[0x42, 0x85], 2),
+        ]
+        .concat(),
+    );
+    let info = el(
+        &[0x15, 0x49, 0xa9, 0x66],
+        &[
+            uint(&[0x2a, 0xd7, 0xb1], 1_000_000),
+            float(&[0x44, 0x89], 5_400_000.0),
+            text(&[0x7b, 0xa9], "Film Title"),
+            text(&[0x4d, 0x80], "test"),
+            text(&[0x57, 0x41], "test"),
+        ]
+        .concat(),
+    );
+    let video = el(
+        &[0xe0],
+        &[uint(&[0xb0], 1920), uint(&[0xba], 1080)].concat(),
+    );
+    let audio = el(
+        &[0xe1],
+        &[float(&[0xb5], 48_000.0), uint(&[0x9f], 6)].concat(),
+    );
+    let tracks = el(
+        &[0x16, 0x54, 0xae, 0x6b],
+        &[
+            track(
+                1,
+                1,
+                "V_MPEGH/ISO/HEVC",
+                &[text(&[0x22, 0xb5, 0x9c], "und"), video],
+            ),
+            track(
+                2,
+                2,
+                "A_OPUS",
+                &[
+                    text(&[0x22, 0xb5, 0x9c], "spa"),
+                    text(&[0x22, 0xb5, 0x9d], "es"),
+                    audio,
+                ],
+            ),
+            track(
+                3,
+                0x11,
+                "S_TEXT/UTF8",
+                &[
+                    text(&[0x22, 0xb5, 0x9c], "eng"),
+                    uint(&[0x55, 0xaa], 1),
+                    text(&[0x53, 0x6e], "Signs"),
+                ],
+            ),
+        ]
+        .concat(),
+    );
+    let cluster = el(&[0x1f, 0x43, 0xb6, 0x75], &uint(&[0xe7], 0));
+    [
+        header,
+        el(&[0x18, 0x53, 0x80, 0x67], &[info, tracks, cluster].concat()),
+    ]
+    .concat()
+}
+
+fn encode(atom: &impl Encode) -> Vec<u8> {
+    let mut out = Vec::new();
+    atom.encode(&mut out).expect("an atom");
+    out
+}
+
+fn trak(
+    id: u32,
+    handler: &[u8; 4],
+    language: &str,
+    codec: Codec,
+    timescale: u32,
+    duration: u64,
+) -> Trak {
+    let video = handler == b"vide";
+    Trak {
+        tkhd: Tkhd {
+            track_id: id,
+            enabled: true,
+            ..Tkhd::default()
+        },
+        mdia: Mdia {
+            mdhd: Mdhd {
+                timescale,
+                duration,
+                language: language.to_string(),
+                ..Mdhd::default()
+            },
+            hdlr: Hdlr {
+                handler: handler.into(),
+                name: String::new(),
+            },
+            minf: Minf {
+                vmhd: video.then(Vmhd::default),
+                smhd: (!video).then(Smhd::default),
+                stbl: Stbl {
+                    stsd: Stsd {
+                        codecs: vec![codec],
+                    },
+                    ..Stbl::default()
+                },
+                ..Minf::default()
+            },
+        },
+        ..Trak::default()
+    }
+}
+
+/// An MP4 file whose media data comes before its movie box: HEVC 1920x1080, Spanish AAC stereo.
+fn mp4(media: usize) -> Vec<u8> {
+    let ftyp = Ftyp {
+        major_brand: b"isom".into(),
+        minor_version: 0,
+        compatible_brands: vec![b"mp41".into()],
+    };
+    let hevc = Codec::Hvc1(Hvc1 {
+        visual: Visual {
+            width: 1920,
+            height: 1080,
+            ..Visual::default()
+        },
+        ..Hvc1::default()
+    });
+    let aac = Codec::Mp4a(Mp4a {
+        audio: Audio {
+            data_reference_index: 1,
+            channel_count: 2,
+            sample_size: 16,
+            sample_rate: FixedPoint::from(48_000),
+        },
+        esds: Esds::default(),
+        btrt: None,
+        taic: None,
+    });
+    let moov = Moov {
+        mvhd: Mvhd {
+            timescale: 1000,
+            duration: 5_400_000,
+            ..Mvhd::default()
+        },
+        trak: vec![
+            trak(1, b"vide", "und", hevc, 90_000, 486_000_000),
+            trak(2, b"soun", "spa", aac, 48_000, 259_200_000),
+        ],
+        ..Moov::default()
+    };
+    [
+        encode(&ftyp),
+        encode(&Mdat {
+            data: vec![0; media],
+        }),
+        encode(&moov),
+    ]
+    .concat()
+}
+
+fn probe(name: &str, bytes: &[u8], siblings: &[&str]) -> Probe {
+    Probe {
+        name: name.rsplit('/').next().unwrap_or(name).to_string(),
+        key: name.to_string(),
+        size: Some(bytes.len() as u64),
+        head: Some(Bytes::from(bytes[..bytes.len().min(4096)].to_vec())),
+        siblings: siblings.iter().map(|s| s.to_string()).collect(),
+        ..Probe::default()
+    }
+}
+
+fn recognise(name: &str, siblings: &[&str]) -> Recognition {
+    Video
+        .recognise(probe(name, &mkv("matroska"), siblings))
+        .expect("a recognition")
+}
+
+fn places(r: &Recognition) -> Vec<(String, String, String, String)> {
+    r.positions
+        .iter()
+        .map(|p| {
+            let g = p.set.group.as_ref().expect("a group");
+            (
+                g.kind.clone(),
+                g.key.clone(),
+                p.axis.clone(),
+                p.index.clone(),
+            )
+        })
+        .collect()
+}
+
+fn tracks(shape: &Shape) -> Vec<(String, Option<String>, Option<String>)> {
+    let stream = shape.stream.as_ref().expect("a stream");
+    stream
+        .tracks
+        .iter()
+        .map(|t| {
+            let lang = t
+                .detail
+                .get("language")
+                .and_then(|v| String::from_value(v).ok());
+            (t.kind.clone(), t.codec.clone(), lang)
+        })
+        .collect()
+}
+
+#[test]
+fn passes_the_content_type_suite() {
+    let probes = [
+        probe("Film Title (2010).mkv", &mkv("matroska"), &[]),
+        probe("clip.mp4", &mp4(16), &[]),
+    ];
+    suites::content_type(&Video, &probes).assert_ok();
+}
+
+#[test]
+fn names_say_what_a_video_is() {
+    let text = include_str!("vectors/names.json");
+    let vectors: Vec<serde_json::Value> = serde_json::from_str(text).expect("the vectors");
+    let mut wrong = Vec::new();
+    for v in &vectors {
+        let path = v["path"].as_str().expect("a path");
+        let name = parse(path);
+        let number = |key: &str| v.get(key).and_then(serde_json::Value::as_i64);
+        let mut check = |what: &str, ok: bool| {
+            if !ok {
+                wrong.push(format!("{path}: {what} (got {name:?})"));
+            }
+        };
+        check("kind", name.kind == v["kind"].as_str().expect("a kind"));
+        if let Some(title) = v.get("title").and_then(|t| t.as_str()) {
+            check("title", name.title.as_deref() == Some(title));
+        }
+        if let Some(year) = number("year") {
+            check("year", name.year.map(i64::from) == Some(year));
+        }
+        check("season", name.season.map(i64::from) == number("season"));
+        let episodes: Vec<i64> = v
+            .get("episodes")
+            .and_then(|e| e.as_array())
+            .map_or(Vec::new(), |e| {
+                e.iter().filter_map(|n| n.as_i64()).collect()
+            });
+        check(
+            "episodes",
+            name.episodes
+                .iter()
+                .map(|e| i64::from(*e))
+                .collect::<Vec<_>>()
+                == episodes,
+        );
+        if let Some(title) = v.get("episode_title").and_then(|t| t.as_str()) {
+            check(
+                "episode title",
+                name.episode_title.as_deref() == Some(title),
+            );
+        }
+        check(
+            "date",
+            name.date.as_deref() == v.get("date").and_then(|d| d.as_str()),
+        );
+        check("disc", name.disc.map(i64::from) == number("disc"));
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} of {} names misread:\n{}",
+        wrong.len(),
+        vectors.len(),
+        wrong.join("\n")
+    );
+}
+
+#[test]
+fn a_movie_is_known_by_its_title_and_year_and_claims_its_subtitles() {
+    let siblings = [
+        "Film Title (2010).mkv",
+        "Film Title (2010).en.srt",
+        "Film Title (2010).en.forced.srt",
+        "Film Title (2010).srt",
+        "Film Title (2010).nfo",
+        "Film Title (2010)-trailer.mkv",
+        "Film Title (2010)-trailer.en.srt",
+        "Other Film (2011).en.srt",
+    ];
+    let r = recognise("Movies/Film Title (2010).mkv", &siblings);
+    assert_eq!((r.item_kind.as_str(), r.confidence), (kind::MOVIE, 90));
+    assert_eq!(
+        r.parts,
+        [
+            "Film Title (2010).en.srt",
+            "Film Title (2010).en.forced.srt",
+            "Film Title (2010).srt"
+        ]
+    );
+    assert_eq!(
+        r.hints
+            .get("title")
+            .and_then(|v| String::from_value(v).ok())
+            .as_deref(),
+        Some("Film Title")
+    );
+    assert_eq!(
+        r.hints.get("year").and_then(|v| i64::from_value(v).ok()),
+        Some(2010)
+    );
+    assert!(r.group.is_none() && r.positions.is_empty());
+}
+
+#[test]
+fn the_first_disc_claims_the_others() {
+    let siblings = [
+        "Film (2010)-cd1.avi",
+        "Film (2010)-cd2.avi",
+        "Film (2010)-CD3.avi",
+        "Film (2010)-cd2.mkv",
+        "Other (2010)-cd2.avi",
+    ];
+    let first = recognise("Film (2010)-cd1.avi", &siblings);
+    assert_eq!(first.parts, ["Film (2010)-cd2.avi", "Film (2010)-CD3.avi"]);
+    let second = recognise("Film (2010)-cd2.avi", &siblings);
+    assert_eq!(
+        (
+            second.item_kind.as_str(),
+            second.confidence,
+            second.parts.len()
+        ),
+        (kind::MOVIE, 50, 0)
+    );
+}
+
+#[test]
+fn an_episode_sits_in_its_season_and_series() {
+    let in_folders = recognise("Show/Season 1/Show S01E02.mkv", &[]);
+    let dotted = recognise("Show.1x02.mkv", &[]);
+    for r in [&in_folders, &dotted] {
+        assert_eq!(r.item_kind, kind::EPISODE);
+        assert_eq!(
+            places(r),
+            [
+                ("series".into(), "show".into(), "season".into(), "1".into()),
+                (
+                    "season".into(),
+                    "show/1".into(),
+                    "episode".into(),
+                    "2".into()
+                ),
+            ]
+        );
+        let season = r.group.as_ref().expect("its season");
+        assert_eq!(
+            (
+                season.kind.as_str(),
+                season.key.as_str(),
+                season.index.as_deref()
+            ),
+            ("season", "show/1", Some("1"))
+        );
+        assert_eq!(
+            r.hints
+                .get("series")
+                .and_then(|v| String::from_value(v).ok())
+                .as_deref(),
+            Some("Show")
+        );
+    }
+    let double = recognise("Show (2019)/Season 2/Show (2019) S02E10E11.mkv", &[]);
+    let episodes: Vec<_> = places(&double)
+        .into_iter()
+        .skip(1)
+        .map(|p| (p.1, p.3))
+        .collect();
+    assert_eq!(
+        episodes,
+        [
+            ("show (2019)/2".to_string(), "10".to_string()),
+            ("show (2019)/2".into(), "11".into())
+        ]
+    );
+    let absolute = recognise("Anime/[Group] Anime - 12 [1080p].mkv", &[]);
+    assert_eq!(
+        places(&absolute),
+        [(
+            "series".into(),
+            "anime".into(),
+            "episode".into(),
+            "12".into()
+        )]
+    );
+}
+
+#[test]
+fn a_matroska_file_is_a_recorded_stream_of_its_tracks() {
+    let probed = Video.probe(&mut MockStream::new(mkv("matroska"))).unwrap();
+    let shape = probed.shape.expect("a shape");
+    assert_eq!(
+        (shape.temporality.as_str(), shape.structure.as_str()),
+        ("recorded", "stream")
+    );
+    let stream = shape.stream.as_ref().unwrap();
+    assert_eq!(
+        (stream.clock.as_str(), stream.duration_ms),
+        ("media", Some(5_400_000))
+    );
+    assert_eq!(
+        tracks(&shape),
+        [
+            ("video".into(), Some("hevc".into()), None),
+            ("audio".into(), Some("opus".into()), Some("es".into())),
+            ("subtitle".into(), Some("subrip".into()), Some("eng".into())),
+        ]
+    );
+    let subtitle = &stream.tracks[2].detail;
+    assert_eq!(
+        subtitle
+            .get("forced")
+            .and_then(|v| bool::from_value(v).ok()),
+        Some(true)
+    );
+    assert_eq!(
+        stream.tracks[1]
+            .detail
+            .get("channels")
+            .and_then(|v| u64::from_value(v).ok()),
+        Some(6)
+    );
+    let fact = |k: &str| probed.facts.get(k).and_then(|v| u64::from_value(v).ok());
+    assert_eq!((fact("width"), fact("height")), (Some(1920), Some(1080)));
+    assert_eq!(
+        probed
+            .facts
+            .get("format")
+            .and_then(|v| String::from_value(v).ok())
+            .as_deref(),
+        Some("matroska")
+    );
+    let webm = Video.probe(&mut MockStream::new(mkv("webm"))).unwrap();
+    assert_eq!(
+        webm.facts
+            .get("format")
+            .and_then(|v| String::from_value(v).ok())
+            .as_deref(),
+        Some("webm")
+    );
+}
+
+#[test]
+fn an_mp4_is_read_from_its_movie_box_past_its_media() {
+    let probed = Video
+        .probe(&mut MockStream::new(mp4(2 * 1024 * 1024)))
+        .unwrap();
+    let shape = probed.shape.expect("a shape");
+    assert_eq!(shape.stream.as_ref().unwrap().duration_ms, Some(5_400_000));
+    assert_eq!(
+        tracks(&shape),
+        [
+            ("video".into(), Some("hevc".into()), None),
+            ("audio".into(), Some("aac".into()), Some("spa".into()))
+        ]
+    );
+    let audio = &shape.stream.as_ref().unwrap().tracks[1].detail;
+    assert_eq!(
+        audio.get("channels").and_then(|v| u64::from_value(v).ok()),
+        Some(2)
+    );
+    assert_eq!(
+        probed
+            .facts
+            .get("width")
+            .and_then(|v| u64::from_value(v).ok()),
+        Some(1920)
+    );
+}
+
+#[test]
+fn containers_are_told_by_their_first_bytes() {
+    assert_eq!(sniff(&mkv("matroska")), Some(Container::Matroska));
+    assert_eq!(sniff(&mkv("webm")), Some(Container::WebM));
+    assert_eq!(sniff(&mp4(0)), Some(Container::Mp4));
+    assert_eq!(sniff(b"RIFF\0\0\0\0AVI LIST"), Some(Container::Avi));
+    assert_eq!(sniff(b"plain text"), None);
+}
+
+#[test]
+fn what_is_not_a_video_is_left_or_refused() {
+    for name in ["notes.txt", "Film Title (2010).en.srt", "song.m4a"] {
+        let p = probe(name, b"plain text", &[]);
+        assert_eq!(Video.recognise(p).unwrap().confidence, 0, "{name}");
+    }
+    assert_eq!(
+        Video
+            .recognise(probe("clip.mkv", b"plain text", &[]))
+            .unwrap()
+            .confidence,
+        70,
+        "by its name"
+    );
+    let status = |bytes: Vec<u8>| Video.probe(&mut MockStream::new(bytes)).unwrap_err().status;
+    assert_eq!(
+        status(b"plain text".to_vec()),
+        Status::GUATIAO_ERR_BAD_VALUE
+    );
+    let mut huge = mp4(0)[..20].to_vec();
+    huge.extend_from_slice(&u32::try_from(MAX_MOOV + 9).unwrap().to_be_bytes());
+    huge.extend_from_slice(b"moov");
+    assert_eq!(status(huge), Status::GUATIAO_ERR_REFUSED);
+    let mut truncated = mkv("matroska");
+    truncated.truncate(60);
+    assert_eq!(status(truncated), Status::GUATIAO_ERR_BAD_VALUE);
+    assert_eq!(names::axis::EPISODE, "episode");
+}
