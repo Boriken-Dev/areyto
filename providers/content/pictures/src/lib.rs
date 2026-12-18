@@ -1,0 +1,371 @@
+//! Pictures as areyto items: photos, and the files of one shot (RAW and JPEG) as a stack.
+//!
+//! Two providers share this crate. [`Pictures`] is the content type: it recognises JPEG, PNG,
+//! TIFF and the RAW formats built on it, WebP, HEIF and AVIF, and GIF by their first bytes, groups
+//! files of one shot that differ only in extension, and probes a picture's EXIF for when it was
+//! taken and with what camera, lens, focal length, aperture and ISO. [`Exif`] is the embedded
+//! metadata provider that answers the same EXIF as a record, with the place the picture was taken
+//! from its GPS fields, read through the source the core lends.
+
+#![forbid(unsafe_code)]
+
+pub mod shot;
+
+use areyto_api::facets::{FacetDef, FacetValue};
+use areyto_api::guatiao::library::ProviderError;
+use areyto_api::guatiao::{Map, Provider, ToValue, Value};
+use areyto_api::kinds::content_type::{ContentTypeInfo, ItemKindInfo, Probe, Probed, Recognition};
+use areyto_api::kinds::metadata::{Candidate, MetadataInfo};
+use areyto_api::models::{GroupKey, IconRef, ItemRecord, ItemRef, Record};
+use areyto_api::place::{Geometry, PlaceValue, Point};
+use areyto_api::shape::{self, Shape};
+use areyto_api::time::TimeValue;
+use areyto_api::{ByteStream, ContentType, Metadata, SourceAccess, error, formats, names};
+use areyto_kit::{KeyReader, Reader};
+
+pub use shot::Shot;
+
+/// The content type's id.
+pub const ID: &str = "pictures";
+
+/// The embedded metadata provider's id.
+pub const EXIF_ID: &str = "exif";
+
+/// The item kinds of pictures.
+pub mod kind {
+    /// One picture.
+    pub const PHOTO: &str = "photo";
+    /// The files of one shot: a RAW and its JPEG, or edits beside the original.
+    pub const PHOTO_STACK: &str = "photo_stack";
+}
+
+/// The facets a picture's EXIF gives.
+pub mod facet {
+    /// The camera, maker and model.
+    pub const CAMERA: &str = "camera";
+    /// The lens model.
+    pub const LENS: &str = "lens";
+    /// Focal length, in millimetres.
+    pub const FOCAL_LENGTH: &str = "focal_length";
+    /// The f-number.
+    pub const APERTURE: &str = "aperture";
+    /// ISO sensitivity.
+    pub const ISO: &str = "iso";
+}
+
+/// Picture formats `areyto_api::formats` does not name.
+pub mod format {
+    /// TIFF, and RAW formats built on it.
+    pub const TIFF: &str = "image/tiff";
+    /// WebP.
+    pub const WEBP: &str = "image/webp";
+    /// HEIF, as phones write it.
+    pub const HEIC: &str = "image/heic";
+    /// AVIF.
+    pub const AVIF: &str = "image/avif";
+    /// GIF.
+    pub const GIF: &str = "image/gif";
+}
+
+/// Extensions of pictures, RAW formats included: what a stack groups by.
+pub const EXTENSIONS: &[&str] = &[
+    "jpg", "jpeg", "png", "tif", "tiff", "webp", "heic", "heif", "avif", "gif", "dng", "cr2",
+    "cr3", "nef", "arw", "orf", "rw2", "raf", "pef", "srw",
+];
+
+/// The format of a picture's first bytes.
+pub fn sniff(head: &[u8]) -> Option<&'static str> {
+    let at = |offset: usize, magic: &[u8]| head.get(offset..offset + magic.len()) == Some(magic);
+    if at(0, &[0xff, 0xd8, 0xff]) {
+        Some(formats::JPEG)
+    } else if at(0, b"\x89PNG\r\n\x1a\n") {
+        Some(formats::PNG)
+    } else if at(0, b"II*\0") || at(0, b"MM\0*") {
+        Some(format::TIFF)
+    } else if at(0, b"RIFF") && at(8, b"WEBP") {
+        Some(format::WEBP)
+    } else if at(0, b"GIF87a") || at(0, b"GIF89a") {
+        Some(format::GIF)
+    } else if at(4, b"ftyp") {
+        match head.get(8..12)? {
+            b"avif" | b"avis" => Some(format::AVIF),
+            b"heic" | b"heix" | b"heim" | b"heis" | b"mif1" | b"msf1" => Some(format::HEIC),
+            // Canon's CR3 is a RAW in the same box format.
+            b"crx " => Some(format::TIFF),
+            _ => None,
+        }
+    } else {
+        None
+    }
+}
+
+fn split_name(name: &str) -> Option<(&str, String)> {
+    let (stem, ext) = name.rsplit_once('.')?;
+    let ext = ext.to_ascii_lowercase();
+    (!stem.is_empty() && EXTENSIONS.contains(&ext.as_str())).then_some((stem, ext))
+}
+
+fn photo_shape() -> Shape {
+    Shape::new(shape::temporality::STATIC, shape::structure::SINGLE)
+}
+
+fn type_source() -> String {
+    names::source::of(names::source::TYPE, ID)
+}
+
+fn exif_source() -> String {
+    names::source::of(names::source::METADATA, EXIF_ID)
+}
+
+fn facet_defs() -> Vec<FacetDef> {
+    let def = |id: &str, title: &str, value: &str, unit: Option<&str>| FacetDef {
+        id: id.to_string(),
+        title: title.to_string(),
+        value: value.to_string(),
+        unit: unit.map(String::from),
+        ..FacetDef::default()
+    };
+    vec![
+        def(facet::CAMERA, "Camera", names::value::TERM, None),
+        def(facet::LENS, "Lens", names::value::TERM, None),
+        def(
+            facet::FOCAL_LENGTH,
+            "Focal length",
+            names::value::NUMBER,
+            Some("mm"),
+        ),
+        def(facet::APERTURE, "Aperture", names::value::NUMBER, Some("f")),
+        def(facet::ISO, "ISO", names::value::NUMBER, None),
+    ]
+}
+
+/// A shot's facets, as (facet, value) pairs.
+fn shot_facets(shot: &Shot) -> Vec<(&'static str, Value)> {
+    let mut found = Vec::new();
+    if let Some(camera) = &shot.camera {
+        found.push((facet::CAMERA, Value::from(camera.as_str())));
+    }
+    if let Some(lens) = &shot.lens {
+        found.push((facet::LENS, Value::from(lens.as_str())));
+    }
+    // Floats are written as their shortest text, which only a non-finite value fails.
+    if let Some(mm) = shot.focal_mm.and_then(|mm| mm.to_value().ok()) {
+        found.push((facet::FOCAL_LENGTH, mm));
+    }
+    if let Some(f) = shot.aperture.and_then(|f| f.to_value().ok()) {
+        found.push((facet::APERTURE, f));
+    }
+    if let Some(iso) = shot.iso {
+        found.push((facet::ISO, Value::from(u64::from(iso))));
+    }
+    found
+}
+
+fn taken_time(shot: &Shot, source: String) -> Option<TimeValue> {
+    let (start, tz) = shot.taken.clone()?;
+    Some(TimeValue {
+        start,
+        end: None,
+        reason: names::time_reason::TAKEN.to_string(),
+        precision: names::precision::SECOND.to_string(),
+        tz,
+        source,
+    })
+}
+
+/// Pictures, as a content type.
+#[derive(Debug, Clone, Default, Provider)]
+#[provider(ContentType, crate = ::areyto_api::guatiao, id = "areyto_content_pictures", name = "Pictures")]
+pub struct Pictures;
+
+impl ContentType for Pictures {
+    fn describe(&self) -> Result<ContentTypeInfo, ProviderError> {
+        let photo = ItemKindInfo {
+            id: kind::PHOTO.to_string(),
+            title: "Photo".to_string(),
+            icon: Some(IconRef::symbol(kind::PHOTO)),
+            card: Some(names::card::SQUARE.to_string()),
+            shape: photo_shape(),
+            parent: Some(kind::PHOTO_STACK.to_string()),
+            ..ItemKindInfo::default()
+        };
+        let stack = ItemKindInfo {
+            id: kind::PHOTO_STACK.to_string(),
+            title: "Photo stack".to_string(),
+            icon: Some(IconRef::symbol(kind::PHOTO_STACK)),
+            card: Some(names::card::SQUARE.to_string()),
+            shape: Shape::new(shape::temporality::STATIC, shape::structure::CONTAINER),
+            ..ItemKindInfo::default()
+        };
+        Ok(ContentTypeInfo {
+            id: ID.to_string(),
+            title: "Pictures".to_string(),
+            icon: Some(IconRef::symbol(kind::PHOTO)),
+            item_kinds: vec![photo, stack],
+            facets: facet_defs(),
+            formats: [
+                formats::JPEG,
+                formats::PNG,
+                format::TIFF,
+                format::WEBP,
+                format::HEIC,
+                format::AVIF,
+                format::GIF,
+            ]
+            .map(String::from)
+            .to_vec(),
+            name_hints: EXTENSIONS.iter().map(|e| format!("*.{e}")).collect(),
+            ..ContentTypeInfo::default()
+        })
+    }
+
+    fn recognise(&self, probe: Probe) -> Result<Recognition, ProviderError> {
+        if probe
+            .head
+            .as_ref()
+            .and_then(|head| sniff(head.as_ref()))
+            .is_none()
+        {
+            return Ok(Recognition::not_mine());
+        }
+        let mut recognition = Recognition {
+            item_kind: kind::PHOTO.to_string(),
+            confidence: 90,
+            shape: Some(photo_shape()),
+            ..Recognition::default()
+        };
+        // Another picture beside it with the same name: the files of one shot.
+        if let Some((stem, ext)) = split_name(&probe.name) {
+            let mates = probe
+                .siblings
+                .iter()
+                .filter_map(|s| split_name(s))
+                .any(|(other, other_ext)| other == stem && other_ext != ext);
+            if mates {
+                let folder = probe.key.rsplit_once('/').map_or("", |(folder, _)| folder);
+                recognition.group = Some(GroupKey {
+                    kind: kind::PHOTO_STACK.to_string(),
+                    key: if folder.is_empty() {
+                        stem.to_string()
+                    } else {
+                        format!("{folder}/{stem}")
+                    },
+                    title: stem.to_string(),
+                    index: None,
+                });
+            }
+        }
+        Ok(recognition)
+    }
+
+    fn icon(&self, item: &Map) -> Result<IconRef, ProviderError> {
+        let record = ItemRecord::from_map(item)
+            .map_err(|e| error::bad_value(&format!("not an item record: {e:?}")))?;
+        Ok(IconRef::symbol(&record.item_kind))
+    }
+
+    fn probe(&self, stream: &mut dyn ByteStream) -> Result<Probed, ProviderError> {
+        let shot = shot::read(Reader::new(stream))?.unwrap_or_default();
+        let source = type_source();
+        let mut facts = Map::new();
+        if let Some((width, height)) = shot.size {
+            facts.set("width", u64::from(width));
+            facts.set("height", u64::from(height));
+        }
+        let facets = shot_facets(&shot)
+            .into_iter()
+            .map(|(facet, value)| FacetValue {
+                facet: facet.to_string(),
+                value,
+                source: source.clone(),
+                ..FacetValue::default()
+            })
+            .collect();
+        Ok(Probed {
+            facts,
+            shape: Some(photo_shape()),
+            times: taken_time(&shot, source.clone()).into_iter().collect(),
+            facets,
+        })
+    }
+}
+
+/// A picture's EXIF, as embedded metadata: when and where it was taken, and with what.
+#[derive(Debug, Clone, Default, Provider)]
+#[provider(Metadata, crate = ::areyto_api::guatiao, id = "areyto_metadata_exif", name = "EXIF")]
+pub struct Exif;
+
+fn own_key(item: &ItemRef) -> Result<&str, ProviderError> {
+    item.key
+        .as_deref()
+        .ok_or_else(|| error::bad_value("the item has no key in its source"))
+}
+
+impl Metadata for Exif {
+    fn describe(&self) -> Result<MetadataInfo, ProviderError> {
+        Ok(MetadataInfo {
+            id: EXIF_ID.to_string(),
+            title: "EXIF".to_string(),
+            content_types: vec![ID.to_string()],
+            location: names::location::EMBEDDED.to_string(),
+            facets: facet_defs().into_iter().map(|d| d.id).collect(),
+            writes: false,
+            artwork: false,
+            sends_content: false,
+        })
+    }
+
+    fn find(
+        &self,
+        item: ItemRef,
+        at: &mut dyn SourceAccess,
+    ) -> Result<Vec<Candidate>, ProviderError> {
+        let key = own_key(&item)?;
+        match shot::read(KeyReader::new(at, key))? {
+            Some(shot) if !shot.is_empty() => Ok(vec![Candidate {
+                key: key.to_string(),
+                title: String::new(),
+                year: None,
+                // The picture's own bytes: there is nothing to match.
+                confidence: 100,
+                detail: Map::new(),
+            }]),
+            _ => Ok(Vec::new()),
+        }
+    }
+
+    fn read(
+        &self,
+        item: ItemRef,
+        key: &str,
+        at: &mut dyn SourceAccess,
+    ) -> Result<Record, ProviderError> {
+        if item.key.as_deref().is_some_and(|own| own != key) {
+            return Err(error::bad_value("EXIF is read from the picture itself"));
+        }
+        let shot = shot::read(KeyReader::new(at, key))?.unwrap_or_default();
+        let mut record = Record::default();
+        for (facet, value) in shot_facets(&shot) {
+            record.fields.set(facet, value);
+        }
+        record.times.extend(taken_time(&shot, exif_source()));
+        if let Some((lat, lon, alt)) = shot.point {
+            record.places.push(PlaceValue {
+                geometry: Geometry {
+                    point: Some(Point { lat, lon, alt }),
+                    ..Geometry::point(lat, lon)
+                },
+                reason: names::place_reason::TAKEN_AT.to_string(),
+                accuracy_m: shot.accuracy_m,
+                via: EXIF_ID.to_string(),
+                ..PlaceValue::default()
+            });
+        }
+        Ok(record)
+    }
+}
+
+/// The README's examples, compiled and run as doctests so they stay true.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;

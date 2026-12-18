@@ -23,6 +23,8 @@ pcap-parser = { version = "0.17", default-features = false }
 xattr = { version = "1.7", default-features = false }
 # XML read as events and written back: NFO, EPUB packages, ComicInfo.
 quick-xml = { version = "0.42", default-features = false }
+# EXIF from JPEG, TIFF and RAW, PNG, WebP and HEIF, in pure Rust.
+kamadak-exif = { version = "0.6", default-features = false }
 # Content hashes for exact duplicates: SHA-256, pure Rust.
 sha2 = { version = "0.10", default-features = false }
 

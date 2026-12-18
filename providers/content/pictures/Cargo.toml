@@ -1,0 +1,20 @@
+[package]
+name = "areyto-content-pictures"
+description = "Pictures as areyto items: photos and RAW+JPEG stacks recognised, and EXIF read for when, where and with what each was taken"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+readme = "README.md"
+exclude = [".*", "*.local.*"]
+
+[dependencies]
+areyto-api = { workspace = true }
+areyto-kit = { workspace = true }
+kamadak-exif = { workspace = true }
+
+[dev-dependencies]
+areyto-api = { workspace = true, features = ["testing"] }
+
+[lints]
+workspace = true
