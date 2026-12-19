@@ -1,10 +1,11 @@
-//! The store's SQLite side: its tables (FTS5 for text, an R*Tree for places), and the columns an older catalog file
-//! gains when opened.
+//! The store's SQLite side: the tables kept in SQL (FTS5 for text, an R*Tree for places), and what an older catalog
+//! file gains when opened.
 
 use coqui_db::{Database, Location, Transaction};
 
 use crate::Result;
-use crate::store::sql::BUSY;
+use crate::store::sql::{BUSY, VERSION_TABLE};
+use crate::store::tables;
 
 /// The store, under the name it has on SQLite: a [`SqlStore`](crate::store::sql::SqlStore) opened at a file or in
 /// memory.
@@ -17,8 +18,6 @@ CREATE TABLE IF NOT EXISTS items (
     part_layer TEXT, item BLOB NOT NULL);
 CREATE INDEX IF NOT EXISTS items_hash ON items (hash);
 CREATE INDEX IF NOT EXISTS items_parent ON items (parent);
-CREATE TABLE IF NOT EXISTS entries (
-    source TEXT NOT NULL, key TEXT NOT NULL, stamp TEXT NOT NULL, item TEXT, gone INTEGER, PRIMARY KEY (source, key));
 CREATE TABLE IF NOT EXISTS records (item TEXT NOT NULL, layer TEXT NOT NULL, record BLOB NOT NULL, PRIMARY KEY (item, layer));
 CREATE TABLE IF NOT EXISTS links (item TEXT NOT NULL, provider TEXT NOT NULL, link BLOB NOT NULL, PRIMARY KEY (item, provider));
 CREATE TABLE IF NOT EXISTS stale (item TEXT NOT NULL, source TEXT NOT NULL, PRIMARY KEY (item, source));
@@ -27,21 +26,11 @@ CREATE TABLE IF NOT EXISTS jobs (
     job BLOB NOT NULL, node TEXT, lease_until INTEGER);
 CREATE INDEX IF NOT EXISTS jobs_state ON jobs (state, priority);
 CREATE INDEX IF NOT EXISTS jobs_lease ON jobs (state, lease_until);
-CREATE TABLE IF NOT EXISTS nodes (id TEXT PRIMARY KEY, node BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS leases (name TEXT PRIMARY KEY, holder TEXT NOT NULL, until INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS playlists (id TEXT PRIMARY KEY, playlist BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS user_state (person TEXT NOT NULL, item TEXT NOT NULL, state BLOB NOT NULL, PRIMARY KEY (person, item));
-CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY, item TEXT NOT NULL, line BLOB NOT NULL);
-CREATE INDEX IF NOT EXISTS audit_item ON audit (item);
-CREATE TABLE IF NOT EXISTS settings (family TEXT NOT NULL, id TEXT NOT NULL, value BLOB NOT NULL, PRIMARY KEY (family, id));
 CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY AUTOINCREMENT, audience TEXT NOT NULL, event BLOB NOT NULL, at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS events_at ON events (at);
-CREATE TABLE IF NOT EXISTS access_records (
-    kind TEXT NOT NULL, key TEXT NOT NULL, record BLOB NOT NULL, PRIMARY KEY (kind, key));
-CREATE TABLE IF NOT EXISTS access_revisions (kind TEXT PRIMARY KEY, revision INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS facet_defs (
-    id TEXT PRIMARY KEY, type_id TEXT NOT NULL, value_kind TEXT NOT NULL, def BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS facet_values (
     item TEXT NOT NULL, facet TEXT NOT NULL, source TEXT NOT NULL, text TEXT NOT NULL, num REAL,
     rejected INTEGER NOT NULL DEFAULT 0, value BLOB NOT NULL);
@@ -75,7 +64,6 @@ CREATE TABLE IF NOT EXISTS places (
     min_lat REAL NOT NULL, max_lat REAL NOT NULL, min_lon REAL NOT NULL, max_lon REAL NOT NULL, value BLOB NOT NULL);
 CREATE INDEX IF NOT EXISTS places_item ON places (item, source);
 CREATE VIRTUAL TABLE IF NOT EXISTS place_index USING rtree (id, min_lon, max_lon, min_lat, max_lat);
-CREATE TABLE IF NOT EXISTS collections (id TEXT PRIMARY KEY, collection BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS members (
     collection TEXT NOT NULL, position INTEGER NOT NULL, item TEXT NOT NULL, PRIMARY KEY (collection, position));
 ";
@@ -114,6 +102,10 @@ pub(crate) fn add_missing(location: &Location) -> Result<()> {
         }
         if has_table(tx, "texts")? && !has_table(tx, "text_rows")? {
             tx.batch(TEXT_ROWS)?;
+        }
+        // An unversioned catalog runs no schema step, so its record tables' copies find their tables here instead.
+        if has_table(tx, "items")? && !has_table(tx, VERSION_TABLE)? {
+            tx.batch(tables::SQLITE_BLOBS)?;
         }
         Ok(())
     })

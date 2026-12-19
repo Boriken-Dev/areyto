@@ -1,8 +1,9 @@
 //! The store in SQL, on SQLite or PostgreSQL through one [`Database`]: typed columns for facet values, full-text
 //! search for text, a spatial index for places.
 //!
-//! Each model is kept whole beside its indexed columns, as Guatiao's wire encoding, so what is read back is what
-//! was written. A query compiles to one compound `SELECT` of item ids (`INTERSECT` for `all`, `UNION` within `any`,
+//! Nodes, playlists, settings, facet definitions, people's records, entries, the audit and collections are kept
+//! through coqui-db's records, their models' fields as typed columns. The other models are still kept whole beside
+//! their indexed columns, as Guatiao's wire encoding, so what is read back is what was written. A query compiles to one compound `SELECT` of item ids (`INTERSECT` for `all`, `UNION` within `any`,
 //! `EXCEPT` for `not`), which the counts, views, clusters, histogram and graph reuse as a subquery. A statement is
 //! written once where both databases read it alike; text search, places, clusters and row locks differ by dialect.
 
@@ -17,7 +18,10 @@ use areyto_api::kinds::enricher::Enrichment;
 use areyto_api::models::{Notice, Record};
 use areyto_api::names::{place_reason, relation};
 use areyto_api::place::PlaceValue;
-use coqui_db::{Database, Dialect, Location, Row, Schema, Text, Transaction, Value as Sql};
+use coqui_db::records::{self, Filter, Order, RecordTx, Stored};
+use coqui_db::{
+    Database, Dialect, ErrorKind, Location, Row, Schema, Text, Transaction, Value as Sql,
+};
 
 use crate::collections::Collection;
 use crate::entities::Graph;
@@ -31,6 +35,7 @@ use crate::play::AuditLine;
 use crate::playlists::Playlist;
 use crate::query::{Query, Term, field, op};
 use crate::state::UserState;
+use crate::store::tables::{self, AUDIT_ID, AccessRevision, AccessRow, Setting, Tables};
 use crate::store::{
     AccessChange, AccessRecord, AccessRecords, EVENTS_CHANNEL, EntryRow, EventRow, FacetCount,
     Listener, QueryResult, Store, postgres, sqlite,
@@ -41,13 +46,18 @@ use crate::{Error, Result, Settings, views, wire};
 /// How long a SQLite write waits for another connection's to finish.
 pub(crate) const BUSY: Duration = Duration::from_secs(10);
 
-/// The table that records the schema's version.
-const VERSION_TABLE: &str = "catalog_version";
+/// The table that records the SQL schema's version.
+pub(crate) const VERSION_TABLE: &str = "catalog_version";
+
+/// How many times an audit line is numbered again when another connection took its number first.
+const AUDIT_TRIES: usize = 16;
 
 /// The store, in one SQLite file, in memory, or on a PostgreSQL server.
 pub struct SqlStore {
     // Dropped before `held`: a test's schema outlives the connections to it.
-    db: Database,
+    records: records::Store,
+    tables: Tables,
+    dialect: Dialect,
     settings: Settings,
     held: Vec<Box<dyn Any + Send>>,
 }
@@ -55,7 +65,7 @@ pub struct SqlStore {
 impl core::fmt::Debug for SqlStore {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("SqlStore")
-            .field("location", self.db.location())
+            .field("location", &self.records.database().map(Database::location))
             .field("settings", &self.settings)
             .finish_non_exhaustive()
     }
@@ -192,9 +202,9 @@ fn event_row(row: &Row) -> Result<EventRow> {
     })
 }
 
-/// The store's schema on both databases.
+/// The store's SQL schema on both databases: the tables records do not keep.
 fn schema() -> Result<Schema> {
-    Ok(Schema::builder(VERSION_TABLE, 4)
+    Ok(Schema::builder(VERSION_TABLE, 5)
         .label("areyto-core")
         .objects(
             Text::new()
@@ -215,7 +225,27 @@ fn schema() -> Result<Schema> {
         // Version 4 finds SQLite's texts through `text_rows`, which opening makes and fills; the version keeps a build
         // that writes texts without it from opening the catalog.
         .step(4, Text::new().shared(""))
+        // Version 5 keeps nodes, playlists, settings, facet definitions, people's records, entries, the audit and
+        // collections as records, which copy each such table of blobs into columns as the catalog opens. A catalog
+        // older than one of those tables gains it empty here, so every copy finds its table; the version keeps a
+        // build that reads the blobs from opening the catalog.
+        .step(
+            5,
+            Text::new()
+                .sqlite(tables::SQLITE_BLOBS)
+                .postgres(tables::POSTGRES_BLOBS),
+        )
         .build()?)
+}
+
+/// The records of `stored`, in order.
+fn rows<T>(stored: Vec<Stored<T>>) -> Vec<T> {
+    stored.into_iter().map(|s| s.row).collect()
+}
+
+/// Whether `error` is records' answer for a key already held, or a row changed since read.
+fn is_conflict(error: &coqui_db::Error) -> bool {
+    error.kind() == ErrorKind::Conflict
 }
 
 /// A revision as kept: a `BIGINT` that only grows from 0.
@@ -224,29 +254,35 @@ fn revision(kept: i64) -> u64 {
 }
 
 /// The revision of `kind` as `tx` sees it; 0 when it was never written.
-fn access_revision_in(tx: &mut Transaction<'_>, kind: &str, lock: &str) -> Result<u64> {
-    let sql = format!("SELECT revision FROM access_revisions WHERE kind = $1{lock}");
+fn access_revision_in(tx: &mut RecordTx<'_>, t: &Tables, kind: &str) -> Result<u64> {
     Ok(tx
-        .query_opt(&sql, params![kind])?
-        .map(|row| row.int(0))
-        .transpose()?
-        .map_or(0, revision))
+        .get(&t.access_revisions, &[Sql::from(kind)])?
+        .map_or(0, |stored| revision(stored.row.revision)))
 }
 
 /// Every record of `kind` as `tx` sees it, by key.
-fn access_records_in(tx: &mut Transaction<'_>, kind: &str) -> Result<Vec<AccessRecord>> {
-    tx.query(
-        "SELECT key, record FROM access_records WHERE kind = $1 ORDER BY key",
-        params![kind],
-    )?
-    .iter()
-    .map(|row| {
-        Ok(AccessRecord {
-            key: row.text(0)?,
-            record: decode_value(&row.bytes(1)?)?,
-        })
+fn access_records_in(tx: &mut RecordTx<'_>, t: &Tables, kind: &str) -> Result<Vec<AccessRecord>> {
+    Ok(rows(tx.find(
+        &t.access_records,
+        &Filter::eq("kind", kind),
+        &Order::by_key(),
+        usize::MAX,
+    )?)
+    .into_iter()
+    .map(|row| AccessRecord {
+        key: row.key,
+        record: row.record,
     })
-    .collect()
+    .collect())
+}
+
+/// The largest audit line number kept; 0 when none is.
+fn last_audit(tx: &mut RecordTx<'_>, t: &Tables) -> Result<i64> {
+    let last = tx.find(&t.audit, &Filter::all(), &Order::desc(AUDIT_ID), 1)?;
+    Ok(match last.first().and_then(|stored| stored.key.first()) {
+        Some(Sql::Int(id)) => *id,
+        _ => 0,
+    })
 }
 
 /// Why [`SqlStore::update_access`] stopped: the store, or the caller's decision.
@@ -403,16 +439,28 @@ impl SqlStore {
             builder = builder.password(password);
         }
         let db = builder.open()?;
+        let dialect = db.dialect();
+        let tables = Tables::new();
+        let records = records::Store::with_database(db, &tables.schema()?)?;
         Ok(SqlStore {
-            db,
+            records,
+            tables,
+            dialect,
             settings,
             held: Vec::new(),
         })
     }
 
+    /// The database, for the tables kept in SQL and the query's statements.
+    fn db(&self) -> Result<&Database> {
+        self.records
+            .database()
+            .ok_or_else(|| Error::Invalid("the catalog's records are kept outside SQL".to_string()))
+    }
+
     /// The database the store is in.
     pub fn dialect(&self) -> Dialect {
-        self.db.dialect()
+        self.dialect
     }
 
     /// The options SQLite was compiled with (`ENABLE_FTS5`, `ENABLE_RTREE`, ...); none on PostgreSQL.
@@ -424,7 +472,8 @@ impl SqlStore {
         if self.dialect() != Dialect::Sqlite {
             return Ok(Vec::new());
         }
-        self.db.read(|tx| texts(tx, "PRAGMA compile_options", &[]))
+        self.db()?
+            .read(|tx| texts(tx, "PRAGMA compile_options", &[]))
     }
 
     /// Keeps `event`, in the wire encoding, for whoever reads the catalog's events, heard by `audience` (as the
@@ -436,7 +485,7 @@ impl SqlStore {
     /// [`Error::Value`] when the event has no Guatiao value, [`Error::Database`] when it cannot be written.
     pub fn put_event<T: Walk + ?Sized>(&mut self, audience: &str, event: &T) -> Result<i64> {
         let event = wire::encode(event)?;
-        self.db.write(|tx| {
+        self.db()?.write(|tx| {
             let at = now_ms(tx)?;
             let id = tx
                 .query_opt(
@@ -458,7 +507,7 @@ impl SqlStore {
     ///
     /// [`Error::Database`] when it cannot be read.
     pub fn event(&self, id: i64) -> Result<Option<EventRow>> {
-        self.db.read(|tx| {
+        self.db()?.read(|tx| {
             tx.query_opt(
                 "SELECT id, audience, event, at FROM events WHERE id = $1",
                 params![id],
@@ -474,7 +523,7 @@ impl SqlStore {
     ///
     /// [`Error::Database`] when they cannot be read.
     pub fn events_after(&self, after: i64, limit: usize) -> Result<Vec<EventRow>> {
-        self.db.read(|tx| {
+        self.db()?.read(|tx| {
             tx.query(
                 "SELECT id, audience, event, at FROM events WHERE id > $1 ORDER BY id LIMIT $2",
                 params![after, limit],
@@ -491,7 +540,7 @@ impl SqlStore {
     ///
     /// [`Error::Database`] when it cannot be read.
     pub fn last_event(&self) -> Result<i64> {
-        self.db.read(|tx| {
+        self.db()?.read(|tx| {
             Ok(tx
                 .query_opt("SELECT MAX(id) FROM events", &[])?
                 .map(|row| row.opt_int(0))
@@ -507,7 +556,7 @@ impl SqlStore {
     ///
     /// [`Error::Database`] when they cannot be removed.
     pub fn prune_events(&mut self, kept: Duration) -> Result<u64> {
-        self.db.write(|tx| {
+        self.db()?.write(|tx| {
             let before = now_ms(tx)?.saturating_sub(millis(kept));
             Ok(tx.execute("DELETE FROM events WHERE at < $1", params![before])?)
         })
@@ -522,20 +571,21 @@ impl SqlStore {
     /// [`Error::Database`] on SQLite (`Unsupported`: one process holds a SQLite catalog) or when the server cannot
     /// be reached.
     pub fn listen(&self, channels: &[&str]) -> Result<Listener> {
-        Ok(self.db.listen(channels)?)
+        Ok(self.db()?.listen(channels)?)
     }
 
     /// Every record of `kind`, by key, with the kind's revision, read at one moment.
     ///
     /// # Errors
     ///
-    /// [`Error::Database`] when they cannot be read; [`Error::Value`] for a record that does not decode.
+    /// [`Error::Database`] when they cannot be read or a record does not read back.
     pub fn access_records(&self, kind: &str) -> Result<AccessRecords> {
-        self.db.read(|tx| {
+        let t = &self.tables;
+        self.records.read(|tx| {
             Ok(AccessRecords {
                 kind: kind.to_string(),
-                revision: access_revision_in(tx, kind, "")?,
-                records: access_records_in(tx, kind)?,
+                revision: access_revision_in(tx, t, kind)?,
+                records: access_records_in(tx, t, kind)?,
             })
         })
     }
@@ -546,70 +596,73 @@ impl SqlStore {
     ///
     /// [`Error::Database`] when it cannot be read.
     pub fn access_revision(&self, kind: &str) -> Result<u64> {
-        let rows = self.db.read_one(
-            "SELECT revision FROM access_revisions WHERE kind = $1",
-            params![kind],
-        )?;
-        Ok(rows
-            .first()
-            .map(|row| row.int(0))
-            .transpose()?
-            .map_or(0, revision))
+        let t = &self.tables;
+        self.records.read(|tx| access_revision_in(tx, t, kind))
     }
 
     /// The record of `kind` under `key`, if there is one.
     ///
     /// # Errors
     ///
-    /// [`Error::Database`] when it cannot be read; [`Error::Value`] when it does not decode.
+    /// [`Error::Database`] when it cannot be read or does not read back.
     pub fn access_record(&self, kind: &str, key: &str) -> Result<Option<Value>> {
-        self.db.read(|tx| {
-            tx.query_opt(
-                "SELECT record FROM access_records WHERE kind = $1 AND key = $2",
-                params![kind, key],
-            )?
-            .map(|row| decode_value(&row.bytes(0)?))
-            .transpose()
+        let t = &self.tables;
+        self.records.read(|tx| {
+            Ok(tx
+                .get(&t.access_records, &[Sql::from(kind), Sql::from(key)])?
+                .map(|stored| stored.row.record))
         })
     }
 
     /// Reads `kinds` and changes them in one write transaction: `decide` is given each kind's records and revision,
     /// in the order of `kinds`, and answers the changes to make and what to return. While it decides, no other
-    /// connection changes those kinds (their revision rows are locked, `FOR UPDATE` on PostgreSQL; SQLite's
-    /// IMMEDIATE transaction holds the whole database), so a record added only when absent is added once however
-    /// many connections try. Each kind a change alters moves its revision by one; a put of the record already there
-    /// or a removal of none alters nothing. An `Err` from `decide` writes nothing.
+    /// connection changes any people's records: the transaction writes the kinds' revision rows first, and a write
+    /// holds their table until it commits (on PostgreSQL; SQLite's IMMEDIATE transaction holds the whole database),
+    /// so a record added only when absent is added once however many connections try. Each kind a change alters
+    /// moves its revision by one; a put of the record already there or a removal of none alters nothing. An `Err`
+    /// from `decide` writes nothing.
     ///
     /// # Errors
     ///
     /// `decide`'s error; else [`Error::Database`] when the kinds cannot be read or written, [`Error::Value`] for a
-    /// record that does not encode or decode, and [`Error::Invalid`] for a change to a kind not in `kinds`.
+    /// record that does not encode or decode, and [`Error::Invalid`] for a change to a kind not in `kinds`, or when
+    /// the database made the transaction run again after `decide` had answered.
     pub fn update_access<R, E: From<Error>>(
         &mut self,
         kinds: &[&str],
         decide: impl FnOnce(&[AccessRecords]) -> core::result::Result<(Vec<AccessChange>, R), E>,
     ) -> core::result::Result<R, E> {
-        // Locked in one order whoever asks, so two updates of the same kinds never wait on each other.
         let locked: BTreeSet<&str> = kinds.iter().copied().collect();
-        let done = self.db.write(|tx| {
-            let lock = row_lock(tx.dialect());
+        let t = &self.tables;
+        // Records run a transaction again only when PostgreSQL ends it for a deadlock, which these writes, always in
+        // one order, do not meet.
+        let mut decide = Some(decide);
+        let done = self.records.write(|tx| {
             for kind in &locked {
-                tx.execute(
-                    "INSERT INTO access_revisions (kind, revision) VALUES ($1, 0) ON CONFLICT (kind) DO NOTHING",
-                    params![*kind],
-                )?;
-            }
-            for kind in &locked {
-                access_revision_in(tx, kind, lock)?;
+                let row = AccessRevision {
+                    kind: (*kind).to_string(),
+                    revision: 0,
+                };
+                // Made when missing. The attempt is the transaction's first write to the table, which holds it from
+                // here to the commit whether or not the row was there.
+                match tx.insert(&t.access_revisions, &row) {
+                    Err(e) if !is_conflict(&e) => return Err(Stopped::from(e)),
+                    _ => {}
+                }
             }
             let mut read = Vec::with_capacity(kinds.len());
             for kind in kinds {
                 read.push(AccessRecords {
                     kind: (*kind).to_string(),
-                    revision: access_revision_in(tx, kind, "")?,
-                    records: access_records_in(tx, kind)?,
+                    revision: access_revision_in(tx, t, kind)?,
+                    records: access_records_in(tx, t, kind)?,
                 });
             }
+            let decide = decide.take().ok_or_else(|| {
+                Stopped::Store(Error::Invalid(
+                    "the database ran the change again after it was decided".to_string(),
+                ))
+            })?;
             let (changes, answer) = decide(&read).map_err(Stopped::Decided)?;
             let mut altered = BTreeSet::new();
             for change in changes {
@@ -623,43 +676,43 @@ impl SqlStore {
                         "a change to the kind `{kind}`, which was not read"
                     ))));
                 }
-                let count = match change {
+                let changed = match change {
                     AccessChange::Put { record, .. } => {
-                        let bytes = wire::encode(&record)?;
-                        let had = tx.query_opt(
-                            "SELECT record FROM access_records WHERE kind = $1 AND key = $2",
-                            params![kind.as_str(), key.as_str()],
-                        )?;
-                        if had.map(|row| row.bytes(0)).transpose()?.as_deref() == Some(&bytes[..]) {
-                            0
+                        let at = [Sql::from(kind.as_str()), Sql::from(key.as_str())];
+                        let had = tx.get(&t.access_records, &at)?;
+                        if had.is_some_and(|stored| stored.row.record == record) {
+                            false
                         } else {
-                            tx.execute(
-                                &upsert(
-                                    "access_records",
-                                    &["kind", "key"],
-                                    &["kind", "key", "record"],
-                                ),
-                                &[
-                                    Sql::from(kind.as_str()),
-                                    Sql::from(key.as_str()),
-                                    Sql::Bytes(bytes),
-                                ],
-                            )?
+                            tx.put(
+                                &t.access_records,
+                                &AccessRow {
+                                    kind: kind.clone(),
+                                    key,
+                                    record,
+                                },
+                            )?;
+                            true
                         }
                     }
-                    AccessChange::Remove { .. } => tx.execute(
-                        "DELETE FROM access_records WHERE kind = $1 AND key = $2",
-                        params![kind.as_str(), key.as_str()],
+                    AccessChange::Remove { .. } => tx.delete(
+                        &t.access_records,
+                        &[Sql::from(kind.as_str()), Sql::from(key.as_str())],
                     )?,
                 };
-                if count > 0 {
+                if changed {
                     altered.insert(kind);
                 }
             }
-            for kind in &altered {
-                tx.execute(
-                    "UPDATE access_revisions SET revision = revision + 1 WHERE kind = $1",
-                    params![kind.as_str()],
+            for kind in altered {
+                let revision = tx
+                    .get(&t.access_revisions, &[Sql::from(kind.as_str())])?
+                    .map_or(0, |stored| stored.row.revision);
+                tx.put(
+                    &t.access_revisions,
+                    &AccessRevision {
+                        kind,
+                        revision: revision.saturating_add(1),
+                    },
                 )?;
             }
             Ok(answer)
@@ -1096,44 +1149,33 @@ fn write_layer_in(
 
 impl Store for SqlStore {
     fn put_item(&mut self, item: &Item) -> Result<()> {
-        self.db.write(|tx| put_item_in(tx, item))
+        self.db()?.write(|tx| put_item_in(tx, item))
     }
 
     fn item(&self, id: &str) -> Result<Option<Item>> {
-        self.db
+        self.db()?
             .read(|tx| one(tx, "SELECT item FROM items WHERE id = $1", params![id]))
     }
 
     fn declare_facets(&mut self, type_id: &str, defs: &[FacetDef]) -> Result<Vec<Notice>> {
-        self.db.write(|tx| {
+        let t = &self.tables;
+        self.records.write(|tx| {
             let mut notices = Vec::new();
             for def in defs {
-                let existing: Option<FacetDef> = one(
-                    tx,
-                    "SELECT def FROM facet_defs WHERE id = $1",
-                    params![def.id.as_str()],
-                )?;
+                let existing = tx
+                    .get(&t.facet_defs, &[Sql::from(def.id.as_str())])?
+                    .map(|stored| stored.row);
                 let (filed, notice) = filed_as(type_id, def, existing.as_ref());
                 if existing.is_some() && notice.is_none() {
                     continue;
                 }
                 notices.extend(notice);
-                let stored = FacetDef {
-                    id: filed.clone(),
-                    ..def.clone()
-                };
-                tx.execute(
-                    &upsert(
-                        "facet_defs",
-                        &["id"],
-                        &["id", "type_id", "value_kind", "def"],
-                    ),
-                    &[
-                        Sql::from(filed.as_str()),
-                        Sql::from(type_id),
-                        Sql::from(def.value.as_str()),
-                        encode(&stored)?,
-                    ],
+                tx.put(
+                    &t.facet_defs,
+                    &FacetDef {
+                        id: filed,
+                        ..def.clone()
+                    },
                 )?;
             }
             Ok(notices)
@@ -1141,12 +1183,17 @@ impl Store for SqlStore {
     }
 
     fn facet_def(&self, id: &str) -> Result<Option<FacetDef>> {
-        self.db
-            .read(|tx| one(tx, "SELECT def FROM facet_defs WHERE id = $1", params![id]))
+        let t = &self.tables;
+        self.records.read(|tx| {
+            Ok(tx
+                .get(&t.facet_defs, &[Sql::from(id)])?
+                .map(|stored| stored.row))
+        })
     }
 
     fn write_layer(&mut self, item: &str, source: &str, layer: &Enrichment) -> Result<()> {
-        self.db.write(|tx| write_layer_in(tx, item, source, layer))
+        self.db()?
+            .write(|tx| write_layer_in(tx, item, source, layer))
     }
 
     fn put_parts(
@@ -1155,7 +1202,7 @@ impl Store for SqlStore {
         layer: &str,
         parts: &[(Item, Enrichment)],
     ) -> Result<Vec<String>> {
-        self.db.write(|tx| {
+        self.db()?.write(|tx| {
             let before: BTreeMap<String, Option<Selector>> = tx
                 .query(
                     "SELECT id, item FROM items WHERE parent = $1 AND part_layer = $2",
@@ -1185,7 +1232,7 @@ impl Store for SqlStore {
     }
 
     fn parts(&self, item: &str) -> Result<Vec<Item>> {
-        let mut parts: Vec<Item> = self.db.read(|tx| {
+        let mut parts: Vec<Item> = self.db()?.read(|tx| {
             all(
                 tx,
                 "SELECT item FROM items WHERE parent = $1 AND part_layer IS NOT NULL",
@@ -1208,7 +1255,7 @@ impl Store for SqlStore {
     }
 
     fn remove_item(&mut self, id: &str) -> Result<()> {
-        self.db.write(|tx| remove_in(tx, id))
+        self.db()?.write(|tx| remove_in(tx, id))
     }
 
     fn reject(&mut self, item: &str, facet: &str, value: &str, source: &str) -> Result<()> {
@@ -1218,7 +1265,7 @@ impl Store for SqlStore {
             source: source.to_string(),
             ..FacetValue::default()
         };
-        self.db.write(|tx| {
+        self.db()?.write(|tx| {
             tx.execute(
                 "DELETE FROM facet_values \
                  WHERE item = $1 AND facet = $2 AND text = $3 AND source = $4 AND rejected = 1",
@@ -1240,7 +1287,7 @@ impl Store for SqlStore {
     }
 
     fn values(&self, item: &str) -> Result<Vec<FacetValue>> {
-        self.db.read(|tx| {
+        self.db()?.read(|tx| {
             all(
                 tx,
                 "SELECT value FROM effective WHERE item = $1 ORDER BY facet, text, source",
@@ -1251,7 +1298,7 @@ impl Store for SqlStore {
 
     fn query(&self, query: &Query) -> Result<QueryResult> {
         let q = compile(self.dialect(), query)?;
-        self.db.read(|tx| {
+        self.db()?.read(|tx| {
             let ids = run(
                 tx,
                 &format!("SELECT id FROM ({}) AS q ORDER BY id", q.sql),
@@ -1326,7 +1373,7 @@ impl Store for SqlStore {
              (min_lon + max_lon) / 2 AS lon FROM places WHERE item IN ({})) AS p GROUP BY x, y ORDER BY x, y",
             q.sql
         );
-        self.db.read(|tx| {
+        self.db()?.read(|tx| {
             run(tx, &sql, &params)?
                 .iter()
                 .map(|row| {
@@ -1353,7 +1400,7 @@ impl Store for SqlStore {
         place_params.extend(q.params.iter().cloned());
         let mut relation_params = vec![text(relation::TALKED_TO)];
         relation_params.extend(q.params.iter().cloned());
-        self.db.read(|tx| {
+        self.db()?.read(|tx| {
             let places: Vec<PlaceValue> = run(
                 tx,
                 &format!(
@@ -1382,7 +1429,7 @@ impl Store for SqlStore {
     }
 
     fn places(&self, item: &str) -> Result<Vec<PlaceValue>> {
-        self.db.read(|tx| {
+        self.db()?.read(|tx| {
             all(
                 tx,
                 "SELECT value FROM places WHERE item = $1 ORDER BY id",
@@ -1401,7 +1448,7 @@ impl Store for SqlStore {
             sql.push_str(" AND reason = ?");
             q.params.push(text(reason));
         }
-        let spans: Vec<(String, i64, i64)> = self.db.read(|tx| {
+        let spans: Vec<(String, i64, i64)> = self.db()?.read(|tx| {
             run(tx, &sql, &q.params)?
                 .iter()
                 .map(|row| Ok((row.text(0)?, row.int(1)?, row.int(2)?)))
@@ -1413,7 +1460,7 @@ impl Store for SqlStore {
     fn graph(&self, query: &Query) -> Result<Graph> {
         let dialect = self.dialect();
         let q = compile(dialect, query)?;
-        self.db.read(|tx| {
+        self.db()?.read(|tx| {
             let edges: Vec<Relation> = run(
                 tx,
                 &format!(
@@ -1441,34 +1488,34 @@ impl Store for SqlStore {
     }
 
     fn put_collection(&mut self, collection: &Collection) -> Result<()> {
-        self.db.write(|tx| {
-            tx.execute(
-                &upsert("collections", &["id"], &["id", "collection"]),
-                &[Sql::from(collection.id.as_str()), encode(collection)?],
-            )?;
+        let t = &self.tables;
+        self.records.write(|tx| {
+            tx.put(&t.collections, collection)?;
             Ok(())
         })
     }
 
     fn collection(&self, id: &str) -> Result<Option<Collection>> {
-        self.db.read(|tx| {
-            one(
-                tx,
-                "SELECT collection FROM collections WHERE id = $1",
-                params![id],
-            )
+        let t = &self.tables;
+        self.records.read(|tx| {
+            Ok(tx
+                .get(&t.collections, &[Sql::from(id)])?
+                .map(|stored| stored.row))
         })
     }
 
     fn set_members(&mut self, id: &str, items: &[String]) -> Result<()> {
-        self.db.write(|tx| {
-            let collection: Collection = one(
-                tx,
-                "SELECT collection FROM collections WHERE id = $1",
-                params![id],
-            )?
-            .ok_or_else(|| Error::NotFound(format!("collection '{id}'")))?;
-            if collection.query.is_some() {
+        self.db()?.write(|tx| {
+            // Members are removed in SQL with their item, so they are written in SQL; whether the collection is smart
+            // is its `query` column, read in the same transaction.
+            let smart = tx
+                .query_opt(
+                    "SELECT CASE WHEN query IS NULL THEN 0 ELSE 1 END FROM collections WHERE id = $1",
+                    params![id],
+                )?
+                .ok_or_else(|| Error::NotFound(format!("collection '{id}'")))?
+                .int(0)?;
+            if smart != 0 {
                 return Err(Error::Invalid(format!(
                     "'{id}' is a smart collection: its query chooses its members"
                 )));
@@ -1496,7 +1543,7 @@ impl Store for SqlStore {
         } else {
             "item"
         };
-        self.db.read(|tx| {
+        self.db()?.read(|tx| {
             texts(
                 tx,
                 &format!("SELECT item FROM members WHERE collection = $1 ORDER BY {order}"),
@@ -1506,47 +1553,27 @@ impl Store for SqlStore {
     }
 
     fn entries(&self, source: &str) -> Result<Vec<EntryRow>> {
-        self.db.read(|tx| {
-            tx.query(
-                "SELECT key, stamp, item, gone FROM entries WHERE source = $1 ORDER BY key",
-                params![source],
-            )?
-            .iter()
-            .map(|row| {
-                Ok(EntryRow {
-                    source: source.to_string(),
-                    key: row.text(0)?,
-                    stamp: row.text(1)?,
-                    item: row.opt_text(2)?,
-                    gone: row.opt_int(3)?,
-                })
-            })
-            .collect()
+        let t = &self.tables;
+        self.records.read(|tx| {
+            Ok(rows(tx.find(
+                &t.entries,
+                &Filter::eq("source", source),
+                &Order::by_key(),
+                usize::MAX,
+            )?))
         })
     }
 
     fn put_entry(&mut self, entry: &EntryRow) -> Result<()> {
-        self.db.write(|tx| {
-            tx.execute(
-                &upsert(
-                    "entries",
-                    &["source", "key"],
-                    &["source", "key", "stamp", "item", "gone"],
-                ),
-                params![
-                    entry.source.as_str(),
-                    entry.key.as_str(),
-                    entry.stamp.as_str(),
-                    entry.item.as_deref(),
-                    entry.gone
-                ],
-            )?;
+        let t = &self.tables;
+        self.records.write(|tx| {
+            tx.put(&t.entries, entry)?;
             Ok(())
         })
     }
 
     fn put_record(&mut self, item: &str, layer: &str, record: &Record) -> Result<()> {
-        self.db.write(|tx| {
+        self.db()?.write(|tx| {
             tx.execute(
                 &upsert("records", &["item", "layer"], &["item", "layer", "record"]),
                 &[Sql::from(item), Sql::from(layer), encode(record)?],
@@ -1556,7 +1583,7 @@ impl Store for SqlStore {
     }
 
     fn records(&self, item: &str) -> Result<Vec<(String, Record)>> {
-        self.db.read(|tx| {
+        self.db()?.read(|tx| {
             tx.query(
                 "SELECT layer, record FROM records WHERE item = $1 ORDER BY layer",
                 params![item],
@@ -1568,7 +1595,7 @@ impl Store for SqlStore {
     }
 
     fn put_link(&mut self, link: &MetaLink) -> Result<()> {
-        self.db.write(|tx| {
+        self.db()?.write(|tx| {
             tx.execute(
                 &upsert(
                     "links",
@@ -1586,7 +1613,7 @@ impl Store for SqlStore {
     }
 
     fn links(&self, item: &str) -> Result<Vec<MetaLink>> {
-        self.db.read(|tx| {
+        self.db()?.read(|tx| {
             all(
                 tx,
                 "SELECT link FROM links WHERE item = $1 ORDER BY provider",
@@ -1601,14 +1628,14 @@ impl Store for SqlStore {
         } else {
             "DELETE FROM stale WHERE item = $1 AND source = $2"
         };
-        self.db.write(|tx| {
+        self.db()?.write(|tx| {
             tx.execute(sql, params![item, source])?;
             Ok(())
         })
     }
 
     fn stale(&self, item: &str) -> Result<Vec<String>> {
-        self.db.read(|tx| {
+        self.db()?.read(|tx| {
             texts(
                 tx,
                 "SELECT source FROM stale WHERE item = $1 ORDER BY source",
@@ -1618,7 +1645,7 @@ impl Store for SqlStore {
     }
 
     fn put_job(&mut self, job: &Job) -> Result<i64> {
-        self.db.write(|tx| {
+        self.db()?.write(|tx| {
             let id = if job.id == 0 {
                 tx.query_opt(
                     "INSERT INTO jobs (item, task, state, priority, job) VALUES ($1, $2, $3, $4, $5) RETURNING id",
@@ -1650,7 +1677,7 @@ impl Store for SqlStore {
     }
 
     fn jobs(&self, state: Option<&str>) -> Result<Vec<Job>> {
-        self.db.read(|tx| {
+        self.db()?.read(|tx| {
             all(
                 tx,
                 "SELECT job FROM jobs WHERE CAST($1 AS TEXT) IS NULL OR state = CAST($1 AS TEXT) \
@@ -1661,12 +1688,12 @@ impl Store for SqlStore {
     }
 
     fn job(&self, id: i64) -> Result<Option<Job>> {
-        self.db
+        self.db()?
             .read(|tx| one(tx, "SELECT job FROM jobs WHERE id = $1", params![id]))
     }
 
     fn duplicates(&self) -> Result<Vec<Vec<String>>> {
-        let rows = self.db.read_one(
+        let rows = self.db()?.read_one(
             "SELECT hash, id FROM items WHERE hash IN \
              (SELECT hash FROM items WHERE hash IS NOT NULL GROUP BY hash HAVING COUNT(*) > 1) ORDER BY hash, id",
             &[],
@@ -1685,27 +1712,24 @@ impl Store for SqlStore {
     }
 
     fn put_playlist(&mut self, playlist: &Playlist) -> Result<()> {
-        self.db.write(|tx| {
-            tx.execute(
-                &upsert("playlists", &["id"], &["id", "playlist"]),
-                &[Sql::from(playlist.id.as_str()), encode(playlist)?],
-            )?;
+        let t = &self.tables;
+        self.records.write(|tx| {
+            tx.put(&t.playlists, playlist)?;
             Ok(())
         })
     }
 
     fn playlist(&self, id: &str) -> Result<Option<Playlist>> {
-        self.db.read(|tx| {
-            one(
-                tx,
-                "SELECT playlist FROM playlists WHERE id = $1",
-                params![id],
-            )
+        let t = &self.tables;
+        self.records.read(|tx| {
+            Ok(tx
+                .get(&t.playlists, &[Sql::from(id)])?
+                .map(|stored| stored.row))
         })
     }
 
     fn put_user_state(&mut self, state: &UserState) -> Result<()> {
-        self.db.write(|tx| {
+        self.db()?.write(|tx| {
             tx.execute(
                 &upsert(
                     "user_state",
@@ -1723,7 +1747,7 @@ impl Store for SqlStore {
     }
 
     fn user_state(&self, person: &str, item: &str) -> Result<Option<UserState>> {
-        self.db.read(|tx| {
+        self.db()?.read(|tx| {
             one(
                 tx,
                 "SELECT state FROM user_state WHERE person = $1 AND item = $2",
@@ -1733,97 +1757,120 @@ impl Store for SqlStore {
     }
 
     fn put_audit(&mut self, line: &AuditLine) -> Result<()> {
-        self.db.write(|tx| {
-            tx.execute(
-                "INSERT INTO audit (item, line) VALUES ($1, $2)",
-                &[Sql::from(line.item.as_str()), encode(line)?],
-            )?;
-            Ok(())
+        let t = &self.tables;
+        self.records.write(|tx| {
+            // The next number after the largest kept. Another connection's line may take it first: its write holds
+            // the table until it commits, so the number is read again past it.
+            for _ in 0..AUDIT_TRIES {
+                let id = last_audit(tx, t)?.saturating_add(1);
+                match tx.insert_at(&t.audit, &[Sql::Int(id)], line) {
+                    Ok(_) => return Ok(()),
+                    Err(e) if is_conflict(&e) => {}
+                    Err(e) => return Err(e.into()),
+                }
+            }
+            Err(Error::Invalid(format!(
+                "no free number for an audit line after {AUDIT_TRIES} tries"
+            )))
         })
     }
 
     fn audit(&self, item: Option<&str>) -> Result<Vec<AuditLine>> {
-        self.db.read(|tx| {
-            all(
-                tx,
-                "SELECT line FROM audit WHERE CAST($1 AS TEXT) IS NULL OR item = CAST($1 AS TEXT) ORDER BY id",
-                params![item],
-            )
+        let t = &self.tables;
+        let filter = item.map_or_else(Filter::all, |item| Filter::eq("item", item));
+        self.records.read(|tx| {
+            Ok(rows(tx.find(
+                &t.audit,
+                &filter,
+                &Order::by_key(),
+                usize::MAX,
+            )?))
         })
     }
 
     fn put_setting(&mut self, family: &str, id: &str, value: &Value) -> Result<()> {
-        let bytes = wire::encode(value)?;
-        self.db.write(|tx| {
-            tx.execute(
-                &upsert("settings", &["family", "id"], &["family", "id", "value"]),
-                &[Sql::from(family), Sql::from(id), Sql::Bytes(bytes)],
-            )?;
+        let t = &self.tables;
+        let row = Setting {
+            family: family.to_string(),
+            id: id.to_string(),
+            value: value.clone(),
+        };
+        self.records.write(|tx| {
+            tx.put(&t.settings, &row)?;
             Ok(())
         })
     }
 
     fn setting(&self, family: &str, id: &str) -> Result<Option<Value>> {
-        self.db.read(|tx| {
-            tx.query_opt(
-                "SELECT value FROM settings WHERE family = $1 AND id = $2",
-                params![family, id],
-            )?
-            .map(|row| decode_value(&row.bytes(0)?))
-            .transpose()
+        let t = &self.tables;
+        self.records.read(|tx| {
+            Ok(tx
+                .get(&t.settings, &[Sql::from(family), Sql::from(id)])?
+                .map(|stored| stored.row.value))
         })
     }
 
     fn settings(&self, family: &str) -> Result<Vec<(String, Value)>> {
-        self.db.read(|tx| {
-            tx.query(
-                "SELECT id, value FROM settings WHERE family = $1 ORDER BY id",
-                params![family],
-            )?
-            .iter()
-            .map(|row| Ok((row.text(0)?, decode_value(&row.bytes(1)?)?)))
-            .collect()
+        let t = &self.tables;
+        self.records.read(|tx| {
+            Ok(rows(tx.find(
+                &t.settings,
+                &Filter::eq("family", family),
+                &Order::by_key(),
+                usize::MAX,
+            )?)
+            .into_iter()
+            .map(|row| (row.id, row.value))
+            .collect())
         })
     }
 
     fn add_setting(&mut self, family: &str, id: &str, value: &Value) -> Result<bool> {
-        let bytes = wire::encode(value)?;
-        self.db.write(|tx| {
-            let added = tx.execute(
-                "INSERT INTO settings (family, id, value) VALUES ($1, $2, $3) ON CONFLICT (family, id) DO NOTHING",
-                &[Sql::from(family), Sql::from(id), Sql::Bytes(bytes)],
-            )?;
-            Ok(added > 0)
+        let t = &self.tables;
+        let row = Setting {
+            family: family.to_string(),
+            id: id.to_string(),
+            value: value.clone(),
+        };
+        self.records.write(|tx| match tx.insert(&t.settings, &row) {
+            Ok(_) => Ok(true),
+            Err(e) if is_conflict(&e) => Ok(false),
+            Err(e) => Err(e.into()),
         })
     }
 
     fn remove_setting(&mut self, family: &str, id: &str) -> Result<bool> {
-        self.db.write(|tx| {
-            let gone = tx.execute(
-                "DELETE FROM settings WHERE family = $1 AND id = $2",
-                params![family, id],
-            )?;
-            Ok(gone > 0)
-        })
+        let t = &self.tables;
+        self.records
+            .write(|tx| Ok(tx.delete(&t.settings, &[Sql::from(family), Sql::from(id)])?))
     }
 
     fn put_node(&mut self, node: &Node) -> Result<()> {
-        self.db.write(|tx| {
-            let node = Node {
-                seen: Some(now_ms(tx)?),
-                ..node.clone()
-            };
-            tx.execute(
-                &upsert("nodes", &["id"], &["id", "node"]),
-                &[Sql::from(node.id.as_str()), encode(&node)?],
+        let t = &self.tables;
+        self.records.write(|tx| {
+            // Truncated to the millisecond, as `lease_until` and `until` are kept.
+            let seen = (tx.now()? * 1000.0) as i64;
+            tx.put(
+                &t.nodes,
+                &Node {
+                    seen: Some(seen),
+                    ..node.clone()
+                },
             )?;
             Ok(())
         })
     }
 
     fn nodes(&self) -> Result<Vec<Node>> {
-        self.db
-            .read(|tx| all(tx, "SELECT node FROM nodes ORDER BY id", &[]))
+        let t = &self.tables;
+        self.records.read(|tx| {
+            Ok(rows(tx.find(
+                &t.nodes,
+                &Filter::all(),
+                &Order::by_key(),
+                usize::MAX,
+            )?))
+        })
     }
 
     fn claim(
@@ -1833,7 +1880,7 @@ impl Store for SqlStore {
         limit: usize,
         idle: bool,
     ) -> Result<Vec<Job>> {
-        self.db.write(|tx| {
+        self.db()?.write(|tx| {
             let now = now_ms(tx)?;
             // On PostgreSQL another claimer's rows are passed over, not waited for; each row this one locks stays
             // its own until it commits, and every write below rechecks the state it read.
@@ -1889,7 +1936,7 @@ impl Store for SqlStore {
     }
 
     fn renew(&mut self, id: i64, node: &str, lease: Duration) -> Result<bool> {
-        self.db.write(|tx| {
+        self.db()?.write(|tx| {
             let Some(mut job) = held(tx, id, node)? else {
                 return Ok(false);
             };
@@ -1899,7 +1946,7 @@ impl Store for SqlStore {
     }
 
     fn finish(&mut self, job: &Job, node: &str) -> Result<bool> {
-        self.db.write(|tx| {
+        self.db()?.write(|tx| {
             if held(tx, job.id, node)?.is_none() {
                 return Ok(false);
             }
@@ -1913,7 +1960,7 @@ impl Store for SqlStore {
     }
 
     fn hold_lease(&mut self, name: &str, holder: &str, ttl: Duration, take: bool) -> Result<bool> {
-        self.db.write(|tx| {
+        self.db()?.write(|tx| {
             let now = now_ms(tx)?;
             if take {
                 // A row to lock even for a lease never held, so two takers queue on it; it lapsed long ago.
@@ -1946,7 +1993,7 @@ impl Store for SqlStore {
     }
 
     fn release_lease(&mut self, name: &str, holder: &str) -> Result<()> {
-        self.db.write(|tx| {
+        self.db()?.write(|tx| {
             tx.execute(
                 "DELETE FROM leases WHERE name = $1 AND holder = $2",
                 params![name, holder],
@@ -1956,7 +2003,7 @@ impl Store for SqlStore {
     }
 
     fn lease_holder(&self, name: &str) -> Result<Option<String>> {
-        self.db.read(|tx| {
+        self.db()?.read(|tx| {
             let now = now_ms(tx)?;
             tx.query_opt(
                 "SELECT holder FROM leases WHERE name = $1 AND until >= $2",

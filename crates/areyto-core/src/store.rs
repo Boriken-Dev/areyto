@@ -3,6 +3,7 @@
 mod postgres;
 pub mod sql;
 pub mod sqlite;
+mod tables;
 
 pub use coqui_db::Dialect;
 /// A location with its password hidden, for logs and messages.
@@ -17,7 +18,7 @@ pub const EVENTS_CHANNEL: &str = "areyto_events";
 use core::time::Duration;
 
 use areyto_api::facets::{FacetDef, FacetValue};
-use areyto_api::guatiao::{ToValue, Value};
+use areyto_api::guatiao::{FromValue, Schema, ToValue, Value};
 use areyto_api::kinds::enricher::Enrichment;
 use areyto_api::models::{Notice, Record};
 use areyto_api::place::PlaceValue;
@@ -60,7 +61,8 @@ pub struct FacetCount {
 }
 
 /// A source's entry as the last scan saw it.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(crate = ::areyto_api::guatiao)]
 pub struct EntryRow {
     /// The source's id.
     pub source: String,

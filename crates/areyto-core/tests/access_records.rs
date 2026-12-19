@@ -220,7 +220,8 @@ fn of_connections_taking_one_name_in_two_kinds_at_once_exactly_one_wins() {
 #[test]
 fn a_catalog_of_the_version_before_access_records_gains_their_tables() {
     let db = common::TempDb::new("access-version");
-    drop(db.open());
+    // Version 3's layout, the last one before records, less the tables version 2 added.
+    common::v3::Catalog::new().write(&db.raw());
     db.raw()
         .write(|tx| {
             tx.batch(

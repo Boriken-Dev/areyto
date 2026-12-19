@@ -900,9 +900,10 @@ dependencies = [
 [[package]]
 name = "coqui-db"
 version = "0.0.0-alpha.0"
-source = "git+https://github.com/Boriken-Dev/coqui-db?rev=8257ee2af20e64f3e6abb160f501f6b7ab524c95#8257ee2af20e64f3e6abb160f501f6b7ab524c95"
+source = "git+https://github.com/Boriken-Dev/coqui-db?rev=0f0649b81b756f8ac629038a0c688cbe88eb21bb#0f0649b81b756f8ac629038a0c688cbe88eb21bb"
 dependencies = [
  "coqui-builder",
+ "guatiao",
  "rusqlite",
  "rustls",
  "rustls-native-certs",
