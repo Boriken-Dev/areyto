@@ -307,6 +307,62 @@ fn a_key_made_through_one_access_signs_in_through_another_and_its_removal_reache
 }
 
 #[test]
+fn a_key_removed_through_one_access_signs_in_no_more_through_another() {
+    let catalog = Catalog::new("remove-key");
+    let one = catalog.access();
+    let two = catalog.access();
+    let key = one.add_key("leaked", &["admin"]).expect("a key");
+    assert!(two.by_key(&key).expect("read").is_some());
+
+    assert!(one.remove_key("leaked").expect("removed"));
+    assert_eq!(two.by_key(&key).expect("read"), None, "a removed key");
+    assert!(!one.remove_key("leaked").expect("none left"));
+    two.add_key("leaked", &[]).expect("the name is free again");
+}
+
+#[test]
+fn a_rotated_key_replaces_the_old_one_for_the_same_account_and_groups() {
+    let catalog = Catalog::new("rotate-key");
+    let one = catalog.access();
+    let two = catalog.access();
+    let old = one.add_key("player", &["staff", "admin"]).expect("a key");
+    let before = two.by_key(&old).expect("read").expect("the old key");
+
+    let new = one
+        .rotate_key("player")
+        .expect("rotated")
+        .expect("the account has a key");
+    assert!(new.starts_with("ck_"), "a bearer key");
+    assert_ne!(new, old);
+    assert_eq!(two.by_key(&old).expect("read"), None, "the old key");
+    let after = two.by_key(&new).expect("read").expect("the new key");
+    assert_eq!(after, before, "the same account, its groups kept");
+    assert!(two.allows(&after, rights::MANAGE));
+}
+
+#[test]
+fn a_name_with_no_key_has_none_to_remove_or_rotate() {
+    let catalog = Catalog::new("no-key");
+    let access = catalog.access();
+    assert!(!access.remove_key("nobody").expect("read"));
+    assert_eq!(access.rotate_key("nobody").expect("read"), None);
+    access
+        .add_password("nobody", "a password", &[])
+        .expect("rotating an unknown name made no account");
+
+    // A password account is not a key: neither touches it.
+    assert!(!access.remove_key("nobody").expect("read"));
+    assert_eq!(access.rotate_key("nobody").expect("read"), None);
+    assert!(
+        access
+            .by_password("nobody", "a password")
+            .expect("read")
+            .is_some(),
+        "the password account is left alone"
+    );
+}
+
+#[test]
 fn a_name_taken_through_one_access_cannot_be_made_through_another_even_at_once() {
     let catalog = Catalog::new("race");
     let one = catalog.access();

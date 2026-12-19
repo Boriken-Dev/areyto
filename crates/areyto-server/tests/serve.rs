@@ -1,5 +1,6 @@
 //! The binary: a key made with `areyto key`, then `areyto serve` answering with it and with a key made while it
-//! runs; both are kept in the catalog and nowhere else.
+//! runs, and refusing one `areyto key --rotate` replaced or `--remove` removed from the next request; the keys are kept
+//! in the catalog and nowhere else.
 
 mod support;
 
@@ -106,6 +107,59 @@ fn a_key_made_by_the_binary_opens_the_api_it_serves() {
         "{}",
         String::from_utf8_lossy(&taken.stderr)
     );
+
+    // Rotated and removed while it serves: each refused key is refused from the next request.
+    let status = |key: &str| {
+        agent
+            .get(&format!("{url}/api/v1/plugins"))
+            .header("Authorization", &format!("Bearer {key}"))
+            .call()
+            .expect("an answer")
+            .status()
+            .as_u16()
+    };
+    let rotated = areyto(&["key", "--rotate", "later"])
+        .output()
+        .expect("areyto key --rotate");
+    assert!(
+        rotated.status.success(),
+        "{}",
+        String::from_utf8_lossy(&rotated.stderr)
+    );
+    let rotated = String::from_utf8(rotated.stdout)
+        .expect("UTF-8")
+        .trim()
+        .to_string();
+    assert!(rotated.starts_with("ck_") && rotated != later, "a new key");
+    assert_eq!(status(&later), 401, "the key it replaced");
+    assert_eq!(status(&rotated), 200, "the new key, still an admin's");
+
+    let removed = areyto(&["key", "--remove", "later"])
+        .output()
+        .expect("areyto key --remove");
+    assert!(
+        removed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&removed.stderr)
+    );
+    assert!(removed.stdout.is_empty(), "nothing to print");
+    assert_eq!(status(&rotated), 401, "a removed key");
+    assert_eq!(status(&key), 200, "another account's key");
+
+    for action in ["--remove", "--rotate"] {
+        let unknown = areyto(&["key", action, "later"])
+            .output()
+            .expect("areyto key");
+        let said = String::from_utf8_lossy(&unknown.stderr);
+        assert!(!unknown.status.success(), "{action} of a removed key");
+        assert!(said.contains("there is no key named `later`"), "{said}");
+        assert!(unknown.stdout.is_empty(), "{action}: no key printed");
+    }
+    let both = areyto(&["key", "--remove", "admin", "--group", "admin"])
+        .output()
+        .expect("areyto key");
+    assert!(!both.status.success(), "--group with --remove");
+    assert_eq!(status(&key), 200, "a refused command removes nothing");
 
     assert!(state.0.join("state").join("catalog.db").is_file());
     let kept: Vec<String> = std::fs::read_dir(state.0.join("state"))

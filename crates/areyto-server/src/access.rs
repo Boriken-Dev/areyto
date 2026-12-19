@@ -17,6 +17,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError, RwLock};
 use areyto_api::guatiao::{FromValue, Schema, ToValue};
 use areyto_core::store::{AccessChange, AccessRecords};
 use areyto_core::{Settings, SqlStore};
+use coqui_access::guatiao::Status;
 use coqui_access::guatiao::library::ProviderError;
 use coqui_access::{
     AccountPut, Accounts, Attempt, Authenticator, Directory, Person, Subject, Verdict,
@@ -183,10 +184,19 @@ impl fmt::Debug for Access {
     }
 }
 
+/// What this thread is doing to an account through a provider's `put`, which makes the account when it is missing
+/// and replaces it when it is there: the table holds the put to the intent inside its transaction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Intent {
+    /// A new account: refused when any kind holds the name.
+    Make,
+    /// Another secret for an account there is: refused when this kind does not hold the name.
+    Rotate,
+}
+
 thread_local! {
-    /// The account name this thread is making, and whether a table found it taken. Keys' and password accounts'
-    /// `put` replace an account of the same name, so the making is refused inside the table's transaction.
-    static MAKING: RefCell<Option<(String, bool)>> = const { RefCell::new(None) };
+    /// The account this thread is changing, the intent, and whether a table refused it.
+    static CHANGING: RefCell<Option<(String, Intent, bool)>> = const { RefCell::new(None) };
 }
 
 impl Access {
@@ -300,6 +310,45 @@ impl Access {
             .remove(name)
             .map_err(|reason| AccessError(format!("password accounts: {reason}")))?;
         Ok(key || password)
+    }
+
+    /// Removes the bearer key of the account `name`, and with it the account; whether it had one. A password account
+    /// of that name is left alone. Every process on the catalog refuses the key from its next sign-in.
+    ///
+    /// # Errors
+    ///
+    /// When the keys cannot be changed.
+    pub fn remove_key(&self, name: &str) -> Result<bool, AccessError> {
+        match self.keys.remove(name.to_owned()) {
+            Ok(()) => Ok(true),
+            Err(error) if error.status == Status::GUATIAO_ERR_NOT_FOUND => Ok(false),
+            Err(error) => Err(provider_error("bearer keys", &error)),
+        }
+    }
+
+    /// Gives the account `name` a new bearer key, its id and groups kept; answers the key, once, or `None` when the
+    /// account has no key (a password account included). Every process on the catalog refuses the old key from its
+    /// next sign-in.
+    ///
+    /// # Errors
+    ///
+    /// When the keys cannot be read or changed.
+    pub fn rotate_key(&self, name: &str) -> Result<Option<String>, AccessError> {
+        // A put that says nothing but the name gives an account there is another key.
+        let (outcome, missing) = changing(name, Intent::Rotate, || {
+            self.keys.put(AccountPut {
+                name: name.to_owned(),
+                ..AccountPut::default()
+            })
+        });
+        if missing {
+            return Ok(None);
+        }
+        let outcome = outcome.map_err(|error| provider_error("bearer keys", &error))?;
+        outcome
+            .secret
+            .map(Some)
+            .ok_or_else(|| AccessError("bearer keys: no key was made".to_owned()))
     }
 
     /// Who a bearer key is: `Ok(None)` for a key no provider knows or one refused (disabled,
@@ -451,15 +500,22 @@ impl Access {
 /// Runs `make` as the making of account `name`: a table that finds `name` taken, by any account of any kind,
 /// refuses it in the same transaction that would write it.
 fn making<R>(name: &str, make: impl FnOnce() -> R) -> Result<R, AccessError> {
-    MAKING.with(|making| *making.borrow_mut() = Some((name.to_owned(), false)));
-    let made = make();
-    let taken = MAKING
-        .with(|making| making.borrow_mut().take())
-        .is_some_and(|(_, taken)| taken);
+    let (made, taken) = changing(name, Intent::Make, make);
     if taken {
         return Err(AccessError(format!("the account name `{name}` is taken")));
     }
     Ok(made)
+}
+
+/// Runs `put` as `intent` on account `name`; whether a table refused it for that intent, in the transaction that
+/// would have written it.
+fn changing<R>(name: &str, intent: Intent, put: impl FnOnce() -> R) -> (R, bool) {
+    CHANGING.with(|changing| *changing.borrow_mut() = Some((name.to_owned(), intent, false)));
+    let done = put();
+    let refused = CHANGING
+        .with(|changing| changing.borrow_mut().take())
+        .is_some_and(|(_, _, refused)| refused);
+    (done, refused)
 }
 
 /// The first grant of a catalog, `group:admin` → `full`, written only while its grants were never written: of
@@ -673,8 +729,8 @@ impl<T: Keyed + ToValue + FromValue> CatalogTable<T> {
             .collect()
     }
 
-    /// The put of `record`, refused when its key is another kind's, or when this thread is making that account
-    /// and it is there already.
+    /// The put of `record`, refused when its key is another kind's, when this thread is making that account and it
+    /// is there already, or when this thread is rotating that account's secret and this kind does not hold it.
     fn put(&self, read: &[AccessRecords], record: &T) -> Result<AccessChange, SourceError> {
         let key = record.key().into_owned();
         let held = |kinds: &[AccessRecords]| {
@@ -682,23 +738,32 @@ impl<T: Keyed + ToValue + FromValue> CatalogTable<T> {
                 .iter()
                 .any(|kind| kind.records.iter().any(|kept| kept.key == key))
         };
-        let made_here = MAKING.with(|making| {
-            making
+        let intent = CHANGING.with(|changing| {
+            changing
                 .borrow()
                 .as_ref()
-                .is_some_and(|(name, _)| *name == key)
+                .filter(|(name, _, _)| *name == key)
+                .map(|(_, intent, _)| *intent)
         });
-        if held(&read[1..]) || (made_here && held(&read[..1])) {
-            MAKING.with(|making| {
-                if let Some((name, taken)) = making.borrow_mut().as_mut()
-                    && *name == key
-                {
-                    *taken = true;
-                }
-            });
-            return Err(SourceError::invalid(format!(
-                "the account name `{key}` is taken"
-            )));
+        let refusal = match intent {
+            Some(Intent::Rotate) if !held(&read[..1]) => {
+                Some(format!("there is no account `{key}` here"))
+            }
+            Some(Intent::Make) if held(&read[..1]) => {
+                Some(format!("the account name `{key}` is taken"))
+            }
+            _ if held(&read[1..]) => Some(format!("the account name `{key}` is taken")),
+            _ => None,
+        };
+        if let Some(refusal) = refusal {
+            if intent.is_some() {
+                CHANGING.with(|changing| {
+                    if let Some((_, _, refused)) = changing.borrow_mut().as_mut() {
+                        *refused = true;
+                    }
+                });
+            }
+            return Err(SourceError::invalid(refusal));
         }
         Ok(AccessChange::Put {
             kind: self.kind.to_owned(),

@@ -1,7 +1,8 @@
 //! Several `areyto serve` processes on one PostgreSQL catalog, as frontends behind a load balancer: two serving the
 //! web and one only working, sharing nothing but the catalog. A key `areyto key` makes against one opens the others,
 //! an event sent by one reaches a WebSocket on another, a ticket one issues streams from another, the jobs a web-only
-//! scan queues are run by the worker, and when the leader stops another takes the lease.
+//! scan queues are run by the worker, a key rotated or removed through one is refused by the others at once, and
+//! when the leader stops another takes the lease.
 //!
 //! Needs `AREYTO_TEST_POSTGRES_URL`, a PostgreSQL server whose user may create schemas; without it the test says so
 //! and passes.
@@ -90,10 +91,16 @@ fn config(
 
 /// `areyto key NAME --group admin` with the configuration `config`: the key it prints.
 fn make_key(config: &Path, name: &str) -> String {
+    key_command(config, &[name, "--group", "admin"])
+}
+
+/// `areyto key ARGS` with the configuration `config`: what it prints, once it succeeded.
+fn key_command(config: &Path, args: &[&str]) -> String {
     let made = Command::new(env!("CARGO_BIN_EXE_areyto"))
         .arg("--config")
         .arg(config)
-        .args(["key", name, "--group", "admin"])
+        .arg("key")
+        .args(args)
         .env_remove("AREYTO_CONFIG")
         .output()
         .expect("areyto key");
@@ -162,6 +169,7 @@ impl Client {
                 .header("Content-Type", "application/json")
                 .send(body.to_string().as_bytes()),
             ("ANON", None) => self.agent.get(url).call(),
+            ("DELETE", None) => self.agent.delete(url).header("Authorization", &auth).call(),
             _ => self.agent.get(url).header("Authorization", &auth).call(),
         };
         let mut response = response.expect("an answer");
@@ -244,6 +252,21 @@ fn frontends_on_one_postgresql_catalog_share_events_tickets_jobs_and_the_leader(
     };
     let (status, body) = later.call("GET", &format!("{}/api/v1/plugins", web(&a)), None);
     assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+
+    // A key rotated with B's configuration is refused by A at once and the new one opens A; the new one removed
+    // through A's route is refused by B at once.
+    let rotated = Client {
+        agent: client.agent.clone(),
+        key: key_command(&configs[1], &["--rotate", "later"]),
+    };
+    let (status, _) = later.call("GET", &format!("{}/api/v1/plugins", web(&a)), None);
+    assert_eq!(status, 401, "A refuses the key B's configuration replaced");
+    let (status, body) = rotated.call("GET", &format!("{}/api/v1/plugins", web(&a)), None);
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let (status, body) = client.call("DELETE", &format!("{}/api/v1/keys/later", web(&a)), None);
+    assert_eq!(status, 204, "{}", String::from_utf8_lossy(&body));
+    let (status, _) = rotated.call("GET", &format!("{}/api/v1/plugins", web(&b)), None);
+    assert_eq!(status, 401, "B refuses the key A's route removed");
     for name in ["a", "b", "w"] {
         let state = folder.0.join(format!("state-{name}"));
         assert!(

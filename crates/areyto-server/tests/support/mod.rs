@@ -349,6 +349,15 @@ impl Lab {
         self.get_as(path, Some(&self.admin), &[])
     }
 
+    /// DELETE `path` with `key` (none when `None`).
+    pub fn delete_as(&self, path: &str, key: Option<&str>) -> Answer {
+        let mut request = self.agent.delete(&self.url(path));
+        if let Some(key) = key {
+            request = request.header("Authorization", &format!("Bearer {key}"));
+        }
+        Lab::answer(request.call())
+    }
+
     pub fn send_as(&self, method: &str, path: &str, key: &str, body: &serde_json::Value) -> Answer {
         let url = self.url(path);
         let auth = format!("Bearer {key}");

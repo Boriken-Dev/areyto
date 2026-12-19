@@ -83,6 +83,8 @@ pub fn router(node: Shared) -> Router {
         .route("/api/v1/items/{id}/play", post(start_play))
         .route("/api/v1/sessions", get(sessions))
         .route("/api/v1/sessions/{id}", axum::routing::delete(stop_session))
+        .route("/api/v1/keys/{name}", axum::routing::delete(remove_key))
+        .route("/api/v1/keys/{name}/rotate", post(rotate_key))
         .route("/api/v1/map", get(map))
         .route("/api/v1/tiles", get(tile_sets))
         .merge(crate::health::routes())
@@ -412,6 +414,50 @@ async fn delete_source(
         }
         node.rebuild()?;
         Ok(StatusCode::NO_CONTENT.into_response())
+    })
+    .await
+}
+
+async fn remove_key(
+    State(node): State<Shared>,
+    person: Person,
+    Path(name): Path<String>,
+) -> Answer {
+    person.needs(rights::MANAGE)?;
+    blocking(move || {
+        if node
+            .access
+            .remove_key(&name)
+            .map_err(|e| ApiError::Internal(e.to_string()))?
+        {
+            Ok(StatusCode::NO_CONTENT.into_response())
+        } else {
+            Err(ApiError::NotFound(format!("key `{name}`")))
+        }
+    })
+    .await
+}
+
+/// `POST /api/v1/keys/{name}/rotate`: the account's new key, answered once. No `Debug`: it holds the key.
+#[derive(ToValue)]
+#[map(crate = ::areyto_api::guatiao)]
+struct Rotated {
+    key: String,
+}
+
+async fn rotate_key(
+    State(node): State<Shared>,
+    person: Person,
+    Path(name): Path<String>,
+) -> Answer {
+    person.needs(rights::MANAGE)?;
+    blocking(move || {
+        let key = node
+            .access
+            .rotate_key(&name)
+            .map_err(|e| ApiError::Internal(e.to_string()))?
+            .ok_or_else(|| ApiError::NotFound(format!("key `{name}`")))?;
+        Ok(answer(Rotated { key }))
     })
     .await
 }

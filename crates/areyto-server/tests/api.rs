@@ -79,6 +79,66 @@ fn every_route_needs_a_key_and_settings_need_manage() {
 }
 
 #[test]
+fn keys_are_rotated_and_removed_through_the_api_with_manage() {
+    let lab = Lab::empty("key-routes");
+    let guest = lab.node.access.add_key("guest", &["staff"]).expect("a key");
+    let other = lab.node.access.add_key("other", &["staff"]).expect("a key");
+    lab.node
+        .access
+        .grant("group:staff", &["read"])
+        .expect("a grant");
+    let opens = |key: &str| lab.get_as("/api/v1/items", Some(key), &[]).status;
+
+    let refused = lab.send_as("POST", "/api/v1/keys/other/rotate", &guest, &json!({}));
+    assert_eq!(refused.status, 403, "{}", refused.text());
+    assert!(refused.text().contains("manage"), "{}", refused.text());
+    let refused = lab.delete_as("/api/v1/keys/other", Some(&guest));
+    assert_eq!(refused.status, 403, "{}", refused.text());
+    assert_eq!(lab.delete_as("/api/v1/keys/other", None).status, 401);
+    assert_eq!(opens(&other), 200, "a refused request changes nothing");
+
+    let rotated = lab.post("/api/v1/keys/other/rotate", &json!({}));
+    assert_eq!(rotated.status, 200, "{}", rotated.text());
+    assert_eq!(rotated.header("cache-control"), Some("no-store"));
+    let new = rotated.json()["key"].as_str().expect("the key").to_owned();
+    assert!(new.starts_with("ck_") && new != other, "a new key");
+    assert_eq!(opens(&other), 401, "the key it replaced");
+    assert_eq!(opens(&new), 200, "the new key, its groups kept");
+
+    // Answered in the format asked for, like every route.
+    let yaml = lab.send_bytes(
+        "POST",
+        "/api/v1/keys/other/rotate",
+        &[("Accept", "application/yaml")],
+        b"",
+    );
+    assert_eq!(yaml.status, 200, "{}", yaml.text());
+    assert_eq!(yaml.header("content-type"), Some("application/yaml"));
+    let text = yaml.text();
+    let newer = text
+        .lines()
+        .find_map(|line| line.strip_prefix("key: "))
+        .unwrap_or_else(|| panic!("a key in {text:?}"))
+        .trim_matches(['"', '\''])
+        .to_owned();
+    assert_eq!(opens(&new), 401);
+    assert_eq!(opens(&newer), 200);
+
+    let removed = lab.delete_as("/api/v1/keys/other", Some(&lab.admin));
+    assert_eq!(removed.status, 204, "{}", removed.text());
+    assert_eq!(opens(&newer), 401, "a removed key");
+    assert_eq!(opens(&guest), 200, "another account's key");
+
+    let gone = lab.delete_as("/api/v1/keys/other", Some(&lab.admin));
+    assert_eq!(gone.status, 404, "{}", gone.text());
+    assert_eq!(gone.json()["code"], "not_found");
+    assert!(gone.text().contains("other"), "{}", gone.text());
+    let gone = lab.post("/api/v1/keys/other/rotate", &json!({}));
+    assert_eq!(gone.status, 404, "{}", gone.text());
+    assert!(gone.text().contains("other"), "{}", gone.text());
+}
+
+#[test]
 fn plugins_lists_what_loaded() {
     let lab = Lab::empty("plugins");
     let answer = lab.get("/api/v1/plugins");

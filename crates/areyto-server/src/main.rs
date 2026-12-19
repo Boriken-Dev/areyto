@@ -39,13 +39,25 @@ enum Command {
     /// Serves the catalog in the roles `[server] roles` names until stopped: prints `listening on <url>` once it
     /// listens (`web`), else `working on <catalog> as <node>`.
     Serve,
-    /// Makes a bearer key for a new account in the catalog and prints it, once.
+    /// Makes a bearer key for a new account in the catalog and prints it, once; with `--rotate`, a new key for an
+    /// account that has one, printed once; with `--remove`, removes an account's key. Every process on the catalog
+    /// refuses a replaced or removed key from its next request.
     Key {
-        /// The account's name.
-        name: String,
-        /// A group it belongs to; repeat for more. `admin` holds every right on a fresh node.
-        #[arg(long = "group")]
+        /// The new account's name.
+        #[arg(
+            required_unless_present_any = ["remove", "rotate"],
+            conflicts_with_all = ["remove", "rotate"]
+        )]
+        name: Option<String>,
+        /// A group the new account belongs to; repeat for more. `admin` holds every right on a fresh node.
+        #[arg(long = "group", conflicts_with_all = ["remove", "rotate"])]
         groups: Vec<String>,
+        /// Removes the key of the account NAME.
+        #[arg(long, value_name = "NAME", conflicts_with = "rotate")]
+        remove: Option<String>,
+        /// Replaces the key of the account NAME, its groups kept, and prints the new one.
+        #[arg(long, value_name = "NAME")]
+        rotate: Option<String>,
     },
     /// Works for the server `[worker]` names: claims the jobs this node can run, runs them and sends back what they
     /// found, until stopped.
@@ -281,6 +293,36 @@ fn work(loaded: &Loaded) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// `areyto key`: makes, rotates or removes; clap allows exactly one of `name`, `remove` and `rotate`.
+fn key(
+    access: &Access,
+    name: Option<String>,
+    groups: &[String],
+    remove: Option<String>,
+    rotate: Option<String>,
+) -> Result<(), String> {
+    if let Some(name) = remove {
+        return if access.remove_key(&name).map_err(|e| e.to_string())? {
+            Ok(())
+        } else {
+            Err(format!("there is no key named `{name}`"))
+        };
+    }
+    let made = match (rotate, name) {
+        (Some(name), _) => access
+            .rotate_key(&name)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("there is no key named `{name}`"))?,
+        (None, Some(name)) => {
+            let groups: Vec<&str> = groups.iter().map(String::as_str).collect();
+            access.add_key(&name, &groups).map_err(|e| e.to_string())?
+        }
+        (None, None) => return Err("name an account".to_owned()),
+    };
+    println!("{made}");
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let loaded = match config::load(cli.config.as_deref()) {
@@ -305,14 +347,14 @@ fn main() -> ExitCode {
         }
         Command::Serve => serve(&loaded),
         Command::Worker => work(&loaded),
-        Command::Key { name, groups } => catalog(&loaded)
+        Command::Key {
+            name,
+            groups,
+            remove,
+            rotate,
+        } => catalog(&loaded)
             .and_then(|opener| access(&loaded, &opener))
-            .and_then(|access| {
-                let groups: Vec<&str> = groups.iter().map(String::as_str).collect();
-                let key = access.add_key(&name, &groups).map_err(|e| e.to_string())?;
-                println!("{key}");
-                Ok(())
-            }),
+            .and_then(|access| key(&access, name, &groups, remove, rotate)),
         Command::Grant { subject, rights } => catalog(&loaded)
             .and_then(|opener| access(&loaded, &opener))
             .and_then(|access| {
