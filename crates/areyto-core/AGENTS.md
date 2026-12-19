@@ -124,27 +124,37 @@ pub trait Store: Send {
   transaction (IMMEDIATE on SQLite, READ COMMITTED on PostgreSQL), so connections to one catalog never claim a job
   twice: on PostgreSQL a claim reads its candidates `FOR UPDATE SKIP LOCKED` (rows another claim holds are passed
   over, so a claim meeting only those answers none) and writes each only while it is still `queued`; renewals,
-  finishes and leases lock their row. Times (`lease_until`, a lease's end, a node's `seen`) are the database's clock
+  finishes lock their row, and a lease is written only over its row as read (by its revision), so of two takers one
+  holds it. Times (`lease_until`, a lease's end, a node's `seen`) are the database's clock
   in ms. `finish` writes the job as given, keeps its `node` and clears `lease_until`, only while `node` holds it.
   `hold_lease` renews for its holder and, with `take`, takes a free or lapsed lease.
 - A file catalog uses WAL, writes in IMMEDIATE transactions, and waits up to 10 s for a lock held by another
   connection (opening included); one made before nodes gains
   the `nodes` and `leases` tables and the jobs' `node` and `lease_until` columns when opened, and a catalog made
   before the schema was versioned opens as it is and gains the version table `catalog_version`. The schema is
-  version 5; a version 1 catalog (either database) gains `access_records` and `access_revisions` when opened, a
+  version 6; a version 1 catalog (either database) gains `access_records` and `access_revisions` when opened, a
   version 2 catalog's events table keeps its event as bytes from then on, its rows (JSON text) dropped (PostgreSQL
   keeps the id sequence), and a SQLite catalog older than version 4 gains `text_rows`, the full-text rows by item and
   source, filled from its texts. A newer build's catalog is `Error::Database` (`SchemaNewer`).
-- Layout: `nodes`, `playlists`, `settings`, `facet_defs`, `access_records`, `access_revisions`, `entries`, `audit` and
-  `collections` are coqui-db records (their version under `areyto-catalog` in `coqui_db_schema`): each model's fields
-  are typed columns, a nested field (a list, a struct, a setting's or a person's record's open value) one column in
-  the wire encoding, beside a `coqui_db_revision` column. The audit is keyed by an `id` outside the line, the largest
-  kept plus one. Every other table is SQL, its models kept whole in the wire encoding beside the columns the query
-  reads. Opening a catalog older than version 5 copies each of those nine tables into its columns in one transaction
-  (`entries` and `access_revisions`, already columns, are taken as they are): every row is decoded as its model, and
-  one that does not decode refuses the upgrade (`Error::Database`, naming the table and the field) with every row
-  kept; the version-5 step has already run then, so an older build refuses the catalog. A facet definition's
-  declaring type (`type_id`) is not kept.
+- Layout: `items`, `entities`, `relations`, `places`, `links`, `user_state`, `stale`, `members`, `leases`, `nodes`,
+  `playlists`, `settings`, `facet_defs`, `access_records`, `access_revisions`, `entries`, `audit` and `collections`
+  are coqui-db records (their version, 2, under `areyto-catalog` in `coqui_db_schema`): each model's fields are typed
+  columns, a nested field (a list, a struct, a map, a setting's or a person's record's open value) one column in the
+  wire encoding, beside a `coqui_db_revision` column. An item's `shape`, `part_of` (with its `selector`) and `source`
+  are a column per field (`shape_temporality`, `part_of_layer`, `source_key`, ...); a relation is
+  `relations(id, item, source, relation_<field>...)` and a place `places(id, item, source, min_lat, max_lat, min_lon,
+  max_lon, place_<field>...)`, `id` a number the database assigns in the order written, with an index on
+  `(item, source)`; items are indexed by `hash` and by `parent`. The audit is keyed by an `id` outside the line, the
+  largest kept plus one. SQLite finds places through the R*Tree `place_index` (keyed by `places.id`), PostgreSQL
+  through the GiST index `places_bounds` of `box(point(min_lon, min_lat), point(max_lon, max_lat))`. `facet_values`,
+  `texts`, `times`, `jobs`, `records` and `events` are SQL, their models kept whole in the wire encoding beside the
+  columns the query reads. Opening a catalog older than version 6 copies each table it kept in SQL that is now a
+  record table into its columns in one transaction (`entries`, `access_revisions`, `stale`, `members` and `leases`,
+  already columns, are copied as they are; relations and places keep their ids): every row is decoded as its model,
+  and one that does not decode refuses the upgrade (`Error::Database`, naming the table and the field) with every
+  row kept; the SQL schema's step has already run then, so an older build refuses the catalog. A facet definition's
+  declaring type (`type_id`) is not kept. A whole number kept as a column holds at most `i64::MAX`: a person's
+  `position_ms` past it is refused (`Error::Database`), while a nested one (an anchor's, a shape's) keeps any `u64`.
 - Events, for the processes sharing a catalog (inherent on `SqlStore`): `put_event<T: Walk + ?Sized>(audience: &str,
   event: &T) -> Result<i64>` keeps a row, the event in the wire encoding (`EventRow { id, audience, event: Value,
   at }`, `Debug, Clone, PartialEq`, `at` the database's clock in ms) and answers its
