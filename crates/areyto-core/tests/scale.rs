@@ -228,8 +228,6 @@ fn layer_write(s: &mut SqlStore, item: &str, times: usize) -> Duration {
 }
 
 #[test]
-#[ignore = "on SQLite writing a layer deletes the layer's texts by scanning the whole FTS5 table, whose item and \
-            source are unindexed: each write costs in proportion to the catalog, so building one is quadratic"]
 fn writing_a_layer_costs_about_the_same_in_a_large_catalog_as_in_a_small_one() {
     let mut s = store();
     for w in 0..WHOLES / 10 {

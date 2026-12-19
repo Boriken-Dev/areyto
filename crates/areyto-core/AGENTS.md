@@ -130,9 +130,10 @@ pub trait Store: Send {
   connection (opening included); one made before nodes gains
   the `nodes` and `leases` tables and the jobs' `node` and `lease_until` columns when opened, and a catalog made
   before the schema was versioned opens as it is and gains the version table `catalog_version`. The schema is
-  version 3; a version 1 catalog (either database) gains `access_records` and `access_revisions` when opened, and a
+  version 4; a version 1 catalog (either database) gains `access_records` and `access_revisions` when opened, a
   version 2 catalog's events table keeps its event as bytes from then on, its rows (JSON text) dropped (PostgreSQL
-  keeps the id sequence). A newer build's catalog is `Error::Database` (`SchemaNewer`).
+  keeps the id sequence), and a SQLite catalog older than version 4 gains `text_rows`, the full-text rows by item and
+  source, filled from its texts. A newer build's catalog is `Error::Database` (`SchemaNewer`).
 - Events, for the processes sharing a catalog (inherent on `SqlStore`): `put_event<T: Walk + ?Sized>(audience: &str,
   event: &T) -> Result<i64>` keeps a row, the event in the wire encoding (`EventRow { id, audience, event: Value,
   at }`, `Debug, Clone, PartialEq`, `at` the database's clock in ms) and answers its

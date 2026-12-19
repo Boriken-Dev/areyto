@@ -224,3 +224,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   id and refused as a duplicate.
 - On SQLite, a text search over a value most items share is linear again: each match asks only whether its value was
   rejected (5,000 items: 47 s to 0.14 s in a debug build).
+- On SQLite, writing a layer no longer reads every full-text row of the catalog to remove its old texts: they are
+  found by rowid through `text_rows`, which opening makes and fills for an older catalog file (a layer written among
+  5,000 items: 10.4 ms to about what it costs among 500). The schema is version 4, which an older build refuses.

@@ -194,7 +194,7 @@ fn event_row(row: &Row) -> Result<EventRow> {
 
 /// The store's schema on both databases.
 fn schema() -> Result<Schema> {
-    Ok(Schema::builder(VERSION_TABLE, 3)
+    Ok(Schema::builder(VERSION_TABLE, 4)
         .label("areyto-core")
         .objects(
             Text::new()
@@ -212,6 +212,9 @@ fn schema() -> Result<Schema> {
                 .sqlite(sqlite::EVENTS_AS_BYTES)
                 .postgres(postgres::EVENTS_AS_BYTES),
         )
+        // Version 4 finds SQLite's texts through `text_rows`, which opening makes and fills; the version keeps a build
+        // that writes texts without it from opening the catalog.
+        .step(4, Text::new().shared(""))
         .build()?)
 }
 
@@ -391,7 +394,7 @@ impl SqlStore {
             .sqlite_path()
             .is_some_and(|path| path != ":memory:")
         {
-            sqlite::add_missing_columns(&location)?;
+            sqlite::add_missing(&location)?;
         }
         let mut builder = Database::builder(location)
             .busy_timeout(BUSY)
@@ -902,10 +905,16 @@ fn remove_in(tx: &mut Transaction<'_>, id: &str) -> Result<()> {
             "DELETE FROM place_index WHERE id IN (SELECT id FROM places WHERE item = $1)",
             params![id],
         )?;
+        tx.execute(
+            "DELETE FROM texts WHERE rowid IN (SELECT id FROM text_rows WHERE item = $1)",
+            params![id],
+        )?;
+        tx.execute("DELETE FROM text_rows WHERE item = $1", params![id])?;
+    } else {
+        tx.execute("DELETE FROM texts WHERE item = $1", params![id])?;
     }
     for table in [
         "facet_values",
-        "texts",
         "relations",
         "times",
         "places",
@@ -934,10 +943,22 @@ fn write_layer_in(
         "DELETE FROM facet_values WHERE item = $1 AND source = $2 AND rejected = 0",
         params![item, source],
     )?;
-    tx.execute(
-        "DELETE FROM texts WHERE item = $1 AND source = $2",
-        params![item, source],
-    )?;
+    if sqlite {
+        // FTS5 finds a row only by its rowid: `text_rows` names each text's item and source.
+        tx.execute(
+            "DELETE FROM texts WHERE rowid IN (SELECT id FROM text_rows WHERE item = $1 AND source = $2)",
+            params![item, source],
+        )?;
+        tx.execute(
+            "DELETE FROM text_rows WHERE item = $1 AND source = $2",
+            params![item, source],
+        )?;
+    } else {
+        tx.execute(
+            "DELETE FROM texts WHERE item = $1 AND source = $2",
+            params![item, source],
+        )?;
+    }
     for value in &layer.facets {
         let (indexed_text, number) = indexed(&value.value)?;
         let stored = FacetValue {
@@ -956,7 +977,25 @@ fn write_layer_in(
                 encode(&stored)?,
             ],
         )?;
-        if number.is_none() {
+        if number.is_none() && sqlite {
+            let row = tx
+                .query_opt(
+                    "INSERT INTO text_rows (item, source) VALUES ($1, $2) RETURNING id",
+                    params![item, source],
+                )?
+                .ok_or_else(|| Error::Invalid("a text was stored without an id".to_string()))?
+                .int(0)?;
+            tx.execute(
+                "INSERT INTO texts (rowid, item, facet, source, body) VALUES ($1, $2, $3, $4, $5)",
+                params![
+                    row,
+                    item,
+                    value.facet.as_str(),
+                    source,
+                    indexed_text.as_str()
+                ],
+            )?;
+        } else if number.is_none() {
             tx.execute(
                 "INSERT INTO texts (item, facet, source, body) VALUES ($1, $2, $3, $4)",
                 params![item, value.facet.as_str(), source, indexed_text.as_str()],

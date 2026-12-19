@@ -56,6 +56,10 @@ CREATE VIEW IF NOT EXISTS effective AS
         SELECT 1 FROM facet_values r
         WHERE r.rejected = 1 AND r.item = v.item AND r.facet = v.facet AND r.text = v.text);
 CREATE VIRTUAL TABLE IF NOT EXISTS texts USING fts5 (item UNINDEXED, facet UNINDEXED, source UNINDEXED, body);
+-- Each row of `texts` by its item and source, which FTS5 finds only by reading every row: a layer's texts are
+-- removed by rowid.
+CREATE TABLE IF NOT EXISTS text_rows (id INTEGER PRIMARY KEY, item TEXT NOT NULL, source TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS text_rows_item ON text_rows (item, source);
 CREATE TABLE IF NOT EXISTS entities (id TEXT PRIMARY KEY, kind TEXT NOT NULL, label TEXT NOT NULL, entity BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS relations (
     item TEXT NOT NULL, source TEXT NOT NULL, from_id TEXT NOT NULL, to_id TEXT NOT NULL, kind TEXT NOT NULL,
@@ -84,9 +88,16 @@ CREATE TABLE events (
     id INTEGER PRIMARY KEY AUTOINCREMENT, audience TEXT NOT NULL, event BLOB NOT NULL, at INTEGER NOT NULL);
 ";
 
-/// Adds the columns a catalog file made before parts, or before claims, lacks: `CREATE TABLE IF NOT EXISTS` leaves an
-/// existing table as it is, and the schema check refuses a table without a column the schema names.
-pub(crate) fn add_missing_columns(location: &Location) -> Result<()> {
+/// `text_rows` made for a catalog's texts written before it, with each text's rowid.
+const TEXT_ROWS: &str = r"
+CREATE TABLE text_rows (id INTEGER PRIMARY KEY, item TEXT NOT NULL, source TEXT NOT NULL);
+INSERT INTO text_rows (id, item, source) SELECT rowid, item, source FROM texts;
+";
+
+/// Adds what a catalog file made before parts, claims or `text_rows` lacks: `CREATE TABLE IF NOT EXISTS` leaves an
+/// existing table as it is, and the schema check refuses a table without a column the schema names. `text_rows` is
+/// filled here rather than by a schema step, since a catalog from before the schema was versioned runs no step.
+pub(crate) fn add_missing(location: &Location) -> Result<()> {
     let db = Database::builder(location.clone())
         .busy_timeout(BUSY)
         .open()?;
@@ -101,8 +112,20 @@ pub(crate) fn add_missing_columns(location: &Location) -> Result<()> {
                 "ALTER TABLE jobs ADD COLUMN node TEXT; ALTER TABLE jobs ADD COLUMN lease_until INTEGER;",
             )?;
         }
+        if has_table(tx, "texts")? && !has_table(tx, "text_rows")? {
+            tx.batch(TEXT_ROWS)?;
+        }
         Ok(())
     })
+}
+
+fn has_table(tx: &mut Transaction<'_>, name: &str) -> Result<bool> {
+    Ok(tx
+        .query_opt(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = $1",
+            &[name.into()],
+        )?
+        .is_some())
 }
 
 /// The columns of `table`; none when there is no such table.

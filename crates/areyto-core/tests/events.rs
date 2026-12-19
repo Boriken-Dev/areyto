@@ -142,5 +142,5 @@ fn a_catalog_keeping_events_as_json_text_opens_with_them_dropped() {
     let version = raw
         .read_one("SELECT MAX(version) FROM catalog_version", &[])
         .expect("the version");
-    assert_eq!(version[0].int(0).expect("a number"), 3);
+    assert!(version[0].int(0).expect("a number") >= 3, "past version 2");
 }
