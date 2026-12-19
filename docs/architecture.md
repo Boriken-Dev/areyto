@@ -38,14 +38,16 @@ and a model only by optional fields, so an extension built against an older `are
 ## The server
 
 `areyto` is one process: a node. It reads `areyto.cfg` (only what launching needs: the catalog, the listen address, the
-state directory, the plugin path and what this node has) and keeps everything else as records in its catalog.
+state directory, the plugin path, what this node has and, optionally, the grants) and keeps everything else as
+records in its catalog.
 
 - **Plugins.** One Guatiao registry lives as long as the process. A library is mapped only when it declares an areyto
   or coqui kind, read from the file before mapping; a copy under another name is reported, never loaded twice; a
   provider that cannot be built is a notice and the others load.
-- **People.** Bearer keys and password accounts come from coqui-access; rights (`list`, `view`, `play`,
-  `play.replay`, `export`, `manage`, ...) are granted to groups and accounts. Every route needs a key, except
-  `/healthz` and `/readyz`, which say nothing of the catalog's contents.
+- **People.** Bearer keys and password accounts come from coqui-access and are kept in the catalog; rights
+  (`list`, `view`, `play`, `play.replay`, `export`, `manage`, ...) are granted to groups and accounts, in the catalog
+  or by `[access] grants` in `areyto.cfg`. Every route needs a key, except `/healthz` and `/readyz`, which say nothing
+  of the catalog's contents. The server writes no file but the catalog.
 - **Nodes and claims.** A node is what one process has: its devices, sources, interfaces, networks and converters
   (`[node]` in `areyto.cfg`). A job records what it needs and the jobs it waits for; a node claims only jobs it can
   run, for a lease it renews while they run, so nodes sharing a catalog never run one job twice and a job whose node
@@ -57,8 +59,8 @@ state directory, the plugin path and what this node has) and keeps everything el
 - **Several frontends.** One process serves a catalog its database cannot share (SQLite; it holds a lock beside the
   file); on PostgreSQL several `areyto serve` processes share one, each in its roles (`web`, `worker`): tickets are
   signed with a key in the catalog, events go through an `events` table announced with `NOTIFY`, and every process
-  tries for the `leader` lease. Play sessions, scan tasks and the access files stay per process
-  ([Deploying](deploying.md)).
+  tries for the `leader` lease; keys, accounts and grants are catalog records. Play sessions and scan tasks stay per
+  process ([Deploying](deploying.md)).
 - **Content fingerprints.** Duplicates are found by a fingerprint of three 1 MiB samples of each file (its start,
   middle and end) and its size, never by reading a file whole.
 - **Bytes are proxied.** A client never reaches a source: the server opens the item's bytes (a part's are its slice)

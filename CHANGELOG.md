@@ -157,12 +157,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   clients; a web process rebuilds its providers when another changes their settings. `areyto serve` on a SQLite file
   holds a lock beside it and refuses a second process, as on any database that cannot be shared. The deployment
   guide (`docs/deploying.md`).
+- `[access] grants` in `areyto.cfg`: the grants, checked when the file is read; while set, `areyto grant` is
+  refused. `Access::remove`, `Access::grants_configured` and `access::kinds`. A name is one account across keys and
+  passwords even when processes make it at once.
+- `areyto-core`: people's records kept by kind (`SqlStore::access_records`, `access_revision`, `access_record`,
+  `update_access`; `store::AccessRecord`, `AccessRecords`, `AccessChange`), each kind with a revision, changed in one
+  write transaction that no other connection interleaves.
 - `areyto-core`: `Store::add_setting` (kept only when absent), an `events` table (`SqlStore::put_event`, `event`,
   `events_after`, `last_event`, `prune_events`, `listen`; `store::EVENTS_CHANNEL`, `EventRow`) and
   `SqlStore::connect_with_password`.
 
 ### Changed
 
+- **Breaking:** the server keeps bearer keys, password accounts and grants in the catalog, so every process on one
+  catalog shares them, and writes no other file. `[server] access_dir` is gone (refused as an unknown key) and the
+  access folder's `keys.json`, `passwords.json` and `grants.json` are no longer read: make keys and accounts again
+  with `areyto key`, and grants with `areyto grant` or `[access] grants`. `Access::open` takes a catalog connection
+  and the configured grants; `areyto check` no longer prints an access folder.
+- The catalog's schema is version 2 (people's records); a catalog of version 1 gains their tables when opened, and
+  an older build refuses a version 2 catalog.
 - `areyto-extcap` lists captures by item kind (`kind:capture`; `type` is a content type's id) and names each by its
   ref.
 - The map's clusters count items, once per cell, rather than places.

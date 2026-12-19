@@ -31,7 +31,6 @@ password_file = "/etc/areyto/db.password"   # read and trimmed; never printed
 [server]
 listen = "0.0.0.0:8650"
 state_dir = "/var/lib/areyto"
-access_dir = "/srv/areyto/access"           # the same directory for every process
 roles = ["web"]
 
 [node]
@@ -66,12 +65,14 @@ lease within one `lease_s` of its lapsing.
   issued, and a ticket revoked by one (a stopped play session) is refused by all.
 - **Settings.** Sources, providers and libraries are catalog records; a `web` process rebuilds its providers within
   a few seconds of another changing them, and a `worker` before it next claims.
+- **People and rights.** Bearer keys, password accounts and grants are catalog records: a key `areyto key` makes
+  with any process's configuration opens every frontend at once, and an account removed through one is refused by
+  all. A name is one account across keys and passwords, however many processes make it at once. Grants are the
+  catalog's (`areyto grant`) unless `[access] grants` in `areyto.cfg` sets them; then that list is the grants and
+  `areyto grant` is refused, so give every process the same one. Nothing is kept on a filesystem the processes share.
 
 ### Known gaps
 
-- **People and rights are files.** Keys, passwords and grants live in the access directory (`[server] access_dir`,
-  default the state directory's `access`), not in the catalog: every frontend must see the same directory, on a
-  shared filesystem, and `areyto key` and `areyto grant` write there. They move into the catalog later.
 - **Play sessions and scan tasks belong to one process.** `POST .../play`, `GET`/`DELETE /api/v1/sessions` and
   `GET /api/v1/tasks/{task}` answer only on the process that started the session or the scan. Route a client to one
   frontend for these (session affinity on `/api/v1/sessions`, `/api/v1/items/*/play` and `/api/v1/tasks`); the
