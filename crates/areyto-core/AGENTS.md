@@ -8,10 +8,11 @@ Features: `sqlite` (default; SQLite bundled through `coqui-db` and `rusqlite` 0.
 compiled in) and `postgres` (PostgreSQL through `coqui-db`'s `tokio-postgres`; nothing of it is built without the
 feature). MSRV: Rust 1.100. Depends on `areyto-api`, `coqui-db` (pinned by commit) and `sha2` 0.10.
 
-Imports: the root re-exports `Item`, `PartOf`, `SqlStore`, `SqliteStore`, `Store`, `EntryRow`, `QueryResult`, `FacetCount`, and defines
+Imports: the root re-exports `Item`, `PartOf`, `SqlStore`, `SqliteStore`, `Store`, `EntryRow`, `EventRow`, `QueryResult`, `FacetCount`, and defines
 `Error`, `Result` and `Settings`. Public modules: `access`, `collections`, `entities`, `facets`, `geocode`, `hash`, `icon`, `jobs`,
 `lease`, `library`, `merge`, `model`, `nodes`, `pair`, `parts`, `places`, `playlists`, `profile`, `query` (with `query::text`), `registry`,
-`scan`, `state`, `store` (with `store::sql`, `store::sqlite` and `store::Dialect`, coqui-db's), `times`, `views`. The core names no content type: a test fails if its
+`scan`, `state`, `store` (with `store::sql`, `store::sqlite`, `store::EVENTS_CHANNEL` (`"areyto_events"`), and coqui-db's
+`Dialect`, `Listener`, `Notification`, `Event` as `Heard` and `location::redact` as `redact`), `times`, `views`. The core names no content type: a test fails if its
 source quotes one. It takes providers as the kinds' traits, never through a loader, and never opens a path.
 
 No `unsafe`: `#![forbid(unsafe_code)]`.
@@ -61,6 +62,7 @@ pub trait Store: Send {
     fn put_setting(&mut self, family: &str, id: &str, value: &Value) -> Result<()>;   // replaces
     fn setting(&self, family: &str, id: &str) -> Result<Option<Value>>;
     fn settings(&self, family: &str) -> Result<Vec<(String, Value)>>;  // by id
+    fn add_setting(&mut self, family: &str, id: &str, value: &Value) -> Result<bool>; // only when absent; whether it was
     fn remove_setting(&mut self, family: &str, id: &str) -> Result<bool>; // whether there was one
     fn put_node(&mut self, node: &Node) -> Result<()>;                   // `seen` set to now; last record wins
     fn nodes(&self) -> Result<Vec<Node>>;                                // by id
@@ -128,9 +130,18 @@ pub trait Store: Send {
   the `nodes` and `leases` tables and the jobs' `node` and `lease_until` columns when opened, and a catalog made
   before the schema was versioned opens as it is and gains the version table `catalog_version`. A newer build's
   catalog is `Error::Database` (`SchemaNewer`).
+- Events, for the processes sharing a catalog (inherent on `SqlStore`): `put_event(audience: &str, event: &str) ->
+  Result<i64>` keeps a row (`EventRow { id, audience, event, at }`, `at` the database's clock in ms) and answers its
+  id from the database (SQLite `AUTOINCREMENT`, PostgreSQL identity: never reused after a prune; later events get
+  larger ids, though they may commit out of order); on PostgreSQL it `NOTIFY`s `EVENTS_CHANNEL` with the id in the
+  same transaction. `event(id)`, `events_after(after, limit)` (oldest first), `last_event()` (0 when none),
+  `prune_events(kept: Duration) -> Result<u64>` (rows older than `kept`). `listen(channels) -> Result<Listener>` is
+  coqui-db's: PostgreSQL only (`Unsupported` on SQLite); a channel is the whole database's, so other schemas' ids are
+  heard too. `add_setting` is `ON CONFLICT DO NOTHING`: of connections adding one at once, exactly one wins.
 - `SqlStore::connect(location: &str, settings) -> Result<SqlStore>` takes `sqlite:PATH`, `sqlite::memory:` or
   `postgres://user:password@host:port/db?sslmode=...` (coqui-db's locations; `verify-full` by default);
-  `SqlStore::open(path: &Path, settings)` (a SQLite file, created if missing), `SqlStore::in_memory(settings)`,
+  `SqlStore::connect_with_password(location, password: Option<&str>, settings)` logs in with `password` when the
+  location names none; `SqlStore::open(path: &Path, settings)` (a SQLite file, created if missing), `SqlStore::in_memory(settings)`,
   `dialect() -> Dialect`, `compile_options() -> Result<Vec<String>>` (SQLite's; empty on PostgreSQL).
   `SqliteStore` is `SqlStore`'s other name. A database whose feature was not built is `Error::Database`
   (`Unsupported`).

@@ -5,6 +5,14 @@ pub mod sql;
 pub mod sqlite;
 
 pub use coqui_db::Dialect;
+/// A location with its password hidden, for logs and messages.
+pub use coqui_db::location::redact;
+/// What a listener hears ([`sql::SqlStore::listen`]): coqui-db's `Event`, `Listener` and `Notification`.
+pub use coqui_db::{Event as Heard, Listener, Notification};
+
+/// The channel [`sql::SqlStore::put_event`] announces each event's id on, on PostgreSQL. A channel belongs to the
+/// whole database, not to a schema.
+pub const EVENTS_CHANNEL: &str = "areyto_events";
 
 use core::time::Duration;
 
@@ -63,6 +71,19 @@ pub struct EntryRow {
     pub item: Option<String>,
     /// When it was found gone (Unix seconds).
     pub gone: Option<i64>,
+}
+
+/// An event kept for the processes sharing a catalog ([`sql::SqlStore::put_event`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EventRow {
+    /// Its id, from the database: later events have larger ids, though one may commit before a smaller one.
+    pub id: i64,
+    /// Who hears it, as the writer encoded it.
+    pub audience: String,
+    /// The event, as the writer encoded it (JSON text for the server).
+    pub event: String,
+    /// When it was kept, the database's clock in ms since the Unix epoch.
+    pub at: i64,
 }
 
 /// Items, their facet values in layers, entities, relations, times, places and collections.
@@ -204,6 +225,10 @@ pub trait Store: Send {
 
     /// Every setting of `family`, by id.
     fn settings(&self, family: &str) -> Result<Vec<(String, Value)>>;
+
+    /// Keeps a setting only when none is kept under `family` and `id`; whether this one was. Of several connections
+    /// adding one at once, exactly one wins.
+    fn add_setting(&mut self, family: &str, id: &str, value: &Value) -> Result<bool>;
 
     /// Removes a setting; whether there was one.
     fn remove_setting(&mut self, family: &str, id: &str) -> Result<bool>;

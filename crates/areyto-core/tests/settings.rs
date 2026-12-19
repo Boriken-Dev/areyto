@@ -62,3 +62,22 @@ fn settings_survive_reopening_the_catalog() {
         Some(value("/lab"))
     );
 }
+
+#[test]
+fn a_setting_added_only_when_absent_keeps_the_first() {
+    let db = common::TempDb::new("settings-added");
+    let mut one = db.open();
+    let mut two = db.open();
+    assert!(
+        one.add_setting("secret", "tickets", &value("/first"))
+            .expect("added")
+    );
+    assert!(
+        !two.add_setting("secret", "tickets", &value("/second"))
+            .expect("refused")
+    );
+    assert_eq!(
+        two.setting("secret", "tickets").expect("read"),
+        Some(value("/first"))
+    );
+}

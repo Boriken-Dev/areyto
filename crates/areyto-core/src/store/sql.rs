@@ -32,7 +32,9 @@ use crate::play::AuditLine;
 use crate::playlists::Playlist;
 use crate::query::{Query, Term, field, op};
 use crate::state::UserState;
-use crate::store::{EntryRow, FacetCount, QueryResult, Store, postgres, sqlite};
+use crate::store::{
+    EVENTS_CHANNEL, EntryRow, EventRow, FacetCount, Listener, QueryResult, Store, postgres, sqlite,
+};
 use crate::times::{Bucket, histogram, span};
 use crate::{Error, Result, Settings, views};
 
@@ -182,6 +184,15 @@ fn written_order(dialect: Dialect) -> &'static str {
     }
 }
 
+fn event_row(row: &Row) -> Result<EventRow> {
+    Ok(EventRow {
+        id: row.int(0)?,
+        audience: row.text(1)?,
+        event: row.text(2)?,
+        at: row.int(3)?,
+    })
+}
+
 /// The store's schema on both databases.
 fn schema() -> Result<Schema> {
     Ok(Schema::builder(VERSION_TABLE, 1)
@@ -277,7 +288,21 @@ impl SqlStore {
     /// [`Error::Database`] when the location is malformed, its database's feature was not built (`sqlite`,
     /// `postgres`), it cannot be reached, or its schema cannot be made or is newer than this build's.
     pub fn connect(location: &str, settings: Settings) -> Result<SqlStore> {
-        SqlStore::at(Location::parse(location)?, settings)
+        SqlStore::at(Location::parse(location)?, None, settings)
+    }
+
+    /// As [`SqlStore::connect`], logging in with `password` when the location names none (a password kept in a file
+    /// of its own rather than in the location).
+    ///
+    /// # Errors
+    ///
+    /// As [`SqlStore::connect`].
+    pub fn connect_with_password(
+        location: &str,
+        password: Option<&str>,
+        settings: Settings,
+    ) -> Result<SqlStore> {
+        SqlStore::at(Location::parse(location)?, password, settings)
     }
 
     /// The store in the SQLite file at `path`, created if missing.
@@ -288,6 +313,7 @@ impl SqlStore {
     pub fn open(path: &Path, settings: Settings) -> Result<SqlStore> {
         SqlStore::at(
             Location::parse(&format!("sqlite://{}", path.display()))?,
+            None,
             settings,
         )
     }
@@ -298,20 +324,23 @@ impl SqlStore {
     ///
     /// [`Error::Database`] when SQLite cannot start.
     pub fn in_memory(settings: Settings) -> Result<SqlStore> {
-        SqlStore::at(Location::parse("sqlite::memory:")?, settings)
+        SqlStore::at(Location::parse("sqlite::memory:")?, None, settings)
     }
 
-    fn at(location: Location, settings: Settings) -> Result<SqlStore> {
+    fn at(location: Location, password: Option<&str>, settings: Settings) -> Result<SqlStore> {
         if location
             .sqlite_path()
             .is_some_and(|path| path != ":memory:")
         {
             sqlite::add_missing_columns(&location)?;
         }
-        let db = Database::builder(location)
+        let mut builder = Database::builder(location)
             .busy_timeout(BUSY)
-            .schema(schema()?)
-            .open()?;
+            .schema(schema()?);
+        if let Some(password) = password {
+            builder = builder.password(password);
+        }
+        let db = builder.open()?;
         Ok(SqlStore {
             db,
             settings,
@@ -334,6 +363,103 @@ impl SqlStore {
             return Ok(Vec::new());
         }
         self.db.read(|tx| texts(tx, "PRAGMA compile_options", &[]))
+    }
+
+    /// Keeps `event` for whoever reads the catalog's events, heard by `audience` (both as the caller encodes them),
+    /// and answers its id. On PostgreSQL the id is announced on [`EVENTS_CHANNEL`] in the same transaction, so a
+    /// listener hears it once the row can be read.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Database`] when it cannot be written.
+    pub fn put_event(&mut self, audience: &str, event: &str) -> Result<i64> {
+        self.db.write(|tx| {
+            let at = now_ms(tx)?;
+            let id = tx
+                .query_opt(
+                    "INSERT INTO events (audience, event, at) VALUES ($1, $2, $3) RETURNING id",
+                    params![audience, event, at],
+                )?
+                .ok_or_else(|| Error::Value("the event was kept without an id".to_string()))?
+                .int(0)?;
+            if tx.dialect().supports_listen() {
+                tx.notify(EVENTS_CHANNEL, &id.to_string())?;
+            }
+            Ok(id)
+        })
+    }
+
+    /// The event `id`, while kept.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Database`] when it cannot be read.
+    pub fn event(&self, id: i64) -> Result<Option<EventRow>> {
+        self.db.read(|tx| {
+            tx.query_opt(
+                "SELECT id, audience, event, at FROM events WHERE id = $1",
+                params![id],
+            )?
+            .map(|row| event_row(&row))
+            .transpose()
+        })
+    }
+
+    /// Up to `limit` events with ids above `after`, oldest first.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Database`] when they cannot be read.
+    pub fn events_after(&self, after: i64, limit: usize) -> Result<Vec<EventRow>> {
+        self.db.read(|tx| {
+            tx.query(
+                "SELECT id, audience, event, at FROM events WHERE id > $1 ORDER BY id LIMIT $2",
+                params![after, limit],
+            )?
+            .iter()
+            .map(event_row)
+            .collect()
+        })
+    }
+
+    /// The largest event id kept; 0 when none is.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Database`] when it cannot be read.
+    pub fn last_event(&self) -> Result<i64> {
+        self.db.read(|tx| {
+            Ok(tx
+                .query_opt("SELECT MAX(id) FROM events", &[])?
+                .map(|row| row.opt_int(0))
+                .transpose()?
+                .flatten()
+                .unwrap_or(0))
+        })
+    }
+
+    /// Forgets the events kept longer ago than `kept`, by the database's clock; how many.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Database`] when they cannot be removed.
+    pub fn prune_events(&mut self, kept: Duration) -> Result<u64> {
+        self.db.write(|tx| {
+            let before = now_ms(tx)?.saturating_sub(millis(kept));
+            Ok(tx.execute("DELETE FROM events WHERE at < $1", params![before])?)
+        })
+    }
+
+    /// Listens on `channels` on a connection of its own (PostgreSQL only): [`EVENTS_CHANNEL`] hears each event's id
+    /// as it commits. Notifications sent while the connection was down are lost; the listener then answers
+    /// [`Heard::Reconnected`](crate::store::Heard::Reconnected) or `Lagged`, and the reader reads again.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Database`] on SQLite (`Unsupported`: one process holds a SQLite catalog) or when the server cannot
+    /// be reached.
+    pub fn listen(&self, channels: &[&str]) -> Result<Listener> {
+        Ok(self.db.listen(channels)?)
     }
 
     /// Keeps `guard` until the store is dropped, after its connections close: what a test's own PostgreSQL schema
@@ -1402,6 +1528,17 @@ impl Store for SqlStore {
             .iter()
             .map(|row| Ok((row.text(0)?, decode_value(&row.bytes(1)?)?)))
             .collect()
+        })
+    }
+
+    fn add_setting(&mut self, family: &str, id: &str, value: &Value) -> Result<bool> {
+        let bytes = wire::to_bytes(value)?;
+        self.db.write(|tx| {
+            let added = tx.execute(
+                "INSERT INTO settings (family, id, value) VALUES ($1, $2, $3) ON CONFLICT (family, id) DO NOTHING",
+                &[Sql::from(family), Sql::from(id), Sql::Bytes(bytes)],
+            )?;
+            Ok(added > 0)
         })
     }
 

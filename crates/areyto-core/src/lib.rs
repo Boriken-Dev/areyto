@@ -53,7 +53,7 @@ struct ReadmeDoctests;
 pub use model::{Item, PartOf};
 pub use store::sql::SqlStore;
 pub use store::sqlite::SqliteStore;
-pub use store::{EntryRow, FacetCount, QueryResult, Store};
+pub use store::{EntryRow, EventRow, FacetCount, QueryResult, Store};
 
 /// What went wrong in the store.
 #[derive(Debug)]
