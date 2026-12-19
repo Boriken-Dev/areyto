@@ -507,8 +507,9 @@ async fn scan(State(node): State<Shared>, person: Person, Path(id): Path<String>
     Ok(response)
 }
 
-/// Scans `library` and runs the enrichment jobs its new and changed items queue; one scan at a
-/// time. The report: `{new, changed, unchanged, gone, unrecognised, notices, jobs}`.
+/// Scans `library` and queues the enrichment jobs of its new and changed items, running them when this process
+/// works ([`Node::works`]); one scan at a time. The report: `{new, changed, unchanged, gone, unrecognised, notices,
+/// jobs: {queued, done, failed, blocked}}`.
 fn run_scan(node: &Node, library: &Library) -> Result<Json_, ApiError> {
     let _one = node.scanning();
     let built = node.built();
@@ -519,10 +520,16 @@ fn run_scan(node: &Node, library: &Library) -> Result<Json_, ApiError> {
         let scheduler = node.scheduler();
         let mut queued: Vec<String> = report.new.clone();
         queued.extend(report.changed.iter().cloned());
-        scheduler.queue_new(&mut *store, providers, &queued)?;
-        let run = scheduler.run(&mut *store, providers, false)?;
-        (report, run)
+        let queued = scheduler.queue_new(&mut *store, providers, &queued)?;
+        // Without the worker role the jobs wait for a process that has it.
+        let run = if node.works() {
+            scheduler.run(&mut *store, providers, false)?
+        } else {
+            areyto_core::jobs::RunReport::default()
+        };
+        (report, (queued, run))
     };
+    let (queued, run) = run;
     for id in &report.new {
         node.send(
             Audience::Everyone,
@@ -543,7 +550,7 @@ fn run_scan(node: &Node, library: &Library) -> Result<Json_, ApiError> {
         "gone": report.gone,
         "unrecognised": report.unrecognised,
         "notices": report.notices.iter().map(to_json).collect::<Vec<_>>(),
-        "jobs": { "done": run.done, "failed": run.failed, "blocked": run.blocked },
+        "jobs": { "queued": queued, "done": run.done, "failed": run.failed, "blocked": run.blocked },
     }))
 }
 
@@ -653,8 +660,16 @@ fn stream_path(id: &str, ticket: &str) -> String {
     format!("/api/v1/items/{}/stream?ticket={ticket}", item_ref(id))
 }
 
-fn issue(node: &Node, id: &str, person: &str) -> Result<(String, Duration), ApiError> {
-    node.tickets.issue(id, person).map_err(ApiError::Internal)
+/// A ticket for `person` to read `id`, through `store`: the caller may already hold the node's catalog.
+fn issue(
+    node: &Node,
+    store: &mut dyn areyto_core::Store,
+    id: &str,
+    person: &str,
+) -> Result<(String, Duration), ApiError> {
+    node.tickets
+        .issue(store, id, person)
+        .map_err(ApiError::Internal)
 }
 
 async fn ticket(State(node): State<Shared>, person: Person, Path(id): Path<String>) -> Answer {
@@ -662,7 +677,7 @@ async fn ticket(State(node): State<Shared>, person: Person, Path(id): Path<Strin
     let id = item_id(&id)?;
     blocking(move || {
         known(&node, &id)?;
-        let (ticket, lasts) = issue(&node, &id, &person.who.person)?;
+        let (ticket, lasts) = node.issue_ticket(&id, &person.who.person)?;
         let path = stream_path(&id, &ticket);
         Ok(json(json!({
             "ticket": ticket,
@@ -721,9 +736,13 @@ async fn stream(
     let id = item_id(&id)?;
     match param.ticket.as_deref() {
         Some(ticket) => {
-            node.tickets
-                .check(ticket, &id)
-                .ok_or(ApiError::Unauthorized)?;
+            let (node, ticket, id) = (Arc::clone(&node), ticket.to_string(), id.clone());
+            blocking(move || {
+                node.check_ticket(&ticket, &id)
+                    .map(drop)
+                    .ok_or(ApiError::Unauthorized)
+            })
+            .await?;
         }
         None => {
             let (node, headers) = (Arc::clone(&node), headers.clone());
@@ -956,7 +975,7 @@ async fn start_play(
             .target(&body.target)
             .ok_or_else(|| ApiError::NotFound(format!("play target {}", body.target)))?;
         person.needs(&target.info.right)?;
-        let (ticket, lasts) = issue(&node, &id, &person.who.person)?;
+        let (ticket, lasts) = node.issue_ticket(&id, &person.who.person)?;
         let session = node.new_id()?;
         let events = Forward {
             node: Arc::clone(&node),

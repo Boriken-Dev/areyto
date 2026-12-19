@@ -5,21 +5,27 @@ signature, contract and gotchas, and every HTTP route, so the server can be used
 inside the package and is self-contained. Development documentation lives with the source at
 <https://github.com/Boriken-Dev/areyto>.
 
-No Cargo features. MSRV: Rust 1.100. Depends on `areyto-api`, `areyto-core`, Guatiao (with its loader),
+Feature `postgres` (off by default): a catalog on PostgreSQL, forwarding to `areyto-core/postgres`; without it a
+`postgres://` location is refused as unsupported when the catalog opens. MSRV: Rust 1.100. Depends on `areyto-api`, `areyto-core`, Guatiao (with its loader),
 `guatiao-serde`, `guatiao-intake`, coqui-access (`coqui-access`, `-acl`, `-key`, `-kit`, `-password`), anycfg, axum 0.8,
 tokio, clap, serde, serde_json and base64. No `unsafe`.
 
 ## The binary
 
 ```text
-areyto [--config PATH] check                 # prints the file read, listen, state and catalog paths
-areyto [--config PATH] serve                 # prints `listening on http://ADDR` once bound, then serves
+areyto [--config PATH] check                 # prints the file read, listen, state, catalog (password hidden), access, roles
+areyto [--config PATH] serve                 # `web`: prints `listening on http://ADDR` once bound, then serves;
+                                             # else prints `working on CATALOG as ID` and runs jobs until stopped
 areyto [--config PATH] worker                # prints `working for URL as ID`, then claims and runs jobs until stopped
 areyto [--config PATH] key NAME [--group G]  # makes a bearer key (`ck_…`) for a new account; prints it once
 areyto [--config PATH] grant SUBJECT RIGHT…  # SUBJECT: group:<g> | account:<name> | person:<id> | any
 ```
 
-Exit 0 on success, 1 with `areyto: <why>` on standard error. A fresh state directory grants `group:admin` → `full`.
+Exit 0 on success, 1 with `areyto: <why>` on standard error. A fresh access directory grants `group:admin` → `full`.
+`serve` on a SQLite file holds `<file>.lock` while it runs; a second `serve` on it exits 1 with "another areyto serves
+this SQLite catalog (...); several processes need PostgreSQL". In-process connections are not locked out. On
+PostgreSQL `serve` opens one connection for the node, one for the leader lease, one to write events, and with `web`
+one to read them (plus a listener) and with `worker` one to run jobs. `docs/deploying.md` has the layouts.
 
 ## Configuration (`config`)
 
@@ -29,8 +35,13 @@ pub const EXTENSIONS: [&str; 3] = ["cfg", "toml", "json"];
 pub const LISTEN: &str = "127.0.0.1:8650";    pub const CATALOG: &str = "catalog.db";
 pub struct Config { pub database: Database, pub server: Server, pub plugins: Plugins, pub node: Node,
                     pub worker: Worker }
-pub struct Database { pub path: Option<String> }                      // in the state directory
-pub struct Server { pub listen: String, pub state_dir: Option<String>, pub public_url: Option<String> }
+pub struct Database { pub path: Option<String> /* in the state directory */, pub location: Option<String>,
+                      pub password_file: Option<String> }
+pub struct Server { pub listen: String, pub state_dir: Option<String>, pub public_url: Option<String>,
+                    pub roles: Vec<String> /* ["web", "worker"] */, pub access_dir: Option<String> }
+pub enum Catalog { File(PathBuf), Location(String) }
+impl Catalog { pub fn location(&self) -> String; pub fn shown(&self) -> String /* password hidden */; }
+impl Config { pub fn check(&self) -> Result<(), String>; }   // parse runs it
 pub struct Plugins { pub path: Vec<String> }
 pub struct Node { pub id: String /* default_node_id() */, pub devices: Vec<DeviceLimit>, pub interfaces: Vec<Interface>,
                   pub networks: Vec<String>, pub converters: Vec<String>, pub lease_s: u64 /* 60 */,
@@ -41,6 +52,8 @@ impl Node { pub fn identity(&self) -> areyto_core::nodes::Node; pub fn lease(&se
 pub fn default_node_id() -> String;   // /etc/hostname, HOSTNAME or COMPUTERNAME, lowercased; else "local"
 pub struct Loaded { pub file: Option<PathBuf>, pub config: Config }
 impl Loaded { pub fn state_dir(&self) -> PathBuf; pub fn database(&self) -> PathBuf;
+              pub fn catalog(&self) -> Catalog; pub fn database_password(&self) -> Result<Option<String>, ConfigError>;
+              pub fn access_dir(&self) -> PathBuf;
               pub fn worker_key_file(&self) -> Option<PathBuf>;
               pub fn plugin_path(&self, exe: &Path) -> Vec<PathBuf>; }
 pub fn find(explicit: Option<&Path>) -> Result<Option<PathBuf>, ConfigError>;
@@ -56,6 +69,14 @@ pub fn default_state_dir() -> PathBuf;
   `EXTENSIONS`. Every section and `Config` deny unknown keys; a refusal names the key or position, never a value.
 - `public_url`: what the stream URLs handed to clients start with (behind a proxy, the proxy's); default the
   address it listens on.
+- `[database]`: `path` (SQLite, in the state directory; `database()`) or `location` (`sqlite:PATH`, a relative path
+  from the state directory, or `postgres://...`), never both (refused naming both); `catalog()` is
+  `File(database())` without a location. `password_file` (relative to the file's folder) is read and trimmed by
+  `database_password()` and passed to the connection when the location names no password; an unreadable file is an
+  error naming it. A location is shown only through `Catalog::shown` (coqui-db's redaction).
+- `[server] roles`: any of `roles::ALL` (`web`, `worker`); an unknown one is refused naming it and the known ones;
+  none is refused. `access_dir` (relative to the file's folder) defaults to the state directory's `access`; processes
+  sharing a catalog must share it.
 - Relative paths are taken from the file's folder. `plugin_path` with none configured: `exe`'s folder, and its
   `plugins` folder when it exists. Default state directory: `$XDG_DATA_HOME`/`~/.local/share` or `%LOCALAPPDATA%`,
   then `areyto`.
@@ -87,6 +108,42 @@ pub struct Assembled { pub providers: Providers, pub tiles: Vec<(String, Arc<dyn
 - `assemble` builds content types, metadata, enrichers, the geocoder, play targets, tiles and vocabularies (not
   sources); a provider that cannot be built is a notice `<id>: <why>`. The core files each under the id it
   describes (`pcap`, `replay`), not its provider id (`areyto_content_pcap`).
+
+## Roles (`roles`)
+
+```rust
+pub const WEB: &str = "web";   pub const WORKER: &str = "worker";   pub const ALL: [&str; 2];
+pub fn check(roles: &[String]) -> Result<(), String>;
+pub fn has(roles: &[String], role: &str) -> bool;
+pub fn work(node: Arc<Node>, store: SqlStore, idle: Duration) -> Result<(), String>;             // thread `areyto-worker`
+pub fn follow_settings(node: Arc<Node>, every: Duration) -> Result<(), String>;                  // thread `areyto-settings`
+```
+
+- `work`: on its own connection, `node.refresh()`, then `node.scheduler().run(store, providers, idle_hours)`, the
+  last true in the compute profile's idle hours (UTC), then sleeps the `idle` argument (`[worker] idle_s`,
+  default 5 s); forever. Errors are logged.
+- `follow_settings`: `node.refresh()` every `every`; `serve` runs it (every 2 s) in a `web` process on PostgreSQL.
+- A process without `worker` still scans: items are entered and jobs queued, none run (`Node::works`).
+
+## Events across processes (`events`)
+
+```rust
+pub const KEPT: Duration;          // 1 h: events older are pruned
+pub const PRUNED_EVERY: Duration;  // 10 min
+pub fn audience_text(&Audience) -> String;   // "everyone" | "managers" | "owner:<person>"
+pub fn audience_of(&str) -> Option<Audience>;
+pub struct Feed;   // a connection of its own that keeps events
+impl Feed { pub fn new(store: SqlStore) -> Feed;
+            pub fn publish(&self, audience: &Audience, event: &serde_json::Value) -> Result<i64, String>; }
+pub fn share(node: &Arc<Node>, writer: SqlStore, reader: Option<SqlStore>) -> Result<(), String>;
+```
+
+- `serve` calls `share` on PostgreSQL only (`reader` with `web`): `Node::send` then keeps each event through the feed
+  (`SqlStore::put_event`, which `NOTIFY`s `areyto_events` with the id in the same transaction) and delivers nothing
+  itself. The reader's thread (`areyto-events`) listens first, reads the last id, then delivers each announced row
+  once, in the order heard, with `seq` = the row's id; on `Reconnected`/`Lagged` it reads every row above the last
+  it delivered. Ids from other schemas on the channel are read and ignored. It prunes rows older than `KEPT`.
+- On SQLite nothing is shared: events are numbered from 1 in process, as before.
 
 ## People and rights (`access`)
 
@@ -125,6 +182,9 @@ impl Access {
   `check_provider(id, settings)` the same for a provider's own settings (`NotFound` for an unknown one);
   `check_library` an unknown source or content type; `libraries_using(source)`. `store()` locks the one catalog
   connection.
+- `set_roles(&[String])` / `roles()` (default both) and `works()` (holds `worker`): a scan runs its jobs only when the
+  process works. `refresh() -> Result<bool, ApiError>` rebuilds the providers only when the provider and source
+  records differ from those last built from (another process changed them); `rebuild()` always.
 - `set_identity(node, lease)` / `identity()`: this node as the catalog records it (from `[node]`, default the host's name, 60 s);
   `scheduler()` a `Scheduler` with the compute profile, that identity and lease, as every scan's jobs run.
   `set_leader(until)`/`is_leader()`: whether it holds the `leader` lease, true only until two thirds of the lease
@@ -133,15 +193,25 @@ impl Access {
 - `base()` is where the node reaches itself (loopback for a wildcard bind): play targets' inputs. `public_base()`
   is `set_public_url`'s, else `base()`: the URLs handed to clients.
 - `send(Audience, &json)` numbers an event (`seq`, from 1) and sends it; `Audience::{Everyone, Owner(person),
-  Managers}`, `hears(person, rights)`: an owner's events reach the owner and `manage` holders.
+  Managers}`, `hears(person, rights)`: an owner's events reach the owner and `manage` holders. After
+  `share_events(Feed)` (once) it keeps the event in the catalog instead, and every web process delivers it with its
+  catalog id as `seq`; a failure to keep it is logged.
 - Sessions are `Kept { owner, item, ticket, session }` under a random id (`new_id()`, 32 hex digits).
   `session_states(person, manages)` answers the ones the person may see and forgets an ended or failed one after
   answering it; `stop_session(id, person, manages)` sends `cancel`, drops it and revokes its ticket.
 - Tasks: `task_started(id, kind, about)`, `task_finished(id, Ok(report) | Err(why))` (sends `task.done` to
   managers), `task(id)`; the last `TASKS_KEPT` (256) finished ones are kept. `scanning()` holds scans to one.
-- `Tickets`: 32 random bytes in hex, bound to one item and person, kept as SHA-256, lasting `tickets::LASTS` (an
-  hour) unless `set_lasts`. `check(ticket, item)` answers only for that item before expiry; `revoke(ticket)`.
-  `tickets::random_hex(n)`.
+- `Tickets` (`node.tickets`): signed, not remembered. A ticket is base64url (no padding) of version 1, the expiry
+  (u64 ms since the epoch, big-endian), a 16-byte random name, the person's id (readable by whoever holds it) and
+  HMAC-SHA256 under the catalog's key over the version, expiry, name, person and item (each length-prefixed). The key
+  is 32 random bytes in hex in the setting `tickets::SECRET`/`tickets::KEY` (`secret`/`tickets`), made by the first
+  `issue` on the catalog (`Store::add_setting`: the first writer wins, everyone rereads) and never answered by a
+  route or logged. `issue(&mut dyn Store, item, person) -> Result<(String, Duration), String>` (lasting
+  `tickets::LASTS`, an hour, unless `set_lasts`); `check(&dyn Store, ticket, item) -> Option<Ticket { item, person }>`
+  answers only a ticket signed for that item, unexpired by this host's clock and not revoked; `revoke(&mut dyn Store,
+  ticket) -> Result<(), String>` records its name and expiry in the family `tickets::REVOKED` (`ticket_revoked`),
+  which every process checks, and forgets revocations of expired tickets. `Node::issue_ticket`, `check_ticket` and
+  `revoke_ticket` (logs a failure) lock the node's catalog for them. `tickets::random_hex(n)`.
 - `ApiError::{BadRequest, Unauthorized, Forbidden(right), NotFound, Conflict, Provider, Internal}` → 400, 401,
   403, 404, 409, 502, 500, body `{"error": "<why>", "code": "<code>"}` (`right` too on 403; `WWW-Authenticate:
   Bearer` on 401); `code()` is `bad_request`, `unauthorized`, `forbidden`, `not_found`, `conflict`,
@@ -157,8 +227,8 @@ thread (`addr()`, `url()`, `wait()`; dropping it stops the server) and sets the 
 replaces every `ticket=` value with `…`; `to_json`/`from_json` convert values.
 
 `GET /healthz` answers 200 `{"status": "ok"}` while the process answers. `GET /readyz` answers 200 `{status:
-"ready", node, leader, busy}` when the catalog reads (`busy` while a scan holds it), else 503 `{status:
-"unavailable", node}` with the reason in the log. Neither needs a key or says anything of the catalog's contents
+"ready", node, roles, leader, busy}` when the catalog reads (`busy` while a scan holds it), else 503 `{status:
+"unavailable", node, roles}` with the reason in the log. Neither needs a key or says anything of the catalog's contents
 (`health::{healthz, readyz, routes}`).
 
 Every other route needs `Authorization: Bearer <key>` (the scheme in any case), except a stream with `?ticket=`. The
@@ -174,8 +244,8 @@ is `{"error", "code"}` JSON; every answer has `X-Content-Type-Options: nosniff`,
 | `GET /api/v1/forms/{library,source,play_profile}` [manage] | `{form, schema, layout}` |
 | `GET /api/v1/sources`, `PUT`/`DELETE /api/v1/sources/{id}` [manage] | `{sources, notices}`; 204; 409 while a library names it |
 | `GET /api/v1/libraries` [list], `GET`/`PUT /api/v1/libraries/{id}` [list/manage] | a `Library` value |
-| `POST /api/v1/libraries/{id}/scans` [manage] | 202 `{task}`, `Location: /api/v1/tasks/{task}`; scans run one at a time, with their enrichers |
-| `GET /api/v1/tasks/{task}` [manage] | `{task, kind, state: running\|done\|failed, report \| error, ...}`; a scan's report: `{new, changed, unchanged, gone, unrecognised, notices, jobs}`, items as refs |
+| `POST /api/v1/libraries/{id}/scans` [manage] | 202 `{task}`, `Location: /api/v1/tasks/{task}`; scans run one at a time, with their enrichers when the process has `worker` |
+| `GET /api/v1/tasks/{task}` [manage] | `{task, kind, state: running\|done\|failed, report \| error, ...}`; a scan's report: `{new, changed, unchanged, gone, unrecognised, notices, jobs: {queued, done, failed, blocked}}`, items as refs; only on the process that runs the scan |
 | `GET /api/v1/items?q=&offset=&limit=` [list] | `{total, items, counts: [{facet, value, count}], views}`; each item with its `ref`; at most 100 a page |
 | `GET /api/v1/items/{ref}` [view] | `{item, values, parts: [{id, ref}]}` |
 | `GET /api/v1/items/{ref}/parts` [list] | `{parts}`, each with its `ref` |
@@ -225,6 +295,9 @@ pub enum WorkerError { Unreachable(String), Refused { status: u16, error: String
 
 ## Gotchas
 
+- Play sessions and scan tasks live in the process that started them: with several frontends, a client keeps
+  talking to that one for `/api/v1/sessions`, `/api/v1/items/{ref}/play` and `/api/v1/tasks/{task}`. Keys and grants
+  are files in the access directory, which frontends must share.
 - The core is synchronous and the catalog one connection: requests run on blocking threads and take turns on it; a
   scan, on its own thread, holds it until its enrichers finish.
 - A play target's input is the node's own stream URL with a ticket, so `Running::start` (or `set_base`) must run

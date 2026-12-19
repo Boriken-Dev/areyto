@@ -257,3 +257,115 @@ key_file = "worker.key"
         Some(std::path::PathBuf::from("/etc/areyto/worker.key"))
     );
 }
+
+#[test]
+fn a_location_names_the_catalog_and_a_sqlite_one_is_a_file_in_the_state_directory() {
+    use areyto_server::config::Catalog;
+    let folder = Folder::new("location");
+    let file = folder.file(
+        "areyto.cfg",
+        "[server]\nstate_dir = \"state\"\n\n[database]\nlocation = \"sqlite:lab.db\"\n",
+    );
+    let loaded = config::load(Some(&file)).expect("loaded");
+    assert_eq!(
+        loaded.catalog(),
+        Catalog::File(folder.0.join("state").join("lab.db"))
+    );
+    let file = folder.file(
+        "pg.cfg",
+        "[database]\nlocation = \"postgres://areyto:hunter2@db.lan:5432/areyto\"\n",
+    );
+    let loaded = config::load(Some(&file)).expect("loaded");
+    let catalog = loaded.catalog();
+    assert_eq!(
+        catalog,
+        Catalog::Location("postgres://areyto:hunter2@db.lan:5432/areyto".to_string())
+    );
+    assert!(!catalog.shown().contains("hunter2"), "{}", catalog.shown());
+    let (ok, text) = check(&["--config", file.to_str().expect("UTF-8"), "check"], None);
+    assert!(ok, "{text}");
+    assert!(
+        text.contains("db.lan") && !text.contains("hunter2"),
+        "{text}"
+    );
+    assert_eq!(
+        Loaded::default().catalog(),
+        Catalog::File(Loaded::default().database())
+    );
+}
+
+#[test]
+fn a_path_and_a_location_together_are_refused_naming_both() {
+    let words = config::parse(
+        Path::new("areyto.cfg"),
+        "[database]\npath = \"a.db\"\nlocation = \"postgres://db.lan/areyto\"\n",
+    )
+    .expect_err("refused")
+    .to_string();
+    assert!(
+        words.contains("path") && words.contains("location"),
+        "{words}"
+    );
+}
+
+#[test]
+fn the_password_file_is_read_trimmed_from_beside_the_file() {
+    let folder = Folder::new("password");
+    folder.file("db.password", "s3cret\n");
+    let file = folder.file(
+        "areyto.cfg",
+        "[database]\nlocation = \"postgres://areyto@db.lan/areyto\"\npassword_file = \"db.password\"\n",
+    );
+    let loaded = config::load(Some(&file)).expect("loaded");
+    assert_eq!(
+        loaded.database_password().expect("read"),
+        Some("s3cret".to_string())
+    );
+    assert_eq!(Loaded::default().database_password().expect("none"), None);
+    let file = folder.file(
+        "missing.cfg",
+        "[database]\nlocation = \"postgres://areyto@db.lan/areyto\"\npassword_file = \"nowhere\"\n",
+    );
+    let loaded = config::load(Some(&file)).expect("loaded");
+    let words = loaded
+        .database_password()
+        .expect_err("no such file")
+        .to_string();
+    assert!(words.contains("nowhere"), "{words}");
+}
+
+#[test]
+fn roles_default_to_both_and_an_unknown_or_no_role_is_refused_by_name() {
+    assert_eq!(Config::default().server.roles, ["web", "worker"]);
+    let web = config::parse(Path::new("areyto.cfg"), "[server]\nroles = [\"web\"]\n").expect("web");
+    assert_eq!(web.server.roles, ["web"]);
+    let words = config::parse(
+        Path::new("areyto.cfg"),
+        "[server]\nroles = [\"web\", \"janitor\"]\n",
+    )
+    .expect_err("refused")
+    .to_string();
+    assert!(
+        words.contains("janitor") && words.contains("worker"),
+        "{words}"
+    );
+    let words = config::parse(Path::new("areyto.cfg"), "[server]\nroles = []\n")
+        .expect_err("refused")
+        .to_string();
+    assert!(words.contains("roles"), "{words}");
+}
+
+#[test]
+fn the_access_directory_defaults_to_the_state_directorys() {
+    let folder = Folder::new("access");
+    let file = folder.file(
+        "areyto.cfg",
+        "[server]\nstate_dir = \"state\"\naccess_dir = \"shared/access\"\n",
+    );
+    let loaded = config::load(Some(&file)).expect("loaded");
+    assert_eq!(loaded.access_dir(), folder.0.join("shared").join("access"));
+    assert_eq!(
+        Loaded::default().access_dir(),
+        Loaded::default().state_dir().join("access")
+    );
+}

@@ -48,12 +48,18 @@ pub struct Config {
     pub worker: Worker,
 }
 
-/// `[database]`.
+/// `[database]`: a SQLite file (`path`), or any location (`location`); not both.
 #[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
 #[map(crate = ::areyto_api::guatiao, deny_unknown_fields, default)]
 pub struct Database {
     /// The SQLite catalog; relative to the state directory. Default `catalog.db`.
     pub path: Option<String>,
+    /// Where the catalog is, as a database location: `sqlite:PATH` (a relative path from the state directory) or
+    /// `postgres://user@host:port/db?sslmode=verify-full`. Several processes share a catalog only on PostgreSQL.
+    pub location: Option<String>,
+    /// A file holding the database password, read and trimmed; relative to the configuration file's folder. Used
+    /// when the location names none.
+    pub password_file: Option<String>,
 }
 
 /// `[server]`.
@@ -68,6 +74,11 @@ pub struct Server {
     /// The URL clients reach the server at (`https://media.example.org`), which the stream URLs
     /// it hands out start with; behind a proxy, the proxy's. Default: the address it listens on.
     pub public_url: Option<String>,
+    /// What `areyto serve` does ([`crate::roles`]): `web` serves the API, `worker` runs queued jobs. Default both.
+    pub roles: Vec<String>,
+    /// Where keys, passwords and grants are kept; relative to the configuration file's folder. Default: the state
+    /// directory's `access`. Processes sharing a catalog must share it.
+    pub access_dir: Option<String>,
 }
 
 impl Default for Server {
@@ -76,6 +87,35 @@ impl Default for Server {
             listen: LISTEN.to_string(),
             state_dir: None,
             public_url: None,
+            roles: crate::roles::ALL.iter().map(ToString::to_string).collect(),
+            access_dir: None,
+        }
+    }
+}
+
+/// Where the catalog is, as [`Loaded::catalog`] resolves it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Catalog {
+    /// A SQLite file: one process serves it.
+    File(PathBuf),
+    /// Any other database location (`postgres://...`), as written.
+    Location(String),
+}
+
+impl Catalog {
+    /// The location to connect to.
+    pub fn location(&self) -> String {
+        match self {
+            Catalog::File(path) => format!("sqlite://{}", path.display()),
+            Catalog::Location(location) => location.clone(),
+        }
+    }
+
+    /// What to show of it in a log or a message: the file, or the location with any password hidden.
+    pub fn shown(&self) -> String {
+        match self {
+            Catalog::File(path) => path.display().to_string(),
+            Catalog::Location(location) => areyto_core::store::redact(location),
         }
     }
 }
@@ -234,11 +274,51 @@ impl Loaded {
             .map_or_else(default_state_dir, |dir| self.resolve(dir))
     }
 
-    /// The catalog's file.
+    /// The SQLite file `[database] path` names (default [`CATALOG`]), in the state directory.
     pub fn database(&self) -> PathBuf {
         let state = self.state_dir();
         let name = self.config.database.path.as_deref().unwrap_or(CATALOG);
         state.join(name)
+    }
+
+    /// Where the catalog is: `[database] location`, a `sqlite:` one's relative path taken from the state directory;
+    /// else the file [`Loaded::database`] names.
+    pub fn catalog(&self) -> Catalog {
+        let Some(location) = self.config.database.location.as_deref() else {
+            return Catalog::File(self.database());
+        };
+        let file = location
+            .strip_prefix("sqlite://")
+            .or_else(|| location.strip_prefix("sqlite:"))
+            .filter(|path| !path.is_empty() && *path != ":memory:");
+        match file {
+            Some(path) => Catalog::File(self.state_dir().join(path)),
+            None => Catalog::Location(location.to_string()),
+        }
+    }
+
+    /// The database password from `[database] password_file`, trimmed; `None` when none is named.
+    ///
+    /// # Errors
+    ///
+    /// A [`ConfigError`] naming the file when it cannot be read; never its contents.
+    pub fn database_password(&self) -> Result<Option<String>, ConfigError> {
+        let Some(file) = self.config.database.password_file.as_deref() else {
+            return Ok(None);
+        };
+        let file = self.resolve(file);
+        std::fs::read_to_string(&file)
+            .map(|text| Some(text.trim().to_string()))
+            .map_err(|e| ConfigError(format!("{}: {e}", file.display())))
+    }
+
+    /// Where keys, passwords and grants are kept: `[server] access_dir`, else the state directory's `access`.
+    pub fn access_dir(&self) -> PathBuf {
+        self.config
+            .server
+            .access_dir
+            .as_deref()
+            .map_or_else(|| self.state_dir().join("access"), |dir| self.resolve(dir))
     }
 
     /// The folders searched for plugins: the file's, else `exe`'s folder and its `plugins`.
@@ -335,7 +415,26 @@ pub fn parse(path: &Path, text: &str) -> Result<Config, ConfigError> {
         .map_err(|e| at(e.clone()))?
         .from_str(text, Options::new().name(&name))
         .map_err(|e| at(e.to_string()))?;
-    Config::from_value(&value).map_err(|e| at(e.to_string()))
+    let config = Config::from_value(&value).map_err(|e| at(e.to_string()))?;
+    config.check().map_err(at)?;
+    Ok(config)
+}
+
+impl Config {
+    /// Refuses what each section accepts alone but not together: `[database] path` with `location`, an unknown role
+    /// or none.
+    ///
+    /// # Errors
+    ///
+    /// Why, naming the keys or the role.
+    pub fn check(&self) -> Result<(), String> {
+        if self.database.path.is_some() && self.database.location.is_some() {
+            return Err(
+                "`[database] path` and `location` both name the catalog; keep one".to_string(),
+            );
+        }
+        crate::roles::check(&self.server.roles)
+    }
 }
 
 /// What a codec passes on: the position and the parser's words, no excerpt of the document.

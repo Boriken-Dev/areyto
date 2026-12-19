@@ -2,8 +2,9 @@
 //!
 //! [`config`] reads the launch configuration, `areyto.cfg`; [`plugins`] maps provider libraries;
 //! [`access`] says who a key or a password is and what rights they hold; [`node`] is a running node,
-//! [`api`] its HTTP API and [`health`] the routes a supervisor asks; [`worker`] is a node with no catalog, working
-//! for a server over that API.
+//! [`api`] its HTTP API and [`health`] the routes a supervisor asks; [`roles`] says what one process of a catalog
+//! does and [`events`] shares events between the processes of a PostgreSQL catalog; [`worker`] is a node with no
+//! catalog, working for a server over that API.
 
 #[cfg(doctest)]
 #[doc = include_str!("../README.md")]
@@ -13,9 +14,11 @@ pub mod access;
 pub mod api;
 pub mod config;
 pub mod error;
+pub mod events;
 pub mod forms;
 pub mod health;
 pub mod node;
 pub mod plugins;
+pub mod roles;
 pub mod tickets;
 pub mod worker;

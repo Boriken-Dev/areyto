@@ -24,8 +24,9 @@ use tokio::sync::broadcast;
 
 use crate::access::{Access, Who, rights};
 use crate::error::ApiError;
+use crate::events::Feed;
 use crate::plugins::{Assembled, PluginHost};
-use crate::tickets::{Tickets, random_hex};
+use crate::tickets::{Ticket, Tickets, random_hex};
 
 extern crate alloc;
 
@@ -94,7 +95,8 @@ impl Audience {
 /// An event on the event stream: JSON text carrying its `seq`, and who hears it.
 #[derive(Debug, Clone)]
 pub struct Event {
-    /// Its place in the node's events, from 1; a gap means events were missed.
+    /// Its place in the node's events, from 1; a gap means events were missed. Events shared through a PostgreSQL
+    /// catalog carry their id there, which grows but skips the ids of events a client does not hear.
     pub seq: u64,
     /// Who hears it.
     pub audience: Audience,
@@ -115,6 +117,9 @@ pub struct Kept {
     pub session: Object<dyn PlaySession>,
 }
 
+/// The provider and source settings records the providers were built from.
+type Settings = (Vec<(String, Value)>, Vec<(String, Value)>);
+
 /// The finished tasks a node remembers, beside those running.
 pub const TASKS_KEPT: usize = 256;
 
@@ -124,6 +129,7 @@ pub struct Node {
     store: Mutex<SqliteStore>,
     host: PluginHost,
     built: RwLock<Arc<Built>>,
+    built_from: Mutex<Option<Settings>>,
     /// Who may do what.
     pub access: Access,
     /// Stream tickets.
@@ -139,6 +145,8 @@ pub struct Node {
     compute: Mutex<ComputeProfile>,
     identity: Mutex<(areyto_core::nodes::Node, Duration)>,
     leader: Mutex<Option<std::time::Instant>>,
+    roles: Mutex<Vec<String>>,
+    feed: OnceLock<Feed>,
 }
 
 fn unpoisoned<T>(r: Result<T, PoisonError<T>>) -> T {
@@ -153,6 +161,7 @@ impl Node {
             store: Mutex::new(store),
             host,
             built: RwLock::new(Arc::new(Built::default())),
+            built_from: Mutex::new(None),
             access,
             tickets: Tickets::default(),
             events,
@@ -172,6 +181,8 @@ impl Node {
                 areyto_core::jobs::LEASE,
             )),
             leader: Mutex::new(None),
+            roles: Mutex::new(crate::roles::ALL.iter().map(ToString::to_string).collect()),
+            feed: OnceLock::new(),
         };
         // A catalog whose records cannot be read builds nothing; every route then says why.
         let _ = node.rebuild();
@@ -200,14 +211,35 @@ impl Node {
     ///
     /// When the records cannot be read; the providers last built stay.
     pub fn rebuild(&self) -> Result<(), ApiError> {
+        self.build(false).map(drop)
+    }
+
+    /// Builds the providers again when the settings records differ from those they were last built from: another
+    /// process on the catalog changed them. Whether it built.
+    ///
+    /// # Errors
+    ///
+    /// When the records cannot be read; the providers last built stay.
+    pub fn refresh(&self) -> Result<bool, ApiError> {
+        self.build(true)
+    }
+
+    fn build(&self, only_when_changed: bool) -> Result<bool, ApiError> {
         let _one = unpoisoned(self.rebuilding.lock());
-        let (provider_settings, sources) = {
+        let read = {
             let store = self.store();
             (
                 store.settings(family::PROVIDER)?,
                 store.settings(family::SOURCE)?,
             )
         };
+        let mut from = unpoisoned(self.built_from.lock());
+        if only_when_changed && from.as_ref() == Some(&read) {
+            return Ok(false);
+        }
+        *from = Some(read.clone());
+        drop(from);
+        let (provider_settings, sources) = read;
         let settings: BTreeMap<String, Value> = provider_settings.into_iter().collect();
         let mut built = Built {
             assembled: self.host.assemble(&settings),
@@ -233,7 +265,7 @@ impl Node {
             }
         }
         *unpoisoned(self.built.write()) = Arc::new(built);
-        Ok(())
+        Ok(true)
     }
 
     /// Refuses `settings` for provider `id` when a key is one its schema does not name.
@@ -370,10 +402,22 @@ impl Node {
             .unwrap_or_default()
     }
 
-    /// Sends `event` (a JSON object) to the clients in `audience`, numbered with its `seq`.
+    /// Sends `event` (a JSON object) to the clients in `audience`, numbered with its `seq`. With a shared feed
+    /// ([`Node::share_events`]) it is kept in the catalog for every process to deliver, numbered there; else
+    /// delivered here, numbered from 1.
     pub fn send(&self, audience: Audience, event: &serde_json::Value) {
+        if let Some(feed) = self.feed.get() {
+            if let Err(why) = feed.publish(&audience, event) {
+                eprintln!("areyto: an event was not kept: {why}");
+            }
+            return;
+        }
         let seq = self.seq.fetch_add(1, Ordering::SeqCst) + 1;
-        let mut event = event.clone();
+        self.deliver(seq, audience, event.clone());
+    }
+
+    /// Hands `event` to this process's listeners with `seq` set in it.
+    pub(crate) fn deliver(&self, seq: u64, audience: Audience, mut event: serde_json::Value) {
         if let Some(object) = event.as_object_mut() {
             object.insert("seq".to_string(), seq.into());
         }
@@ -382,6 +426,49 @@ impl Node {
             audience,
             text: event.to_string(),
         }));
+    }
+
+    /// Sends every event from now on through `feed`, the catalog's, rather than to this process alone; once.
+    pub fn share_events(&self, feed: Feed) {
+        let _ = self.feed.set(feed);
+    }
+
+    /// The roles this process serves ([`crate::roles`]).
+    pub fn roles(&self) -> Vec<String> {
+        unpoisoned(self.roles.lock()).clone()
+    }
+
+    /// Sets the roles, from `areyto.cfg`'s `[server] roles`.
+    pub fn set_roles(&self, roles: &[String]) {
+        *unpoisoned(self.roles.lock()) = roles.to_vec();
+    }
+
+    /// Whether this process runs jobs: a scan here runs the jobs it queues only when it does.
+    pub fn works(&self) -> bool {
+        crate::roles::has(&self.roles(), crate::roles::WORKER)
+    }
+
+    /// A ticket for `person` to read `item` and how long it lasts, signed with the catalog's key.
+    ///
+    /// # Errors
+    ///
+    /// [`ApiError::Internal`] when the key cannot be read or made, or no random bytes come.
+    pub fn issue_ticket(&self, item: &str, person: &str) -> Result<(String, Duration), ApiError> {
+        self.tickets
+            .issue(&mut *self.store(), item, person)
+            .map_err(ApiError::Internal)
+    }
+
+    /// The ticket's grant when it reads `item`, unexpired and unrevoked ([`Tickets::check`]).
+    pub fn check_ticket(&self, ticket: &str, item: &str) -> Option<Ticket> {
+        self.tickets.check(&*self.store(), ticket, item)
+    }
+
+    /// Revokes `ticket` for every process on the catalog; a failure is logged.
+    pub fn revoke_ticket(&self, ticket: &str) {
+        if let Err(why) = self.tickets.revoke(&mut *self.store(), ticket) {
+            eprintln!("areyto: a ticket was not revoked: {why}");
+        }
     }
 
     /// The URL this node reaches itself at (`http://host:port`): its play targets' inputs.
@@ -494,10 +581,13 @@ impl Node {
             }
             out.push((id.clone(), kept.item.clone(), state));
         }
-        for id in finished {
-            if let Some(kept) = sessions.remove(&id) {
-                self.tickets.revoke(&kept.ticket);
-            }
+        let revoked: Vec<String> = finished
+            .iter()
+            .filter_map(|id| sessions.remove(id).map(|kept| kept.ticket))
+            .collect();
+        drop(sessions);
+        for ticket in revoked {
+            self.revoke_ticket(&ticket);
         }
         out
     }
@@ -517,7 +607,7 @@ impl Node {
         };
         // A target without `cancel` ends when its session is dropped.
         let _ = PlaySession::command(&mut *kept.session, Command::new(names::command::CANCEL));
-        self.tickets.revoke(&kept.ticket);
+        self.revoke_ticket(&kept.ticket);
         true
     }
 

@@ -81,3 +81,41 @@ fn a_key_made_by_the_binary_opens_the_api_it_serves() {
     assert_eq!(refused.status().as_u16(), 401);
     assert!(state.0.join("state").join("catalog.db").is_file());
 }
+
+#[test]
+fn a_second_serve_on_one_sqlite_catalog_is_refused_naming_postgresql() {
+    let plugins = support::plugins("serve-twice-plugins");
+    let state = support::Folder::new("serve-twice-state");
+    let config = state.file(
+        "areyto.cfg",
+        format!(
+            "[server]\nlisten = \"127.0.0.1:0\"\nstate_dir = \"state\"\n\n[plugins]\npath = [{:?}]\n",
+            plugins.0.to_string_lossy()
+        )
+        .as_bytes(),
+    );
+    let areyto = || {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_areyto"));
+        command
+            .arg("--config")
+            .arg(&config)
+            .arg("serve")
+            .env_remove("AREYTO_CONFIG");
+        command
+    };
+    let first = areyto()
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("areyto serve");
+    let mut first = Child(first);
+    let mut line = String::new();
+    BufReader::new(first.0.stdout.take().expect("its output"))
+        .read_line(&mut line)
+        .expect("a line");
+    assert!(line.starts_with("listening on "), "{line}");
+    let second = areyto().output().expect("a second areyto serve");
+    let said = String::from_utf8_lossy(&second.stderr);
+    assert!(!second.status.success(), "{said}");
+    assert!(said.contains("PostgreSQL"), "{said}");
+}

@@ -393,6 +393,7 @@ dependencies = [
  "coqui-access-key",
  "coqui-access-kit",
  "coqui-access-password",
+ "coqui-db",
  "etherparse",
  "getrandom 0.3.4",
  "guatiao",

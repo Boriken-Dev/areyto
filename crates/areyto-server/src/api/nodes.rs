@@ -134,7 +134,8 @@ async fn claim(
                     let path = if record.sources.contains(&work.source) {
                         None
                     } else {
-                        let (ticket, _) = issue(&node, &work.bytes, &person.who.person)?;
+                        let (ticket, _) =
+                            issue(&node, &mut *store, &work.bytes, &person.who.person)?;
                         Some(stream_path(&work.bytes, &ticket))
                     };
                     answered.push(json!({ "work": to_json(&work), "path": path }));

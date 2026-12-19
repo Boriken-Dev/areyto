@@ -12,6 +12,10 @@ exclude = [".*", "*.local.*"]
 name = "areyto"
 path = "src/main.rs"
 
+[features]
+# A catalog on a PostgreSQL server (`[database] location = "postgres://..."`): several processes on one catalog.
+postgres = ["areyto-core/postgres"]
+
 [dependencies]
 anycfg = { workspace = true }
 areyto-api = { workspace = true }
@@ -39,6 +43,8 @@ ureq = { workspace = true }
 
 [dev-dependencies]
 areyto-api = { workspace = true, features = ["testing"] }
+# A schema of the test's own on the PostgreSQL server `AREYTO_TEST_POSTGRES_URL` names.
+coqui-db = { workspace = true, features = ["testing"] }
 areyto-kit = { workspace = true, features = ["capture"] }
 etherparse = { workspace = true }
 pmtiles = { workspace = true, features = ["write"] }

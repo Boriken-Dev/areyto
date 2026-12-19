@@ -8,13 +8,14 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use areyto_core::profile::ComputeProfile;
-use areyto_core::{Settings, SqliteStore, Store as _, lease};
+use areyto_core::{Settings, SqlStore, Store as _, lease};
 use areyto_server::access::Access;
 use areyto_server::api::Running;
-use areyto_server::config::{self, Loaded};
+use areyto_server::config::{self, Catalog, Loaded};
 use areyto_server::node::Node;
 use areyto_server::plugins::PluginHost;
 use areyto_server::worker::{self, Worker};
+use areyto_server::{events, roles};
 use clap::{Parser, Subcommand};
 use core::sync::atomic::AtomicBool;
 
@@ -34,7 +35,8 @@ struct Cli {
 enum Command {
     /// Reads the configuration and prints where the server would keep its state.
     Check,
-    /// Serves the API until stopped; prints `listening on <url>` once it listens.
+    /// Serves the catalog in the roles `[server] roles` names until stopped: prints `listening on <url>` once it
+    /// listens (`web`), else `working on <catalog> as <node>`.
     Serve,
     /// Makes a bearer key for a new account and prints it, once.
     Key {
@@ -58,20 +60,76 @@ enum Command {
 }
 
 fn access(loaded: &Loaded) -> Result<Access, String> {
-    Access::open(&loaded.state_dir().join("access")).map_err(|e| e.to_string())
+    Access::open(&loaded.access_dir()).map_err(|e| e.to_string())
 }
+
+/// Opens connections to the configured catalog, each its own.
+struct Opener {
+    catalog: Catalog,
+    password: Option<String>,
+}
+
+impl Opener {
+    fn open(&self) -> Result<SqlStore, String> {
+        SqlStore::connect_with_password(
+            &self.catalog.location(),
+            self.password.as_deref(),
+            Settings::default(),
+        )
+        .map_err(|e| format!("{}: {e}", self.catalog.shown()))
+    }
+}
+
+/// Holds `<catalog>.lock` for as long as the process lives, so a second process never serves one SQLite catalog:
+/// a SQLite catalog has no listener, so its events and play sessions would stay in the process that made them.
+fn lock_sqlite(catalog: &std::path::Path) -> Result<std::fs::File, String> {
+    let mut name = catalog.as_os_str().to_owned();
+    name.push(".lock");
+    let path = PathBuf::from(name);
+    let file = std::fs::File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(std::fs::TryLockError::WouldBlock) => Err(format!(
+            "another areyto serves this SQLite catalog ({}); several processes need PostgreSQL",
+            catalog.display()
+        )),
+        Err(std::fs::TryLockError::Error(e)) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
+/// How often a web process on a shared catalog looks for settings another process changed.
+const FOLLOW: Duration = Duration::from_secs(2);
 
 fn serve(loaded: &Loaded) -> Result<(), String> {
     let state = loaded.state_dir();
     std::fs::create_dir_all(&state).map_err(|e| format!("{}: {e}", state.display()))?;
-    let catalog = loaded.database();
-    let mut store = SqliteStore::open(&catalog, Settings::default())
-        .map_err(|e| format!("{}: {e}", catalog.display()))?;
+    let catalog = loaded.catalog();
+    let _lock = match &catalog {
+        Catalog::File(path) => {
+            if let Some(folder) = path.parent() {
+                std::fs::create_dir_all(folder)
+                    .map_err(|e| format!("{}: {e}", folder.display()))?;
+            }
+            Some(lock_sqlite(path)?)
+        }
+        Catalog::Location(_) => None,
+    };
+    let opener = Opener {
+        catalog,
+        password: loaded.database_password().map_err(|e| e.to_string())?,
+    };
+    let mut store = opener.open()?;
+    let shared = store.dialect().supports_listen();
     let identity = loaded.config.node.identity();
     let ttl = loaded.config.node.lease();
     store
         .put_node(&identity)
-        .map_err(|e| format!("{}: {e}", catalog.display()))?;
+        .map_err(|e| format!("{}: {e}", opener.catalog.shown()))?;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let host = PluginHost::scan(&loaded.plugin_path(&exe));
     let summary = host.summary();
@@ -83,6 +141,8 @@ fn serve(loaded: &Loaded) -> Result<(), String> {
     );
     let node = Node::new(store, host, access(loaded)?);
     node.set_identity(identity.clone(), ttl);
+    let served = &loaded.config.server.roles;
+    node.set_roles(served);
     let devices = loaded.config.node.devices.clone();
     if !devices.is_empty() {
         node.set_compute(ComputeProfile {
@@ -94,7 +154,25 @@ fn serve(loaded: &Loaded) -> Result<(), String> {
         node.set_public_url(url);
     }
     let node = Arc::new(node);
-    hold_leader(Arc::clone(&node), catalog, identity.id, ttl)?;
+    let web = roles::has(served, roles::WEB);
+    if shared {
+        let reader = if web { Some(opener.open()?) } else { None };
+        events::share(&node, opener.open()?, reader)?;
+        if web {
+            roles::follow_settings(Arc::clone(&node), FOLLOW)?;
+        }
+    }
+    hold_leader(Arc::clone(&node), opener.open()?, identity.id.clone(), ttl)?;
+    if roles::has(served, roles::WORKER) {
+        let idle = Duration::from_secs(loaded.config.worker.idle_s.unwrap_or(5).max(1));
+        roles::work(Arc::clone(&node), opener.open()?, idle)?;
+    }
+    if !web {
+        println!("working on {} as {}", opener.catalog.shown(), identity.id);
+        loop {
+            std::thread::park();
+        }
+    }
     let running = Running::start(node, &loaded.config.server.listen)
         .map_err(|e| format!("{}: {e}", loaded.config.server.listen))?;
     println!("listening on {}", running.url());
@@ -104,9 +182,12 @@ fn serve(loaded: &Loaded) -> Result<(), String> {
 
 /// Holds the catalog's `leader` lease for this node on a connection of its own, so a scan holding the catalog
 /// does not let it lapse: tried every third of `ttl`, taken when free or lapsed.
-fn hold_leader(node: Arc<Node>, catalog: PathBuf, id: String, ttl: Duration) -> Result<(), String> {
-    let mut store = SqliteStore::open(&catalog, Settings::default())
-        .map_err(|e| format!("{}: {e}", catalog.display()))?;
+fn hold_leader(
+    node: Arc<Node>,
+    mut store: SqlStore,
+    id: String,
+    ttl: Duration,
+) -> Result<(), String> {
     std::thread::Builder::new()
         .name("areyto-leader".to_string())
         .spawn(move || {
@@ -197,7 +278,9 @@ fn main() -> ExitCode {
             println!("config: {file}");
             println!("listen: {}", loaded.config.server.listen);
             println!("state: {}", loaded.state_dir().display());
-            println!("catalog: {}", loaded.database().display());
+            println!("catalog: {}", loaded.catalog().shown());
+            println!("access: {}", loaded.access_dir().display());
+            println!("roles: {}", loaded.config.server.roles.join(", "));
             Ok(())
         }
         Command::Serve => serve(&loaded),

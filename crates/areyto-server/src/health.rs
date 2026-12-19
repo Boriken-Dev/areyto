@@ -18,12 +18,13 @@ pub async fn healthz() -> Response {
     Json(json!({ "status": "ok" })).into_response()
 }
 
-/// `GET /readyz`: 200 when the catalog answers a read of its newest tables, 503 when it fails. A catalog busy with
-/// a scan is ready: the scan is using it.
+/// `GET /readyz`: 200 when the catalog answers a read of its newest tables, 503 when it fails, each with this
+/// process's node id and roles. A catalog busy with a scan is ready: the scan is using it.
 pub async fn readyz(State(node): State<Arc<Node>>) -> Response {
     let (identity, _) = node.identity();
     let id = identity.id;
     let leader = node.is_leader();
+    let roles = node.roles();
     let answer = tokio::task::spawn_blocking(move || match node.try_store() {
         None => Ok(true),
         Some(store) => store.nodes().map(|_| false),
@@ -31,7 +32,7 @@ pub async fn readyz(State(node): State<Arc<Node>>) -> Response {
     .await;
     match answer {
         Ok(Ok(busy)) => {
-            Json(json!({ "status": "ready", "node": id, "leader": leader, "busy": busy }))
+            Json(json!({ "status": "ready", "node": id, "roles": roles, "leader": leader, "busy": busy }))
                 .into_response()
         }
         // Anyone may ask, so why stays in the log.
@@ -39,13 +40,13 @@ pub async fn readyz(State(node): State<Arc<Node>>) -> Response {
             eprintln!("areyto: not ready: {e}");
             (
                 StatusCode::SERVICE_UNAVAILABLE,
-                Json(json!({ "status": "unavailable", "node": id })),
+                Json(json!({ "status": "unavailable", "node": id, "roles": roles })),
             )
                 .into_response()
         }
         Err(_) => (
             StatusCode::SERVICE_UNAVAILABLE,
-            Json(json!({ "status": "unavailable", "node": id })),
+            Json(json!({ "status": "unavailable", "node": id, "roles": roles })),
         )
             .into_response(),
     }

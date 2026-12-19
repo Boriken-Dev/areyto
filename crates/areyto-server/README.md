@@ -17,7 +17,7 @@ records in the catalog. The file is the one `--config` names, else the one `AREY
 
 ```toml
 [database]
-path = "catalog.db"              # in the state directory
+path = "catalog.db"              # in the state directory; or `location = "postgres://..."`
 
 [server]
 listen = "127.0.0.1:8650"
@@ -42,6 +42,10 @@ areyto key admin --group admin     # a bearer key for a new account, printed onc
 areyto serve                       # `listening on http://127.0.0.1:8650`
 ```
 
+One process serves a SQLite catalog. Built with the `postgres` feature, several processes serve one PostgreSQL
+catalog behind a load balancer, each in the roles its `[server] roles` names (`web`, `worker`); the deployment guide
+(`docs/deploying.md` on the site) says how.
+
 A fresh node grants the `admin` group every right; `areyto grant group:staff read` gives others theirs.
 
 ## What it serves
@@ -58,7 +62,10 @@ A fresh node grants the `admin` group every right; `areyto grant group:staff rea
 - **Bytes, proxied**: `GET /api/v1/items/{ref}/stream` with a short-lived ticket or a key holding `play.stream`, with
   ranges; a part streams as its own slice.
 - **Play**: an item's targets for the person asking, their sessions, and an audit of what left.
-- **Events** on a WebSocket, each numbered, a session's only to its owner.
+- **Events** on a WebSocket, each numbered, a session's only to its owner; on PostgreSQL every frontend's clients hear
+  every frontend's events.
+- **Several frontends** on one PostgreSQL catalog: signed stream tickets any of them checks, events shared through the
+  catalog, a background worker role, and the `leader` lease taken over when its holder stops.
 
 Every route needs `Authorization: Bearer <key>`; every refusal is `{"error", "code"}` JSON. An item is named in a
 path by its ref, which every answer carries. The routes, their rights and answers are in `AGENTS.md`.
