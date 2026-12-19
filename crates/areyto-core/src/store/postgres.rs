@@ -56,6 +56,9 @@ CREATE TABLE IF NOT EXISTS facet_values (
 CREATE INDEX IF NOT EXISTS facet_values_item ON facet_values (item, source);
 CREATE INDEX IF NOT EXISTS facet_values_text ON facet_values USING hash (text);
 CREATE INDEX IF NOT EXISTS facet_values_num ON facet_values (facet, num);
+-- The rejections `effective` looks up for each value: without it, counting facets over every item reads all values sharing
+-- a facet and text once per value.
+CREATE INDEX IF NOT EXISTS facet_values_rejected ON facet_values (item, facet, text) WHERE rejected = 1;
 CREATE OR REPLACE VIEW effective AS
     SELECT v.* FROM facet_values v WHERE v.rejected = 0 AND NOT EXISTS (
         SELECT 1 FROM facet_values r
