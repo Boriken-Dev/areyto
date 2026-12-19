@@ -151,6 +151,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - `areyto-core` settings records (`Store::put_setting`, `setting`, `settings`, `remove_setting`): libraries, sources
   and profiles kept in the catalog.
 - `areyto-target-export` takes its folder from its settings (`ExportConfig`), else `AREYTO_EXPORT_DIR`.
+- Several frontends on one PostgreSQL catalog: `[database] location` and `password_file`, `[server] roles` (`web`,
+  `worker`: a background loop running queued jobs) and `access_dir`, the server's `postgres` feature; `/readyz` says
+  the roles. Events are kept in the catalog and announced with `NOTIFY`, and every web process delivers them to its
+  clients; a web process rebuilds its providers when another changes their settings. `areyto serve` on a SQLite file
+  holds a lock beside it and refuses a second process. The deployment guide (`docs/deploying.md`).
+- `areyto-core`: `Store::add_setting` (kept only when absent), an `events` table (`SqlStore::put_event`, `event`,
+  `events_after`, `last_event`, `prune_events`, `listen`; `store::EVENTS_CHANNEL`, `EventRow`) and
+  `SqlStore::connect_with_password`.
 
 ### Changed
 
@@ -164,6 +172,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   reaches the map and the timeline.
 - The README describes areyto as a catalog of content of any kind rather than a media library; captures, books and
   comics are among its first content types.
+- Stream tickets are signed (HMAC-SHA256 under a key kept in the catalog) rather than remembered, so any process on
+  the catalog checks them, and a revocation is kept in the catalog; `Tickets::issue`, `check` and `revoke` take the
+  store (`Node::issue_ticket`, `check_ticket`, `revoke_ticket` lock the node's). A scan's report counts the jobs it
+  `queued`, and runs them only in a process with the `worker` role.
 - `areyto-core`'s store is `SqlStore` over coqui-db, on SQLite (feature `sqlite`, the default; `SqliteStore` names it
   there) or PostgreSQL (feature `postgres`, `SqlStore::connect("postgres://...")`): text by FTS5 or a `tsvector`,
   places by an R*Tree or a `box`, claims and leases on the database's clock, the schema versioned. Catalog files open

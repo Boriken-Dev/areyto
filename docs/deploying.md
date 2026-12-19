@@ -1,0 +1,97 @@
+# Deploying
+
+An areyto catalog is served by one process on SQLite, or by several processes on one PostgreSQL database behind a
+load balancer. Every process is `areyto serve` with its own `areyto.cfg`; what each does is its `[server] roles`.
+
+## One process on SQLite
+
+The default: the catalog is a file in the state directory (`[database] path`, default `catalog.db`), and one process
+serves it in both roles.
+
+```toml
+[server]
+listen = "0.0.0.0:8650"
+state_dir = "/var/lib/areyto"
+```
+
+`areyto serve` holds `<catalog>.lock` beside the file while it runs. A second `areyto serve` on the same file is
+refused ("another areyto serves this SQLite catalog; several processes need PostgreSQL"): its play sessions and
+events would not reach the first one's clients. `areyto worker` processes on other hosts may still help it (below).
+
+## Several frontends on PostgreSQL
+
+Build the server with the `postgres` feature (`cargo build --release -p areyto-server --features postgres`) and give
+every process the same catalog:
+
+```toml
+[database]
+location = "postgres://areyto@db.lan:5432/areyto?sslmode=verify-full"
+password_file = "/etc/areyto/db.password"   # read and trimmed; never printed
+
+[server]
+listen = "0.0.0.0:8650"
+state_dir = "/var/lib/areyto"
+access_dir = "/srv/areyto/access"           # the same directory for every process
+roles = ["web"]
+
+[node]
+id = "web-1"                                # unique per process
+lease_s = 60
+```
+
+`[database] path` and `location` are exclusive. A location is printed with its password hidden.
+
+### Roles
+
+- **`web`** serves the HTTP API, the event stream and the health routes, and runs the scans it is asked for.
+- **`worker`** claims queued jobs (hashes, enrichers) and runs them on this host's `[node] devices`, asking again
+  every `[worker] idle_s` seconds (default 5) when none is left. Idle-priority jobs wait for the compute profile's
+  idle hours, counted in UTC.
+
+The default is both. A process with neither is refused. A scan in a process without `worker` enters its items and
+queues their jobs, and its report says how many (`jobs.queued`); a process with `worker` runs them. A typical layout
+is two or more `web` processes behind the balancer and one `worker` per host with the devices the enrichers want.
+Claims are exclusive, so any number of workers share the queue and a job whose worker stops runs again elsewhere.
+
+Every process tries for the catalog's `leader` lease, whatever its roles: when the leader stops, another holds the
+lease within one `lease_s` of its lapsing.
+
+### What the processes share
+
+- **Events.** An event one process sends is kept in the catalog's `events` table and announced with PostgreSQL's
+  `NOTIFY`; every `web` process listens, and delivers it to its own WebSocket clients, so a client hears a scan run
+  by any frontend. An event's `seq` is its id in the catalog: it grows, but skips the ids of events a client does not
+  hear. After a lost connection a process reads what it missed from the table, which keeps an hour of events.
+- **Tickets.** A stream ticket is signed with a key kept in the catalog, so any frontend streams with a ticket another
+  issued, and a ticket revoked by one (a stopped play session) is refused by all.
+- **Settings.** Sources, providers and libraries are catalog records; a `web` process rebuilds its providers within
+  a few seconds of another changing them, and a `worker` before it next claims.
+
+### Known gaps
+
+- **People and rights are files.** Keys, passwords and grants live in the access directory (`[server] access_dir`,
+  default the state directory's `access`), not in the catalog: every frontend must see the same directory, on a
+  shared filesystem, and `areyto key` and `areyto grant` write there. They move into the catalog later.
+- **Play sessions and scan tasks belong to one process.** `POST .../play`, `GET`/`DELETE /api/v1/sessions` and
+  `GET /api/v1/tasks/{task}` answer only on the process that started the session or the scan. Route a client to one
+  frontend for these (session affinity on `/api/v1/sessions`, `/api/v1/items/*/play` and `/api/v1/tasks`); the
+  events they send reach every frontend.
+
+## Health checks
+
+`GET /healthz` answers 200 while the process answers; `GET /readyz` answers 200 `{status: "ready", node, roles,
+leader, busy}` while the catalog reads and 503 otherwise. Neither needs a key. Point the balancer's health check at
+`/readyz`. A process without `web` serves no HTTP.
+
+## Workers on other hosts
+
+`areyto worker` is a node with no catalog connection: it claims jobs through a server's API with a key holding
+`node.work`, reads bytes from a mount it shares with the server or through the stream API, and sends results back.
+Use it for a host that should not reach the database (a GPU box beside a NAS); use `roles = ["worker"]` for one that
+may. Either kind works with either catalog.
+
+```toml
+[worker]
+server = "https://media.example.org"
+key_file = "worker.key"
+```
