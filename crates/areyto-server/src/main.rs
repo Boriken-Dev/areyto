@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use areyto_core::profile::ComputeProfile;
+use areyto_core::store::Dialect;
 use areyto_core::{Settings, SqlStore, Store as _, lease};
 use areyto_server::access::Access;
 use areyto_server::api::Running;
@@ -80,12 +81,24 @@ impl Opener {
     }
 }
 
-/// Holds `<catalog>.lock` for as long as the process lives, so a second process never serves one SQLite catalog:
-/// a SQLite catalog has no listener, so its events and play sessions would stay in the process that made them.
-fn lock_sqlite(catalog: &std::path::Path) -> Result<std::fs::File, String> {
-    let mut name = catalog.as_os_str().to_owned();
-    name.push(".lock");
-    let path = PathBuf::from(name);
+/// Whether several processes may serve one catalog on this database: each must hear of the others' events, so the
+/// database has to announce them to every connection.
+fn shared_by_processes(dialect: Dialect) -> bool {
+    dialect.supports_listen()
+}
+
+/// Holds a lock for as long as the process lives, so a second process never serves a catalog whose database cannot
+/// be shared: its events and play sessions would stay in the process that made them. The lock is `<file>.lock`
+/// beside a catalog file, else `catalog.lock` in the state directory.
+fn hold_alone(catalog: &Catalog, state: &std::path::Path) -> Result<std::fs::File, String> {
+    let path = match catalog {
+        Catalog::File(file) => {
+            let mut name = file.as_os_str().to_owned();
+            name.push(".lock");
+            PathBuf::from(name)
+        }
+        Catalog::Location(_) => state.join("catalog.lock"),
+    };
     let file = std::fs::File::options()
         .create(true)
         .truncate(false)
@@ -95,8 +108,8 @@ fn lock_sqlite(catalog: &std::path::Path) -> Result<std::fs::File, String> {
     match file.try_lock() {
         Ok(()) => Ok(file),
         Err(std::fs::TryLockError::WouldBlock) => Err(format!(
-            "another areyto serves this SQLite catalog ({}); several processes need PostgreSQL",
-            catalog.display()
+            "another areyto serves this catalog ({}); its database does not support several processes at once",
+            catalog.shown()
         )),
         Err(std::fs::TryLockError::Error(e)) => Err(format!("{}: {e}", path.display())),
     }
@@ -109,22 +122,22 @@ fn serve(loaded: &Loaded) -> Result<(), String> {
     let state = loaded.state_dir();
     std::fs::create_dir_all(&state).map_err(|e| format!("{}: {e}", state.display()))?;
     let catalog = loaded.catalog();
-    let _lock = match &catalog {
-        Catalog::File(path) => {
-            if let Some(folder) = path.parent() {
-                std::fs::create_dir_all(folder)
-                    .map_err(|e| format!("{}: {e}", folder.display()))?;
-            }
-            Some(lock_sqlite(path)?)
-        }
-        Catalog::Location(_) => None,
-    };
+    if let Catalog::File(path) = &catalog
+        && let Some(folder) = path.parent()
+    {
+        std::fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+    }
     let opener = Opener {
         catalog,
         password: loaded.database_password().map_err(|e| e.to_string())?,
     };
     let mut store = opener.open()?;
-    let shared = store.dialect().supports_listen();
+    let shared = shared_by_processes(store.dialect());
+    let _lock = if shared {
+        None
+    } else {
+        Some(hold_alone(&opener.catalog, &state)?)
+    };
     let identity = loaded.config.node.identity();
     let ttl = loaded.config.node.lease();
     store

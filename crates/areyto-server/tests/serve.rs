@@ -83,7 +83,7 @@ fn a_key_made_by_the_binary_opens_the_api_it_serves() {
 }
 
 #[test]
-fn a_second_serve_on_one_sqlite_catalog_is_refused_naming_postgresql() {
+fn a_second_serve_on_a_catalog_its_database_cannot_share_is_refused() {
     let plugins = support::plugins("serve-twice-plugins");
     let state = support::Folder::new("serve-twice-state");
     let config = state.file(
@@ -117,5 +117,9 @@ fn a_second_serve_on_one_sqlite_catalog_is_refused_naming_postgresql() {
     let second = areyto().output().expect("a second areyto serve");
     let said = String::from_utf8_lossy(&second.stderr);
     assert!(!second.status.success(), "{said}");
-    assert!(said.contains("PostgreSQL"), "{said}");
+    assert!(
+        said.contains("does not support several processes"),
+        "{said}"
+    );
+    assert!(!said.contains("PostgreSQL"), "{said}");
 }

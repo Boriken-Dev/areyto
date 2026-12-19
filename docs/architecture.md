@@ -54,10 +54,11 @@ state directory, the plugin path and what this node has) and keeps everything el
   or through the stream API, and sends results back; a GPU box beside a NAS needs no shared database.
 - **The catalog.** One schema on SQLite (a file, in WAL) or PostgreSQL, through coqui-db; claims and leases are judged
   on the database's clock, so nodes on several hosts sharing a PostgreSQL catalog agree on when a claim lapsed.
-- **Several frontends.** One process serves a SQLite catalog (it holds a lock beside the file); on PostgreSQL several
-  `areyto serve` processes share one, each in its roles (`web`, `worker`): tickets are signed with a key in the
-  catalog, events go through an `events` table announced with `NOTIFY`, and every process tries for the `leader`
-  lease. Play sessions, scan tasks and the access files stay per process ([Deploying](deploying.md)).
+- **Several frontends.** One process serves a catalog its database cannot share (SQLite; it holds a lock beside the
+  file); on PostgreSQL several `areyto serve` processes share one, each in its roles (`web`, `worker`): tickets are
+  signed with a key in the catalog, events go through an `events` table announced with `NOTIFY`, and every process
+  tries for the `leader` lease. Play sessions, scan tasks and the access files stay per process
+  ([Deploying](deploying.md)).
 - **Content fingerprints.** Duplicates are found by a fingerprint of three 1 MiB samples of each file (its start,
   middle and end) and its size, never by reading a file whole.
 - **Bytes are proxied.** A client never reaches a source: the server opens the item's bytes (a part's are its slice)

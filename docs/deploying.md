@@ -15,8 +15,8 @@ state_dir = "/var/lib/areyto"
 ```
 
 `areyto serve` holds `<catalog>.lock` beside the file while it runs. A second `areyto serve` on the same file is
-refused ("another areyto serves this SQLite catalog; several processes need PostgreSQL"): its play sessions and
-events would not reach the first one's clients. `areyto worker` processes on other hosts may still help it (below).
+refused ("its database does not support several processes at once"): its play sessions and events would not reach the
+first one's clients. Several processes need a database that announces changes to every connection; PostgreSQL does. `areyto worker` processes on other hosts may still help it (below).
 
 ## Several frontends on PostgreSQL
 

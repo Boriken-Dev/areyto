@@ -155,7 +155,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `worker`: a background loop running queued jobs) and `access_dir`, the server's `postgres` feature; `/readyz` says
   the roles. Events are kept in the catalog and announced with `NOTIFY`, and every web process delivers them to its
   clients; a web process rebuilds its providers when another changes their settings. `areyto serve` on a SQLite file
-  holds a lock beside it and refuses a second process. The deployment guide (`docs/deploying.md`).
+  holds a lock beside it and refuses a second process, as on any database that cannot be shared. The deployment
+  guide (`docs/deploying.md`).
 - `areyto-core`: `Store::add_setting` (kept only when absent), an `events` table (`SqlStore::put_event`, `event`,
   `events_after`, `last_event`, `prune_events`, `listen`; `store::EVENTS_CHANNEL`, `EventRow`) and
   `SqlStore::connect_with_password`.

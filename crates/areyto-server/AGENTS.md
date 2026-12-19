@@ -22,8 +22,10 @@ areyto [--config PATH] grant SUBJECT RIGHT…  # SUBJECT: group:<g> | account:<n
 ```
 
 Exit 0 on success, 1 with `areyto: <why>` on standard error. A fresh access directory grants `group:admin` → `full`.
-`serve` on a SQLite file holds `<file>.lock` while it runs; a second `serve` on it exits 1 with "another areyto serves
-this SQLite catalog (...); several processes need PostgreSQL". In-process connections are not locked out. On
+`serve` on a database that cannot be shared by several processes (one without `LISTEN`; SQLite) holds `<file>.lock`
+beside a catalog file, else `catalog.lock` in the state directory, while it runs; a second `serve` exits 1 with
+"another areyto serves this catalog (...); its database does not support several processes at once". In-process
+connections are not locked out. On
 PostgreSQL `serve` opens one connection for the node, one for the leader lease, one to write events, and with `web`
 one to read them (plus a listener) and with `worker` one to run jobs. `docs/deploying.md` has the layouts.
 

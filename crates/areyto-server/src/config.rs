@@ -55,7 +55,7 @@ pub struct Database {
     /// The SQLite catalog; relative to the state directory. Default `catalog.db`.
     pub path: Option<String>,
     /// Where the catalog is, as a database location: `sqlite:PATH` (a relative path from the state directory) or
-    /// `postgres://user@host:port/db?sslmode=verify-full`. Several processes share a catalog only on PostgreSQL.
+    /// `postgres://user@host:port/db?sslmode=verify-full`. Several processes share a catalog only on a database that supports it (PostgreSQL does).
     pub location: Option<String>,
     /// A file holding the database password, read and trimmed; relative to the configuration file's folder. Used
     /// when the location names none.
@@ -96,7 +96,7 @@ impl Default for Server {
 /// Where the catalog is, as [`Loaded::catalog`] resolves it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Catalog {
-    /// A SQLite file: one process serves it.
+    /// A database in one file, such as SQLite's.
     File(PathBuf),
     /// Any other database location (`postgres://...`), as written.
     Location(String),
