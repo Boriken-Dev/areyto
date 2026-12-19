@@ -27,6 +27,8 @@ const REJECT_EVERY: usize = 500;
 const GENRES: usize = 10;
 const COLOURS: [&str; 3] = ["red", "green", "blue"];
 const YEARS: usize = 30;
+/// The items a list answers at once, as the server's page.
+const PAGE: usize = 100;
 
 /// How long a query may take on `dialect`: SQLite's bound, then PostgreSQL's.
 fn bound(dialect: Dialect, sqlite_ms: u64, postgres_ms: u64) -> Duration {
@@ -116,6 +118,19 @@ fn report(s: &SqlStore, what: &str, took: Duration, bound: Duration) {
     );
 }
 
+/// The first page of `ids` as a list answers it, and the fastest of three reads of it.
+fn page(s: &SqlStore, ids: &[String]) -> Duration {
+    let mut fastest = Duration::MAX;
+    for _ in 0..3 {
+        let started = Instant::now();
+        for id in ids.iter().take(PAGE) {
+            assert!(s.item(id).expect("an item").is_some(), "{id}");
+        }
+        fastest = fastest.min(started.elapsed());
+    }
+    fastest
+}
+
 /// What the effective view's lookup of rejections once made quadratic: facet counts over every item.
 #[test]
 fn whole_catalog_queries_and_their_facet_counts_stay_far_below_quadratic() {
@@ -125,6 +140,7 @@ fn whole_catalog_queries_and_their_facet_counts_stay_far_below_quadratic() {
 
     let (all, unfiltered) = timed(&s, &Query::default());
     assert_eq!(all.ids.len(), ITEMS + WHOLES);
+    let first_page = page(&s, &all.ids);
     assert_eq!(count(&all, "labels", "red fox"), n(ITEMS) - rejected);
     assert_eq!(count(&all, "genre", "g3"), n(ITEMS / GENRES));
     assert_eq!(
@@ -170,6 +186,7 @@ fn whole_catalog_queries_and_their_facet_counts_stay_far_below_quadratic() {
     let dialect = s.dialect();
     let bounds = [
         ("the unfiltered query", unfiltered, bound(dialect, 700, 800)),
+        ("a page of its items", first_page, bound(dialect, 40, 1_500)),
         ("a query by genre", by_genre, bound(dialect, 250, 250)),
         (
             "a query of all, any and not",
