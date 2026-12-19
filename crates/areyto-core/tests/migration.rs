@@ -678,3 +678,125 @@ fn a_row_that_does_not_convert_refuses_the_upgrade_and_keeps_every_row() {
     let s = db.open();
     assert_eq!(s.nodes().expect("nodes"), core::slice::from_ref(&c.node));
 }
+
+/// A version 5 catalog whose item does not decode refuses the upgrade naming the table and the field; every row stays,
+/// and the catalog opens once the row is mended.
+#[test]
+fn a_version_5_item_that_does_not_convert_refuses_the_upgrade_and_keeps_every_row() {
+    let (db, c) = fixture5("v5-refused");
+    let raw = db.raw();
+    let id = [Sql::from(c.whole.id.as_str())];
+    let good = raw
+        .read_one("SELECT item FROM items WHERE id = $1", &id)
+        .expect("the item")[0]
+        .bytes(0)
+        .expect("its blob");
+    raw.write(|tx| {
+        tx.execute(
+            "UPDATE items SET item = $2 WHERE id = $1",
+            &[id[0].clone(), Sql::Bytes(vec![0xff, 0, 7])],
+        )
+    })
+    .expect("a blob that is no item");
+    let refused = db
+        .try_open(areyto_core::Settings::default())
+        .expect_err("the upgrade is refused");
+    let message = refused.to_string();
+    assert!(
+        message.contains("items") && message.contains("item"),
+        "names the table and the field: {message}"
+    );
+    for (table, _, _) in v5::TABLES {
+        let kept = raw
+            .read_one(&format!("SELECT COUNT(*) FROM {table}"), &[])
+            .unwrap_or_else(|e| panic!("{table} is still there: {e}"))[0]
+            .int(0)
+            .expect("a count");
+        assert!(kept > 0, "{table} keeps its rows");
+    }
+    raw.write(|tx| {
+        tx.execute(
+            "UPDATE items SET item = $2 WHERE id = $1",
+            &[id[0].clone(), Sql::Bytes(good)],
+        )
+    })
+    .expect("the blob mended");
+    let s = db.open();
+    assert_eq!(s.item(&c.whole.id).expect("read"), Some(c.whole.clone()));
+}
+
+/// Every column of bytes a new catalog holds, by table: a nested field of a record, kept in the wire encoding, or one
+/// of the models still kept whole.
+const BYTES_COLUMNS: &[(&str, &str)] = &[
+    ("access_records", "record"),
+    ("collections", "query"),
+    ("entities", "merged_from"),
+    ("entities", "properties"),
+    // An event is kept for an hour at most, whole as it was sent.
+    ("events", "event"),
+    ("facet_defs", "applies_to"),
+    ("facet_defs", "use_for"),
+    // Still kept whole: a facet value, a time and a job.
+    ("facet_values", "value"),
+    ("items", "icon"),
+    ("items", "positions"),
+    ("items", "shape_live"),
+    ("items", "shape_sequence"),
+    ("items", "shape_stream"),
+    ("items", "shape_toc"),
+    ("jobs", "job"),
+    ("nodes", "converters"),
+    ("nodes", "devices"),
+    ("nodes", "interfaces"),
+    ("nodes", "networks"),
+    ("nodes", "sources"),
+    ("places", "place_geometry"),
+    ("places", "place_name"),
+    ("playlists", "entries"),
+    // A provider's record, whose fields the core does not know.
+    ("records", "record"),
+    ("relations", "relation_anchor"),
+    ("relations", "relation_facets"),
+    ("settings", "value"),
+    ("times", "value"),
+];
+
+/// Every column of bytes in `db`'s tables, past those SQLite's full-text and spatial indexes keep for themselves.
+fn bytes_columns(db: &Database) -> Vec<(String, String)> {
+    let sql = if db.dialect() == Dialect::Sqlite {
+        "SELECT m.name, c.name FROM sqlite_master m, pragma_table_xinfo(m.name) c WHERE m.type = 'table' \
+         AND m.name NOT LIKE 'texts\\_%' ESCAPE '\\' AND m.name NOT LIKE 'place\\_index\\_%' ESCAPE '\\' \
+         AND upper(c.type) = 'BLOB' ORDER BY 1, 2"
+    } else {
+        "SELECT table_name::text, column_name::text FROM information_schema.columns \
+         WHERE table_schema = current_schema() AND data_type = 'bytea' AND table_name IN (\
+         SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema() \
+         AND table_type = 'BASE TABLE') ORDER BY 1, 2"
+    };
+    db.read_one(sql, &[])
+        .expect("the columns")
+        .iter()
+        .map(|row| {
+            (
+                row.text(0).expect("a table"),
+                row.text(1).expect("a column"),
+            )
+        })
+        .collect()
+}
+
+/// No column of a new catalog, nor of one upgraded from version 5, keeps a model whole but those named: each other
+/// model is a column per field.
+#[test]
+fn a_catalog_keeps_its_models_as_columns() {
+    let new = TempDb::new("columns-new");
+    drop(new.open());
+    let (old, _) = fixture5("columns-v5");
+    drop(old.open());
+    let expected: Vec<(String, String)> = BYTES_COLUMNS
+        .iter()
+        .map(|(table, column)| ((*table).to_string(), (*column).to_string()))
+        .collect();
+    assert_eq!(bytes_columns(&new.raw()), expected, "a new catalog");
+    assert_eq!(bytes_columns(&old.raw()), expected, "an upgraded catalog");
+}

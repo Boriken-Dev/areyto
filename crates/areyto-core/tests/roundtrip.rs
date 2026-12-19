@@ -897,7 +897,8 @@ fn a_persons_state_keeps_every_field() {
     let full = UserState {
         person: PERSON.to_string(),
         item: "a".to_string(),
-        position_ms: Some(u64::MAX),
+        // The largest a column of 64-bit whole numbers holds.
+        position_ms: Some(i64::MAX.unsigned_abs()),
         unit: Some(u32::MAX),
         played: u32::MAX,
         last_played: Some(at("2026-12-05T10:11:12.5Z")),
@@ -910,6 +911,19 @@ fn a_persons_state_keeps_every_field() {
         item: "a".to_string(),
         ..UserState::default()
     };
+    let past = UserState {
+        position_ms: Some(u64::MAX),
+        ..full.clone()
+    };
+    assert!(
+        matches!(s.put_user_state(&past), Err(Error::Database(_))),
+        "a position past the column's range is refused"
+    );
+    assert_eq!(
+        s.user_state(PERSON, "a").expect("read"),
+        None,
+        "and nothing is written"
+    );
     s.put_user_state(&full).expect("a state");
     s.put_user_state(&empty).expect("a state");
     assert_eq!(s.user_state(PERSON, "a").expect("read"), Some(full.clone()));

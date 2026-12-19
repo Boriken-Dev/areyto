@@ -2,25 +2,115 @@
 //! fields, read from the model's Guatiao schema, a nested field one column in the wire encoding. A catalog that kept
 //! these models whole, as wire blobs, has each such table copied into its columns once, when it is opened; a row
 //! that does not decode refuses the upgrade, naming the table and the field, and leaves the catalog as it was.
+//!
+//! The query's SQL reads some of these tables by name: [`column`] names each column it reads whose name records
+//! make, and a test checks every name against the tables' descriptions.
 
-use areyto_api::facets::FacetDef;
+use areyto_api::facets::{Entity, FacetDef, Relation};
 use areyto_api::guatiao::{
     Bytes, FromValue, FromWalk, Map, MapError, Schema, ToValue, TryAsRef, Value,
 };
+use areyto_api::place::PlaceValue;
+use coqui_db::Text;
 use coqui_db::records::{ColumnKind, RecordSchema, Step, Table};
 
 use crate::collections::Collection;
+use crate::model::Item;
 use crate::nodes::Node;
+use crate::pair::MetaLink;
 use crate::play::AuditLine;
 use crate::playlists::Playlist;
+use crate::state::UserState;
 use crate::store::EntryRow;
 use crate::{Result, wire};
 
 /// The name the record tables' version is kept under, beside the SQL schema's `catalog_version`.
 const NAME: &str = "areyto-catalog";
 
-/// The record tables' version: 1 is the first layout in columns.
-const VERSION: i64 = 1;
+/// The record tables' version: 1 is the first layout in columns; 2 adds items, entities, relations, places, links,
+/// people's state, stale marks, collections' members and leases.
+const VERSION: i64 = 2;
+
+/// The names the query's SQL reads that records make of a nested field: `<field>_<field of it>`.
+pub(crate) mod column {
+    /// An item's temporality, of its shape.
+    pub(crate) const TEMPORALITY: &str = "shape_temporality";
+    /// An item's structure, of its shape.
+    pub(crate) const STRUCTURE: &str = "shape_structure";
+    /// The layer that cut a part out of its parent; empty for an item that is no part.
+    pub(crate) const PART_LAYER: &str = "part_of_layer";
+    /// Why a place is said of an item.
+    pub(crate) const PLACE_REASON: &str = "place_reason";
+    /// What a relation is.
+    pub(crate) const RELATION_KIND: &str = "relation_kind";
+}
+
+/// A relation one layer of an item states, in the order written: keyed by a number the database assigns.
+#[derive(Debug, Clone, PartialEq, ToValue, FromValue, Schema)]
+#[map(crate = ::areyto_api::guatiao)]
+pub(crate) struct RelationRow {
+    /// The item the layer is about.
+    pub item: String,
+    /// The layer's source.
+    pub source: String,
+    /// The relation, a column per field.
+    pub relation: Relation,
+}
+
+/// A place one layer of an item states, with the box around it, in the order written: keyed by a number the database
+/// assigns, which SQLite's spatial index keeps beside the box.
+#[derive(Debug, Clone, PartialEq, ToValue, FromValue, Schema)]
+#[map(crate = ::areyto_api::guatiao)]
+pub(crate) struct PlaceRow {
+    /// The item the layer is about.
+    pub item: String,
+    /// The layer's source.
+    pub source: String,
+    /// Southmost latitude.
+    pub min_lat: f64,
+    /// Northmost latitude.
+    pub max_lat: f64,
+    /// Westmost longitude.
+    pub min_lon: f64,
+    /// Eastmost longitude.
+    pub max_lon: f64,
+    /// The place, a column per field.
+    pub place: PlaceValue,
+}
+
+/// A layer of an item to write again.
+#[derive(Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(crate = ::areyto_api::guatiao)]
+pub(crate) struct StaleRow {
+    /// The item.
+    pub item: String,
+    /// The layer's source.
+    pub source: String,
+}
+
+/// An item of a hand-picked collection, at its place in it.
+#[derive(Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(crate = ::areyto_api::guatiao)]
+pub(crate) struct Member {
+    /// The collection.
+    pub collection: String,
+    /// Its place, from 0.
+    pub position: i64,
+    /// The item.
+    pub item: String,
+}
+
+/// Who holds a named lease, and until when.
+#[derive(Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(crate = ::areyto_api::guatiao)]
+pub(crate) struct LeaseRow {
+    /// The lease.
+    pub name: String,
+    /// Its holder; empty while none holds it.
+    pub holder: String,
+    /// When it lapses, in milliseconds since the Unix epoch by the database's clock.
+    pub until: i64,
+}
 
 /// One setting, by family and id: a server's record, whose shape the core never reads.
 #[derive(Debug, Clone, PartialEq, ToValue, FromValue, Schema)]
@@ -71,10 +161,23 @@ pub(crate) struct Tables {
     /// Lines in the order appended: keyed by a number outside the line, the largest kept plus one.
     pub audit: Table<AuditLine>,
     pub collections: Table<Collection>,
+    /// Items with their shape, the part they are and their source a column per field.
+    pub items: Table<Item>,
+    pub entities: Table<Entity>,
+    pub relations: Table<RelationRow>,
+    pub places: Table<PlaceRow>,
+    pub links: Table<MetaLink>,
+    pub user_state: Table<UserState>,
+    pub stale: Table<StaleRow>,
+    pub members: Table<Member>,
+    pub leases: Table<LeaseRow>,
 }
 
 /// The audit's key column.
 pub(crate) const AUDIT_ID: &str = "id";
+
+/// The key column of relations and places: a number the database assigns, in the order rows are written.
+const ROW_ID: &str = "id";
 
 impl Tables {
     pub(crate) fn new() -> Tables {
@@ -90,12 +193,36 @@ impl Tables {
                 .key_column(AUDIT_ID, ColumnKind::Int)
                 .index(&["item"]),
             collections: Table::new::<Collection>("collections").key(&["id"]),
+            items: Table::new::<Item>("items")
+                .key(&["id"])
+                .flatten("shape")
+                .flatten("part_of")
+                .flatten("part_of_selector")
+                .flatten("source")
+                .index(&["hash"])
+                .index(&["parent"]),
+            entities: Table::new::<Entity>("entities").key(&["id"]),
+            relations: Table::new::<RelationRow>("relations")
+                .assigned_key(ROW_ID)
+                .flatten("relation")
+                .index(&["item", "source"]),
+            places: Table::new::<PlaceRow>("places")
+                .assigned_key(ROW_ID)
+                .flatten("place")
+                .index(&["item", "source"]),
+            links: Table::new::<MetaLink>("links").key(&["item", "provider"]),
+            user_state: Table::new::<UserState>("user_state").key(&["person", "item"]),
+            stale: Table::new::<StaleRow>("stale").key(&["item", "source"]),
+            members: Table::new::<Member>("members").key(&["collection", "position"]),
+            leases: Table::new::<LeaseRow>("leases").key(&["name"]),
         }
     }
 
-    /// The record tables' schema. A catalog that holds any of these tables but has never been opened with records
-    /// starts at version 0, the layout of whole-model blobs: each blob table is copied into its columns, and
-    /// `entries` and `access_revisions`, whose columns were already the model's, are taken as they are.
+    /// The record tables' schema. A catalog that holds any of these tables but has never been opened
+    /// with records starts at version 0, the layout of whole-model blobs: each blob table is copied into its columns,
+    /// and `entries` and `access_revisions`, whose columns were already the model's, are taken as they are. Version 2
+    /// copies the tables version 1 left in SQL the same way; `stale`, `members` and `leases`, whose columns were
+    /// already their rows', are copied as they are.
     pub(crate) fn schema(&self) -> Result<RecordSchema> {
         Ok(RecordSchema::builder(NAME, VERSION)
             .table(&self.nodes)
@@ -107,6 +234,20 @@ impl Tables {
             .table(&self.entries)
             .table(&self.audit)
             .table(&self.collections)
+            .table(&self.items)
+            .table(&self.entities)
+            .table(&self.relations)
+            .table(&self.places)
+            .table(&self.links)
+            .table(&self.user_state)
+            .table(&self.stale)
+            .table(&self.members)
+            .table(&self.leases)
+            // PostgreSQL finds a place by its box through an index of the box made of its columns.
+            .objects(Text::new().postgres(
+                "CREATE INDEX IF NOT EXISTS places_bounds ON places \
+                 USING gist (box(point(min_lon, min_lat), point(max_lon, max_lat)))",
+            ))
             .existing(
                 0,
                 &[
@@ -119,6 +260,15 @@ impl Tables {
                     "entries",
                     "audit",
                     "collections",
+                    "items",
+                    "entities",
+                    "relations",
+                    "places",
+                    "links",
+                    "user_state",
+                    "stale",
+                    "members",
+                    "leases",
                 ],
             )
             .step(
@@ -177,6 +327,60 @@ impl Tables {
                     whole::<Collection>("collection"),
                 ),
             )
+            .step(
+                2,
+                Step::copy(
+                    &Table::new::<ItemBlob>("items").key(&["id"]),
+                    "items",
+                    whole::<Item>("item"),
+                ),
+            )
+            .step(
+                2,
+                Step::copy(
+                    &Table::new::<EntityBlob>("entities").key(&["id"]),
+                    "entities",
+                    whole::<Entity>("entity"),
+                ),
+            )
+            .step(
+                2,
+                Step::copy(
+                    &Table::new::<RelationBlob>("relations").key_column(ROW_ID, ColumnKind::Int),
+                    "relations",
+                    relation,
+                ),
+            )
+            .step(
+                2,
+                Step::copy(
+                    &Table::new::<PlaceBlob>("places").key_column(ROW_ID, ColumnKind::Int),
+                    "places",
+                    place,
+                )
+                // The box PostgreSQL kept as a column of its own, and its index: the objects index the box of the
+                // columns instead.
+                .dropping(&["bounds", "places_bounds"]),
+            )
+            .step(
+                2,
+                Step::copy(
+                    &Table::new::<LinkBlob>("links").key(&["item", "provider"]),
+                    "links",
+                    whole::<MetaLink>("link"),
+                ),
+            )
+            .step(
+                2,
+                Step::copy(
+                    &Table::new::<UserStateBlob>("user_state").key(&["person", "item"]),
+                    "user_state",
+                    whole::<UserState>("state"),
+                ),
+            )
+            .step(2, Step::copy(&self.stale, "stale", Ok))
+            .step(2, Step::copy(&self.members, "members", Ok))
+            .step(2, Step::copy(&self.leases, "leases", Ok))
             .build()?)
     }
 }
@@ -264,6 +468,83 @@ struct CollectionBlob {
     collection: Bytes,
 }
 
+// The tables version 2 copies, as version 1 left them in SQL, as far as a copy reads them: the key and the model's
+// blob, and the columns beside it the model does not hold. The columns copied out of the model are not read.
+
+#[expect(
+    dead_code,
+    reason = "declares the columns a copy reads; it reads each row as a map"
+)]
+#[derive(Schema)]
+#[map(crate = ::areyto_api::guatiao)]
+struct ItemBlob {
+    id: String,
+    item: Bytes,
+}
+
+#[expect(
+    dead_code,
+    reason = "declares the columns a copy reads; it reads each row as a map"
+)]
+#[derive(Schema)]
+#[map(crate = ::areyto_api::guatiao)]
+struct EntityBlob {
+    id: String,
+    entity: Bytes,
+}
+
+#[expect(
+    dead_code,
+    reason = "declares the columns a copy reads; it reads each row as a map"
+)]
+#[derive(Schema)]
+#[map(crate = ::areyto_api::guatiao)]
+struct RelationBlob {
+    item: String,
+    source: String,
+    relation: Bytes,
+}
+
+#[expect(
+    dead_code,
+    reason = "declares the columns a copy reads; it reads each row as a map"
+)]
+#[derive(Schema)]
+#[map(crate = ::areyto_api::guatiao)]
+struct PlaceBlob {
+    item: String,
+    source: String,
+    min_lat: f64,
+    max_lat: f64,
+    min_lon: f64,
+    max_lon: f64,
+    value: Bytes,
+}
+
+#[expect(
+    dead_code,
+    reason = "declares the columns a copy reads; it reads each row as a map"
+)]
+#[derive(Schema)]
+#[map(crate = ::areyto_api::guatiao)]
+struct LinkBlob {
+    item: String,
+    provider: String,
+    link: Bytes,
+}
+
+#[expect(
+    dead_code,
+    reason = "declares the columns a copy reads; it reads each row as a map"
+)]
+#[derive(Schema)]
+#[map(crate = ::areyto_api::guatiao)]
+struct UserStateBlob {
+    person: String,
+    item: String,
+    state: Bytes,
+}
+
 /// Field `name` of an old row, as `T`.
 fn field<T: FromValue>(old: &Value, name: &str) -> core::result::Result<T, MapError> {
     let row: &Map = old.try_as_ref().ok_or_else(|| MapError::BadValue {
@@ -317,6 +598,28 @@ fn access(old: Value) -> core::result::Result<Value, MapError> {
     as_row(&row, "record")
 }
 
+fn relation(old: Value) -> core::result::Result<Value, MapError> {
+    let row = RelationRow {
+        item: field(&old, "item")?,
+        source: field(&old, "source")?,
+        relation: decoded(&old, "relation")?,
+    };
+    as_row(&row, "relation")
+}
+
+fn place(old: Value) -> core::result::Result<Value, MapError> {
+    let row = PlaceRow {
+        item: field(&old, "item")?,
+        source: field(&old, "source")?,
+        min_lat: field(&old, "min_lat")?,
+        max_lat: field(&old, "max_lat")?,
+        min_lon: field(&old, "min_lon")?,
+        max_lon: field(&old, "max_lon")?,
+        place: decoded(&old, "value")?,
+    };
+    as_row(&row, "value")
+}
+
 /// The version 0 tables a copy reads, made empty where a catalog lacks one (made before nodes or people's records),
 /// so every copy finds its table.
 pub(crate) const SQLITE_BLOBS: &str = r"
@@ -354,3 +657,56 @@ CREATE TABLE IF NOT EXISTS facet_defs (
     def BYTEA NOT NULL);
 CREATE TABLE IF NOT EXISTS collections (id TEXT COLLATE "C" PRIMARY KEY, collection BYTEA NOT NULL);
 "#;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn names<T>(table: &Table<T>) -> Vec<&str> {
+        table.columns().iter().map(|c| c.name()).collect()
+    }
+
+    /// Every column the query's SQL reads by name is a column of its table as records make it.
+    #[test]
+    fn the_columns_the_sql_names_are_the_tables_own() {
+        let t = Tables::new();
+        let items = names(&t.items);
+        for name in [
+            "id",
+            "content_type",
+            "item_kind",
+            "hash",
+            "parent",
+            column::TEMPORALITY,
+            column::STRUCTURE,
+            column::PART_LAYER,
+        ] {
+            assert!(
+                items.contains(&name),
+                "items has no column {name}: {items:?}"
+            );
+        }
+        let places = names(&t.places);
+        for name in [
+            ROW_ID,
+            "item",
+            "min_lat",
+            "max_lat",
+            "min_lon",
+            "max_lon",
+            column::PLACE_REASON,
+        ] {
+            assert!(
+                places.contains(&name),
+                "places has no column {name}: {places:?}"
+            );
+        }
+        let relations = names(&t.relations);
+        for name in [ROW_ID, "item", "source", column::RELATION_KIND] {
+            assert!(
+                relations.contains(&name),
+                "relations has no column {name}: {relations:?}"
+            );
+        }
+    }
+}

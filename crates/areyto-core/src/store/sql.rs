@@ -1,9 +1,12 @@
 //! The store in SQL, on SQLite or PostgreSQL through one [`Database`]: typed columns for facet values, full-text
 //! search for text, a spatial index for places.
 //!
-//! Nodes, playlists, settings, facet definitions, people's records, entries, the audit and collections are kept
-//! through coqui-db's records, their models' fields as typed columns. The other models are still kept whole beside
-//! their indexed columns, as Guatiao's wire encoding, so what is read back is what was written. A query compiles to one compound `SELECT` of item ids (`INTERSECT` for `all`, `UNION` within `any`,
+//! Items, entities, relations, places, links, people's state, stale marks, collections and their members, nodes,
+//! playlists, settings, facet definitions, people's records, entries, the audit and leases are kept through
+//! coqui-db's records, their models' fields as typed columns. Facet values, times, jobs, providers' records and
+//! events are kept in SQL, each model whole beside its indexed columns in Guatiao's wire encoding, so what is read
+//! back is what was written. A query compiles to one compound `SELECT` of item ids (`INTERSECT` for `all`, `UNION`
+//! within `any`,
 //! `EXCEPT` for `not`), which the counts, views, clusters, histogram and graph reuse as a subquery. A statement is
 //! written once where both databases read it alike; text search, places, clusters and row locks differ by dialect.
 
@@ -12,7 +15,7 @@ use core::any::Any;
 use core::time::Duration;
 use std::path::Path;
 
-use areyto_api::facets::{Entity, FacetDef, FacetValue, Relation, Selector};
+use areyto_api::facets::{FacetDef, FacetValue, Relation, Selector};
 use areyto_api::guatiao::{FromValue, ToValue, Value, Walk};
 use areyto_api::kinds::enricher::Enrichment;
 use areyto_api::models::{Notice, Record};
@@ -35,7 +38,10 @@ use crate::play::AuditLine;
 use crate::playlists::Playlist;
 use crate::query::{Query, Term, field, op};
 use crate::state::UserState;
-use crate::store::tables::{self, AUDIT_ID, AccessRevision, AccessRow, Setting, Tables};
+use crate::store::tables::{
+    self, AUDIT_ID, AccessRevision, AccessRow, LeaseRow, Member, PlaceRow, RelationRow, Setting,
+    StaleRow, Tables, column,
+};
 use crate::store::{
     AccessChange, AccessRecord, AccessRecords, EVENTS_CHANNEL, EntryRow, EventRow, FacetCount,
     Listener, QueryResult, Store, postgres, sqlite,
@@ -184,15 +190,6 @@ fn skip_locked(dialect: Dialect) -> &'static str {
     }
 }
 
-/// The column that keeps relations in the order written: SQLite's `rowid`, PostgreSQL's identity.
-fn written_order(dialect: Dialect) -> &'static str {
-    if dialect == Dialect::Sqlite {
-        "rowid"
-    } else {
-        "id"
-    }
-}
-
 fn event_row(row: &Row) -> Result<EventRow> {
     Ok(EventRow {
         id: row.int(0)?,
@@ -204,7 +201,7 @@ fn event_row(row: &Row) -> Result<EventRow> {
 
 /// The store's SQL schema on both databases: the tables records do not keep.
 fn schema() -> Result<Schema> {
-    Ok(Schema::builder(VERSION_TABLE, 5)
+    Ok(Schema::builder(VERSION_TABLE, 6)
         .label("areyto-core")
         .objects(
             Text::new()
@@ -234,6 +231,13 @@ fn schema() -> Result<Schema> {
             Text::new()
                 .sqlite(tables::SQLITE_BLOBS)
                 .postgres(tables::POSTGRES_BLOBS),
+        )
+        // Version 6 keeps items, entities, relations, places, links, people's state, stale marks, collections'
+        // members and leases as records, copied into columns the same way; a catalog older than one of them gains it
+        // empty here.
+        .step(
+            6,
+            Text::new().sqlite(sqlite::MOVED).postgres(postgres::MOVED),
         )
         .build()?)
 }
@@ -283,6 +287,52 @@ fn last_audit(tx: &mut RecordTx<'_>, t: &Tables) -> Result<i64> {
         Some(Sql::Int(id)) => *id,
         _ => 0,
     })
+}
+
+/// Runs `work` in SQL inside the records' transaction `tx`, so it commits or rolls back with the records: what the
+/// tables kept in SQL are written and read through. A database error goes back through `tx`, so a write the database
+/// asks to run again runs again.
+fn in_sql<T>(
+    tx: &mut RecordTx<'_>,
+    work: impl FnOnce(&mut Transaction<'_>) -> Result<T>,
+) -> Result<T> {
+    let mut stopped = None;
+    let done = tx.sql(|sql| match work(sql) {
+        Ok(answer) => Ok(Some(answer)),
+        Err(Error::Database(e)) => Err(e),
+        Err(e) => {
+            stopped = Some(e);
+            Ok(None)
+        }
+    })?;
+    match (done, stopped) {
+        (Some(answer), _) => Ok(answer),
+        (None, Some(e)) => Err(e),
+        (None, None) => Err(Error::Invalid("SQL work answered nothing".to_string())),
+    }
+}
+
+/// The database's clock in milliseconds since the Unix epoch, as [`now_ms`], read in a records transaction.
+fn now_ms_in(tx: &mut RecordTx<'_>) -> Result<i64> {
+    Ok((tx.now()? * 1000.0) as i64)
+}
+
+/// The rows of `item` and `source`.
+fn of_layer(item: &str, source: &str) -> Filter {
+    Filter::eq("item", item).and(Filter::eq("source", source))
+}
+
+/// The items `q` answers, as a filter on a table's `item` column.
+fn answered(q: &Compiled) -> Filter {
+    Filter::in_select("item", &numbered(&q.sql), q.params.iter().cloned())
+}
+
+/// The `SELECT` of the ids of `parent`'s parts.
+fn parts_of() -> String {
+    format!(
+        "SELECT id FROM items WHERE parent = $1 AND {} IS NOT NULL",
+        column::PART_LAYER
+    )
 }
 
 /// Why [`SqlStore::update_access`] stopped: the store, or the caller's decision.
@@ -738,9 +788,9 @@ fn term(dialect: Dialect, t: &Term, params: &mut Vec<Sql>) -> Result<String> {
     let column = match t.facet.as_str() {
         field::TYPE => Some("content_type"),
         field::KIND => Some("item_kind"),
-        field::TEMPORALITY => Some("temporality"),
-        field::STRUCTURE => Some("structure"),
-        field::PART => Some("part_layer"),
+        field::TEMPORALITY => Some(column::TEMPORALITY),
+        field::STRUCTURE => Some(column::STRUCTURE),
+        field::PART => Some(column::PART_LAYER),
         _ => None,
     };
     if let Some(column) = column {
@@ -827,14 +877,16 @@ fn term(dialect: Dialect, t: &Term, params: &mut Vec<Sql>) -> Result<String> {
                  WHERE max_lon >= ? AND min_lon <= ? AND max_lat >= ? AND min_lat <= ?)"
             } else {
                 params.extend([b.west, b.south, b.east, b.north].map(Sql::Real));
-                "SELECT item FROM places WHERE bounds && box(point(?, ?), point(?, ?))"
+                // The expression the GiST index is made of.
+                "SELECT item FROM places WHERE box(point(min_lon, min_lat), point(max_lon, max_lat)) \
+                 && box(point(?, ?), point(?, ?))"
             }
             .to_string();
             params.extend([b.west, b.east, b.south, b.north].map(Sql::Real));
             sql.push_str(" AND min_lon >= ? AND max_lon <= ? AND min_lat >= ? AND max_lat <= ?");
             if t.facet != field::ANY_PLACE {
                 params.push(facet);
-                sql.push_str(" AND reason = ?");
+                sql.push_str(&format!(" AND {} = ?", column::PLACE_REASON));
             }
             sql
         }
@@ -843,9 +895,11 @@ fn term(dialect: Dialect, t: &Term, params: &mut Vec<Sql>) -> Result<String> {
             field::ANY_PLACE => "SELECT item FROM places".to_string(),
             _ => {
                 params.extend([facet.clone(), facet.clone(), facet]);
-                "SELECT item FROM effective WHERE facet = ? UNION SELECT item FROM times WHERE reason = ? \
-                 UNION SELECT item FROM places WHERE reason = ?"
-                    .to_string()
+                format!(
+                    "SELECT item FROM effective WHERE facet = ? UNION SELECT item FROM times WHERE reason = ? \
+                     UNION SELECT item FROM places WHERE {} = ?",
+                    column::PLACE_REASON
+                )
             }
         },
         other => return Err(Error::Invalid(format!("'{other}' is not an operator"))),
@@ -907,85 +961,114 @@ fn compile(dialect: Dialect, q: &Query) -> Result<Compiled> {
     Ok(Compiled { sql, params })
 }
 
-fn put_item_in(tx: &mut Transaction<'_>, item: &Item) -> Result<()> {
-    tx.execute(
-        &upsert(
-            "items",
-            &["id"],
-            &[
-                "id",
-                "content_type",
-                "item_kind",
-                "temporality",
-                "structure",
-                "title",
-                "library",
-                "parent",
-                "hash",
-                "part_layer",
-                "item",
-            ],
-        ),
-        &[
-            Sql::from(item.id.as_str()),
-            Sql::from(item.content_type.as_str()),
-            Sql::from(item.item_kind.as_str()),
-            Sql::from(item.shape.temporality.as_str()),
-            Sql::from(item.shape.structure.as_str()),
-            Sql::from(item.title.as_deref()),
-            Sql::from(item.library.as_deref()),
-            Sql::from(item.parent.as_deref()),
-            Sql::from(item.hash.as_deref()),
-            Sql::from(item.part_of.as_ref().map(|p| p.layer.as_str())),
-            encode(item)?,
-        ],
-    )?;
+fn put_item_in(tx: &mut RecordTx<'_>, t: &Tables, item: &Item) -> Result<()> {
+    tx.put(&t.items, item)?;
     Ok(())
 }
 
 /// Removes `id` and what is said about it; its parts first.
-fn remove_in(tx: &mut Transaction<'_>, id: &str) -> Result<()> {
-    let parts = texts(
-        tx,
-        "SELECT id FROM items WHERE parent = $1 AND part_layer IS NOT NULL",
-        params![id],
-    )?;
+fn remove_in(tx: &mut RecordTx<'_>, t: &Tables, id: &str) -> Result<()> {
+    let parts = in_sql(tx, |sql| texts(sql, &parts_of(), params![id]))?;
     for part in &parts {
-        remove_in(tx, part)?;
+        remove_in(tx, t, part)?;
     }
-    if tx.dialect() == Dialect::Sqlite {
-        tx.execute(
-            "DELETE FROM place_index WHERE id IN (SELECT id FROM places WHERE item = $1)",
-            params![id],
-        )?;
-        tx.execute(
-            "DELETE FROM texts WHERE rowid IN (SELECT id FROM text_rows WHERE item = $1)",
-            params![id],
-        )?;
-        tx.execute("DELETE FROM text_rows WHERE item = $1", params![id])?;
-    } else {
-        tx.execute("DELETE FROM texts WHERE item = $1", params![id])?;
-    }
-    for table in [
-        "facet_values",
-        "relations",
-        "times",
-        "places",
-        "records",
-        "links",
-        "stale",
-        "jobs",
-        "members",
-        "user_state",
-    ] {
-        tx.execute(&format!("DELETE FROM {table} WHERE item = $1"), params![id])?;
-    }
-    tx.execute("DELETE FROM items WHERE id = $1", params![id])?;
+    in_sql(tx, |sql| {
+        if sql.dialect() == Dialect::Sqlite {
+            sql.execute(
+                "DELETE FROM place_index WHERE id IN (SELECT id FROM places WHERE item = $1)",
+                params![id],
+            )?;
+            sql.execute(
+                "DELETE FROM texts WHERE rowid IN (SELECT id FROM text_rows WHERE item = $1)",
+                params![id],
+            )?;
+            sql.execute("DELETE FROM text_rows WHERE item = $1", params![id])?;
+        } else {
+            sql.execute("DELETE FROM texts WHERE item = $1", params![id])?;
+        }
+        for table in ["facet_values", "times", "records", "jobs"] {
+            sql.execute(&format!("DELETE FROM {table} WHERE item = $1"), params![id])?;
+        }
+        Ok(())
+    })?;
+    let of_item = Filter::eq("item", id);
+    tx.delete_where(&t.relations, &of_item)?;
+    tx.delete_where(&t.places, &of_item)?;
+    tx.delete_where(&t.links, &of_item)?;
+    tx.delete_where(&t.stale, &of_item)?;
+    tx.delete_where(&t.members, &of_item)?;
+    tx.delete_where(&t.user_state, &of_item)?;
+    tx.delete(&t.items, &[Sql::from(id)])?;
     Ok(())
 }
 
 /// Replaces what `source` said about `item`, inside `tx`.
 fn write_layer_in(
+    tx: &mut RecordTx<'_>,
+    t: &Tables,
+    item: &str,
+    source: &str,
+    layer: &Enrichment,
+) -> Result<()> {
+    in_sql(tx, |sql| write_values_in(sql, item, source, layer))?;
+    for entity in &layer.entities {
+        tx.put(&t.entities, entity)?;
+    }
+    tx.delete_where(&t.relations, &of_layer(item, source))?;
+    for relation in &layer.relations {
+        tx.insert_assigned(
+            &t.relations,
+            &RelationRow {
+                item: item.to_string(),
+                source: source.to_string(),
+                relation: relation.clone(),
+            },
+        )?;
+    }
+    in_sql(tx, |sql| write_times_in(sql, item, source, layer))?;
+    let sqlite = tx.sql(|sql| Ok(sql.dialect() == Dialect::Sqlite))?;
+    if sqlite {
+        in_sql(tx, |sql| {
+            sql.execute(
+                "DELETE FROM place_index WHERE id IN (SELECT id FROM places WHERE item = $1 AND source = $2)",
+                params![item, source],
+            )?;
+            Ok(())
+        })?;
+    }
+    tx.delete_where(&t.places, &of_layer(item, source))?;
+    for place in &layer.places {
+        let b = Bounds::of(&place.geometry)?;
+        let id = tx
+            .insert_assigned(
+                &t.places,
+                &PlaceRow {
+                    item: item.to_string(),
+                    source: source.to_string(),
+                    min_lat: b.south,
+                    max_lat: b.north,
+                    min_lon: b.west,
+                    max_lon: b.east,
+                    place: place.clone(),
+                },
+            )?
+            .key;
+        if sqlite {
+            in_sql(tx, |sql| {
+                sql.execute(
+                    "INSERT INTO place_index (id, min_lon, max_lon, min_lat, max_lat) VALUES ($1, $2, $3, $4, $5)",
+                    params![id, b.west, b.east, b.south, b.north],
+                )?;
+                Ok(())
+            })?;
+        }
+    }
+    tx.delete_where(&t.stale, &of_layer(item, source))?;
+    Ok(())
+}
+
+/// Replaces `source`'s facet values of `item` and their texts, kept in SQL.
+fn write_values_in(
     tx: &mut Transaction<'_>,
     item: &str,
     source: &str,
@@ -1055,34 +1138,16 @@ fn write_layer_in(
             )?;
         }
     }
-    for entity in &layer.entities {
-        tx.execute(
-            &upsert("entities", &["id"], &["id", "kind", "label", "entity"]),
-            &[
-                Sql::from(entity.id.as_str()),
-                Sql::from(entity.kind.as_str()),
-                Sql::from(entity.label.as_str()),
-                encode(entity)?,
-            ],
-        )?;
-    }
-    tx.execute(
-        "DELETE FROM relations WHERE item = $1 AND source = $2",
-        params![item, source],
-    )?;
-    for relation in &layer.relations {
-        tx.execute(
-            "INSERT INTO relations (item, source, from_id, to_id, kind, relation) VALUES ($1, $2, $3, $4, $5, $6)",
-            &[
-                Sql::from(item),
-                Sql::from(source),
-                Sql::from(relation.from.as_str()),
-                Sql::from(relation.to.as_str()),
-                Sql::from(relation.kind.as_str()),
-                encode(relation)?,
-            ],
-        )?;
-    }
+    Ok(())
+}
+
+/// Replaces `source`'s times of `item`, kept in SQL.
+fn write_times_in(
+    tx: &mut Transaction<'_>,
+    item: &str,
+    source: &str,
+    layer: &Enrichment,
+) -> Result<()> {
     tx.execute(
         "DELETE FROM times WHERE item = $1 AND source = $2",
         params![item, source],
@@ -1104,57 +1169,19 @@ fn write_layer_in(
             ],
         )?;
     }
-    if sqlite {
-        tx.execute(
-            "DELETE FROM place_index WHERE id IN (SELECT id FROM places WHERE item = $1 AND source = $2)",
-            params![item, source],
-        )?;
-    }
-    tx.execute(
-        "DELETE FROM places WHERE item = $1 AND source = $2",
-        params![item, source],
-    )?;
-    for place in &layer.places {
-        let b = Bounds::of(&place.geometry)?;
-        let id = tx
-            .query_opt(
-                "INSERT INTO places (item, source, reason, min_lat, max_lat, min_lon, max_lon, value) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id",
-                &[
-                    Sql::from(item),
-                    Sql::from(source),
-                    Sql::from(place.reason.as_str()),
-                    Sql::from(b.south),
-                    Sql::from(b.north),
-                    Sql::from(b.west),
-                    Sql::from(b.east),
-                    encode(place)?,
-                ],
-            )?
-            .ok_or_else(|| Error::Invalid("a place was stored without an id".to_string()))?
-            .int(0)?;
-        if sqlite {
-            tx.execute(
-                "INSERT INTO place_index (id, min_lon, max_lon, min_lat, max_lat) VALUES ($1, $2, $3, $4, $5)",
-                params![id, b.west, b.east, b.south, b.north],
-            )?;
-        }
-    }
-    tx.execute(
-        "DELETE FROM stale WHERE item = $1 AND source = $2",
-        params![item, source],
-    )?;
     Ok(())
 }
 
 impl Store for SqlStore {
     fn put_item(&mut self, item: &Item) -> Result<()> {
-        self.db()?.write(|tx| put_item_in(tx, item))
+        let t = &self.tables;
+        self.records.write(|tx| put_item_in(tx, t, item))
     }
 
     fn item(&self, id: &str) -> Result<Option<Item>> {
-        self.db()?
-            .read(|tx| one(tx, "SELECT item FROM items WHERE id = $1", params![id]))
+        let t = &self.tables;
+        self.records
+            .read(|tx| Ok(tx.get(&t.items, &[Sql::from(id)])?.map(|stored| stored.row)))
     }
 
     fn declare_facets(&mut self, type_id: &str, defs: &[FacetDef]) -> Result<Vec<Notice>> {
@@ -1192,8 +1219,9 @@ impl Store for SqlStore {
     }
 
     fn write_layer(&mut self, item: &str, source: &str, layer: &Enrichment) -> Result<()> {
-        self.db()?
-            .write(|tx| write_layer_in(tx, item, source, layer))
+        let t = &self.tables;
+        self.records
+            .write(|tx| write_layer_in(tx, t, item, source, layer))
     }
 
     fn put_parts(
@@ -1202,22 +1230,21 @@ impl Store for SqlStore {
         layer: &str,
         parts: &[(Item, Enrichment)],
     ) -> Result<Vec<String>> {
-        self.db()?.write(|tx| {
-            let before: BTreeMap<String, Option<Selector>> = tx
-                .query(
-                    "SELECT id, item FROM items WHERE parent = $1 AND part_layer = $2",
-                    params![parent, layer],
-                )?
-                .iter()
-                .map(|row| {
-                    let item: Item = decoded(row, 1)?;
-                    Ok((row.text(0)?, item.part_of.map(|o| o.selector)))
-                })
-                .collect::<Result<_>>()?;
+        let t = &self.tables;
+        self.records.write(|tx| {
+            let before: BTreeMap<String, Option<Selector>> = rows(tx.find(
+                &t.items,
+                &Filter::eq("parent", parent).and(Filter::eq(column::PART_LAYER, layer)),
+                &Order::by_key(),
+                usize::MAX,
+            )?)
+            .into_iter()
+            .map(|item| (item.id, item.part_of.map(|o| o.selector)))
+            .collect();
             let mut new = Vec::new();
             for (part, values) in parts {
-                put_item_in(tx, part)?;
-                write_layer_in(tx, &part.id, layer, values)?;
+                put_item_in(tx, t, part)?;
+                write_layer_in(tx, t, &part.id, layer, values)?;
                 let selector = part.part_of.as_ref().map(|o| o.selector.clone());
                 if before.get(&part.id) != Some(&selector) {
                     new.push(part.id.clone());
@@ -1225,19 +1252,21 @@ impl Store for SqlStore {
             }
             let kept: BTreeSet<&str> = parts.iter().map(|(p, _)| p.id.as_str()).collect();
             for gone in before.keys().filter(|id| !kept.contains(id.as_str())) {
-                remove_in(tx, gone)?;
+                remove_in(tx, t, gone)?;
             }
             Ok(new)
         })
     }
 
     fn parts(&self, item: &str) -> Result<Vec<Item>> {
-        let mut parts: Vec<Item> = self.db()?.read(|tx| {
-            all(
-                tx,
-                "SELECT item FROM items WHERE parent = $1 AND part_layer IS NOT NULL",
-                params![item],
-            )
+        let t = &self.tables;
+        let mut parts: Vec<Item> = self.records.read(|tx| -> Result<Vec<Item>> {
+            Ok(rows(tx.find(
+                &t.items,
+                &Filter::in_select("id", &parts_of(), [item]),
+                &Order::by_key(),
+                usize::MAX,
+            )?))
         })?;
         parts.sort_by_cached_key(|p| {
             let position = p
@@ -1255,7 +1284,8 @@ impl Store for SqlStore {
     }
 
     fn remove_item(&mut self, id: &str) -> Result<()> {
-        self.db()?.write(|tx| remove_in(tx, id))
+        let t = &self.tables;
+        self.records.write(|tx| remove_in(tx, t, id))
     }
 
     fn reject(&mut self, item: &str, facet: &str, value: &str, source: &str) -> Result<()> {
@@ -1390,51 +1420,53 @@ impl Store for SqlStore {
     }
 
     fn lines(&self, query: &Query) -> Result<Vec<Line>> {
-        let dialect = self.dialect();
-        let q = compile(dialect, query)?;
-        let mut place_params = vec![
-            text(place_reason::HOST),
-            text(place_reason::SOURCE),
-            text(place_reason::DESTINATION),
-        ];
-        place_params.extend(q.params.iter().cloned());
-        let mut relation_params = vec![text(relation::TALKED_TO)];
-        relation_params.extend(q.params.iter().cloned());
-        self.db()?.read(|tx| {
-            let places: Vec<PlaceValue> = run(
-                tx,
-                &format!(
-                    "SELECT value FROM places WHERE reason IN (?, ?, ?) AND item IN ({}) ORDER BY id",
-                    q.sql
-                ),
-                &place_params,
-            )?
-            .iter()
-            .map(|row| decoded(row, 0))
-            .collect::<Result<_>>()?;
-            let relations: Vec<(String, Relation)> = run(
-                tx,
-                &format!(
-                    "SELECT item, relation FROM relations WHERE kind = ? AND item IN ({}) ORDER BY item, source, {}",
-                    q.sql,
-                    written_order(dialect)
-                ),
-                &relation_params,
-            )?
-            .iter()
-            .map(|row| Ok((row.text(0)?, decoded(row, 1)?)))
-            .collect::<Result<_>>()?;
+        let q = compile(self.dialect(), query)?;
+        let t = &self.tables;
+        self.records.read(|tx| {
+            let places: Vec<PlaceValue> = rows(
+                tx.find(
+                    &t.places,
+                    &Filter::in_list(
+                        column::PLACE_REASON,
+                        [
+                            place_reason::HOST,
+                            place_reason::SOURCE,
+                            place_reason::DESTINATION,
+                        ],
+                    )
+                    .and(answered(&q)),
+                    &Order::by_key(),
+                    usize::MAX,
+                )?,
+            )
+            .into_iter()
+            .map(|row| row.place)
+            .collect();
+            let relations: Vec<(String, Relation)> = rows(tx.find(
+                &t.relations,
+                &Filter::eq(column::RELATION_KIND, relation::TALKED_TO).and(answered(&q)),
+                &Order::asc("item").then_asc("source"),
+                usize::MAX,
+            )?)
+            .into_iter()
+            .map(|row| (row.item, row.relation))
+            .collect();
             Ok(lines(&places, &relations))
         })
     }
 
     fn places(&self, item: &str) -> Result<Vec<PlaceValue>> {
-        self.db()?.read(|tx| {
-            all(
-                tx,
-                "SELECT value FROM places WHERE item = $1 ORDER BY id",
-                params![item],
-            )
+        let t = &self.tables;
+        self.records.read(|tx| {
+            Ok(rows(tx.find(
+                &t.places,
+                &Filter::eq("item", item),
+                &Order::by_key(),
+                usize::MAX,
+            )?)
+            .into_iter()
+            .map(|row| row.place)
+            .collect())
         })
     }
 
@@ -1458,30 +1490,28 @@ impl Store for SqlStore {
     }
 
     fn graph(&self, query: &Query) -> Result<Graph> {
-        let dialect = self.dialect();
-        let q = compile(dialect, query)?;
-        self.db()?.read(|tx| {
-            let edges: Vec<Relation> = run(
-                tx,
-                &format!(
-                    "SELECT relation FROM relations WHERE item IN ({}) ORDER BY item, source, {}",
-                    q.sql,
-                    written_order(dialect)
-                ),
-                &q.params,
-            )?
-            .iter()
-            .map(|row| decoded(row, 0))
-            .collect::<Result<_>>()?;
+        let q = compile(self.dialect(), query)?;
+        let t = &self.tables;
+        self.records.read(|tx| {
+            let edges: Vec<Relation> = rows(tx.find(
+                &t.relations,
+                &answered(&q),
+                &Order::asc("item").then_asc("source"),
+                usize::MAX,
+            )?)
+            .into_iter()
+            .map(|row| row.relation)
+            .collect();
             let ids: BTreeSet<&str> = edges
                 .iter()
                 .flat_map(|e| [e.from.as_str(), e.to.as_str()])
                 .collect();
             let mut nodes = Vec::new();
             for id in ids {
-                let entity: Option<Entity> =
-                    one(tx, "SELECT entity FROM entities WHERE id = $1", params![id])?;
-                nodes.extend(entity);
+                nodes.extend(
+                    tx.get(&t.entities, &[Sql::from(id)])?
+                        .map(|stored| stored.row),
+                );
             }
             Ok(Graph { nodes, edges })
         })
@@ -1505,26 +1535,26 @@ impl Store for SqlStore {
     }
 
     fn set_members(&mut self, id: &str, items: &[String]) -> Result<()> {
-        self.db()?.write(|tx| {
-            // Members are removed in SQL with their item, so they are written in SQL; whether the collection is smart
-            // is its `query` column, read in the same transaction.
-            let smart = tx
-                .query_opt(
-                    "SELECT CASE WHEN query IS NULL THEN 0 ELSE 1 END FROM collections WHERE id = $1",
-                    params![id],
-                )?
+        let t = &self.tables;
+        self.records.write(|tx| {
+            let collection = tx
+                .get(&t.collections, &[Sql::from(id)])?
                 .ok_or_else(|| Error::NotFound(format!("collection '{id}'")))?
-                .int(0)?;
-            if smart != 0 {
+                .row;
+            if collection.query.is_some() {
                 return Err(Error::Invalid(format!(
                     "'{id}' is a smart collection: its query chooses its members"
                 )));
             }
-            tx.execute("DELETE FROM members WHERE collection = $1", params![id])?;
+            tx.delete_where(&t.members, &Filter::eq("collection", id))?;
             for (position, item) in items.iter().enumerate() {
-                tx.execute(
-                    "INSERT INTO members (collection, position, item) VALUES ($1, $2, $3)",
-                    params![id, position, item.as_str()],
+                tx.insert(
+                    &t.members,
+                    &Member {
+                        collection: id.to_string(),
+                        position: i64::try_from(position).unwrap_or(i64::MAX),
+                        item: item.clone(),
+                    },
                 )?;
             }
             Ok(())
@@ -1539,16 +1569,21 @@ impl Store for SqlStore {
             return Ok(self.query(query)?.ids);
         }
         let order = if collection.ordered {
-            "position"
+            Order::asc("position")
         } else {
-            "item"
+            Order::asc("item")
         };
-        self.db()?.read(|tx| {
-            texts(
-                tx,
-                &format!("SELECT item FROM members WHERE collection = $1 ORDER BY {order}"),
-                params![id],
-            )
+        let t = &self.tables;
+        self.records.read(|tx| {
+            Ok(rows(tx.find(
+                &t.members,
+                &Filter::eq("collection", id),
+                &order,
+                usize::MAX,
+            )?)
+            .into_iter()
+            .map(|member| member.item)
+            .collect())
         })
     }
 
@@ -1595,52 +1630,55 @@ impl Store for SqlStore {
     }
 
     fn put_link(&mut self, link: &MetaLink) -> Result<()> {
-        self.db()?.write(|tx| {
-            tx.execute(
-                &upsert(
-                    "links",
-                    &["item", "provider"],
-                    &["item", "provider", "link"],
-                ),
-                &[
-                    Sql::from(link.item.as_str()),
-                    Sql::from(link.provider.as_str()),
-                    encode(link)?,
-                ],
-            )?;
+        let t = &self.tables;
+        self.records.write(|tx| {
+            tx.put(&t.links, link)?;
             Ok(())
         })
     }
 
     fn links(&self, item: &str) -> Result<Vec<MetaLink>> {
-        self.db()?.read(|tx| {
-            all(
-                tx,
-                "SELECT link FROM links WHERE item = $1 ORDER BY provider",
-                params![item],
-            )
+        let t = &self.tables;
+        self.records.read(|tx| {
+            Ok(rows(tx.find(
+                &t.links,
+                &Filter::eq("item", item),
+                &Order::by_key(),
+                usize::MAX,
+            )?))
         })
     }
 
     fn set_stale(&mut self, item: &str, source: &str, stale: bool) -> Result<()> {
-        let sql = if stale {
-            "INSERT INTO stale (item, source) VALUES ($1, $2) ON CONFLICT (item, source) DO NOTHING"
-        } else {
-            "DELETE FROM stale WHERE item = $1 AND source = $2"
-        };
-        self.db()?.write(|tx| {
-            tx.execute(sql, params![item, source])?;
+        let t = &self.tables;
+        self.records.write(|tx| {
+            if stale {
+                tx.put(
+                    &t.stale,
+                    &StaleRow {
+                        item: item.to_string(),
+                        source: source.to_string(),
+                    },
+                )?;
+            } else {
+                tx.delete(&t.stale, &[Sql::from(item), Sql::from(source)])?;
+            }
             Ok(())
         })
     }
 
     fn stale(&self, item: &str) -> Result<Vec<String>> {
-        self.db()?.read(|tx| {
-            texts(
-                tx,
-                "SELECT source FROM stale WHERE item = $1 ORDER BY source",
-                params![item],
-            )
+        let t = &self.tables;
+        self.records.read(|tx| {
+            Ok(rows(tx.find(
+                &t.stale,
+                &Filter::eq("item", item),
+                &Order::by_key(),
+                usize::MAX,
+            )?)
+            .into_iter()
+            .map(|row| row.source)
+            .collect())
         })
     }
 
@@ -1729,30 +1767,19 @@ impl Store for SqlStore {
     }
 
     fn put_user_state(&mut self, state: &UserState) -> Result<()> {
-        self.db()?.write(|tx| {
-            tx.execute(
-                &upsert(
-                    "user_state",
-                    &["person", "item"],
-                    &["person", "item", "state"],
-                ),
-                &[
-                    Sql::from(state.person.as_str()),
-                    Sql::from(state.item.as_str()),
-                    encode(state)?,
-                ],
-            )?;
+        let t = &self.tables;
+        self.records.write(|tx| {
+            tx.put(&t.user_state, state)?;
             Ok(())
         })
     }
 
     fn user_state(&self, person: &str, item: &str) -> Result<Option<UserState>> {
-        self.db()?.read(|tx| {
-            one(
-                tx,
-                "SELECT state FROM user_state WHERE person = $1 AND item = $2",
-                params![person, item],
-            )
+        let t = &self.tables;
+        self.records.read(|tx| {
+            Ok(tx
+                .get(&t.user_state, &[Sql::from(person), Sql::from(item)])?
+                .map(|stored| stored.row))
         })
     }
 
@@ -1960,57 +1987,64 @@ impl Store for SqlStore {
     }
 
     fn hold_lease(&mut self, name: &str, holder: &str, ttl: Duration, take: bool) -> Result<bool> {
-        self.db()?.write(|tx| {
-            let now = now_ms(tx)?;
+        let t = &self.tables;
+        let key = [Sql::from(name)];
+        self.records.write(|tx| {
+            let now = now_ms_in(tx)?;
             if take {
-                // A row to lock even for a lease never held, so two takers queue on it; it lapsed long ago.
-                tx.execute(
-                    "INSERT INTO leases (name, holder, until) VALUES ($1, '', 0) ON CONFLICT (name) DO NOTHING",
-                    params![name],
-                )?;
+                // A row to meet on even for a lease never held, so of two takers one writes first; it lapsed long
+                // ago. Already there, it is left as it is.
+                let free = LeaseRow {
+                    name: name.to_string(),
+                    holder: String::new(),
+                    until: 0,
+                };
+                match tx.insert(&t.leases, &free) {
+                    Err(e) if !is_conflict(&e) => return Err(Error::from(e)),
+                    _ => {}
+                }
             }
-            let sql = format!(
-                "SELECT holder, until FROM leases WHERE name = $1{}",
-                row_lock(tx.dialect())
-            );
-            let current = tx
-                .query_opt(&sql, params![name])?
-                .map(|row| Ok::<_, Error>((row.text(0)?, row.int(1)?)))
-                .transpose()?;
-            let holds = match current {
-                Some((by, _)) if by == holder => true,
-                Some((_, until)) => take && until < now,
-                None => false,
+            let Some(current) = tx.get(&t.leases, &key)? else {
+                return Ok(false);
             };
-            if holds {
-                tx.execute(
-                    "UPDATE leases SET holder = $2, until = $3 WHERE name = $1",
-                    params![name, holder, now.saturating_add(millis(ttl))],
-                )?;
+            let holds = current.row.holder == holder || (take && current.row.until < now);
+            if !holds {
+                return Ok(false);
             }
-            Ok(holds)
+            let held = LeaseRow {
+                name: name.to_string(),
+                holder: holder.to_string(),
+                until: now.saturating_add(millis(ttl)),
+            };
+            // Written only over the row as read: another connection that took or renewed the lease since holds it.
+            match tx.update_if(&t.leases, &key, current.revision, &held) {
+                Ok(_) => Ok(true),
+                Err(e) if is_conflict(&e) => Ok(false),
+                Err(e) => Err(Error::from(e)),
+            }
         })
     }
 
     fn release_lease(&mut self, name: &str, holder: &str) -> Result<()> {
-        self.db()?.write(|tx| {
-            tx.execute(
-                "DELETE FROM leases WHERE name = $1 AND holder = $2",
-                params![name, holder],
+        let t = &self.tables;
+        self.records.write(|tx| {
+            tx.delete_where(
+                &t.leases,
+                &Filter::eq("name", name).and(Filter::eq("holder", holder)),
             )?;
             Ok(())
         })
     }
 
     fn lease_holder(&self, name: &str) -> Result<Option<String>> {
-        self.db()?.read(|tx| {
-            let now = now_ms(tx)?;
-            tx.query_opt(
-                "SELECT holder FROM leases WHERE name = $1 AND until >= $2",
-                params![name, now],
-            )?
-            .map(|row| Ok(row.text(0)?))
-            .transpose()
+        let t = &self.tables;
+        self.records.read(|tx| {
+            let now = (tx.now()? * 1000.0) as i64;
+            Ok(tx
+                .get(&t.leases, &[Sql::from(name)])?
+                .map(|stored| stored.row)
+                .filter(|lease| lease.until >= now)
+                .map(|lease| lease.holder))
         })
     }
 }
