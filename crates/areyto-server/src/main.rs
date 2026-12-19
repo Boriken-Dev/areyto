@@ -39,7 +39,7 @@ enum Command {
     /// Serves the catalog in the roles `[server] roles` names until stopped: prints `listening on <url>` once it
     /// listens (`web`), else `working on <catalog> as <node>`.
     Serve,
-    /// Makes a bearer key for a new account and prints it, once.
+    /// Makes a bearer key for a new account in the catalog and prints it, once.
     Key {
         /// The account's name.
         name: String,
@@ -50,7 +50,8 @@ enum Command {
     /// Works for the server `[worker]` names: claims the jobs this node can run, runs them and sends back what they
     /// found, until stopped.
     Worker,
-    /// Grants rights (`read`, `full`, `play.replay`, ...) to `group:<g>`, `account:<name>` or `any`.
+    /// Grants rights (`read`, `full`, `play.replay`, ...) to `group:<g>`, `account:<name>` or `any`, in the catalog;
+    /// refused while `[access] grants` sets them.
     Grant {
         /// Who: `group:<g>`, `account:<name>`, `person:<id>` or `any`.
         subject: String,
@@ -60,8 +61,25 @@ enum Command {
     },
 }
 
-fn access(loaded: &Loaded) -> Result<Access, String> {
-    Access::open(&loaded.access_dir()).map_err(|e| e.to_string())
+/// People and rights in the catalog, on a connection of their own.
+fn access(loaded: &Loaded, opener: &Opener) -> Result<Access, String> {
+    Access::open(opener.open()?, loaded.config.access.grants.as_deref()).map_err(|e| e.to_string())
+}
+
+/// The configured catalog's opener, its state directory and a catalog file's folder made first.
+fn catalog(loaded: &Loaded) -> Result<Opener, String> {
+    let state = loaded.state_dir();
+    std::fs::create_dir_all(&state).map_err(|e| format!("{}: {e}", state.display()))?;
+    let catalog = loaded.catalog();
+    if let Catalog::File(path) = &catalog
+        && let Some(folder) = path.parent()
+    {
+        std::fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+    }
+    Ok(Opener {
+        catalog,
+        password: loaded.database_password().map_err(|e| e.to_string())?,
+    })
 }
 
 /// Opens connections to the configured catalog, each its own.
@@ -120,17 +138,7 @@ const FOLLOW: Duration = Duration::from_secs(2);
 
 fn serve(loaded: &Loaded) -> Result<(), String> {
     let state = loaded.state_dir();
-    std::fs::create_dir_all(&state).map_err(|e| format!("{}: {e}", state.display()))?;
-    let catalog = loaded.catalog();
-    if let Catalog::File(path) = &catalog
-        && let Some(folder) = path.parent()
-    {
-        std::fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
-    }
-    let opener = Opener {
-        catalog,
-        password: loaded.database_password().map_err(|e| e.to_string())?,
-    };
+    let opener = catalog(loaded)?;
     let mut store = opener.open()?;
     let shared = shared_by_processes(store.dialect());
     let _lock = if shared {
@@ -152,7 +160,7 @@ fn serve(loaded: &Loaded) -> Result<(), String> {
         summary.skipped.len(),
         summary.failed.len()
     );
-    let node = Node::new(store, host, access(loaded)?);
+    let node = Node::new(store, host, access(loaded, &opener)?);
     node.set_identity(identity.clone(), ttl);
     let served = &loaded.config.server.roles;
     node.set_roles(served);
@@ -292,22 +300,25 @@ fn main() -> ExitCode {
             println!("listen: {}", loaded.config.server.listen);
             println!("state: {}", loaded.state_dir().display());
             println!("catalog: {}", loaded.catalog().shown());
-            println!("access: {}", loaded.access_dir().display());
             println!("roles: {}", loaded.config.server.roles.join(", "));
             Ok(())
         }
         Command::Serve => serve(&loaded),
         Command::Worker => work(&loaded),
-        Command::Key { name, groups } => access(&loaded).and_then(|access| {
-            let groups: Vec<&str> = groups.iter().map(String::as_str).collect();
-            let key = access.add_key(&name, &groups).map_err(|e| e.to_string())?;
-            println!("{key}");
-            Ok(())
-        }),
-        Command::Grant { subject, rights } => access(&loaded).and_then(|access| {
-            let rights: Vec<&str> = rights.iter().map(String::as_str).collect();
-            access.grant(&subject, &rights).map_err(|e| e.to_string())
-        }),
+        Command::Key { name, groups } => catalog(&loaded)
+            .and_then(|opener| access(&loaded, &opener))
+            .and_then(|access| {
+                let groups: Vec<&str> = groups.iter().map(String::as_str).collect();
+                let key = access.add_key(&name, &groups).map_err(|e| e.to_string())?;
+                println!("{key}");
+                Ok(())
+            }),
+        Command::Grant { subject, rights } => catalog(&loaded)
+            .and_then(|opener| access(&loaded, &opener))
+            .and_then(|access| {
+                let rights: Vec<&str> = rights.iter().map(String::as_str).collect();
+                access.grant(&subject, &rights).map_err(|e| e.to_string())
+            }),
     };
     match done {
         Ok(()) => ExitCode::SUCCESS,

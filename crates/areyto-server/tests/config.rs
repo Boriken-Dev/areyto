@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use areyto_server::access::Grant;
 use areyto_server::config::{self, Config, Loaded};
 
 /// A fresh folder under the system's temporary folder, removed when dropped.
@@ -356,16 +357,63 @@ fn roles_default_to_both_and_an_unknown_or_no_role_is_refused_by_name() {
 }
 
 #[test]
-fn the_access_directory_defaults_to_the_state_directorys() {
-    let folder = Folder::new("access");
-    let file = folder.file(
-        "areyto.cfg",
+fn an_access_folder_is_refused_as_an_unknown_setting() {
+    let words = config::parse(
+        Path::new("areyto.cfg"),
         "[server]\nstate_dir = \"state\"\naccess_dir = \"shared/access\"\n",
-    );
-    let loaded = config::load(Some(&file)).expect("loaded");
-    assert_eq!(loaded.access_dir(), folder.0.join("shared").join("access"));
+    )
+    .expect_err("refused")
+    .to_string();
+    assert!(words.contains("access_dir"), "{words}");
+}
+
+#[test]
+fn grants_in_the_file_are_read_and_checked() {
+    let text = "[[access.grants]]\nsubject = \"group:admin\"\nrights = [\"full\"]\n\n\
+                [[access.grants]]\nsubject = \"any\"\nrights = [\"read\", \"play.stream\"]\n";
+    let read = config::parse(Path::new("areyto.cfg"), text).expect("grants");
     assert_eq!(
-        Loaded::default().access_dir(),
-        Loaded::default().state_dir().join("access")
+        read.access.grants,
+        Some(vec![
+            Grant {
+                subject: "group:admin".to_string(),
+                rights: vec!["full".to_string()],
+            },
+            Grant {
+                subject: "any".to_string(),
+                rights: vec!["read".to_string(), "play.stream".to_string()],
+            },
+        ])
     );
+    let none = config::parse(Path::new("areyto.cfg"), "[access]\ngrants = []\n").expect("none");
+    assert_eq!(
+        none.access.grants,
+        Some(Vec::new()),
+        "none given is none granted"
+    );
+    assert_eq!(
+        Config::default().access.grants,
+        None,
+        "absent: the catalog's"
+    );
+
+    for (text, named) in [
+        (
+            "[[access.grants]]\nsubject = \"group:staff\"\nrights = [\"fly\"]\n",
+            "fly",
+        ),
+        (
+            "[[access.grants]]\nsubject = \"crowd:staff\"\nrights = [\"read\"]\n",
+            "crowd:staff",
+        ),
+        (
+            "[[access.grants]]\nsubject = \"any\"\nrights = [\"read\"]\nwho = \"me\"\n",
+            "who",
+        ),
+    ] {
+        let words = config::parse(Path::new("areyto.cfg"), text)
+            .expect_err("refused")
+            .to_string();
+        assert!(words.contains(named), "{words}");
+    }
 }

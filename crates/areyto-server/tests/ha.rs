@@ -1,6 +1,7 @@
 //! Several `areyto serve` processes on one PostgreSQL catalog, as frontends behind a load balancer: two serving the
-//! web and one only working. An event sent by one reaches a WebSocket on another, a ticket one issues streams from
-//! another, the jobs a web-only scan queues are run by the worker, and when the leader stops another takes the lease.
+//! web and one only working, sharing nothing but the catalog. A key `areyto key` makes against one opens the others,
+//! an event sent by one reaches a WebSocket on another, a ticket one issues streams from another, the jobs a web-only
+//! scan queues are run by the worker, and when the leader stops another takes the lease.
 //!
 //! Needs `AREYTO_TEST_POSTGRES_URL`, a PostgreSQL server whose user may create schemas; without it the test says so
 //! and passes.
@@ -15,7 +16,6 @@ use std::process::{Command, Stdio};
 use std::time::Instant;
 
 use areyto_core::{Settings, SqlStore, Store as _, lease};
-use areyto_server::access::Access;
 use coqui_db::testing::TestSchema;
 use tungstenite::Message;
 use tungstenite::client::IntoClientRequest;
@@ -59,23 +59,24 @@ fn split_password(location: &str, folder: &support::Folder) -> (String, Option<P
     (format!("{scheme}://{user}@{host}"), Some(file))
 }
 
-fn start(
+/// The configuration of process `name`: its own state folder, the shared catalog.
+fn config(
     folder: &support::Folder,
     name: &str,
     roles: &[&str],
     location: &str,
     password: Option<&Path>,
     plugins: &Path,
-) -> Process {
+) -> PathBuf {
     let roles: Vec<String> = roles.iter().map(|r| format!("{r:?}")).collect();
     let password = password.map_or_else(String::new, |p| {
         format!("password_file = {:?}\n", p.to_string_lossy())
     });
-    let config = folder.file(
+    folder.file(
         &format!("{name}.cfg"),
         format!(
             "[database]\nlocation = {location:?}\n{password}\n\
-             [server]\nlisten = \"127.0.0.1:0\"\nstate_dir = \"state-{name}\"\naccess_dir = \"access\"\n\
+             [server]\nlisten = \"127.0.0.1:0\"\nstate_dir = \"state-{name}\"\n\
              roles = [{}]\n\n\
              [plugins]\npath = [{:?}]\n\n\
              [node]\nid = \"ha-{name}\"\nlease_s = {LEASE_S}\n\n\
@@ -84,11 +85,34 @@ fn start(
             plugins.to_string_lossy()
         )
         .as_bytes(),
+    )
+}
+
+/// `areyto key NAME --group admin` with the configuration `config`: the key it prints.
+fn make_key(config: &Path, name: &str) -> String {
+    let made = Command::new(env!("CARGO_BIN_EXE_areyto"))
+        .arg("--config")
+        .arg(config)
+        .args(["key", name, "--group", "admin"])
+        .env_remove("AREYTO_CONFIG")
+        .output()
+        .expect("areyto key");
+    assert!(
+        made.status.success(),
+        "{}",
+        String::from_utf8_lossy(&made.stderr)
     );
+    String::from_utf8(made.stdout)
+        .expect("UTF-8")
+        .trim()
+        .to_string()
+}
+
+fn start(folder: &support::Folder, name: &str, config: &Path) -> Process {
     let log = folder.0.join(format!("{name}.log"));
     let child = Command::new(env!("CARGO_BIN_EXE_areyto"))
         .arg("--config")
-        .arg(&config)
+        .arg(config)
         .arg("serve")
         .env_remove("AREYTO_CONFIG")
         .stdout(Stdio::piped())
@@ -185,35 +209,22 @@ fn frontends_on_one_postgresql_catalog_share_events_tickets_jobs_and_the_leader(
     let plugins = support::plugins("ha-plugins");
     let media = support::Folder::new("ha-media");
     media.file("one.pcap", &support::capture(true));
-    let key = Access::open(&folder.0.join("access"))
-        .expect("the shared access directory")
-        .add_key("admin", &["admin"])
-        .expect("an admin key");
     let (location, password) = split_password(schema.location().as_str(), &folder);
-    let a = start(
-        &folder,
-        "a",
-        &["web"],
-        &location,
-        password.as_deref(),
-        &plugins.0,
-    );
-    let b = start(
-        &folder,
-        "b",
-        &["web"],
-        &location,
-        password.as_deref(),
-        &plugins.0,
-    );
-    let w = start(
-        &folder,
-        "w",
-        &["worker"],
-        &location,
-        password.as_deref(),
-        &plugins.0,
-    );
+    let configs = [("a", "web"), ("b", "web"), ("w", "worker")].map(|(name, role)| {
+        config(
+            &folder,
+            name,
+            &[role],
+            &location,
+            password.as_deref(),
+            &plugins.0,
+        )
+    });
+    // Made with A's configuration before anything serves: the key is the catalog's.
+    let key = make_key(&configs[0], "admin");
+    let a = start(&folder, "a", &configs[0]);
+    let b = start(&folder, "b", &configs[1]);
+    let w = start(&folder, "w", &configs[2]);
     let client = Client {
         agent: ureq::Agent::config_builder()
             .http_status_as_error(false)
@@ -223,6 +234,23 @@ fn frontends_on_one_postgresql_catalog_share_events_tickets_jobs_and_the_leader(
     };
     let ready = client.json("GET", &format!("{}/readyz", web(&a)), None);
     assert_eq!(ready["roles"], serde_json::json!(["web"]), "{ready}");
+
+    // A key made with A's configuration opens B; one made with B's while both serve opens A at once.
+    let (status, body) = client.call("GET", &format!("{}/api/v1/plugins", web(&b)), None);
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let later = Client {
+        agent: client.agent.clone(),
+        key: make_key(&configs[1], "later"),
+    };
+    let (status, body) = later.call("GET", &format!("{}/api/v1/plugins", web(&a)), None);
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    for name in ["a", "b", "w"] {
+        let state = folder.0.join(format!("state-{name}"));
+        assert!(
+            !state.join("access").exists(),
+            "{name} keeps no access folder"
+        );
+    }
 
     // A source and a library made through A.
     let root = media.0.to_string_lossy().into_owned();

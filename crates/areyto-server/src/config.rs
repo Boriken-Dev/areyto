@@ -1,6 +1,6 @@
 //! The launch configuration, `areyto.cfg`: where the catalog is, where to listen, where plugins
-//! are and what this host's devices are. Libraries, profiles, people and every other setting are
-//! records in the catalog, edited through the API.
+//! are, what this host's devices are and, optionally, the grants. Libraries, profiles, people and
+//! every other setting are records in the catalog.
 //!
 //! The file is found by [`find`]: a path given on the command line, then the one
 //! [`VARIABLE`] names, then the user's `areyto/areyto.cfg` (`$XDG_CONFIG_HOME` or
@@ -15,6 +15,7 @@ use core::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+use crate::access::Grant;
 use anycfg::{Callbacks, CodecError, Formats, Options, Search};
 use areyto_api::guatiao::{Alloc, FromValue, Schema, ToValue, Value};
 use areyto_core::nodes::Interface;
@@ -46,6 +47,17 @@ pub struct Config {
     pub node: Node,
     /// For `areyto worker`: the server it works for.
     pub worker: Worker,
+    /// Who may do what.
+    pub access: Access,
+}
+
+/// `[access]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(crate = ::areyto_api::guatiao, deny_unknown_fields, default)]
+pub struct Access {
+    /// The catalog-wide grants (`[[access.grants]]`, each `subject` and `rights`). When given, they are the grants
+    /// and nothing changes them but this file; absent, the grants are the catalog's.
+    pub grants: Option<Vec<Grant>>,
 }
 
 /// `[database]`: a SQLite file (`path`), or any location (`location`); not both.
@@ -76,9 +88,6 @@ pub struct Server {
     pub public_url: Option<String>,
     /// What `areyto serve` does ([`crate::roles`]): `web` serves the API, `worker` runs queued jobs. Default both.
     pub roles: Vec<String>,
-    /// Where keys, passwords and grants are kept; relative to the configuration file's folder. Default: the state
-    /// directory's `access`. Processes sharing a catalog must share it.
-    pub access_dir: Option<String>,
 }
 
 impl Default for Server {
@@ -88,7 +97,6 @@ impl Default for Server {
             state_dir: None,
             public_url: None,
             roles: crate::roles::ALL.iter().map(ToString::to_string).collect(),
-            access_dir: None,
         }
     }
 }
@@ -312,15 +320,6 @@ impl Loaded {
             .map_err(|e| ConfigError(format!("{}: {e}", file.display())))
     }
 
-    /// Where keys, passwords and grants are kept: `[server] access_dir`, else the state directory's `access`.
-    pub fn access_dir(&self) -> PathBuf {
-        self.config
-            .server
-            .access_dir
-            .as_deref()
-            .map_or_else(|| self.state_dir().join("access"), |dir| self.resolve(dir))
-    }
-
     /// The folders searched for plugins: the file's, else `exe`'s folder and its `plugins`.
     pub fn plugin_path(&self, exe: &Path) -> Vec<PathBuf> {
         if !self.config.plugins.path.is_empty() {
@@ -422,7 +421,7 @@ pub fn parse(path: &Path, text: &str) -> Result<Config, ConfigError> {
 
 impl Config {
     /// Refuses what each section accepts alone but not together: `[database] path` with `location`, an unknown role
-    /// or none.
+    /// or none, and a grant naming an unknown right or subject.
     ///
     /// # Errors
     ///
@@ -433,7 +432,12 @@ impl Config {
                 "`[database] path` and `location` both name the catalog; keep one".to_string(),
             );
         }
-        crate::roles::check(&self.server.roles)
+        crate::roles::check(&self.server.roles)?;
+        match &self.access.grants {
+            Some(grants) => crate::access::check_grants(grants)
+                .map_err(|why| format!("`[access] grants`: {why}")),
+            None => Ok(()),
+        }
     }
 }
 

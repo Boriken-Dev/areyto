@@ -46,7 +46,8 @@ One process serves a SQLite catalog. Built with the `postgres` feature, several 
 catalog behind a load balancer, each in the roles its `[server] roles` names (`web`, `worker`); the deployment guide
 (`docs/deploying.md` on the site) says how.
 
-A fresh node grants the `admin` group every right; `areyto grant group:staff read` gives others theirs.
+Keys, password accounts and grants are kept in the catalog. A fresh catalog grants the `admin` group every right;
+`areyto grant group:staff read` gives others theirs, unless `[access] grants` in `areyto.cfg` sets the grants.
 
 ## What it serves
 

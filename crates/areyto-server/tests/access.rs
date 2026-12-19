@@ -1,29 +1,64 @@
 //! People and rights: bearer keys and password accounts sign in, grants give rights through
-//! aliases, a folder keeps both across openings, and nothing shown holds a secret.
+//! aliases, the catalog keeps both, every `Access` on one catalog sees another's keys, removals and
+//! grants, a name is one account even when two connections make it at once, grants from the
+//! configuration cannot be changed, and nothing shown holds a secret.
+//!
+//! The catalog is a SQLite file, or a schema of the test's own on the PostgreSQL server
+//! `AREYTO_TEST_POSTGRES_URL` names (with the `postgres` feature).
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+use std::sync::Barrier;
 
-use areyto_server::access::{Access, Grant, Who, rights};
+use areyto_api::guatiao::Value;
+use areyto_core::store::AccessChange;
+use areyto_core::{Settings, SqlStore};
+use areyto_server::access::{Access, Grant, Who, kinds, rights};
+use coqui_db::testing::TestSchema;
 
-/// A fresh folder under the system's temporary folder, removed when dropped.
-struct Folder(PathBuf);
+/// One catalog for a test, connected to again by each `open`.
+struct Catalog {
+    file: PathBuf,
+    // Dropped after every connection the test opened: they go before the test's end.
+    schema: Option<TestSchema>,
+}
 
-impl Folder {
-    fn new(name: &str) -> Folder {
-        let path =
-            std::env::temp_dir().join(format!("areyto-access-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&path);
-        Folder(path)
+impl Catalog {
+    fn new(name: &str) -> Catalog {
+        let file =
+            std::env::temp_dir().join(format!("areyto-access-{}-{name}.db", std::process::id()));
+        let schema = std::env::var("AREYTO_TEST_POSTGRES_URL")
+            .ok()
+            .filter(|url| !url.is_empty())
+            .map(|url| TestSchema::create(&url).expect("a test schema"));
+        let catalog = Catalog { file, schema };
+        catalog.remove();
+        catalog
     }
 
-    fn path(&self) -> &Path {
-        &self.0
+    fn open(&self) -> SqlStore {
+        match &self.schema {
+            Some(schema) => SqlStore::connect(schema.location().as_str(), Settings::default())
+                .expect("a catalog on PostgreSQL"),
+            None => SqlStore::open(&self.file, Settings::default()).expect("a catalog file"),
+        }
+    }
+
+    fn access(&self) -> Access {
+        Access::open(self.open(), None).expect("people and rights in the catalog")
+    }
+
+    fn remove(&self) {
+        for suffix in ["", "-wal", "-shm", "-journal"] {
+            let mut path = self.file.clone().into_os_string();
+            path.push(suffix);
+            let _ = std::fs::remove_file(path);
+        }
     }
 }
 
-impl Drop for Folder {
+impl Drop for Catalog {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        self.remove();
     }
 }
 
@@ -32,6 +67,13 @@ fn nobody(groups: &[&str]) -> Who {
         person: "p-1".to_owned(),
         name: "someone".to_owned(),
         groups: groups.iter().map(|group| (*group).to_owned()).collect(),
+    }
+}
+
+fn grant(subject: &str, rights: &[&str]) -> Grant {
+    Grant {
+        subject: subject.to_owned(),
+        rights: rights.iter().map(|right| (*right).to_owned()).collect(),
     }
 }
 
@@ -90,23 +132,50 @@ fn a_password_signs_in_and_a_wrong_one_does_not() {
 #[test]
 fn a_name_is_one_account() {
     let access = Access::in_memory();
-    access.add_key("shared", &[]).expect("a key is made");
-    let again = access.add_key("shared", &[]);
-    assert!(again.is_err(), "a second key for one name is refused");
-    let password = access.add_password("shared", "a password", &[]);
-    assert!(password.is_err(), "a password for a key's name is refused");
+    let key = access.add_key("shared", &[]).expect("a key is made");
+    let again = access.add_key("shared", &[]).expect_err("a second key");
+    assert!(again.to_string().contains("taken"), "{again}");
+    assert!(
+        access.by_key(&key).expect("read").is_some(),
+        "a refused second key leaves the first one"
+    );
+    let password = access
+        .add_password("shared", "a password", &[])
+        .expect_err("a password for a key's name");
+    assert!(password.to_string().contains("taken"), "{password}");
+    access
+        .add_password("reader", "a password", &[])
+        .expect("an account");
+    let again = access
+        .add_password("reader", "another password", &[])
+        .expect_err("a second account");
+    assert!(again.to_string().contains("taken"), "{again}");
+    assert!(
+        access
+            .by_password("reader", "a password")
+            .expect("read")
+            .is_some(),
+        "a refused second account leaves the first one's password"
+    );
+}
+
+#[test]
+fn a_removed_account_signs_in_no_more_and_its_name_is_free() {
+    let access = Access::in_memory();
+    let key = access.add_key("gone", &[]).expect("a key");
+    assert!(access.remove("gone").expect("removed"));
+    assert!(!access.remove("gone").expect("none left"));
+    assert_eq!(access.by_key(&key).expect("read"), None);
+    access
+        .add_password("gone", "a password", &[])
+        .expect("the name is free again");
 }
 
 #[test]
 fn the_fresh_grant_gives_admins_every_right_and_others_none() {
     let access = Access::in_memory();
-    assert_eq!(
-        access.grants(),
-        [Grant {
-            subject: "group:admin".to_owned(),
-            rights: vec!["full".to_owned()],
-        }]
-    );
+    assert!(!access.grants_configured());
+    assert_eq!(access.grants(), [grant("group:admin", &["full"])]);
 
     let admin = nobody(&["admin"]);
     assert_eq!(access.rights(&admin), rights::ALL);
@@ -175,10 +244,10 @@ fn an_unknown_right_or_subject_is_refused_by_name() {
 }
 
 #[test]
-fn a_folder_keeps_keys_accounts_and_grants() {
-    let folder = Folder::new("persist");
+fn the_catalog_keeps_keys_accounts_and_grants() {
+    let catalog = Catalog::new("persist");
     let key = {
-        let access = Access::open(folder.path()).expect("a fresh folder opens");
+        let access = catalog.access();
         access
             .grant("group:staff", &["read", rights::DOWNLOAD])
             .expect("the grant is taken");
@@ -188,7 +257,7 @@ fn a_folder_keeps_keys_accounts_and_grants() {
         access.add_key("player", &["staff"]).expect("a key is made")
     };
 
-    let access = Access::open(folder.path()).expect("the folder opens again");
+    let access = catalog.access();
     let who = access
         .by_key(&key)
         .expect("the keys are read")
@@ -202,14 +271,139 @@ fn a_folder_keeps_keys_accounts_and_grants() {
         access.rights(&reader),
         [rights::LIST, rights::VIEW, rights::PLAY, rights::DOWNLOAD]
     );
-    assert_eq!(access.grants().len(), 2);
+    assert_eq!(access.grants().len(), 2, "the first grant is made once");
     assert!(access.allows(&nobody(&["admin"]), rights::MANAGE));
 }
 
 #[test]
+fn a_key_made_through_one_access_signs_in_through_another_and_its_removal_reaches_it() {
+    let catalog = Catalog::new("two");
+    let one = catalog.access();
+    let two = catalog.access();
+    assert_eq!(two.by_key("ck_nothing").expect("read"), None);
+
+    let key = one.add_key("player", &["staff"]).expect("a key");
+    one.add_password("reader", "a password", &[])
+        .expect("an account");
+    let who = two
+        .by_key(&key)
+        .expect("read")
+        .expect("the other's key signs in");
+    assert_eq!(who.name, "player");
+    assert!(
+        two.by_password("reader", "a password")
+            .expect("read")
+            .is_some()
+    );
+
+    assert!(one.remove("player").expect("removed"));
+    assert!(one.remove("reader").expect("removed"));
+    assert_eq!(two.by_key(&key).expect("read"), None, "a removed key");
+    assert_eq!(
+        two.by_password("reader", "a password").expect("read"),
+        None,
+        "a removed account"
+    );
+}
+
+#[test]
+fn a_name_taken_through_one_access_cannot_be_made_through_another_even_at_once() {
+    let catalog = Catalog::new("race");
+    let one = catalog.access();
+    let two = catalog.access();
+    one.add_key("shared", &[]).expect("a key");
+    let refused = two
+        .add_password("shared", "a password", &[])
+        .expect_err("the other's name");
+    assert!(refused.to_string().contains("taken"), "{refused}");
+
+    let accesses: Vec<Access> = (0..6).map(|_| catalog.access()).collect();
+    for round in 0..4 {
+        let name = format!("name-{round}");
+        let ready = Barrier::new(accesses.len());
+        let made: Vec<Result<(), String>> = std::thread::scope(|scope| {
+            let tries: Vec<_> = accesses
+                .iter()
+                .enumerate()
+                .map(|(n, access)| {
+                    let (ready, name) = (&ready, &name);
+                    scope.spawn(move || {
+                        ready.wait();
+                        let made = if n % 2 == 0 {
+                            access.add_key(name, &[]).map(drop)
+                        } else {
+                            access.add_password(name, "a password", &[])
+                        };
+                        made.map_err(|e| e.to_string())
+                    })
+                })
+                .collect();
+            tries
+                .into_iter()
+                .map(|t| t.join().expect("a try"))
+                .collect()
+        });
+        assert_eq!(
+            made.iter().filter(|m| m.is_ok()).count(),
+            1,
+            "round {round}: {made:?}"
+        );
+        assert!(
+            made.iter()
+                .filter_map(|m| m.as_ref().err())
+                .all(|why| why.contains("taken")),
+            "round {round}: {made:?}"
+        );
+    }
+}
+
+#[test]
+fn grants_changed_through_one_access_are_seen_by_another_and_the_first_is_made_once() {
+    let catalog = Catalog::new("grants");
+    let one = catalog.access();
+    let two = catalog.access();
+    assert_eq!(two.grants(), [grant("group:admin", &["full"])]);
+    let staff = nobody(&["staff"]);
+    assert!(two.rights(&staff).is_empty());
+    one.grant("group:staff", &["read"]).expect("a grant");
+    assert_eq!(
+        two.rights(&staff),
+        [rights::LIST, rights::VIEW, rights::PLAY]
+    );
+    let three = catalog.access();
+    assert_eq!(three.grants().len(), 2, "the first grant is not made again");
+}
+
+#[test]
+fn grants_from_the_configuration_are_the_grants_and_cannot_be_changed() {
+    let catalog = Catalog::new("configured");
+    let configured = [grant("group:staff", &["read"])];
+    let access = Access::open(catalog.open(), Some(&configured)).expect("opened");
+    assert!(access.grants_configured());
+    assert_eq!(access.grants(), configured);
+    assert!(
+        access.rights(&nobody(&["admin"])).is_empty(),
+        "no grant of the catalog's"
+    );
+    assert_eq!(
+        access.rights(&nobody(&["staff"])),
+        [rights::LIST, rights::VIEW, rights::PLAY]
+    );
+    let refused = access
+        .grant("group:admin", &["full"])
+        .expect_err("the configuration owns the grants");
+    assert!(refused.to_string().contains("areyto.cfg"), "{refused}");
+    assert_eq!(access.grants(), configured);
+
+    let refused = Access::open(catalog.open(), Some(&[grant("group:staff", &["fly"])]))
+        .expect_err("an unknown right");
+    assert!(refused.to_string().contains("fly"), "{refused}");
+}
+
+#[test]
 fn nothing_shown_holds_a_key_or_a_password() {
-    let folder = Folder::new("secrets");
-    let access = Access::open(folder.path()).expect("a fresh folder opens");
+    let catalog = Catalog::new("secrets");
+    let access = catalog.access();
     let key = access.add_key("player", &["staff"]).expect("a key is made");
     let password = "planted-password-7f3a";
     access
@@ -228,21 +422,33 @@ fn nothing_shown_holds_a_key_or_a_password() {
             .add_password("long", &password.repeat(400), &[])
             .expect_err("too long"),
     );
-
     let debug = format!("{access:?}");
     drop(access);
-    for file in ["keys.json", "passwords.json"] {
-        let text = std::fs::read_to_string(folder.path().join(file)).expect("kept");
-        assert!(!text.contains(&key) && !text.contains(password), "{file}");
+
+    let mut store = catalog.open();
+    for kind in [kinds::KEY, kinds::PASSWORD] {
+        let kept = format!("{:?}", store.access_records(kind).expect("kept"));
+        assert!(!kept.contains(&key) && !kept.contains(password), "{kind}");
     }
 
-    // A table that no longer reads, quoting what it held.
-    std::fs::write(
-        folder.path().join("keys.json"),
-        format!("{{\"keys\": \"{key} {password}\""),
-    )
-    .expect("written");
-    errors.push(Access::open(folder.path()).expect_err("a broken table is refused"));
+    // A record that does not read, holding what it should not.
+    store
+        .update_access(&[kinds::KEY], |_| {
+            Ok::<_, areyto_core::Error>((
+                vec![AccessChange::Put {
+                    kind: kinds::KEY.to_owned(),
+                    key: "broken".to_owned(),
+                    record: Value::from(format!("{key} {password}").as_str()),
+                }],
+                (),
+            ))
+        })
+        .expect("written");
+    errors.push(
+        Access::open(catalog.open(), None)
+            .and_then(|access| access.by_key(&key).map(drop))
+            .expect_err("a broken record is refused"),
+    );
 
     assert!(
         !debug.contains(&key) && !debug.contains(password),

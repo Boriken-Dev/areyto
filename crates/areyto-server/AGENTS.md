@@ -13,21 +13,24 @@ tokio, clap, serde, serde_json and base64. No `unsafe`.
 ## The binary
 
 ```text
-areyto [--config PATH] check                 # prints the file read, listen, state, catalog (password hidden), access, roles
+areyto [--config PATH] check                 # prints the file read, listen, state, catalog (password hidden), roles
 areyto [--config PATH] serve                 # `web`: prints `listening on http://ADDR` once bound, then serves;
                                              # else prints `working on CATALOG as ID` and runs jobs until stopped
 areyto [--config PATH] worker                # prints `working for URL as ID`, then claims and runs jobs until stopped
-areyto [--config PATH] key NAME [--group G]  # makes a bearer key (`ck_…`) for a new account; prints it once
-areyto [--config PATH] grant SUBJECT RIGHT…  # SUBJECT: group:<g> | account:<name> | person:<id> | any
+areyto [--config PATH] key NAME [--group G]  # makes a bearer key (`ck_…`) for a new account in the catalog; prints it once
+areyto [--config PATH] grant SUBJECT RIGHT…  # in the catalog; SUBJECT: group:<g> | account:<name> | person:<id> | any
 ```
 
-Exit 0 on success, 1 with `areyto: <why>` on standard error. A fresh access directory grants `group:admin` → `full`.
+Exit 0 on success, 1 with `areyto: <why>` on standard error. `key` and `grant` open the configured catalog (making
+the state directory and a catalog file's folder) and write there; a name taken already is refused (`... is taken`),
+and `grant` is refused while `[access] grants` sets the grants. A fresh catalog grants `group:admin` → `full`. The
+server writes no file but the catalog (and `serve`'s lock beside a SQLite one).
 `serve` on a database that cannot be shared by several processes (one without `LISTEN`; SQLite) holds `<file>.lock`
 beside a catalog file, else `catalog.lock` in the state directory, while it runs; a second `serve` exits 1 with
 "another areyto serves this catalog (...); its database does not support several processes at once". In-process
 connections are not locked out. On
-PostgreSQL `serve` opens one connection for the node, one for the leader lease, one to write events, and with `web`
-one to read them (plus a listener) and with `worker` one to run jobs. `docs/deploying.md` has the layouts.
+PostgreSQL `serve` opens one connection for the node, one for people and rights, one for the leader lease, one to
+write events, and with `web` one to read them (plus a listener) and with `worker` one to run jobs. `docs/deploying.md` has the layouts.
 
 ## Configuration (`config`)
 
@@ -36,11 +39,12 @@ pub const FILE: &str = "areyto/areyto.cfg";   pub const VARIABLE: &str = "AREYTO
 pub const EXTENSIONS: [&str; 3] = ["cfg", "toml", "json"];
 pub const LISTEN: &str = "127.0.0.1:8650";    pub const CATALOG: &str = "catalog.db";
 pub struct Config { pub database: Database, pub server: Server, pub plugins: Plugins, pub node: Node,
-                    pub worker: Worker }
+                    pub worker: Worker, pub access: Access }
 pub struct Database { pub path: Option<String> /* in the state directory */, pub location: Option<String>,
                       pub password_file: Option<String> }
 pub struct Server { pub listen: String, pub state_dir: Option<String>, pub public_url: Option<String>,
-                    pub roles: Vec<String> /* ["web", "worker"] */, pub access_dir: Option<String> }
+                    pub roles: Vec<String> /* ["web", "worker"] */ }
+pub struct Access { pub grants: Option<Vec<access::Grant>> }   // `[access]`; `[[access.grants]]` subject, rights
 pub enum Catalog { File(PathBuf), Location(String) }
 impl Catalog { pub fn location(&self) -> String; pub fn shown(&self) -> String /* password hidden */; }
 impl Config { pub fn check(&self) -> Result<(), String>; }   // parse runs it
@@ -55,7 +59,6 @@ pub fn default_node_id() -> String;   // /etc/hostname, HOSTNAME or COMPUTERNAME
 pub struct Loaded { pub file: Option<PathBuf>, pub config: Config }
 impl Loaded { pub fn state_dir(&self) -> PathBuf; pub fn database(&self) -> PathBuf;
               pub fn catalog(&self) -> Catalog; pub fn database_password(&self) -> Result<Option<String>, ConfigError>;
-              pub fn access_dir(&self) -> PathBuf;
               pub fn worker_key_file(&self) -> Option<PathBuf>;
               pub fn plugin_path(&self, exe: &Path) -> Vec<PathBuf>; }
 pub fn find(explicit: Option<&Path>) -> Result<Option<PathBuf>, ConfigError>;
@@ -77,8 +80,10 @@ pub fn default_state_dir() -> PathBuf;
   `database_password()` and passed to the connection when the location names no password; an unreadable file is an
   error naming it. A location is shown only through `Catalog::shown` (coqui-db's redaction).
 - `[server] roles`: any of `roles::ALL` (`web`, `worker`); an unknown one is refused naming it and the known ones;
-  none is refused. `access_dir` (relative to the file's folder) defaults to the state directory's `access`; processes
-  sharing a catalog must share it.
+  none is refused.
+- `[access] grants`: absent, the grants are the catalog's; present (an empty list too), they are the grants, and
+  `Access::grant` and `areyto grant` refuse. `Config::check` refuses an unknown right or alias, a bad subject or a
+  grant naming no right, by name; an unknown key in a grant is refused like any other.
 - Relative paths are taken from the file's folder. `plugin_path` with none configured: `exe`'s folder, and its
   `plugins` folder when it exists. Default state directory: `$XDG_DATA_HOME`/`~/.local/share` or `%LOCALAPPDATA%`,
   then `areyto`.
@@ -155,24 +160,43 @@ pub mod rights { LIST, VIEW, VIEW_SENSITIVE, PLAY, CAST, STREAM, SHARE, REPLAY, 
                  ALL: [&str; 15];
                  pub fn schema() -> &'static RightsSchema; }
 pub struct Who { pub person: String, pub name: String, pub groups: Vec<String> }
-pub struct Grant { pub subject: String, pub rights: Vec<String> }
+pub struct Grant { pub subject: String, pub rights: Vec<String> }   // ToValue, FromValue, Schema; deny unknown keys
+pub struct AccessError(pub String);
+pub mod kinds { KEY = "key", PASSWORD = "password", GRANT = "grant": &str; }
+pub fn check_grants(grants: &[Grant]) -> Result<(), String>;
 pub struct Access;   // Send + Sync; Debug shows no secret
 impl Access {
-    pub fn open(dir: &Path) -> Result<Access, AccessError>;   // keys.json, passwords.json, grants.json (private files)
-    pub fn in_memory() -> Access;
+    pub fn open(store: SqlStore, configured: Option<&[Grant]>) -> Result<Access, AccessError>;
+    pub fn in_memory() -> Access;   // its own SQLite catalog in memory
     pub fn add_key(&self, name: &str, groups: &[&str]) -> Result<String, AccessError>;   // the key, once
     pub fn add_password(&self, name: &str, password: &str, groups: &[&str]) -> Result<(), AccessError>;
+    pub fn remove(&self, name: &str) -> Result<bool, AccessError>;   // a key's or a password account's
     pub fn by_key(&self, key: &str) -> Result<Option<Who>, AccessError>;
     pub fn by_password(&self, name: &str, password: &str) -> Result<Option<Who>, AccessError>;
+    pub fn grants_configured(&self) -> bool;
     pub fn grant(&self, subject: &str, rights: &[&str]) -> Result<(), AccessError>;   // merges per subject
-    pub fn grants(&self) -> Vec<Grant>;
+    pub fn grants(&self) -> Vec<Grant>;   // the configured ones in order, else the catalog's by subject
     pub fn rights(&self, who: &Who) -> Vec<String>;   // in ALL order; empty when the check fails
     pub fn allows(&self, who: &Who, right: &str) -> bool;
 }
 ```
 
-- A name is one account across keys and passwords. Grants are catalog-wide; an unknown right or subject is refused
-  by name. No error or `Debug` holds a key, password or hash.
+- `open` keeps everything in the catalog `store` connects to, through that connection alone (behind a mutex):
+  coqui-access-key's `KeyRecord`s under kind `key`, coqui-access-password's `AccountRecord`s under `password`, both
+  keyed by account name, and grants under `grant`, keyed by subject; each is its Guatiao value
+  (`areyto_core::SqlStore::access_records`). Each use asks the kind's revision (one small read) and rereads the
+  records only when it moved, so a key, a removal or a grant made by any process on the catalog counts at once.
+  Every change is one `update_access` transaction.
+- A name is one account across keys and passwords: `add_key` and `add_password` are refused ("the account name
+  `<name>` is taken") inside the transaction that would write the account, when either kind holds the name, so of
+  processes making one name at once exactly one succeeds and an existing account is never re-keyed or given a new
+  password.
+- Without `configured`, a catalog's grants start with `group:admin` → `full`, written only while its grants were
+  never written (so once per catalog, whoever opens first). With it, those are the grants: `grant` is refused
+  ("the grants are set by `[access] grants` in areyto.cfg; change them there") and the catalog's are neither read nor seeded.
+- An unknown right or subject is refused by name. A record that does not decode is an error for the kind ("could not
+  find out"), never a refusal. Grants that cannot be read grant nothing. No error or `Debug` holds a key, password or
+  hash.
 
 ## The node, tickets and errors (`node`, `tickets`, `error`, `forms`)
 
@@ -298,8 +322,8 @@ pub enum WorkerError { Unreachable(String), Refused { status: u16, error: String
 ## Gotchas
 
 - Play sessions and scan tasks live in the process that started them: with several frontends, a client keeps
-  talking to that one for `/api/v1/sessions`, `/api/v1/items/{ref}/play` and `/api/v1/tasks/{task}`. Keys and grants
-  are files in the access directory, which frontends must share.
+  talking to that one for `/api/v1/sessions`, `/api/v1/items/{ref}/play` and `/api/v1/tasks/{task}`. Keys, accounts
+  and grants are catalog records, shared like the rest.
 - The core is synchronous and the catalog one connection: requests run on blocking threads and take turns on it; a
   scan, on its own thread, holds it until its enrichers finish.
 - A play target's input is the node's own stream URL with a ticket, so `Running::start` (or `set_base`) must run

@@ -847,9 +847,7 @@ dependencies = [
  "coqui-builder",
  "data-encoding",
  "getrandom 0.4.4",
- "guatiao-serde",
  "libc",
- "serde",
  "sha2 0.11.3",
  "subtle",
 ]

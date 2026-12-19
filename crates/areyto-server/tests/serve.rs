@@ -1,4 +1,5 @@
-//! The binary: a key made with `areyto key`, then `areyto serve` answering with it.
+//! The binary: a key made with `areyto key`, then `areyto serve` answering with it and with a key made while it
+//! runs; both are kept in the catalog and nowhere else.
 
 mod support;
 
@@ -79,7 +80,46 @@ fn a_key_made_by_the_binary_opens_the_api_it_serves() {
         .call()
         .expect("an answer");
     assert_eq!(refused.status().as_u16(), 401);
+
+    let later = areyto(&["key", "later", "--group", "admin"])
+        .output()
+        .expect("areyto key while serving");
+    assert!(
+        later.status.success(),
+        "{}",
+        String::from_utf8_lossy(&later.stderr)
+    );
+    let later = String::from_utf8(later.stdout)
+        .expect("UTF-8")
+        .trim()
+        .to_string();
+    let ok = agent
+        .get(&format!("{url}/api/v1/plugins"))
+        .header("Authorization", &format!("Bearer {later}"))
+        .call()
+        .expect("an answer");
+    assert_eq!(ok.status().as_u16(), 200, "a key made while it serves");
+    let taken = areyto(&["key", "later"]).output().expect("areyto key");
+    assert!(!taken.status.success(), "a name made twice");
+    assert!(
+        String::from_utf8_lossy(&taken.stderr).contains("taken"),
+        "{}",
+        String::from_utf8_lossy(&taken.stderr)
+    );
+
     assert!(state.0.join("state").join("catalog.db").is_file());
+    let kept: Vec<String> = std::fs::read_dir(state.0.join("state"))
+        .expect("the state folder")
+        .map(|entry| {
+            entry
+                .expect("an entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .filter(|name| !name.starts_with("catalog.db"))
+        .collect();
+    assert!(kept.is_empty(), "only the catalog is kept: {kept:?}");
 }
 
 #[test]
