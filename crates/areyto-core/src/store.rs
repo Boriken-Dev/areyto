@@ -17,7 +17,7 @@ pub const EVENTS_CHANNEL: &str = "areyto_events";
 use core::time::Duration;
 
 use areyto_api::facets::{FacetDef, FacetValue};
-use areyto_api::guatiao::Value;
+use areyto_api::guatiao::{ToValue, Value};
 use areyto_api::kinds::enricher::Enrichment;
 use areyto_api::models::{Notice, Record};
 use areyto_api::place::PlaceValue;
@@ -48,7 +48,8 @@ pub struct QueryResult {
 }
 
 /// How many items of a result have one facet value.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, ToValue)]
+#[map(crate = ::areyto_api::guatiao)]
 pub struct FacetCount {
     /// The facet.
     pub facet: String,
@@ -116,14 +117,14 @@ pub enum AccessChange {
 }
 
 /// An event kept for the processes sharing a catalog ([`sql::SqlStore::put_event`]).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct EventRow {
     /// Its id, from the database: later events have larger ids, though one may commit before a smaller one.
     pub id: i64,
     /// Who hears it, as the writer encoded it.
     pub audience: String,
-    /// The event, as the writer encoded it (JSON text for the server).
-    pub event: String,
+    /// The event, as the value it was written as.
+    pub event: Value,
     /// When it was kept, the database's clock in ms since the Unix epoch.
     pub at: i64,
 }

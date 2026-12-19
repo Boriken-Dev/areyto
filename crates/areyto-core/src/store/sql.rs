@@ -12,8 +12,7 @@ use core::time::Duration;
 use std::path::Path;
 
 use areyto_api::facets::{Entity, FacetDef, FacetValue, Relation, Selector};
-use areyto_api::guatiao::value::wire;
-use areyto_api::guatiao::{FromValue, ToValue, Value};
+use areyto_api::guatiao::{FromValue, ToValue, Value, Walk};
 use areyto_api::kinds::enricher::Enrichment;
 use areyto_api::models::{Notice, Record};
 use areyto_api::names::{place_reason, relation};
@@ -37,7 +36,7 @@ use crate::store::{
     Listener, QueryResult, Store, postgres, sqlite,
 };
 use crate::times::{Bucket, histogram, span};
-use crate::{Error, Result, Settings, views};
+use crate::{Error, Result, Settings, views, wire};
 
 /// How long a SQLite write waits for another connection's to finish.
 pub(crate) const BUSY: Duration = Duration::from_secs(10);
@@ -68,16 +67,15 @@ macro_rules! params {
 }
 
 fn encode<T: ToValue>(model: &T) -> Result<Sql> {
-    Ok(Sql::Bytes(wire::to_bytes(&model.to_value()?)?))
+    Ok(Sql::Bytes(wire::encode(&model.to_value()?)?))
 }
 
 fn decode<T: FromValue>(bytes: &[u8]) -> Result<T> {
-    let value = wire::decode(bytes).map_err(|e| Error::Value(format!("{e:?}")))?;
-    Ok(T::from_value(&value)?)
+    Ok(T::from_value(&decode_value(bytes)?)?)
 }
 
 fn decode_value(bytes: &[u8]) -> Result<Value> {
-    wire::decode(bytes).map_err(|e| Error::Value(format!("{e:?}")))
+    wire::decode(bytes)
 }
 
 /// The model kept whole in column `index`.
@@ -189,14 +187,14 @@ fn event_row(row: &Row) -> Result<EventRow> {
     Ok(EventRow {
         id: row.int(0)?,
         audience: row.text(1)?,
-        event: row.text(2)?,
+        event: decode_value(&row.bytes(2)?)?,
         at: row.int(3)?,
     })
 }
 
 /// The store's schema on both databases.
 fn schema() -> Result<Schema> {
-    Ok(Schema::builder(VERSION_TABLE, 2)
+    Ok(Schema::builder(VERSION_TABLE, 3)
         .label("areyto-core")
         .objects(
             Text::new()
@@ -206,6 +204,14 @@ fn schema() -> Result<Schema> {
         // Version 2 keeps people's records in the catalog (`access_records`, `access_revisions`), which opening
         // makes as missing tables; the version itself keeps a build that does not know them from opening it.
         .step(2, Text::new().shared(""))
+        // Version 3 keeps an event as wire bytes. Events are kept an hour at most, so those kept as JSON text are
+        // dropped rather than converted; PostgreSQL keeps the id sequence, which listeners number events by.
+        .step(
+            3,
+            Text::new()
+                .sqlite(sqlite::EVENTS_AS_BYTES)
+                .postgres(postgres::EVENTS_AS_BYTES),
+        )
         .build()?)
 }
 
@@ -418,20 +424,21 @@ impl SqlStore {
         self.db.read(|tx| texts(tx, "PRAGMA compile_options", &[]))
     }
 
-    /// Keeps `event` for whoever reads the catalog's events, heard by `audience` (both as the caller encodes them),
-    /// and answers its id. On PostgreSQL the id is announced on [`EVENTS_CHANNEL`] in the same transaction, so a
-    /// listener hears it once the row can be read.
+    /// Keeps `event`, in the wire encoding, for whoever reads the catalog's events, heard by `audience` (as the
+    /// caller encodes it), and answers its id. On PostgreSQL the id is announced on [`EVENTS_CHANNEL`] in the same
+    /// transaction, so a listener hears it once the row can be read.
     ///
     /// # Errors
     ///
-    /// [`Error::Database`] when it cannot be written.
-    pub fn put_event(&mut self, audience: &str, event: &str) -> Result<i64> {
+    /// [`Error::Value`] when the event has no Guatiao value, [`Error::Database`] when it cannot be written.
+    pub fn put_event<T: Walk + ?Sized>(&mut self, audience: &str, event: &T) -> Result<i64> {
+        let event = wire::encode(event)?;
         self.db.write(|tx| {
             let at = now_ms(tx)?;
             let id = tx
                 .query_opt(
                     "INSERT INTO events (audience, event, at) VALUES ($1, $2, $3) RETURNING id",
-                    params![audience, event, at],
+                    &[Sql::from(audience), Sql::Bytes(event), Sql::from(at)],
                 )?
                 .ok_or_else(|| Error::Value("the event was kept without an id".to_string()))?
                 .int(0)?;
@@ -615,7 +622,7 @@ impl SqlStore {
                 }
                 let count = match change {
                     AccessChange::Put { record, .. } => {
-                        let bytes = wire::to_bytes(&record).map_err(Error::from)?;
+                        let bytes = wire::encode(&record)?;
                         let had = tx.query_opt(
                             "SELECT record FROM access_records WHERE kind = $1 AND key = $2",
                             params![kind.as_str(), key.as_str()],
@@ -1696,7 +1703,7 @@ impl Store for SqlStore {
     }
 
     fn put_setting(&mut self, family: &str, id: &str, value: &Value) -> Result<()> {
-        let bytes = wire::to_bytes(value)?;
+        let bytes = wire::encode(value)?;
         self.db.write(|tx| {
             tx.execute(
                 &upsert("settings", &["family", "id"], &["family", "id", "value"]),
@@ -1730,7 +1737,7 @@ impl Store for SqlStore {
     }
 
     fn add_setting(&mut self, family: &str, id: &str, value: &Value) -> Result<bool> {
-        let bytes = wire::to_bytes(value)?;
+        let bytes = wire::encode(value)?;
         self.db.write(|tx| {
             let added = tx.execute(
                 "INSERT INTO settings (family, id, value) VALUES ($1, $2, $3) ON CONFLICT (family, id) DO NOTHING",

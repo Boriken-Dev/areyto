@@ -3,6 +3,7 @@
 use alloc::collections::{BTreeMap, BTreeSet};
 
 use areyto_api::facets::Relation;
+use areyto_api::guatiao::ToValue;
 use areyto_api::place::{Geometry, PlaceValue, Point};
 
 use crate::{Error, Result};
@@ -88,7 +89,8 @@ impl Bounds {
 }
 
 /// A cell of the map's grid at one zoom, with the places in it.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, ToValue)]
+#[map(crate = ::areyto_api::guatiao)]
 pub struct Cluster {
     /// The cell's column, from the antimeridian eastwards.
     pub x: u32,

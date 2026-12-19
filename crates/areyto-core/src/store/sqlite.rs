@@ -35,7 +35,7 @@ CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY, item TEXT NOT NULL, li
 CREATE INDEX IF NOT EXISTS audit_item ON audit (item);
 CREATE TABLE IF NOT EXISTS settings (family TEXT NOT NULL, id TEXT NOT NULL, value BLOB NOT NULL, PRIMARY KEY (family, id));
 CREATE TABLE IF NOT EXISTS events (
-    id INTEGER PRIMARY KEY AUTOINCREMENT, audience TEXT NOT NULL, event TEXT NOT NULL, at INTEGER NOT NULL);
+    id INTEGER PRIMARY KEY AUTOINCREMENT, audience TEXT NOT NULL, event BLOB NOT NULL, at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS events_at ON events (at);
 CREATE TABLE IF NOT EXISTS access_records (
     kind TEXT NOT NULL, key TEXT NOT NULL, record BLOB NOT NULL, PRIMARY KEY (kind, key));
@@ -71,6 +71,14 @@ CREATE VIRTUAL TABLE IF NOT EXISTS place_index USING rtree (id, min_lon, max_lon
 CREATE TABLE IF NOT EXISTS collections (id TEXT PRIMARY KEY, collection BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS members (
     collection TEXT NOT NULL, position INTEGER NOT NULL, item TEXT NOT NULL, PRIMARY KEY (collection, position));
+";
+
+/// Version 3's step: the events table made again with its event as bytes, its rows dropped. SQLite cannot change a
+/// column's type in place; the index is made again by opening, as a missing one.
+pub(crate) const EVENTS_AS_BYTES: &str = r"
+DROP TABLE events;
+CREATE TABLE events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, audience TEXT NOT NULL, event BLOB NOT NULL, at INTEGER NOT NULL);
 ";
 
 /// Adds the columns a catalog file made before parts, or before claims, lacks: `CREATE TABLE IF NOT EXISTS` leaves an

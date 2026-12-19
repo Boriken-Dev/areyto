@@ -83,10 +83,10 @@ pub trait Store: Send {
   later reruns. `values` answers what stands, ordered by facet, value, source.
 - `declare_facets` files each `FacetDef` under its id unless a type before it declared that id with another `value`;
   then it is filed as `<type>.<id>` and a `Notice` (warning) says so. The same meaning is shared without a notice.
-- `QueryResult { ids: Vec<String> (in id order), counts: Vec<FacetCount { facet, value, count }>, views:
-  Vec<String> }`; counts are over the standing values of the result's items.
+- `QueryResult { ids: Vec<String> (in id order), counts: Vec<FacetCount { facet, value, count }> (`ToValue`),
+  views: Vec<String> }`; counts are over the standing values of the result's items.
 - `clusters` counts the items with a place in each cell of a grid of `2^zoom` cells a side, an item once per cell
-  however many of its places are there (`Cluster { x, y, count, lat, lon }`, `x` from the antimeridian, `y` from the
+  however many of its places are there (`Cluster { x, y, count, lat, lon }`, `ToValue`, `x` from the antimeridian, `y` from the
   south pole, `lat` and `lon` the mean of the places); `zoom` above `Settings::max_zoom` is `Error::Invalid`.
 - `lines` is the flow map: `places::lines` over the query's items' `host`, `source` and `destination` places and
   their `talked_to` relations. Places from items outside the query place nothing.
@@ -129,10 +129,12 @@ pub trait Store: Send {
   connection (opening included); one made before nodes gains
   the `nodes` and `leases` tables and the jobs' `node` and `lease_until` columns when opened, and a catalog made
   before the schema was versioned opens as it is and gains the version table `catalog_version`. The schema is
-  version 2; a version 1 catalog (either database) gains `access_records` and `access_revisions` when opened. A newer
-  build's catalog is `Error::Database` (`SchemaNewer`).
-- Events, for the processes sharing a catalog (inherent on `SqlStore`): `put_event(audience: &str, event: &str) ->
-  Result<i64>` keeps a row (`EventRow { id, audience, event, at }`, `at` the database's clock in ms) and answers its
+  version 3; a version 1 catalog (either database) gains `access_records` and `access_revisions` when opened, and a
+  version 2 catalog's events table keeps its event as bytes from then on, its rows (JSON text) dropped (PostgreSQL
+  keeps the id sequence). A newer build's catalog is `Error::Database` (`SchemaNewer`).
+- Events, for the processes sharing a catalog (inherent on `SqlStore`): `put_event<T: Walk + ?Sized>(audience: &str,
+  event: &T) -> Result<i64>` keeps a row, the event in the wire encoding (`EventRow { id, audience, event: Value,
+  at }`, `Debug, Clone, PartialEq`, `at` the database's clock in ms) and answers its
   id from the database (SQLite `AUTOINCREMENT`, PostgreSQL identity: never reused after a prune; later events get
   larger ids, though they may commit out of order); on PostgreSQL it `NOTIFY`s `EVENTS_CHANNEL` with the id in the
   same transaction. `event(id)`, `events_after(after, limit)` (oldest first), `last_event()` (0 when none),
@@ -502,6 +504,17 @@ pub fn name_layer(providers: &Providers, layer: &mut Enrichment);
   fails or answers a different number of names.
 - `name_layer` uses `Providers::geocoder` only when its `sends_coordinates` is false: one that sends coordinates away
   is asked only when a person asks. A failure becomes a warning notice on the layer, which is written all the same.
+
+## The wire encoding (`wire`)
+
+```rust
+pub fn encode<T: Walk + ?Sized>(model: &T) -> Result<Vec<u8>>;   // Guatiao's wire encoding, no tree built
+pub fn decode<T: FromWalk>(bytes: &[u8]) -> Result<T>;           // Error::Value for bytes T does not read
+```
+
+What the store keeps every model as (each through `to_value` first, the same bytes), and what the server answers a
+client asking for `application/vnd.guatiao.wire`. `#[derive(ToValue)]` implements `Walk`, `#[derive(FromValue)]`
+`FromWalk`; `Value` is both.
 
 ## Errors
 
