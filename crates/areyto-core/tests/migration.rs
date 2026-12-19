@@ -1,6 +1,7 @@
-//! A catalog written in the layout of schema version 3, by raw SQL with every model as a wire blob, opens with the
-//! store and reads back whole, takes new rows after its own and lets its items go; and that layout is, row for row,
-//! what the store writes today. Runs on the backend the run chose (`AREYTO_TEST_POSTGRES_URL`).
+//! A catalog written in the layout of schema version 3, by raw SQL with every model as a wire blob, or of version 5,
+//! nine of its tables kept as records, opens with the store and reads back whole, takes new rows after its own and
+//! lets its items go; and each layout was, row for row, what the store wrote at its version. Runs on the backend the
+//! run chose (`AREYTO_TEST_POSTGRES_URL`).
 
 mod common;
 
@@ -21,6 +22,7 @@ use areyto_core::{Error, SqlStore, Store, times, views};
 use common::v3::{
     ACCESS_KIND, CUTTER, Catalog, LEASE, PLACE_INDEX, SOURCE, TABLES, VERSION, VERSION_TABLE,
 };
+use common::v5;
 use common::*;
 use coqui_db::{Database, Row, Value as Sql};
 
@@ -29,6 +31,14 @@ fn fixture(name: &str) -> (TempDb, Catalog) {
     let db = TempDb::new(name);
     let catalog = Catalog::new();
     catalog.write(&db.raw());
+    (db, catalog)
+}
+
+/// A catalog of the test's own holding the version 5 fixture, never opened by the store before.
+fn fixture5(name: &str) -> (TempDb, Catalog) {
+    let db = TempDb::new(name);
+    let catalog = Catalog::new();
+    v5::write(&catalog, &db.raw());
     (db, catalog)
 }
 
@@ -81,6 +91,12 @@ fn a_version_4_catalog_opens_and_reads_back_whole() {
             tx.execute(&format!("UPDATE {VERSION_TABLE} SET version = 4"), &[])
         })
         .expect("the catalog as version 4 left it");
+    reads_back_whole(&db.open(), &c);
+}
+
+#[test]
+fn a_version_5_catalog_opens_and_reads_back_whole() {
+    let (db, c) = fixture5("v5-reads");
     reads_back_whole(&db.open(), &c);
 }
 
@@ -261,6 +277,16 @@ fn reads_back_whole(s: &SqlStore, c: &Catalog) {
 #[test]
 fn a_version_3_catalog_takes_new_rows_after_its_own_and_lets_its_items_go() {
     let (db, c) = fixture("v3-writes");
+    takes_new_rows_and_lets_items_go(&db, &c);
+}
+
+#[test]
+fn a_version_5_catalog_takes_new_rows_after_its_own_and_lets_its_items_go() {
+    let (db, c) = fixture5("v5-writes");
+    takes_new_rows_and_lets_items_go(&db, &c);
+}
+
+fn takes_new_rows_and_lets_items_go(db: &TempDb, c: &Catalog) {
     let mut s = db.open();
     let whole = c.whole.id.as_str();
 
@@ -492,24 +518,44 @@ fn rows(db: &Database, (table, columns, order): (&str, &str, &str)) -> Vec<Row> 
 #[test]
 fn the_fixture_is_the_layout_and_the_rows_the_store_writes_today() {
     let (fixture, c) = fixture("v3-fixture");
-    let made = TempDb::new("v3-made");
-    written_by_the_store(&mut made.open(), &c);
+    is_what_the_store_writes(&fixture, &c, VERSION, TABLES, "v3-made");
+}
+
+/// As for version 3, the version 5 fixture while the store is at version 5.
+#[test]
+fn the_version_5_fixture_is_the_layout_and_the_rows_the_store_writes_today() {
+    let (fixture, c) = fixture5("v5-fixture");
+    is_what_the_store_writes(&fixture, &c, v5::VERSION, v5::TABLES, "v5-made");
+}
+
+/// Whether `fixture`, of `version`, has the layout of a catalog the store makes today and, in `tables`, the rows the
+/// store writes of `c`; checked only while the store is at `version`.
+fn is_what_the_store_writes(
+    fixture: &TempDb,
+    c: &Catalog,
+    version: i64,
+    tables: &[(&str, &str, &str)],
+    made: &str,
+) {
+    let made = TempDb::new(made);
+    written_by_the_store(&mut made.open(), c);
     let (fixture, made) = (fixture.raw(), made.raw());
+    let at = version;
     let version = made
         .read_one(&format!("SELECT max(version) FROM {VERSION_TABLE}"), &[])
         .expect("the version")[0]
         .int(0)
         .expect("a version");
-    if version != VERSION {
+    if version != at {
         // Written past the test harness's capture, which hides a passing test's output.
         let _ = writeln!(
             std::io::stderr(),
-            "the store is at version {version}: the version {VERSION} fixture is checked by opening it"
+            "the store is at version {version}: the version {at} fixture is checked by opening it"
         );
         return;
     }
     assert_eq!(layout(&fixture), layout(&made));
-    let mut tables: Vec<(&str, &str, &str)> = TABLES
+    let mut tables: Vec<(&str, &str, &str)> = tables
         .iter()
         .copied()
         .filter(|(table, _, _)| !["nodes", "leases", "events"].contains(table))
@@ -526,7 +572,7 @@ fn the_fixture_is_the_layout_and_the_rows_the_store_writes_today() {
         );
         assert_eq!(found, expected, "{}", table.0);
     }
-    for (table, column) in [("nodes", "node"), ("leases", "holder"), ("events", "event")] {
+    for (table, column) in [("nodes", "id"), ("leases", "holder"), ("events", "event")] {
         let count = |db: &Database| {
             db.read_one(&format!("SELECT {column} FROM {table}"), &[])
                 .expect("the rows")
@@ -571,8 +617,19 @@ fn indexed(db: &Database, table: &str) -> Vec<String> {
 #[test]
 fn an_upgraded_catalog_has_the_layout_of_a_new_one() {
     let (old, _) = fixture("v3-layout");
+    has_the_layout_of_a_new_one(&old, "new-layout");
+}
+
+/// As for version 3, a catalog brought up from version 5.
+#[test]
+fn a_catalog_upgraded_from_version_5_has_the_layout_of_a_new_one() {
+    let (old, _) = fixture5("v5-layout");
+    has_the_layout_of_a_new_one(&old, "new-layout-5");
+}
+
+fn has_the_layout_of_a_new_one(old: &TempDb, new: &str) {
     drop(old.open());
-    let new = TempDb::new("new-layout");
+    let new = TempDb::new(new);
     drop(new.open());
     let (old, new) = (old.raw(), new.raw());
     assert_eq!(comparable(&old), comparable(&new));

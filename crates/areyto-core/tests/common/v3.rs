@@ -877,7 +877,7 @@ pub fn bytes<T: ToValue>(model: &T) -> Sql {
     Sql::Bytes(wire::to_bytes(&model.to_value().expect("a value")).expect("encoded"))
 }
 
-fn item_row(tx: &mut Transaction<'_>, item: &Item) -> coqui_db::Result<()> {
+pub fn item_row(tx: &mut Transaction<'_>, item: &Item) -> coqui_db::Result<()> {
     tx.execute(
         "INSERT INTO items (id, content_type, item_kind, temporality, structure, title, library, parent, hash, \
          part_layer, item) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
@@ -912,7 +912,7 @@ fn indexed(value: &Value) -> (String, Option<f64>) {
 }
 
 /// The rows of what `source` said about `item`, as the store's `write_layer` writes them.
-fn layer_rows(
+pub fn layer_rows(
     tx: &mut Transaction<'_>,
     item: &str,
     source: &str,
