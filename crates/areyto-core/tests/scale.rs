@@ -186,8 +186,6 @@ fn whole_catalog_queries_and_their_facet_counts_stay_far_below_quadratic() {
 }
 
 #[test]
-#[ignore = "on SQLite the text term checks each match against `effective` through the (facet, text) index, reading \
-            every value that shares it: 56 s for a value 5,000 items share"]
 fn a_text_query_over_a_value_most_items_share_stays_far_below_quadratic() {
     let mut s = store();
     seed(&mut s);

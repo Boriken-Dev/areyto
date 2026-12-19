@@ -739,9 +739,11 @@ fn term(dialect: Dialect, t: &Term, params: &mut Vec<Sql>) -> Result<String> {
                 "SELECT item FROM texts WHERE words @@ websearch_to_tsquery('simple', ?)"
             }
             .to_string();
+            // A text row is written and removed with its layer's value, so it stands unless the value was rejected.
+            // Asked of `effective` instead, the planner reads every value sharing the facet and text per match.
             sql.push_str(
-                " AND EXISTS (SELECT 1 FROM effective e \
-                 WHERE e.item = texts.item AND e.facet = texts.facet AND e.text = texts.body)",
+                " AND NOT EXISTS (SELECT 1 FROM facet_values r WHERE r.rejected = 1 \
+                 AND r.item = texts.item AND r.facet = texts.facet AND r.text = texts.body)",
             );
             if t.facet != field::ANY_TEXT {
                 params.push(facet);

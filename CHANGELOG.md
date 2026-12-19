@@ -222,3 +222,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - On PostgreSQL, a job put under its own id moves the jobs' id sequence past it, so a new job is no longer given that
   id and refused as a duplicate.
+- On SQLite, a text search over a value most items share is linear again: each match asks only whether its value was
+  rejected (5,000 items: 47 s to 0.14 s in a debug build).
