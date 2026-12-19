@@ -462,10 +462,14 @@ impl TempDb {
 
     /// Another connection to the same catalog, with `settings`.
     pub fn open_with(&self, settings: Settings) -> SqlStore {
+        self.try_open(settings).expect("a store")
+    }
+
+    /// Another connection to the same catalog, or why the store refused it.
+    pub fn try_open(&self, settings: Settings) -> areyto_core::Result<SqlStore> {
         match &self.schema {
-            Some(schema) => SqlStore::connect(schema.location().as_str(), settings)
-                .expect("a store on PostgreSQL"),
-            None => SqlStore::open(&self.path, settings).expect("a store on disk"),
+            Some(schema) => SqlStore::connect(schema.location().as_str(), settings),
+            None => SqlStore::open(&self.path, settings),
         }
     }
 

@@ -22,7 +22,7 @@ use common::v3::{
     ACCESS_KIND, CUTTER, Catalog, LEASE, PLACE_INDEX, SOURCE, TABLES, VERSION, VERSION_TABLE,
 };
 use common::*;
-use coqui_db::{Database, Row};
+use coqui_db::{Database, Row, Value as Sql};
 
 /// A catalog of the test's own holding the version 3 fixture, never opened by the store before.
 fn fixture(name: &str) -> (TempDb, Catalog) {
@@ -62,7 +62,29 @@ fn standing(c: &Catalog) -> Vec<FacetValue> {
 #[test]
 fn a_version_3_catalog_opens_and_reads_back_whole() {
     let (db, c) = fixture("v3-reads");
-    let s = db.open();
+    reads_back_whole(&db.open(), &c);
+}
+
+/// Version 4 is version 3 with SQLite's texts found by `text_rows`; the catalog as a version 4 build left it.
+#[test]
+fn a_version_4_catalog_opens_and_reads_back_whole() {
+    let (db, c) = fixture("v4-reads");
+    db.raw()
+        .write(|tx| {
+            if tx.dialect() == Dialect::Sqlite {
+                tx.batch(
+                    "CREATE TABLE text_rows (id INTEGER PRIMARY KEY, item TEXT NOT NULL, source TEXT NOT NULL); \
+                     CREATE INDEX text_rows_item ON text_rows (item, source); \
+                     INSERT INTO text_rows (id, item, source) SELECT rowid, item, source FROM texts;",
+                )?;
+            }
+            tx.execute(&format!("UPDATE {VERSION_TABLE} SET version = 4"), &[])
+        })
+        .expect("the catalog as version 4 left it");
+    reads_back_whole(&db.open(), &c);
+}
+
+fn reads_back_whole(s: &SqlStore, c: &Catalog) {
     let whole = c.whole.id.as_str();
 
     assert_eq!(
@@ -82,7 +104,7 @@ fn a_version_3_catalog_opens_and_reads_back_whole() {
     );
 
     assert_eq!(s.facet_def("labels").expect("read"), Some(c.def.clone()));
-    assert_eq!(s.values(whole).expect("values"), standing(&c));
+    assert_eq!(s.values(whole).expect("values"), standing(c));
     assert_eq!(
         s.values(&c.part.id).expect("values"),
         [FacetValue {
@@ -111,34 +133,31 @@ fn a_version_3_catalog_opens_and_reads_back_whole() {
     assert_eq!(counts, expected, "the rejected value is not counted");
     assert_eq!(all.views, views::applicable(true, true, true));
 
+    assert_eq!(ids(s, one(Term::new("labels", op::EQ, "red fox"))), [whole]);
+    assert!(ids(s, one(Term::new("labels", op::EQ, "grey wolf"))).is_empty());
+    assert_eq!(ids(s, one(Term::new("count", op::GE, "3"))), [whole]);
     assert_eq!(
-        ids(&s, one(Term::new("labels", op::EQ, "red fox"))),
+        ids(s, one(Term::new(field::ANY_TEXT, op::TEXT, "fox"))),
         [whole]
     );
-    assert!(ids(&s, one(Term::new("labels", op::EQ, "grey wolf"))).is_empty());
-    assert_eq!(ids(&s, one(Term::new("count", op::GE, "3"))), [whole]);
+    assert!(ids(s, one(Term::new(field::ANY_TEXT, op::TEXT, "wolf"))).is_empty());
     assert_eq!(
-        ids(&s, one(Term::new(field::ANY_TEXT, op::TEXT, "fox"))),
-        [whole]
-    );
-    assert!(ids(&s, one(Term::new(field::ANY_TEXT, op::TEXT, "wolf"))).is_empty());
-    assert_eq!(
-        ids(&s, one(Term::new(field::ANY_TEXT, op::TEXT, "calm"))),
+        ids(s, one(Term::new(field::ANY_TEXT, op::TEXT, "calm"))),
         [c.part.id.as_str()]
     );
     assert_eq!(
         ids(
-            &s,
+            s,
             one(Term::new(field::ANY_PLACE, op::WITHIN, "-67,18,-66,19"))
         ),
         [whole]
     );
     assert_eq!(
-        ids(&s, one(Term::new(field::ANY_TIME, op::DURING, "2026-12"))),
+        ids(s, one(Term::new(field::ANY_TIME, op::DURING, "2026-12"))),
         [whole]
     );
     assert_eq!(
-        ids(&s, one(Term::new(field::PART, op::EXISTS, ""))),
+        ids(s, one(Term::new(field::PART, op::EXISTS, ""))),
         [c.part.id.as_str()]
     );
     let days = s
@@ -515,4 +534,90 @@ fn the_fixture_is_the_layout_and_the_rows_the_store_writes_today() {
         };
         assert_eq!(count(&fixture), count(&made), "{table}");
     }
+}
+
+/// The layout without the names a database gives a key's own index, which follow the name a table was made under.
+fn comparable(db: &Database) -> BTreeMap<String, Vec<String>> {
+    layout(db)
+        .into_iter()
+        .filter(|(name, _)| !name.starts_with("sqlite_autoindex_") && !name.ends_with("_pkey"))
+        .map(|(name, mut parts)| {
+            parts.sort();
+            (name, parts)
+        })
+        .collect()
+}
+
+/// The columns of `table`'s indexes other than its key's.
+fn indexed(db: &Database, table: &str) -> Vec<String> {
+    let sql = if db.dialect() == Dialect::Sqlite {
+        "SELECT ii.name FROM pragma_index_list($1) il, pragma_index_info(il.name) ii WHERE il.origin = 'c' \
+         ORDER BY ii.name"
+    } else {
+        "SELECT a.attname::text FROM pg_catalog.pg_index i JOIN pg_catalog.pg_class c ON c.oid = i.indrelid \
+         JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
+         JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum = ANY (i.indkey) \
+         WHERE c.relname::text = $1 AND n.nspname = current_schema() AND NOT i.indisprimary ORDER BY 1"
+    };
+    db.read_one(sql, &[table.into()])
+        .expect("the indexes")
+        .iter()
+        .map(|row| row.text(0).expect("a column"))
+        .collect()
+}
+
+/// A catalog brought up from version 3 holds what a new one is made with: the same tables, columns and indexes,
+/// those of the tables copied into columns made again as declared.
+#[test]
+fn an_upgraded_catalog_has_the_layout_of_a_new_one() {
+    let (old, _) = fixture("v3-layout");
+    drop(old.open());
+    let new = TempDb::new("new-layout");
+    drop(new.open());
+    let (old, new) = (old.raw(), new.raw());
+    assert_eq!(comparable(&old), comparable(&new));
+    for db in [&old, &new] {
+        assert_eq!(indexed(db, "audit"), ["item"], "the audit by item");
+        assert_eq!(indexed(db, "items"), ["hash", "parent"]);
+    }
+}
+
+/// A blob that does not hold its model refuses the upgrade, naming the table and the field; every row stays, and the
+/// catalog opens once the row is mended.
+#[test]
+fn a_row_that_does_not_convert_refuses_the_upgrade_and_keeps_every_row() {
+    let (db, c) = fixture("v3-refused");
+    let raw = db.raw();
+    let good = raw
+        .read_one("SELECT node FROM nodes", &[])
+        .expect("the node")[0]
+        .bytes(0)
+        .expect("its blob");
+    raw.write(|tx| {
+        tx.execute(
+            "UPDATE nodes SET node = $1",
+            &[Sql::Bytes(vec![0xff, 0, 7])],
+        )
+    })
+    .expect("a blob that is no node");
+    let refused = db
+        .try_open(areyto_core::Settings::default())
+        .expect_err("the upgrade is refused");
+    let message = refused.to_string();
+    assert!(
+        message.contains("nodes") && message.contains("node"),
+        "names the table and the field: {message}"
+    );
+    for (table, _, _) in TABLES {
+        let kept = raw
+            .read_one(&format!("SELECT COUNT(*) FROM {table}"), &[])
+            .unwrap_or_else(|e| panic!("{table} is still there: {e}"))[0]
+            .int(0)
+            .expect("a count");
+        assert!(kept > 0, "{table} keeps its rows");
+    }
+    raw.write(|tx| tx.execute("UPDATE nodes SET node = $1", &[Sql::Bytes(good)]))
+        .expect("the blob mended");
+    let s = db.open();
+    assert_eq!(s.nodes().expect("nodes"), core::slice::from_ref(&c.node));
 }
