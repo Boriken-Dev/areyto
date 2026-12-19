@@ -2,20 +2,50 @@
 
 use alloc::sync::Arc;
 
+use areyto_api::guatiao::ToValue;
 use areyto_core::Store as _;
+use axum::Router;
 use axum::extract::State;
 use axum::http::StatusCode;
-use axum::response::{IntoResponse, Response};
-use axum::{Json, Router};
-use serde_json::json;
+use axum::response::Response;
 
+use crate::negotiate::{answer, answer_with};
 use crate::node::Node;
 
 extern crate alloc;
 
+/// What `/healthz` and `/readyz` answer: `ok`, `ready` or `unavailable`, and for `/readyz` this process's node id
+/// and roles, and when ready whether it leads and whether its catalog is busy.
+#[derive(Debug, Clone, PartialEq, Eq, ToValue)]
+#[map(crate = ::areyto_api::guatiao)]
+pub struct Health {
+    /// `ok`, `ready` or `unavailable`.
+    pub status: String,
+    /// The node's id.
+    pub node: Option<String>,
+    /// Its roles.
+    pub roles: Option<Vec<String>>,
+    /// Whether it holds the `leader` lease.
+    pub leader: Option<bool>,
+    /// Whether a scan holds its catalog.
+    pub busy: Option<bool>,
+}
+
+impl Health {
+    fn status(status: &str) -> Health {
+        Health {
+            status: status.to_string(),
+            node: None,
+            roles: None,
+            leader: None,
+            busy: None,
+        }
+    }
+}
+
 /// `GET /healthz`: 200 while the process answers.
 pub async fn healthz() -> Response {
-    Json(json!({ "status": "ok" })).into_response()
+    answer(Health::status("ok"))
 }
 
 /// `GET /readyz`: 200 when the catalog answers a read of its newest tables, 503 when it fails, each with this
@@ -25,30 +55,30 @@ pub async fn readyz(State(node): State<Arc<Node>>) -> Response {
     let id = identity.id;
     let leader = node.is_leader();
     let roles = node.roles();
-    let answer = tokio::task::spawn_blocking(move || match node.try_store() {
+    let ready = tokio::task::spawn_blocking(move || match node.try_store() {
         None => Ok(true),
         Some(store) => store.nodes().map(|_| false),
     })
     .await;
-    match answer {
-        Ok(Ok(busy)) => {
-            Json(json!({ "status": "ready", "node": id, "roles": roles, "leader": leader, "busy": busy }))
-                .into_response()
-        }
+    let unavailable = Health {
+        node: Some(id.clone()),
+        roles: Some(roles.clone()),
+        ..Health::status("unavailable")
+    };
+    match ready {
+        Ok(Ok(busy)) => answer(Health {
+            node: Some(id),
+            roles: Some(roles),
+            leader: Some(leader),
+            busy: Some(busy),
+            ..Health::status("ready")
+        }),
         // Anyone may ask, so why stays in the log.
         Ok(Err(e)) => {
             eprintln!("areyto: not ready: {e}");
-            (
-                StatusCode::SERVICE_UNAVAILABLE,
-                Json(json!({ "status": "unavailable", "node": id, "roles": roles })),
-            )
-                .into_response()
+            answer_with(StatusCode::SERVICE_UNAVAILABLE, unavailable)
         }
-        Err(_) => (
-            StatusCode::SERVICE_UNAVAILABLE,
-            Json(json!({ "status": "unavailable", "node": id, "roles": roles })),
-        )
-            .into_response(),
+        Err(_) => answer_with(StatusCode::SERVICE_UNAVAILABLE, unavailable),
     }
 }
 

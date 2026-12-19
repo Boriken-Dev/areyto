@@ -1,8 +1,11 @@
-//! What the API answers when it refuses: a status and `{"error": "<why>"}`.
+//! What the API answers when it refuses: a status and a [`Refusal`], `{"error": "<why>", "code": "<code>"}` in
+//! JSON, in the format the request chose like any answer.
 
-use axum::Json;
+use areyto_api::guatiao::ToValue;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
+
+use crate::negotiate::{Format, answer_with};
 
 /// A refusal or a failure, as the API answers it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,8 +18,12 @@ pub enum ApiError {
     Forbidden(String),
     /// 404: nothing by that name.
     NotFound(String),
+    /// 406: `Accept` names no format the API writes.
+    NotAcceptable,
     /// 409: it would break something that depends on it.
     Conflict(String),
+    /// 415: the body is in a format the API does not read, the media type named.
+    UnsupportedMediaType(String),
     /// 502: a provider failed.
     Provider(String),
     /// 500: the node failed.
@@ -32,6 +39,16 @@ impl core::fmt::Display for ApiError {
             Self::Unauthorized => f.write_str("a key or a ticket is needed"),
             Self::Forbidden(right) => write!(f, "needs the right `{right}`"),
             Self::NotFound(what) => write!(f, "no {what}"),
+            Self::NotAcceptable => write!(
+                f,
+                "`Accept` names no format the API writes; it writes {}",
+                Format::supported().join(", ")
+            ),
+            Self::UnsupportedMediaType(media) => write!(
+                f,
+                "a body in `{media}` is not read; the API reads {}",
+                Format::supported().join(", ")
+            ),
         }
     }
 }
@@ -46,9 +63,27 @@ impl ApiError {
             Self::Unauthorized => StatusCode::UNAUTHORIZED,
             Self::Forbidden(_) => StatusCode::FORBIDDEN,
             Self::NotFound(_) => StatusCode::NOT_FOUND,
+            Self::NotAcceptable => StatusCode::NOT_ACCEPTABLE,
             Self::Conflict(_) => StatusCode::CONFLICT,
+            Self::UnsupportedMediaType(_) => StatusCode::UNSUPPORTED_MEDIA_TYPE,
             Self::Provider(_) => StatusCode::BAD_GATEWAY,
             Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        }
+    }
+
+    /// The stable code a client matches on: `bad_request`, `unauthorized`, `forbidden`, `not_found`,
+    /// `not_acceptable`, `conflict`, `unsupported_media_type`, `provider_failed` or `internal`.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::BadRequest(_) => "bad_request",
+            Self::Unauthorized => "unauthorized",
+            Self::Forbidden(_) => "forbidden",
+            Self::NotFound(_) => "not_found",
+            Self::NotAcceptable => "not_acceptable",
+            Self::Conflict(_) => "conflict",
+            Self::UnsupportedMediaType(_) => "unsupported_media_type",
+            Self::Provider(_) => "provider_failed",
+            Self::Internal(_) => "internal",
         }
     }
 }
@@ -65,29 +100,75 @@ impl From<areyto_core::Error> for ApiError {
     }
 }
 
-impl ApiError {
-    /// The stable code a client matches on: `bad_request`, `unauthorized`, `forbidden`,
-    /// `not_found`, `conflict`, `provider_failed` or `internal`.
-    pub fn code(&self) -> &'static str {
-        match self {
-            Self::BadRequest(_) => "bad_request",
-            Self::Unauthorized => "unauthorized",
-            Self::Forbidden(_) => "forbidden",
-            Self::NotFound(_) => "not_found",
-            Self::Conflict(_) => "conflict",
-            Self::Provider(_) => "provider_failed",
-            Self::Internal(_) => "internal",
+/// A refusal as the API answers it.
+#[derive(Debug, Clone, PartialEq, Eq, ToValue)]
+#[map(crate = ::areyto_api::guatiao)]
+pub struct Refusal {
+    /// Why, in words.
+    pub error: String,
+    /// What a client matches on ([`ApiError::code`]).
+    pub code: String,
+    /// For `forbidden`, the right lacking.
+    pub right: Option<String>,
+    /// For `not_acceptable` and `unsupported_media_type`, the media types the API speaks.
+    pub supported: Option<Vec<String>>,
+}
+
+impl Refusal {
+    /// `error` as answered.
+    pub fn of(error: &ApiError) -> Refusal {
+        Refusal {
+            error: error.to_string(),
+            code: error.code().to_string(),
+            right: match error {
+                ApiError::Forbidden(right) => Some(right.clone()),
+                _ => None,
+            },
+            supported: matches!(
+                error,
+                ApiError::NotAcceptable | ApiError::UnsupportedMediaType(_)
+            )
+            .then(Format::supported),
+        }
+    }
+
+    /// A refusal with `status` that no route made (a wrong method, a body too large), saying `text`, or the status's
+    /// reason when it says nothing.
+    pub fn of_status(status: StatusCode, text: String) -> Refusal {
+        let error = if text.is_empty() {
+            status
+                .canonical_reason()
+                .unwrap_or("refused")
+                .to_lowercase()
+        } else {
+            text
+        };
+        let code = match status.as_u16() {
+            401 => "unauthorized",
+            403 => "forbidden",
+            404 => "not_found",
+            405 => "method_not_allowed",
+            406 => "not_acceptable",
+            409 => "conflict",
+            413 => "too_large",
+            415 => "unsupported_media_type",
+            416 => "range_not_satisfiable",
+            502 => "provider_failed",
+            500..=599 => "internal",
+            _ => "bad_request",
+        };
+        Refusal {
+            error,
+            code: code.to_string(),
+            right: None,
+            supported: None,
         }
     }
 }
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        let mut body = serde_json::json!({ "error": self.to_string(), "code": self.code() });
-        if let Self::Forbidden(right) = &self {
-            body["right"] = serde_json::Value::String(right.clone());
-        }
-        let mut response = (self.status(), Json(body)).into_response();
+        let mut response = answer_with(self.status(), Refusal::of(&self));
         if self == Self::Unauthorized {
             response.headers_mut().insert(
                 axum::http::header::WWW_AUTHENTICATE,

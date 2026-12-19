@@ -17,7 +17,7 @@ use std::time::Instant;
 use areyto_core::SqlStore;
 use areyto_core::store::{EVENTS_CHANNEL, EventRow, Heard, Listener};
 
-use crate::node::{Audience, Node};
+use crate::node::{Audience, Happening, Node};
 
 /// How long the catalog keeps an event: long enough for a listener that reconnects to catch up.
 pub const KEPT: Duration = Duration::from_secs(60 * 60);
@@ -67,16 +67,16 @@ impl Feed {
         }
     }
 
-    /// Keeps `event` for `audience`; its id.
+    /// Keeps `event` for `audience`, as the catalog keeps a model; its id.
     ///
     /// # Errors
     ///
     /// Why it was not kept.
-    pub fn publish(&self, audience: &Audience, event: &serde_json::Value) -> Result<i64, String> {
+    pub fn publish(&self, audience: &Audience, event: &Happening) -> Result<i64, String> {
         self.store
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .put_event(&audience_text(audience), &event.to_string())
+            .put_event(&audience_text(audience), event)
             .map_err(|e| e.to_string())
     }
 }
@@ -121,15 +121,12 @@ impl Relay {
             return;
         }
         self.delivered.add(row.id);
-        let (Some(audience), Ok(event)) = (
-            audience_of(&row.audience),
-            serde_json::from_str::<serde_json::Value>(&row.event),
-        ) else {
+        let Some(audience) = audience_of(&row.audience) else {
             eprintln!("areyto: event {} is not one this server writes", row.id);
             return;
         };
         self.node
-            .deliver(u64::try_from(row.id).unwrap_or(0), audience, event);
+            .deliver(u64::try_from(row.id).unwrap_or(0), audience, row.event);
     }
 
     /// Delivers event `id` when it is in this catalog and not yet delivered. The channel is the whole database's,

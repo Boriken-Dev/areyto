@@ -92,7 +92,79 @@ impl Audience {
     }
 }
 
-/// An event on the event stream: JSON text carrying its `seq`, and who hears it.
+/// What an event says, by its `type`; [`Node::send`] numbers it with `seq`.
+#[derive(Debug, Clone, PartialEq, ToValue)]
+#[map(crate = ::areyto_api::guatiao, tag = "type")]
+pub enum Happening {
+    /// An item was made by a scan; `item` is its ref.
+    #[map(rename = "item.added")]
+    ItemAdded {
+        /// The item's ref.
+        item: String,
+    },
+    /// An item's entry changed.
+    #[map(rename = "item.changed")]
+    ItemChanged {
+        /// The item's ref.
+        item: String,
+    },
+    /// A task finished, `done` or `failed`.
+    #[map(rename = "task.done")]
+    TaskDone {
+        /// The task's id.
+        task: String,
+        /// `done` or `failed`.
+        state: String,
+    },
+    /// A play session's state changed, its reason scrubbed of tickets.
+    #[map(rename = "play.state")]
+    PlayState {
+        /// The session's id.
+        session: String,
+        /// The item's ref.
+        item: String,
+        /// The state.
+        state: SessionState,
+    },
+    /// A play session's progress, in the target's units.
+    #[map(rename = "play.progress")]
+    PlayProgress {
+        /// The session's id.
+        session: String,
+        /// The item's ref.
+        item: String,
+        /// How much is done.
+        done: u64,
+        /// Of how much.
+        of: u64,
+    },
+    /// A play session ended.
+    #[map(rename = "play.ended")]
+    PlayEnded {
+        /// The session's id.
+        session: String,
+        /// The item's ref.
+        item: String,
+    },
+    /// A play session failed, its reason scrubbed of tickets.
+    #[map(rename = "play.failed")]
+    PlayFailed {
+        /// The session's id.
+        session: String,
+        /// The item's ref.
+        item: String,
+        /// Why.
+        reason: String,
+    },
+    /// The client fell behind and missed this many events; never kept or numbered.
+    #[map(rename = "lagged")]
+    Lagged {
+        /// How many.
+        missed: u64,
+    },
+}
+
+/// An event on the event stream: its JSON text, rendered once with its `seq`, and who hears it.
 #[derive(Debug, Clone)]
 pub struct Event {
     /// Its place in the node's events, from 1; a gap means events were missed. Events shared through a PostgreSQL
@@ -100,8 +172,27 @@ pub struct Event {
     pub seq: u64,
     /// Who hears it.
     pub audience: Audience,
-    /// The event, as JSON text.
+    /// The event with its `seq`, as JSON text.
     pub text: String,
+}
+
+/// A task, as `GET /api/v1/tasks/{id}` answers it.
+#[derive(Debug, Clone, PartialEq, ToValue)]
+#[map(crate = ::areyto_api::guatiao)]
+pub struct Task {
+    /// Its id.
+    pub task: String,
+    /// What it does (`scan`).
+    pub kind: String,
+    /// `running`, `done` or `failed`.
+    pub state: String,
+    /// What it was started with (`library`).
+    #[map(flatten)]
+    pub about: Map,
+    /// When `done`, what it reports.
+    pub report: Option<Value>,
+    /// When `failed`, why.
+    pub error: Option<String>,
 }
 
 /// A play session kept open, with the person who started it and the ticket its target reads with.
@@ -137,7 +228,7 @@ pub struct Node {
     events: broadcast::Sender<Arc<Event>>,
     seq: AtomicU64,
     sessions: Mutex<BTreeMap<String, Kept>>,
-    tasks: Mutex<VecDeque<(String, serde_json::Value)>>,
+    tasks: Mutex<VecDeque<Task>>,
     scanning: Mutex<()>,
     rebuilding: Mutex<()>,
     base: OnceLock<String>,
@@ -402,10 +493,10 @@ impl Node {
             .unwrap_or_default()
     }
 
-    /// Sends `event` (a JSON object) to the clients in `audience`, numbered with its `seq`. With a shared feed
+    /// Sends `event` to the clients in `audience`, numbered with its `seq`. With a shared feed
     /// ([`Node::share_events`]) it is kept in the catalog for every process to deliver, numbered there; else
     /// delivered here, numbered from 1.
-    pub fn send(&self, audience: Audience, event: &serde_json::Value) {
+    pub fn send(&self, audience: Audience, event: &Happening) {
         if let Some(feed) = self.feed.get() {
             if let Err(why) = feed.publish(&audience, event) {
                 eprintln!("areyto: an event was not kept: {why}");
@@ -413,18 +504,30 @@ impl Node {
             return;
         }
         let seq = self.seq.fetch_add(1, Ordering::SeqCst) + 1;
-        self.deliver(seq, audience, event.clone());
+        match event.to_value() {
+            Ok(event) => self.deliver(seq, audience, event),
+            Err(why) => eprintln!("areyto: an event has no value: {why}"),
+        }
     }
 
-    /// Hands `event` to this process's listeners with `seq` set in it.
-    pub(crate) fn deliver(&self, seq: u64, audience: Audience, mut event: serde_json::Value) {
-        if let Some(object) = event.as_object_mut() {
-            object.insert("seq".to_string(), seq.into());
-        }
+    /// Hands `event`, a map, to this process's listeners with `seq` set in it, rendered as JSON once for all of them.
+    pub(crate) fn deliver(&self, seq: u64, audience: Audience, event: Value) {
+        let Ok(mut event) = Map::try_from(event) else {
+            eprintln!("areyto: event {seq} is not a map");
+            return;
+        };
+        event.set("seq", seq);
+        let text = match crate::negotiate::Format::Json.render(&event) {
+            Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+            Err(why) => {
+                eprintln!("areyto: event {seq} has no JSON form: {why}");
+                return;
+            }
+        };
         let _ = self.events.send(Arc::new(Event {
             seq,
             audience,
-            text: event.to_string(),
+            text,
         }));
     }
 
@@ -611,18 +714,20 @@ impl Node {
         true
     }
 
-    /// Records task `id` as running: `{task, kind, state: "running", ...about}`.
-    pub fn task_started(&self, id: &str, kind: &str, about: serde_json::Value) {
-        let mut task = serde_json::json!({ "task": id, "kind": kind, "state": "running" });
-        if let (Some(task), Some(about)) = (task.as_object_mut(), about.as_object()) {
-            for (k, v) in about {
-                task.insert(k.clone(), v.clone());
-            }
-        }
+    /// Records task `id` of `kind` as `running`, started with `about` (`{library}`).
+    pub fn task_started(&self, id: &str, kind: &str, about: Map) {
+        let task = Task {
+            task: id.to_string(),
+            kind: kind.to_string(),
+            state: "running".to_string(),
+            about,
+            report: None,
+            error: None,
+        };
         let mut tasks = unpoisoned(self.tasks.lock());
-        tasks.push_back((id.to_string(), task));
+        tasks.push_back(task);
         while tasks.len() > TASKS_KEPT {
-            let Some(at) = tasks.iter().position(|(_, t)| t["state"] != "running") else {
+            let Some(at) = tasks.iter().position(|t| t.state != "running") else {
                 break;
             };
             tasks.remove(at);
@@ -631,36 +736,39 @@ impl Node {
 
     /// Records task `id` as finished: `done` with its `report`, or `failed` with `error`; sends
     /// `task.done` to those holding `manage`.
-    pub fn task_finished(&self, id: &str, outcome: Result<serde_json::Value, String>) {
-        let task = {
+    pub fn task_finished(&self, id: &str, outcome: Result<Value, String>) {
+        let state = {
             let mut tasks = unpoisoned(self.tasks.lock());
-            let Some((_, task)) = tasks.iter_mut().find(|(t, _)| t == id) else {
+            let Some(task) = tasks.iter_mut().find(|t| t.task == id) else {
                 return;
             };
             match outcome {
                 Ok(report) => {
-                    task["state"] = "done".into();
-                    task["report"] = report;
+                    task.state = "done".to_string();
+                    task.report = Some(report);
                 }
                 Err(error) => {
-                    task["state"] = "failed".into();
-                    task["error"] = error.into();
+                    task.state = "failed".to_string();
+                    task.error = Some(error);
                 }
             }
-            task.clone()
+            task.state.clone()
         };
         self.send(
             Audience::Managers,
-            &serde_json::json!({ "type": "task.done", "task": id, "state": task["state"] }),
+            &Happening::TaskDone {
+                task: id.to_string(),
+                state,
+            },
         );
     }
 
     /// Task `id` as last recorded.
-    pub fn task(&self, id: &str) -> Option<serde_json::Value> {
+    pub fn task(&self, id: &str) -> Option<Task> {
         unpoisoned(self.tasks.lock())
             .iter()
-            .find(|(t, _)| t == id)
-            .map(|(_, task)| task.clone())
+            .find(|t| t.task == id)
+            .cloned()
     }
 
     /// Holds scans to one at a time.

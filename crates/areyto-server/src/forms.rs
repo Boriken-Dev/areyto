@@ -2,7 +2,7 @@
 //! or settings record, and the server never hand-writes a settings screen.
 
 use areyto_api::guatiao::schema::read::SchemaRef;
-use areyto_api::guatiao::{Alloc, Schema, Value};
+use areyto_api::guatiao::{Alloc, Schema, ToValue, Value};
 use areyto_core::library::Library;
 use areyto_core::play::PlayProfile;
 use guatiao_intake::FormRef;
@@ -11,7 +11,8 @@ use crate::error::ApiError;
 
 /// One group of a form as a client draws it: its section's id (`""` for the default) and its
 /// fields' keys, in order.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, ToValue)]
+#[map(crate = ::areyto_api::guatiao)]
 pub struct Group {
     /// The section's id.
     pub section: String,

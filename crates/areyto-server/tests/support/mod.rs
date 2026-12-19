@@ -365,6 +365,27 @@ impl Lab {
         )
     }
 
+    /// `method` (`PUT` or `POST`) `path` as the admin, with `headers` and `body` as they are: no `Content-Type`
+    /// unless `headers` holds one.
+    pub fn send_bytes(
+        &self,
+        method: &str,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: &[u8],
+    ) -> Answer {
+        let url = self.url(path);
+        let mut request = match method {
+            "PUT" => self.agent.put(&url),
+            _ => self.agent.post(&url),
+        }
+        .header("Authorization", &format!("Bearer {}", self.admin));
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        Lab::answer(request.send(body))
+    }
+
     pub fn put(&self, path: &str, body: &serde_json::Value) -> Answer {
         self.send_as("PUT", path, &self.admin, body)
     }

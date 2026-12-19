@@ -166,8 +166,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - `areyto-core`: `Store::add_setting` (kept only when absent), an `events` table (`SqlStore::put_event`, `event`,
   `events_after`, `last_event`, `prune_events`, `listen`; `store::EVENTS_CHANNEL`, `EventRow`) and
   `SqlStore::connect_with_password`.
+- The HTTP API speaks three formats, chosen per request: answers by `Accept` (`q` weights honoured; no `Accept`,
+  `*/*` and `application/*` are JSON), bodies by `Content-Type` (none is JSON): `application/json`,
+  `application/vnd.guatiao.wire` (Guatiao's wire encoding, as the catalog keeps models) and `application/yaml`.
+  Another is 406 or 415, naming the supported ones; answers carry `Vary: Accept`. Refusals follow the same choice.
+  `areyto_server::negotiate` (`Format`, `answer`, `answer_with`, `Model`), `error::Refusal`,
+  `ApiError::NotAcceptable` and `ApiError::UnsupportedMediaType`, `api::Referenced`, `health::Health`,
+  `node::Happening` and `node::Task`.
+- `areyto-core`: `wire::{encode, decode}`, a model in the catalog's encoding; `FacetCount` and `Cluster` are
+  `ToValue`.
 
 ### Changed
+
+- **Breaking:** each answer is its model written once, straight into the body, and each body read once into the
+  route's model: no JSON text parsed again. A JSON answer's keys come in the model's order rather than sorted; an
+  integral float (a cluster's `lat`/`lon`) is written `12`, not `12.0`. `api::item_json` is gone (`Referenced`);
+  `to_json` takes a `Walk` and, with `from_json`, converts in one step for the worker's client. `Node::send` takes a
+  `Happening`, `task_started` a `Map`, `task_finished` a `Value`, and `task` answers a `Task`; `Feed::publish` takes a
+  `Happening`.
+- **Breaking:** the catalog keeps events as Guatiao values in the wire encoding: `SqlStore::put_event` takes any
+  `Walk` model and `EventRow::event` is a `Value` (`EventRow` is no longer `Default` or `Eq`). The schema is version
+  3; opening a version 2 catalog drops its kept events (an hour's at most) and keeps the column as bytes, and an
+  older build refuses it.
 
 - **Breaking:** the server keeps bearer keys, password accounts and grants in the catalog, so every process on one
   catalog shares them, and writes no other file. `[server] access_dir` is gone (refused as an unknown key) and the

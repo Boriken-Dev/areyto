@@ -68,5 +68,16 @@ Keys, password accounts and grants are kept in the catalog. A fresh catalog gran
 - **Several frontends** on one PostgreSQL catalog: signed stream tickets any of them checks, events shared through the
   catalog, a background worker role, and the `leader` lease taken over when its holder stops.
 
-Every route needs `Authorization: Bearer <key>`; every refusal is `{"error", "code"}` JSON. An item is named in a
-path by its ref, which every answer carries. The routes, their rights and answers are in `AGENTS.md`.
+Every route needs `Authorization: Bearer <key>`; every refusal is `{"error", "code"}`. An item is named in a path by
+its ref, which every answer carries. The routes, their rights and answers are in `AGENTS.md`.
+
+Answers and request bodies come in the format the client chooses, each written or read once from the model:
+
+| Media type | Format |
+| --- | --- |
+| `application/json` | JSON, the default: no `Accept`, `*/*`, or a body with no `Content-Type` |
+| `application/vnd.guatiao.wire` | Guatiao's wire encoding, as the catalog keeps models |
+| `application/yaml` | YAML |
+
+`Accept` chooses an answer's (by `q`, then order), `Content-Type` a body's; any other type is `406` or `415`, naming
+these. Streams and tiles answer their bytes, and the event stream sends JSON text.

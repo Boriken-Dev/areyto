@@ -2,15 +2,15 @@
 //! `node.work`; a worker holds no database credentials. A job's answer is taken only from the node holding its
 //! claim: any other gets `409`, and the job's next holder's answer is the one written.
 
-use areyto_api::guatiao::FromValue as _;
+use areyto_api::guatiao::{FromValue, ToValue, Value};
 use areyto_api::kinds::enricher::Enrichment;
 use areyto_core::Store as _;
-use areyto_core::jobs::{self, Outcome};
+use areyto_core::jobs::{self, Outcome, Work};
 use areyto_core::nodes::Node as NodeRecord;
 
 use super::{
-    Answer, ApiError, Json, Json_, JsonRejection, Path, Person, Shared, State, StatusCode,
-    blocking, from_json, issue, json, rights, stream_path, to_json,
+    Answer, ApiError, Model, Path, Person, Shared, State, StatusCode, answer, blocking, issue,
+    rights, stream_path,
 };
 use axum::response::IntoResponse as _;
 
@@ -26,8 +26,8 @@ pub(super) fn routes() -> axum::Router<Shared> {
 }
 
 /// The body of a claim.
-#[derive(Debug, Default, serde::Deserialize)]
-#[serde(default)]
+#[derive(Debug, Default, FromValue)]
+#[map(crate = ::areyto_api::guatiao, default)]
 struct ClaimBody {
     /// The most jobs to answer; at least one.
     limit: usize,
@@ -38,19 +38,44 @@ struct ClaimBody {
 }
 
 /// The body of a renewal.
-#[derive(Debug, Default, serde::Deserialize)]
-#[serde(default)]
+#[derive(Debug, Default, FromValue)]
+#[map(crate = ::areyto_api::guatiao, default)]
 struct RenewBody {
     node: String,
     lease_s: u64,
 }
 
 /// The body of a failure.
-#[derive(Debug, Default, serde::Deserialize)]
-#[serde(default)]
+#[derive(Debug, Default, FromValue)]
+#[map(crate = ::areyto_api::guatiao, default)]
 struct FailBody {
     node: String,
     reason: String,
+}
+
+/// The body of a result: `enrichment` (with `model_version`) or `hash`; a null `enrichment` is none.
+#[derive(Debug, Default, FromValue)]
+#[map(crate = ::areyto_api::guatiao, default)]
+struct ResultBody {
+    node: String,
+    hash: Option<String>,
+    enrichment: Option<Enrichment>,
+    model_version: Option<String>,
+}
+
+/// `POST /api/v1/nodes/{id}/claim`: the jobs claimed.
+#[derive(Debug, ToValue)]
+#[map(crate = ::areyto_api::guatiao)]
+struct Claimed {
+    jobs: Vec<ClaimedJob>,
+}
+
+/// A job claimed: the work, and the path of its bytes' stream (null when the node reads its source itself).
+#[derive(Debug, ToValue)]
+#[map(crate = ::areyto_api::guatiao)]
+struct ClaimedJob {
+    work: Work,
+    path: Value,
 }
 
 fn lease(seconds: u64) -> core::time::Duration {
@@ -62,28 +87,16 @@ fn job_id(id: &str) -> Result<i64, ApiError> {
         .map_err(|_| ApiError::NotFound(format!("job {id}")))
 }
 
-fn parse_body<T: serde::de::DeserializeOwned>(
-    body: Result<Json<Json_>, JsonRejection>,
-) -> Result<(Json_, T), ApiError> {
-    let Json(body) = body?;
-    let parsed =
-        serde_json::from_value(body.clone()).map_err(|e| ApiError::BadRequest(e.to_string()))?;
-    Ok((body, parsed))
-}
-
 /// `POST /api/v1/nodes/{id}/checkin`: records what node `id` has (a node record); `204`.
 async fn check_in(
     State(node): State<Shared>,
     person: Person,
     Path(id): Path<String>,
-    body: Result<Json<Json_>, JsonRejection>,
+    body: Result<Model<NodeRecord>, ApiError>,
 ) -> Answer {
     person.needs(rights::NODE_WORK)?;
-    let Json(body) = body?;
-    let value = from_json(&body)?;
+    let Model(record) = body?;
     blocking(move || {
-        let record =
-            NodeRecord::from_value(&value).map_err(|e| ApiError::BadRequest(e.to_string()))?;
         if record.id != id {
             return Err(ApiError::BadRequest(format!(
                 "the record names node `{}`, the path `{id}`",
@@ -103,10 +116,10 @@ async fn claim(
     State(node): State<Shared>,
     person: Person,
     Path(id): Path<String>,
-    body: Result<Json<Json_>, JsonRejection>,
+    body: Result<Model<ClaimBody>, ApiError>,
 ) -> Answer {
     person.needs(rights::NODE_WORK)?;
-    let (_, asked) = parse_body::<ClaimBody>(body)?;
+    let Model(asked) = body?;
     blocking(move || {
         let mut store = node.store();
         let record = store
@@ -138,7 +151,10 @@ async fn claim(
                             issue(&node, &mut *store, &work.bytes, &person.who.person)?;
                         Some(stream_path(&work.bytes, &ticket))
                     };
-                    answered.push(json!({ "work": to_json(&work), "path": path }));
+                    answered.push(ClaimedJob {
+                        work,
+                        path: path.map_or_else(Value::null, Value::from),
+                    });
                 }
                 Err(e) => {
                     job.state = jobs::state::FAILED.to_string();
@@ -147,7 +163,7 @@ async fn claim(
                 }
             }
         }
-        Ok(json(json!({ "jobs": answered })))
+        Ok(answer(Claimed { jobs: answered }))
     })
     .await
 }
@@ -157,11 +173,11 @@ async fn renew(
     State(node): State<Shared>,
     person: Person,
     Path(id): Path<String>,
-    body: Result<Json<Json_>, JsonRejection>,
+    body: Result<Model<RenewBody>, ApiError>,
 ) -> Answer {
     person.needs(rights::NODE_WORK)?;
     let id = job_id(&id)?;
-    let (_, asked) = parse_body::<RenewBody>(body)?;
+    let Model(asked) = body?;
     blocking(move || {
         if node.store().renew(id, &asked.node, lease(asked.lease_s))? {
             Ok(StatusCode::NO_CONTENT.into_response())
@@ -178,25 +194,21 @@ async fn result(
     State(node): State<Shared>,
     person: Person,
     Path(id): Path<String>,
-    body: Result<Json<Json_>, JsonRejection>,
+    body: Result<Model<ResultBody>, ApiError>,
 ) -> Answer {
     person.needs(rights::NODE_WORK)?;
     let id = job_id(&id)?;
-    let Json(body) = body?;
-    let from = body["node"].as_str().unwrap_or_default().to_string();
-    let outcome = if let Some(hash) = body["hash"].as_str() {
-        Outcome::Hashed(hash.to_string())
-    } else if body.get("enrichment").is_some_and(|e| !e.is_null()) {
-        let enrichment = Enrichment::from_value(&from_json(&body["enrichment"])?)
-            .map_err(|e| ApiError::BadRequest(e.to_string()))?;
-        let version = body["model_version"].as_str().map(str::to_string);
-        Outcome::Enriched(Box::new(enrichment), version)
-    } else {
-        return Err(ApiError::BadRequest(
-            "a result carries `enrichment` or `hash`".to_string(),
-        ));
+    let Model(body) = body?;
+    let outcome = match (body.hash, body.enrichment) {
+        (Some(hash), _) => Outcome::Hashed(hash),
+        (None, Some(enrichment)) => Outcome::Enriched(Box::new(enrichment), body.model_version),
+        (None, None) => {
+            return Err(ApiError::BadRequest(
+                "a result carries `enrichment` or `hash`".to_string(),
+            ));
+        }
     };
-    answer(node, id, from, outcome).await
+    accept(node, id, body.node, outcome).await
 }
 
 /// `POST /api/v1/jobs/{id}/fail`: `{node, reason}`; `204`, or `409` when the node no longer holds it.
@@ -204,15 +216,15 @@ async fn fail(
     State(node): State<Shared>,
     person: Person,
     Path(id): Path<String>,
-    body: Result<Json<Json_>, JsonRejection>,
+    body: Result<Model<FailBody>, ApiError>,
 ) -> Answer {
     person.needs(rights::NODE_WORK)?;
     let id = job_id(&id)?;
-    let (_, asked) = parse_body::<FailBody>(body)?;
-    answer(node, id, asked.node, Outcome::Failed(asked.reason)).await
+    let Model(asked) = body?;
+    accept(node, id, asked.node, Outcome::Failed(asked.reason)).await
 }
 
-async fn answer(node: Shared, id: i64, from: String, outcome: Outcome) -> Answer {
+async fn accept(node: Shared, id: i64, from: String, outcome: Outcome) -> Answer {
     blocking(move || {
         let built = node.built();
         let scheduler = node.scheduler();

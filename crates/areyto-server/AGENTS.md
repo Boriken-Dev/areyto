@@ -8,7 +8,8 @@ inside the package and is self-contained. Development documentation lives with t
 Feature `postgres` (off by default): a catalog on PostgreSQL, forwarding to `areyto-core/postgres`; without it a
 `postgres://` location is refused as unsupported when the catalog opens. MSRV: Rust 1.100. Depends on `areyto-api`, `areyto-core`, Guatiao (with its loader),
 `guatiao-serde`, `guatiao-intake`, coqui-access (`coqui-access`, `-acl`, `-key`, `-kit`, `-password`), anycfg, axum 0.8,
-tokio, clap, serde, serde_json and base64. No `unsafe`.
+tokio, clap, serde (query strings), serde_json (JSON through guatiao-serde's bridge, the worker's client) and
+base64. No `unsafe`.
 
 ## The binary
 
@@ -141,14 +142,14 @@ pub fn audience_text(&Audience) -> String;   // "everyone" | "managers" | "owner
 pub fn audience_of(&str) -> Option<Audience>;
 pub struct Feed;   // a connection of its own that keeps events
 impl Feed { pub fn new(store: SqlStore) -> Feed;
-            pub fn publish(&self, audience: &Audience, event: &serde_json::Value) -> Result<i64, String>; }
+            pub fn publish(&self, audience: &Audience, event: &Happening) -> Result<i64, String>; }
 pub fn share(node: &Arc<Node>, writer: SqlStore, reader: Option<SqlStore>) -> Result<(), String>;
 ```
 
 - `serve` calls `share` on PostgreSQL only (`reader` with `web`): `Node::send` then keeps each event through the feed
-  (`SqlStore::put_event`, which `NOTIFY`s `areyto_events` with the id in the same transaction) and delivers nothing
-  itself. The reader's thread (`areyto-events`) listens first, reads the last id, then delivers each announced row
-  once, in the order heard, with `seq` = the row's id; on `Reconnected`/`Lagged` it reads every row above the last
+  (`SqlStore::put_event`, the event in the wire encoding, which `NOTIFY`s `areyto_events` with the id in the same
+  transaction) and delivers nothing itself. The reader's thread (`areyto-events`) listens first, reads the last id,
+  then delivers each announced row's value once, in the order heard, with `seq` = the row's id; on `Reconnected`/`Lagged` it reads every row above the last
   it delivered. Ids from other schemas on the channel are read and ignored. It prunes rows older than `KEPT`.
 - On SQLite nothing is shared: events are numbered from 1 in process, as before.
 
@@ -218,15 +219,20 @@ impl Access {
   (`put_node`) before it listens.
 - `base()` is where the node reaches itself (loopback for a wildcard bind): play targets' inputs. `public_base()`
   is `set_public_url`'s, else `base()`: the URLs handed to clients.
-- `send(Audience, &json)` numbers an event (`seq`, from 1) and sends it; `Audience::{Everyone, Owner(person),
+- `send(Audience, &Happening)` numbers an event (`seq`, from 1) and sends it; `Audience::{Everyone, Owner(person),
   Managers}`, `hears(person, rights)`: an owner's events reach the owner and `manage` holders. After
   `share_events(Feed)` (once) it keeps the event in the catalog instead, and every web process delivers it with its
-  catalog id as `seq`; a failure to keep it is logged.
+  catalog id as `seq`; a failure to keep it is logged. `Happening` (`ToValue`, tagged by `type`): `ItemAdded { item }`
+  (`item.added`), `ItemChanged { item }`, `TaskDone { task, state }`, `PlayState { session, item, state }`,
+  `PlayProgress { session, item, done, of }`, `PlayEnded { session, item }`, `PlayFailed { session, item, reason }`,
+  `Lagged { missed }`. An event reaches the listeners as `Event { seq, audience, text }`, `text` its JSON rendered
+  once with `seq` for every client.
 - Sessions are `Kept { owner, item, ticket, session }` under a random id (`new_id()`, 32 hex digits).
   `session_states(person, manages)` answers the ones the person may see and forgets an ended or failed one after
   answering it; `stop_session(id, person, manages)` sends `cancel`, drops it and revokes its ticket.
-- Tasks: `task_started(id, kind, about)`, `task_finished(id, Ok(report) | Err(why))` (sends `task.done` to
-  managers), `task(id)`; the last `TASKS_KEPT` (256) finished ones are kept. `scanning()` holds scans to one.
+- Tasks: `task_started(id, kind, about: Map)`, `task_finished(id, Ok(report: Value) | Err(why))` (sends
+  `task.done` to managers), `task(id) -> Option<Task>`; `Task { task, kind, state, about (flattened), report, error }`
+  (`ToValue`); the last `TASKS_KEPT` (256) finished ones are kept. `scanning()` holds scans to one.
 - `Tickets` (`node.tickets`): signed, not remembered. A ticket is base64url (no padding) of version 1, the expiry
   (u64 ms since the epoch, big-endian), a 16-byte random name, the person's id (readable by whoever holds it) and
   HMAC-SHA256 under the catalog's key over the version, expiry, name, person and item (each length-prefixed). The key
@@ -238,10 +244,14 @@ impl Access {
   ticket) -> Result<(), String>` records its name and expiry in the family `tickets::REVOKED` (`ticket_revoked`),
   which every process checks, and forgets revocations of expired tickets. `Node::issue_ticket`, `check_ticket` and
   `revoke_ticket` (logs a failure) lock the node's catalog for them. `tickets::random_hex(n)`.
-- `ApiError::{BadRequest, Unauthorized, Forbidden(right), NotFound, Conflict, Provider, Internal}` → 400, 401,
-  403, 404, 409, 502, 500, body `{"error": "<why>", "code": "<code>"}` (`right` too on 403; `WWW-Authenticate:
-  Bearer` on 401); `code()` is `bad_request`, `unauthorized`, `forbidden`, `not_found`, `conflict`,
-  `provider_failed`, `internal`. From `areyto_core::Error`: `Invalid` 400, `NotFound` 404, `Provider` 502.
+- `ApiError::{BadRequest, Unauthorized, Forbidden(right), NotFound, NotAcceptable, Conflict,
+  UnsupportedMediaType(media), Provider, Internal}` → 400, 401, 403, 404, 406, 409, 415, 502, 500, answered as a
+  `Refusal { error, code, right, supported }` (`ToValue`; `right` on 403, `supported` (the media types) on 406 and
+  415; `WWW-Authenticate: Bearer` on 401) in the negotiated format; `code()` is `bad_request`, `unauthorized`,
+  `forbidden`, `not_found`, `not_acceptable`, `conflict`, `unsupported_media_type`, `provider_failed`, `internal`.
+  `Refusal::of(&ApiError)`, `Refusal::of_status(status, text)` (a refusal no route made). From
+  `areyto_core::Error`: `Invalid` 400, `NotFound` 404, `Provider` 502.
+- `forms::Group { section, fields }` is `ToValue`.
 - `forms::provider(host, id)` and `forms::of_family(name)` answer a form and its schema; `forms::layout` the groups.
 
 ## HTTP (`api`)
@@ -249,8 +259,34 @@ impl Access {
 `api::router(Arc<Node>) -> Router`; `api::Running::start(node, listen) -> io::Result<Running>` serves on its own
 thread (`addr()`, `url()`, `wait()`; dropping it stops the server) and sets the node's base URL.
 `api::item_ref(id)` is an item's ref (base64url of its id, no padding), the only form a path names an item by;
-`item_id(ref)` reverses it; `item_json(&Item)` adds `ref`. `escape(text)` escapes a query value; `scrub(text)`
-replaces every `ticket=` value with `…`; `to_json`/`from_json` convert values.
+`item_id(ref)` reverses it; `Referenced { item (flattened), reference ("ref") }` (`ToValue`, `From<Item>`) is an
+item or part as answered. `escape(text)` escapes a query value; `scrub(text)` replaces every `ticket=` value with
+`…`; `to_json<T: Walk>(&T) -> serde_json::Value` and `from_json(&serde_json::Value) -> Result<Value, ApiError>` are
+one-step bridges for a client built on `serde_json` (the worker), not used by the routes.
+
+### Formats (`negotiate`)
+
+Every answer is a model (a `ToValue` type or a Guatiao value) rendered once, and every body a model read once:
+
+| Media type | Format |
+| --- | --- |
+| `application/json` | JSON; the default |
+| `application/vnd.guatiao.wire` | Guatiao's wire encoding, as the catalog keeps models (`areyto_core::wire`) |
+| `application/yaml` | YAML (guatiao-serde) |
+
+- Answers by `Accept`: the highest `q` wins, the first named among equals; `*/*`, `application/*` and no `Accept`
+  are JSON; `q=0` excludes. One naming only other types is 406 (a `Refusal` in JSON, `supported` listing the three)
+  before a model route runs; the byte routes (a stream, a tile, the event stream) answer bytes whatever it says, and
+  a refusal of theirs falls back to JSON. A rendered answer has `Content-Type` and `Vary: Accept`.
+- Bodies by `Content-Type` (parameters ignored): none means JSON; another type is 415 with `supported`; a body that
+  is not the route's model is 400 naming why.
+- TOML is not offered: a TOML document is a table and has no null, and answers hold nulls.
+- JSON numbers are written as before: an integer exactly, anything else as the nearest `f64` (serde_json's
+  spelling). A map's keys come in the model's order, not sorted.
+- `negotiate::{Format::{Json, Wire, Yaml}, Format::ALL, media_type(), named(media), supported(), render(&T: Walk),
+  read::<T: FromWalk>(bytes)}`, `chosen(&HeaderMap) -> Option<Format>`, `answer(model)`, `answer_with(status,
+  model)`, the extractor `Model<T: FromWalk>(pub T)`, and the middleware `acceptable` (406 before a route) and
+  `render` (writes the model).
 
 `GET /healthz` answers 200 `{"status": "ok"}` while the process answers. `GET /readyz` answers 200 `{status:
 "ready", node, roles, leader, busy}` when the catalog reads (`busy` while a scan holds it), else 503 `{status:
@@ -259,8 +295,8 @@ replaces every `ticket=` value with `…`; `to_json`/`from_json` convert values.
 
 Every other route needs `Authorization: Bearer <key>` (the scheme in any case), except a stream with `?ticket=`. The
 right each needs is in brackets. `{ref}` is an item's ref. Every refusal, axum's own included and an unknown route,
-is `{"error", "code"}` JSON; every answer has `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` and
-`Cache-Control: no-store` unless the route sets its own.
+is a `Refusal` `{"error", "code"}` in the negotiated format; every answer has `X-Content-Type-Options: nosniff`,
+`Referrer-Policy: no-referrer` and `Cache-Control: no-store` unless the route sets its own.
 
 | Route | Answer |
 | --- | --- |
@@ -283,7 +319,7 @@ is `{"error", "code"}` JSON; every answer has `X-Content-Type-Options: nosniff`,
 | `GET /api/v1/map?q=&zoom=&box=w,s,e,n` [list] | `{zoom, clusters: [{x, y, count, lat, lon}]}` |
 | `GET /api/v1/tiles` [list] | `{sets: [{set, id, title, format, min_zoom, max_zoom, attribution, offline}]}` |
 | `GET /api/v1/tiles/{set}/{z}/{x}/{y}` [list] | that set's tile, `Cache-Control: private, max-age=3600` |
-| `GET /api/v1/events` [list] | a WebSocket of JSON events, each with `seq`: `item.added`, `item.changed` (`item` a ref); to managers `task.done`; to a session's owner and managers `play.state`, `play.progress`, `play.ended`, `play.failed` (`session`, `item`); `lagged` `{missed}` to one that fell behind; pinged every 30 s |
+| `GET /api/v1/events` [list] | a WebSocket of JSON text events (whatever `Accept` says), each with `seq`: `item.added`, `item.changed` (`item` a ref); to managers `task.done`; to a session's owner and managers `play.state`, `play.progress`, `play.ended`, `play.failed` (`session`, `item`); `lagged` `{missed}` to one that fell behind; pinged every 30 s |
 
 Worker routes, each [node.work]. A job's answer is taken only from the node holding its claim; any other gets 409 and
 the next holder's answer stands.

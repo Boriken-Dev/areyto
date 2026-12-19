@@ -1,39 +1,45 @@
-//! The HTTP API under `/api/v1`, JSON in and out.
+//! The HTTP API under `/api/v1`: models in and out, in the format a request negotiates ([`crate::negotiate`]:
+//! JSON by default, Guatiao's wire encoding, YAML).
 //!
 //! Every route needs a person: `Authorization: Bearer <key>`. A stream also takes the ticket
 //! its URL carries (`?ticket=`), which is all a player or a play target holds. Bytes are proxied:
 //! a client never reaches a source. An item is named in a path by its ref ([`item_ref`]), and
-//! every refusal is `{"error", "code"}` JSON.
+//! every refusal is a [`Refusal`](crate::error::Refusal), `{"error", "code"}`.
 
 use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
 use core::net::SocketAddr;
 use core::time::Duration;
 
-use areyto_api::guatiao::{Map, ToValue, Value};
+use areyto_api::facets::FacetValue;
+use areyto_api::guatiao::{FromValue, Map, ToValue, Value, Walk};
 use areyto_api::kinds::play_target::{Input, SessionState};
+use areyto_api::models::Notice;
 use areyto_api::{ByteStream, PlayEvents};
 use areyto_core::library::Library;
-use areyto_core::play::{self, Opening};
+use areyto_core::places::Cluster;
+use areyto_core::play::{self, Offer, Opening};
 use areyto_core::query::{Query, Term, text};
-use areyto_core::{Item, Store};
+use areyto_core::{FacetCount, Item, Store};
+use axum::Router;
 use axum::body::Body;
-use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
+use axum::extract::rejection::{PathRejection, QueryRejection};
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{FromRequestParts, Path, Query as Params, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
-use axum::{Json, Router};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use guatiao_serde::{Presentation, text as formats};
-use serde_json::{Value as Json_, json};
+use guatiao_serde::{Presentation, Walked};
 
 use crate::access::{Who, rights};
 use crate::error::ApiError;
-use crate::node::{Audience, Kept, Node, SourceSetting, family};
+use crate::forms::Group;
+use crate::negotiate::{Format, Model, answer, answer_with};
+use crate::node::{Audience, Happening, Kept, Node, SourceSetting, family};
+use crate::plugins::{PluginProvider, ScanSummary};
 
 extern crate alloc;
 
@@ -48,10 +54,9 @@ pub const PAGE: usize = 100;
 pub const CHUNK: usize = 64 * 1024;
 /// How often the event stream pings a quiet client.
 pub const PING: Duration = Duration::from_secs(30);
-/// The most of a refusal's text body read to turn it into JSON.
-const REFUSAL: usize = 16 * 1024;
 
-/// The API's routes over `node`.
+/// The API's routes over `node`. The routes answering models refuse an `Accept` they cannot meet before they run;
+/// the byte routes (a stream, a tile, the event stream) answer bytes whatever it says.
 pub fn router(node: Shared) -> Router {
     Router::new()
         .route("/api/v1/plugins", get(plugins))
@@ -74,19 +79,21 @@ pub fn router(node: Shared) -> Router {
         .route("/api/v1/items/{id}", get(item))
         .route("/api/v1/items/{id}/parts", get(parts))
         .route("/api/v1/items/{id}/ticket", post(ticket))
-        .route("/api/v1/items/{id}/stream", get(stream))
         .route("/api/v1/items/{id}/targets", get(targets))
         .route("/api/v1/items/{id}/play", post(start_play))
         .route("/api/v1/sessions", get(sessions))
         .route("/api/v1/sessions/{id}", axum::routing::delete(stop_session))
         .route("/api/v1/map", get(map))
         .route("/api/v1/tiles", get(tile_sets))
-        .route("/api/v1/tiles/{set}/{z}/{x}/{y}", get(tile))
-        .route("/api/v1/events", get(events))
         .merge(crate::health::routes())
         .merge(nodes::routes())
+        .route_layer(axum::middleware::from_fn(crate::negotiate::acceptable))
+        .route("/api/v1/items/{id}/stream", get(stream))
+        .route("/api/v1/tiles/{set}/{z}/{x}/{y}", get(tile))
+        .route("/api/v1/events", get(events))
         .fallback(no_route)
-        .layer(axum::middleware::map_response(refusals_as_json))
+        .layer(axum::middleware::from_fn(crate::negotiate::render))
+        .layer(axum::middleware::map_response(guarded))
         .with_state(node)
 }
 
@@ -94,29 +101,10 @@ async fn no_route() -> ApiError {
     ApiError::NotFound("such route".to_string())
 }
 
-/// The code a refusal with `status` carries when no route set one.
-fn code_of(status: StatusCode) -> &'static str {
-    match status.as_u16() {
-        401 => "unauthorized",
-        403 => "forbidden",
-        404 => "not_found",
-        405 => "method_not_allowed",
-        409 => "conflict",
-        413 => "too_large",
-        415 => "unsupported_media_type",
-        416 => "range_not_satisfiable",
-        502 => "provider_failed",
-        500..=599 => "internal",
-        _ => "bad_request",
-    }
-}
-
 /// Every answer: no sniffing, no referrer (a stream URL carries a ticket), not cached unless the
-/// route says so; and a refusal that is not JSON (axum's own: a bad body, a wrong method) turned
-/// into `{"error", "code"}`.
-async fn refusals_as_json(response: Response) -> Response {
-    let (mut parts, body) = response.into_parts();
-    let headers = &mut parts.headers;
+/// route says so.
+async fn guarded(mut response: Response) -> Response {
+    let headers = response.headers_mut();
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
@@ -128,39 +116,7 @@ async fn refusals_as_json(response: Response) -> Response {
     if !headers.contains_key(header::CACHE_CONTROL) {
         headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     }
-    let is_json = headers
-        .get(header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.starts_with("application/json"));
-    if !(parts.status.is_client_error() || parts.status.is_server_error()) || is_json {
-        return Response::from_parts(parts, body);
-    }
-    let text = axum::body::to_bytes(body, REFUSAL)
-        .await
-        .map(|b| String::from_utf8_lossy(&b).trim().to_string())
-        .unwrap_or_default();
-    let text = if text.is_empty() {
-        parts
-            .status
-            .canonical_reason()
-            .unwrap_or("refused")
-            .to_lowercase()
-    } else {
-        text
-    };
-    let body = json!({ "error": text, "code": code_of(parts.status) }).to_string();
-    parts.headers.remove(header::CONTENT_LENGTH);
-    parts.headers.insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static("application/json"),
-    );
-    Response::from_parts(parts, Body::from(body))
-}
-
-impl From<JsonRejection> for ApiError {
-    fn from(e: JsonRejection) -> Self {
-        ApiError::BadRequest(e.body_text())
-    }
+    response
 }
 
 impl From<PathRejection> for ApiError {
@@ -175,28 +131,20 @@ impl From<QueryRejection> for ApiError {
     }
 }
 
-/// A value as JSON.
-pub fn to_json<T: ToValue>(model: &T) -> Json_ {
-    model
-        .to_value()
-        .ok()
-        .and_then(|v| formats::json::to_string(&v, Presentation::default()).ok())
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or(Json_::Null)
+/// A model as a `serde_json` value, in one step: for a client that builds its requests with `serde_json` (the
+/// worker). `null` for a model with no JSON form.
+pub fn to_json<T: Walk + ?Sized>(model: &T) -> serde_json::Value {
+    serde_json::to_value(Walked::new(model, Presentation::new())).unwrap_or_default()
 }
 
-/// JSON as a value.
+/// A `serde_json` value as a Guatiao value, in one step: for a client that reads answers with `serde_json` (the
+/// worker).
 ///
 /// # Errors
 ///
 /// [`ApiError::BadRequest`] for JSON with no value form.
-pub fn from_json(json: &Json_) -> Result<Value, ApiError> {
-    formats::json::from_str(
-        &json.to_string(),
-        areyto_api::guatiao::Alloc::rust(),
-        Presentation::default(),
-    )
-    .map_err(|e| ApiError::BadRequest(e.to_string()))
+pub fn from_json(json: &serde_json::Value) -> Result<Value, ApiError> {
+    guatiao_serde::from_serde(json).map_err(|e| ApiError::BadRequest(e.to_string()))
 }
 
 /// An item's ref: its id as base64url without padding, the one form a path names it by. Ids hold
@@ -218,13 +166,23 @@ pub fn item_id(item: &str) -> Result<String, ApiError> {
         .ok_or_else(|| ApiError::NotFound(format!("item {item}")))
 }
 
-/// An item as JSON, with its `ref`.
-pub fn item_json(item: &Item) -> Json_ {
-    let mut out = to_json(item);
-    if let Some(object) = out.as_object_mut() {
-        object.insert("ref".to_string(), item_ref(&item.id).into());
+/// An item or a part as the API answers it: the item's own keys and the `ref` a path names it by.
+#[derive(Debug, Clone, PartialEq, ToValue)]
+#[map(crate = ::areyto_api::guatiao)]
+pub struct Referenced {
+    /// The item.
+    #[map(flatten)]
+    pub item: Item,
+    /// Its ref ([`item_ref`]).
+    #[map(rename = "ref")]
+    pub reference: String,
+}
+
+impl From<Item> for Referenced {
+    fn from(item: Item) -> Referenced {
+        let reference = item_ref(&item.id);
+        Referenced { item, reference }
     }
-    out
 }
 
 /// Text as one URL query value or path segment: every byte but the unreserved ones escaped.
@@ -247,6 +205,13 @@ async fn blocking<T: Send + 'static>(
     tokio::task::spawn_blocking(work)
         .await
         .map_err(|e| ApiError::Internal(e.to_string()))?
+}
+
+/// A model's value, for a record or an answer that holds it as one.
+fn valued<T: ToValue + ?Sized>(model: &T) -> Result<Value, ApiError> {
+    model
+        .to_value()
+        .map_err(|e| ApiError::Internal(e.to_string()))
 }
 
 /// The person a request's key names, with their rights.
@@ -301,8 +266,13 @@ impl FromRequestParts<Shared> for Person {
     }
 }
 
-fn json(value: Json_) -> Response {
-    Json(value).into_response()
+/// `GET /api/v1/plugins`.
+#[derive(Debug, ToValue)]
+#[map(crate = ::areyto_api::guatiao)]
+struct Plugins {
+    scan: ScanSummary,
+    providers: Vec<PluginProvider>,
+    notices: Vec<String>,
 }
 
 async fn plugins(State(node): State<Shared>, person: Person) -> Answer {
@@ -310,22 +280,21 @@ async fn plugins(State(node): State<Shared>, person: Person) -> Answer {
     let built = node.built();
     let mut notices = built.assembled.notices.clone();
     notices.extend(built.notices.iter().cloned());
-    Ok(json(json!({
-        "scan": to_json(node.host().summary()),
-        "providers": node.host().providers().iter().map(to_json).collect::<Vec<_>>(),
-        "notices": notices,
-    })))
+    Ok(answer(Plugins {
+        scan: node.host().summary().clone(),
+        providers: node.host().providers(),
+        notices,
+    }))
 }
 
 async fn put_provider_settings(
     State(node): State<Shared>,
     person: Person,
     Path(id): Path<String>,
-    body: Result<Json<Json_>, JsonRejection>,
+    body: Result<Model<Value>, ApiError>,
 ) -> Answer {
     person.needs(rights::MANAGE)?;
-    let Json(body) = body?;
-    let value = from_json(&body)?;
+    let Model(value) = body?;
     blocking(move || {
         node.check_provider(&id, &value)?;
         node.store().put_setting(family::PROVIDER, &id, &value)?;
@@ -333,6 +302,17 @@ async fn put_provider_settings(
         Ok(StatusCode::NO_CONTENT.into_response())
     })
     .await
+}
+
+/// A settings form: guatiao-intake's form, the schema, the layout a client draws, and for a provider its current
+/// settings (null when none).
+#[derive(Debug, ToValue)]
+#[map(crate = ::areyto_api::guatiao)]
+struct Form {
+    form: Value,
+    schema: Value,
+    layout: Vec<Group>,
+    settings: Option<Value>,
 }
 
 async fn provider_form(
@@ -343,16 +323,22 @@ async fn provider_form(
     person.needs(rights::MANAGE)?;
     blocking(move || {
         let current = node.store().setting(family::PROVIDER, &id)?;
-        let answer = match crate::forms::provider(node.host(), &id)? {
-            Some((form, schema)) => json!({
-                "form": to_json(&form),
-                "schema": to_json(&schema),
-                "layout": layout_json(&schema, &form),
-                "settings": current.as_ref().map(to_json),
-            }),
-            None => json!({ "form": null, "schema": null, "layout": [], "settings": null }),
+        let settings = Some(current.unwrap_or_else(Value::null));
+        let form = match crate::forms::provider(node.host(), &id)? {
+            Some((form, schema)) => Form {
+                layout: crate::forms::layout(&schema, &form),
+                form,
+                schema,
+                settings,
+            },
+            None => Form {
+                form: Value::null(),
+                schema: Value::null(),
+                layout: Vec::new(),
+                settings,
+            },
         };
-        Ok(json(answer))
+        Ok(answer(form))
     })
     .await
 }
@@ -365,30 +351,28 @@ async fn family_form(
     person.needs(rights::MANAGE)?;
     drop(node);
     let (form, schema) = crate::forms::of_family(&name)?;
-    Ok(json(json!({
-        "form": to_json(&form),
-        "schema": to_json(&schema),
-        "layout": layout_json(&schema, &form),
-    })))
+    Ok(answer(Form {
+        layout: crate::forms::layout(&schema, &form),
+        form,
+        schema,
+        settings: None,
+    }))
 }
 
-fn layout_json(schema: &Value, form: &Value) -> Json_ {
-    crate::forms::layout(schema, form)
-        .into_iter()
-        .map(|g| json!({ "section": g.section, "fields": g.fields }))
-        .collect()
+/// `GET /api/v1/sources`: each source's settings record by id, and the sources that could not be built.
+#[derive(Debug, ToValue)]
+#[map(crate = ::areyto_api::guatiao)]
+struct Sources {
+    sources: BTreeMap<String, Value>,
+    notices: Vec<String>,
 }
 
 async fn sources(State(node): State<Shared>, person: Person) -> Answer {
     person.needs(rights::MANAGE)?;
     blocking(move || {
-        let list = node.store().settings(family::SOURCE)?;
+        let sources = node.store().settings(family::SOURCE)?.into_iter().collect();
         let notices = node.built().notices.clone();
-        let sources: BTreeMap<String, Json_> = list
-            .iter()
-            .map(|(id, v)| (id.clone(), to_json(v)))
-            .collect();
-        Ok(json(json!({ "sources": sources, "notices": notices })))
+        Ok(answer(Sources { sources, notices }))
     })
     .await
 }
@@ -397,19 +381,13 @@ async fn put_source(
     State(node): State<Shared>,
     person: Person,
     Path(id): Path<String>,
-    body: Result<Json<Json_>, JsonRejection>,
+    body: Result<Model<SourceSetting>, ApiError>,
 ) -> Answer {
     person.needs(rights::MANAGE)?;
-    let Json(body) = body?;
-    let value = from_json(&body)?;
+    let Model(setting) = body?;
     blocking(move || {
-        use areyto_api::guatiao::FromValue as _;
-        let setting =
-            SourceSetting::from_value(&value).map_err(|e| ApiError::BadRequest(e.to_string()))?;
         node.check_source(&setting)?;
-        let value = setting
-            .to_value()
-            .map_err(|e| ApiError::Internal(e.to_string()))?;
+        let value = valued(&setting)?;
         node.store().put_setting(family::SOURCE, &id, &value)?;
         node.rebuild()?;
         Ok(StatusCode::NO_CONTENT.into_response())
@@ -438,44 +416,52 @@ async fn delete_source(
     .await
 }
 
+/// `GET /api/v1/libraries`: every library's record.
+#[derive(Debug, ToValue)]
+#[map(crate = ::areyto_api::guatiao)]
+struct Libraries {
+    libraries: Vec<Value>,
+}
+
 async fn libraries(State(node): State<Shared>, person: Person) -> Answer {
     person.needs(rights::LIST)?;
     blocking(move || {
         let list = node.store().settings(family::LIBRARY)?;
-        Ok(json(json!({
-            "libraries": list.iter().map(|(_, v)| to_json(v)).collect::<Vec<_>>()
-        })))
+        Ok(answer(Libraries {
+            libraries: list.into_iter().map(|(_, v)| v).collect(),
+        }))
     })
     .await
 }
 
 async fn get_library(State(node): State<Shared>, person: Person, Path(id): Path<String>) -> Answer {
     person.needs(rights::LIST)?;
-    blocking(move || Ok(json(to_json(&node.library(&id)?)))).await
+    blocking(move || Ok(answer(node.library(&id)?))).await
 }
 
 async fn put_library(
     State(node): State<Shared>,
     person: Person,
     Path(id): Path<String>,
-    body: Result<Json<Json_>, JsonRejection>,
+    body: Result<Model<Library>, ApiError>,
 ) -> Answer {
     person.needs(rights::MANAGE)?;
-    let Json(body) = body?;
-    let value = from_json(&body)?;
+    let Model(mut library) = body?;
     blocking(move || {
-        use areyto_api::guatiao::FromValue as _;
-        let mut library =
-            Library::from_value(&value).map_err(|e| ApiError::BadRequest(e.to_string()))?;
         library.id = id.clone();
         node.check_library(&library)?;
-        let value = library
-            .to_value()
-            .map_err(|e| ApiError::Internal(e.to_string()))?;
+        let value = valued(&library)?;
         node.store().put_setting(family::LIBRARY, &id, &value)?;
         Ok(StatusCode::NO_CONTENT.into_response())
     })
     .await
+}
+
+/// `POST /api/v1/libraries/{id}/scans`: the task started.
+#[derive(Debug, ToValue)]
+#[map(crate = ::areyto_api::guatiao)]
+struct Started {
+    task: String,
 }
 
 async fn scan(State(node): State<Shared>, person: Person, Path(id): Path<String>) -> Answer {
@@ -485,7 +471,9 @@ async fn scan(State(node): State<Shared>, person: Person, Path(id): Path<String>
         move || {
             let library = node.library(&id)?;
             let task = node.new_id()?;
-            node.task_started(&task, "scan", json!({ "library": id }));
+            let mut about = Map::new();
+            about.set("library", id.as_str());
+            node.task_started(&task, "scan", about);
             let worker = Arc::clone(&node);
             let named = task.clone();
             std::thread::Builder::new()
@@ -500,17 +488,40 @@ async fn scan(State(node): State<Shared>, person: Person, Path(id): Path<String>
     })
     .await?;
     let location = format!("/api/v1/tasks/{task}");
-    let mut response = (StatusCode::ACCEPTED, Json(json!({ "task": task }))).into_response();
+    let mut response = answer_with(StatusCode::ACCEPTED, Started { task });
     if let Ok(v) = HeaderValue::from_str(&location) {
         response.headers_mut().insert(header::LOCATION, v);
     }
     Ok(response)
 }
 
+/// What a scan reports: the refs of its new and changed items, its counts and notices, and its jobs.
+#[derive(Debug, ToValue)]
+#[map(crate = ::areyto_api::guatiao)]
+struct ScanAnswer {
+    new: Vec<String>,
+    changed: Vec<String>,
+    unchanged: usize,
+    gone: usize,
+    unrecognised: usize,
+    notices: Vec<Notice>,
+    jobs: JobCounts,
+}
+
+/// The jobs a scan queued, and of those it ran, how many were done, failed or blocked.
+#[derive(Debug, ToValue)]
+#[map(crate = ::areyto_api::guatiao)]
+struct JobCounts {
+    queued: usize,
+    done: usize,
+    failed: usize,
+    blocked: usize,
+}
+
 /// Scans `library` and queues the enrichment jobs of its new and changed items, running them when this process
 /// works ([`Node::works`]); one scan at a time. The report: `{new, changed, unchanged, gone, unrecognised, notices,
 /// jobs: {queued, done, failed, blocked}}`.
-fn run_scan(node: &Node, library: &Library) -> Result<Json_, ApiError> {
+fn run_scan(node: &Node, library: &Library) -> Result<Value, ApiError> {
     let _one = node.scanning();
     let built = node.built();
     let providers = built.providers();
@@ -533,31 +544,36 @@ fn run_scan(node: &Node, library: &Library) -> Result<Json_, ApiError> {
     for id in &report.new {
         node.send(
             Audience::Everyone,
-            &json!({ "type": "item.added", "item": item_ref(id) }),
+            &Happening::ItemAdded { item: item_ref(id) },
         );
     }
     for id in &report.changed {
         node.send(
             Audience::Everyone,
-            &json!({ "type": "item.changed", "item": item_ref(id) }),
+            &Happening::ItemChanged { item: item_ref(id) },
         );
     }
     let refs = |ids: &[String]| ids.iter().map(|id| item_ref(id)).collect::<Vec<_>>();
-    Ok(json!({
-        "new": refs(&report.new),
-        "changed": refs(&report.changed),
-        "unchanged": report.unchanged,
-        "gone": report.gone,
-        "unrecognised": report.unrecognised,
-        "notices": report.notices.iter().map(to_json).collect::<Vec<_>>(),
-        "jobs": { "queued": queued, "done": run.done, "failed": run.failed, "blocked": run.blocked },
-    }))
+    valued(&ScanAnswer {
+        new: refs(&report.new),
+        changed: refs(&report.changed),
+        unchanged: report.unchanged,
+        gone: report.gone,
+        unrecognised: report.unrecognised,
+        notices: report.notices,
+        jobs: JobCounts {
+            queued,
+            done: run.done,
+            failed: run.failed,
+            blocked: run.blocked,
+        },
+    })
 }
 
 async fn task(State(node): State<Shared>, person: Person, Path(id): Path<String>) -> Answer {
     person.needs(rights::MANAGE)?;
     node.task(&id)
-        .map(json)
+        .map(answer)
         .ok_or_else(|| ApiError::NotFound(format!("task {id}")))
 }
 
@@ -571,6 +587,16 @@ struct Page {
 
 fn parsed(q: Option<&str>) -> Result<Query, ApiError> {
     q.map_or_else(|| Ok(Query::default()), |q| Ok(text::parse(q)?))
+}
+
+/// `GET /api/v1/items`: how many items the query matches, a page of them, their facet counts and views.
+#[derive(Debug, ToValue)]
+#[map(crate = ::areyto_api::guatiao)]
+struct Items {
+    total: usize,
+    items: Vec<Referenced>,
+    counts: Vec<FacetCount>,
+    views: Vec<String>,
 }
 
 async fn items(
@@ -589,20 +615,15 @@ async fn items(
         let mut items = Vec::new();
         for id in result.ids.iter().skip(offset).take(limit) {
             if let Some(item) = store.item(id)? {
-                items.push(item_json(&item));
+                items.push(Referenced::from(item));
             }
         }
-        let counts: Vec<Json_> = result
-            .counts
-            .iter()
-            .map(|c| json!({ "facet": c.facet, "value": c.value, "count": c.count }))
-            .collect();
-        Ok(json(json!({
-            "total": result.ids.len(),
-            "items": items,
-            "counts": counts,
-            "views": result.views,
-        })))
+        Ok(answer(Items {
+            total: result.ids.len(),
+            items,
+            counts: result.counts,
+            views: result.views,
+        }))
     })
     .await
 }
@@ -613,6 +634,24 @@ fn known(node: &Node, id: &str) -> Result<Item, ApiError> {
         .ok_or_else(|| ApiError::NotFound(format!("item {id}")))
 }
 
+/// `GET /api/v1/items/{id}`: the item, its facet values, and its parts' ids and refs.
+#[derive(Debug, ToValue)]
+#[map(crate = ::areyto_api::guatiao)]
+struct ItemAnswer {
+    item: Referenced,
+    values: Vec<FacetValue>,
+    parts: Vec<PartRef>,
+}
+
+/// A part named by its id and its ref.
+#[derive(Debug, ToValue)]
+#[map(crate = ::areyto_api::guatiao)]
+struct PartRef {
+    id: String,
+    #[map(rename = "ref")]
+    reference: String,
+}
+
 async fn item(State(node): State<Shared>, person: Person, Path(id): Path<String>) -> Answer {
     person.needs(rights::VIEW)?;
     let id = item_id(&id)?;
@@ -620,18 +659,28 @@ async fn item(State(node): State<Shared>, person: Person, Path(id): Path<String>
         let item = known(&node, &id)?;
         let store = node.store();
         let values = store.values(&id)?;
-        let parts: Vec<Json_> = store
+        let parts = store
             .parts(&id)?
             .into_iter()
-            .map(|p| json!({ "id": p.id, "ref": item_ref(&p.id) }))
+            .map(|p| PartRef {
+                reference: item_ref(&p.id),
+                id: p.id,
+            })
             .collect();
-        Ok(json(json!({
-            "item": item_json(&item),
-            "values": values.iter().map(to_json).collect::<Vec<_>>(),
-            "parts": parts,
-        })))
+        Ok(answer(ItemAnswer {
+            item: Referenced::from(item),
+            values,
+            parts,
+        }))
     })
     .await
+}
+
+/// `GET /api/v1/items/{id}/parts`.
+#[derive(Debug, ToValue)]
+#[map(crate = ::areyto_api::guatiao)]
+struct PartList {
+    parts: Vec<Referenced>,
 }
 
 async fn parts(State(node): State<Shared>, person: Person, Path(id): Path<String>) -> Answer {
@@ -640,17 +689,9 @@ async fn parts(State(node): State<Shared>, person: Person, Path(id): Path<String
     blocking(move || {
         known(&node, &id)?;
         let parts = node.store().parts(&id)?;
-        let parts: Vec<Json_> = parts
-            .iter()
-            .map(|p| {
-                let mut part = to_json(p);
-                if let Some(object) = part.as_object_mut() {
-                    object.insert("ref".to_string(), item_ref(&p.id).into());
-                }
-                part
-            })
-            .collect();
-        Ok(json(json!({ "parts": parts })))
+        Ok(answer(PartList {
+            parts: parts.into_iter().map(Referenced::from).collect(),
+        }))
     })
     .await
 }
@@ -672,6 +713,16 @@ fn issue(
         .map_err(ApiError::Internal)
 }
 
+/// `POST /api/v1/items/{id}/ticket`: the ticket, how many seconds it lasts, and the stream's URL and path.
+#[derive(Debug, ToValue)]
+#[map(crate = ::areyto_api::guatiao)]
+struct TicketAnswer {
+    ticket: String,
+    seconds: u64,
+    url: String,
+    path: String,
+}
+
 async fn ticket(State(node): State<Shared>, person: Person, Path(id): Path<String>) -> Answer {
     person.needs(rights::STREAM)?;
     let id = item_id(&id)?;
@@ -679,12 +730,12 @@ async fn ticket(State(node): State<Shared>, person: Person, Path(id): Path<Strin
         known(&node, &id)?;
         let (ticket, lasts) = node.issue_ticket(&id, &person.who.person)?;
         let path = stream_path(&id, &ticket);
-        Ok(json(json!({
-            "ticket": ticket,
-            "seconds": lasts.as_secs(),
-            "url": format!("{}{path}", node.public_base()),
-            "path": path,
-        })))
+        Ok(answer(TicketAnswer {
+            ticket,
+            seconds: lasts.as_secs(),
+            url: format!("{}{path}", node.public_base()),
+            path,
+        }))
     })
     .await
 }
@@ -855,6 +906,13 @@ async fn stream(
     Ok(response)
 }
 
+/// `GET /api/v1/items/{id}/targets`: the play targets that would take the item.
+#[derive(Debug, ToValue)]
+#[map(crate = ::areyto_api::guatiao)]
+struct Targets {
+    targets: Vec<Offer>,
+}
+
 async fn targets(State(node): State<Shared>, person: Person, Path(id): Path<String>) -> Answer {
     person.needs(rights::PLAY)?;
     let id = item_id(&id)?;
@@ -862,22 +920,20 @@ async fn targets(State(node): State<Shared>, person: Person, Path(id): Path<Stri
         let item = known(&node, &id)?;
         let built = node.built();
         let profile = node.play_profile(&person.who);
-        let offers = play::offers(built.providers(), &item, &person.rights, &profile)?;
-        Ok(json(
-            json!({ "targets": offers.iter().map(to_json).collect::<Vec<_>>() }),
-        ))
+        let targets = play::offers(built.providers(), &item, &person.rights, &profile)?;
+        Ok(answer(Targets { targets }))
     })
     .await
 }
 
 /// What starting a play session takes.
-#[derive(Debug, serde::Deserialize)]
+#[derive(Debug, FromValue)]
+#[map(crate = ::areyto_api::guatiao)]
 struct PlayBody {
     target: String,
-    #[serde(default)]
+    #[map(default)]
     destination: String,
-    #[serde(default)]
-    options: Option<Json_>,
+    options: Option<Map>,
 }
 
 /// `text` with every ticket a URL in it carries replaced by `…`: a target's reasons quote the
@@ -899,11 +955,11 @@ pub fn scrub(text: &str) -> String {
     out
 }
 
-/// A session's state as JSON, its reason scrubbed of tickets.
-fn state_json(state: &SessionState) -> Json_ {
+/// A session's state, its reason scrubbed of tickets.
+fn scrubbed(state: &SessionState) -> SessionState {
     let mut state = state.clone();
     state.reason = state.reason.as_deref().map(scrub);
-    to_json(&state)
+    state
 }
 
 /// Forwards a session's events to its owner (and managers) on the event stream.
@@ -916,13 +972,8 @@ struct Forward {
 }
 
 impl Forward {
-    fn send(&self, kind: &str, mut event: Json_) {
-        if let Some(object) = event.as_object_mut() {
-            object.insert("type".to_string(), kind.into());
-            object.insert("session".to_string(), self.session.clone().into());
-            object.insert("item".to_string(), self.item.clone().into());
-        }
-        self.node.send(Audience::Owner(self.owner.clone()), &event);
+    fn send(&self, event: &Happening) {
+        self.node.send(Audience::Owner(self.owner.clone()), event);
     }
 }
 
@@ -931,7 +982,11 @@ impl PlayEvents for Forward {
         &mut self,
         state: SessionState,
     ) -> Result<(), areyto_api::guatiao::library::ProviderError> {
-        self.send("play.state", json!({ "state": state_json(&state) }));
+        self.send(&Happening::PlayState {
+            session: self.session.clone(),
+            item: self.item.clone(),
+            state: scrubbed(&state),
+        });
         Ok(())
     }
     fn progress(
@@ -939,33 +994,47 @@ impl PlayEvents for Forward {
         done: u64,
         of: u64,
     ) -> Result<(), areyto_api::guatiao::library::ProviderError> {
-        self.send("play.progress", json!({ "done": done, "of": of }));
+        self.send(&Happening::PlayProgress {
+            session: self.session.clone(),
+            item: self.item.clone(),
+            done,
+            of,
+        });
         Ok(())
     }
     fn ended(&mut self) -> Result<(), areyto_api::guatiao::library::ProviderError> {
-        self.send("play.ended", json!({}));
+        self.send(&Happening::PlayEnded {
+            session: self.session.clone(),
+            item: self.item.clone(),
+        });
         Ok(())
     }
     fn failed(&mut self, reason: &str) -> Result<(), areyto_api::guatiao::library::ProviderError> {
-        self.send("play.failed", json!({ "reason": scrub(reason) }));
+        self.send(&Happening::PlayFailed {
+            session: self.session.clone(),
+            item: self.item.clone(),
+            reason: scrub(reason),
+        });
         Ok(())
     }
+}
+
+/// `POST /api/v1/items/{id}/play`: the session started.
+#[derive(Debug, ToValue)]
+#[map(crate = ::areyto_api::guatiao)]
+struct Opened {
+    session: String,
 }
 
 async fn start_play(
     State(node): State<Shared>,
     person: Person,
     Path(id): Path<String>,
-    body: Result<Json<PlayBody>, JsonRejection>,
+    body: Result<Model<PlayBody>, ApiError>,
 ) -> Answer {
     person.needs(rights::PLAY)?;
     let id = item_id(&id)?;
-    let Json(body) = body?;
-    let options = match &body.options {
-        Some(o) => Map::try_from(from_json(o)?)
-            .map_err(|_| ApiError::BadRequest("options must be a map".to_string()))?,
-        None => Map::new(),
-    };
+    let Model(body) = body?;
     blocking(move || {
         use areyto_api::PlayEvents as _;
         let item = known(&node, &id)?;
@@ -995,7 +1064,7 @@ async fn start_play(
                 expires_s: Some(lasts.as_secs()),
             },
             start: None,
-            options,
+            options: body.options.unwrap_or_default(),
         };
         let opened = play::open(
             &mut *node.store(),
@@ -1013,27 +1082,44 @@ async fn start_play(
                 session: opened,
             },
         );
-        Ok((StatusCode::CREATED, Json(json!({ "session": session }))).into_response())
+        Ok(answer_with(StatusCode::CREATED, Opened { session }))
     })
     .await
+}
+
+/// `GET /api/v1/sessions`.
+#[derive(Debug, ToValue)]
+#[map(crate = ::areyto_api::guatiao)]
+struct Sessions {
+    sessions: Vec<SessionAnswer>,
+}
+
+/// A session, its item's ref, and its state (null when the target would not say).
+#[derive(Debug, ToValue)]
+#[map(crate = ::areyto_api::guatiao)]
+struct SessionAnswer {
+    session: String,
+    item: String,
+    state: Value,
 }
 
 async fn sessions(State(node): State<Shared>, person: Person) -> Answer {
     person.needs(rights::PLAY)?;
     blocking(move || {
         let manages = person.rights.iter().any(|r| r == rights::MANAGE);
-        let states: Vec<Json_> = node
-            .session_states(&person.who.person, manages)
-            .into_iter()
-            .map(|(id, item, state)| {
-                json!({
-                    "session": id,
-                    "item": item_ref(&item),
-                    "state": state.as_ref().map(state_json),
-                })
-            })
-            .collect();
-        Ok(json(json!({ "sessions": states })))
+        let mut sessions = Vec::new();
+        for (id, item, state) in node.session_states(&person.who.person, manages) {
+            let state = match state {
+                Some(state) => valued(&scrubbed(&state))?,
+                None => Value::null(),
+            };
+            sessions.push(SessionAnswer {
+                session: id,
+                item: item_ref(&item),
+                state,
+            });
+        }
+        Ok(answer(Sessions { sessions }))
     })
     .await
 }
@@ -1064,6 +1150,14 @@ struct MapParams {
     bounds: Option<String>,
 }
 
+/// `GET /api/v1/map`: the zoom and its clusters.
+#[derive(Debug, ToValue)]
+#[map(crate = ::areyto_api::guatiao)]
+struct Clusters {
+    zoom: u8,
+    clusters: Vec<Cluster>,
+}
+
 async fn map(
     State(node): State<Shared>,
     person: Person,
@@ -1081,33 +1175,40 @@ async fn map(
             ));
         }
         let clusters = node.store().clusters(&query, p.zoom)?;
-        let cells: Vec<Json_> = clusters
-            .iter()
-            .map(|c| json!({ "x": c.x, "y": c.y, "count": c.count, "lat": c.lat, "lon": c.lon }))
-            .collect();
-        Ok(json(json!({ "zoom": p.zoom, "clusters": cells })))
+        Ok(answer(Clusters {
+            zoom: p.zoom,
+            clusters,
+        }))
     })
     .await
+}
+
+/// `GET /api/v1/tiles`: each set's description with its `set` id, or the `set` and the `error` describing it gave.
+#[derive(Debug, ToValue)]
+#[map(crate = ::areyto_api::guatiao)]
+struct TileSets {
+    sets: Vec<Map>,
 }
 
 async fn tile_sets(State(node): State<Shared>, person: Person) -> Answer {
     person.needs(rights::LIST)?;
     blocking(move || {
         let built = node.built();
-        let sets: Vec<Json_> = built
-            .assembled
-            .tiles
-            .iter()
-            .map(|(id, tiles)| match tiles.describe() {
-                Ok(info) => {
-                    let mut set = to_json(&info);
-                    set["set"] = id.clone().into();
+        let mut sets = Vec::new();
+        for (id, tiles) in &built.assembled.tiles {
+            let mut set = match tiles.describe() {
+                Ok(info) => Map::try_from(valued(&info)?)
+                    .map_err(|_| ApiError::Internal(format!("tile set {id}: not a map")))?,
+                Err(e) => {
+                    let mut set = Map::new();
+                    set.set("error", e.to_string());
                     set
                 }
-                Err(e) => json!({ "set": id, "error": e.to_string() }),
-            })
-            .collect();
-        Ok(json(json!({ "sets": sets })))
+            };
+            set.set("set", id.as_str());
+            sets.push(set);
+        }
+        Ok(answer(TileSets { sets }))
     })
     .await
 }
@@ -1149,8 +1250,8 @@ async fn events(State(node): State<Shared>, person: Person, upgrade: WebSocketUp
     Ok(upgrade.on_upgrade(move |socket| relay(socket, receiver, person)))
 }
 
-/// Sends `person` the events they hear; a client that falls behind hears `lagged` with how many
-/// it missed. A quiet socket is pinged every [`PING`]; a close or a read error ends it.
+/// Sends `person` the events they hear, each as the JSON text it was rendered as once; a client that falls behind
+/// hears `lagged` with how many it missed. A quiet socket is pinged every [`PING`]; a close or a read error ends it.
 async fn relay(
     mut socket: WebSocket,
     mut receiver: tokio::sync::broadcast::Receiver<Arc<crate::node::Event>>,
@@ -1169,7 +1270,10 @@ async fn relay(
                     event.text.clone()
                 }
                 Err(RecvError::Lagged(missed)) => {
-                    json!({ "type": "lagged", "missed": missed }).to_string()
+                    match Format::Json.render(&Happening::Lagged { missed }) {
+                        Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+                        Err(_) => continue,
+                    }
                 }
                 Err(RecvError::Closed) => return,
             },

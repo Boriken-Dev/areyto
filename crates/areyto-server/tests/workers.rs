@@ -264,9 +264,13 @@ fn a_worker_without_the_source_reads_through_the_stream() {
         .expect("the item");
     let shown = lab
         .get(&format!("/api/v1/items/{}", support::item_ref(&item.id)))
-        .text();
+        .json();
     assert!(
-        shown.contains(r#""source":"enricher:words-npu","value":"get""#),
+        shown["values"]
+            .as_array()
+            .expect("values")
+            .iter()
+            .any(|v| v["source"] == "enricher:words-npu" && v["value"] == "get"),
         "{shown}"
     );
 }
