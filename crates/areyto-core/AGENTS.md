@@ -128,8 +128,9 @@ pub trait Store: Send {
 - A file catalog uses WAL, writes in IMMEDIATE transactions, and waits up to 10 s for a lock held by another
   connection (opening included); one made before nodes gains
   the `nodes` and `leases` tables and the jobs' `node` and `lease_until` columns when opened, and a catalog made
-  before the schema was versioned opens as it is and gains the version table `catalog_version`. A newer build's
-  catalog is `Error::Database` (`SchemaNewer`).
+  before the schema was versioned opens as it is and gains the version table `catalog_version`. The schema is
+  version 2; a version 1 catalog (either database) gains `access_records` and `access_revisions` when opened. A newer
+  build's catalog is `Error::Database` (`SchemaNewer`).
 - Events, for the processes sharing a catalog (inherent on `SqlStore`): `put_event(audience: &str, event: &str) ->
   Result<i64>` keeps a row (`EventRow { id, audience, event, at }`, `at` the database's clock in ms) and answers its
   id from the database (SQLite `AUTOINCREMENT`, PostgreSQL identity: never reused after a prune; later events get
@@ -138,6 +139,32 @@ pub trait Store: Send {
   `prune_events(kept: Duration) -> Result<u64>` (rows older than `kept`). `listen(channels) -> Result<Listener>` is
   coqui-db's: PostgreSQL only (`Unsupported` on SQLite); a channel is the whole database's, so other schemas' ids are
   heard too. `add_setting` is `ON CONFLICT DO NOTHING`: of connections adding one at once, exactly one wins.
+- People's records, for a server's keys, accounts and grants (inherent on `SqlStore`; the core never reads them):
+  Guatiao values kept by kind and key (`access_records(kind, key, record)`, the record in the wire encoding), and a
+  revision per kind (`access_revisions`) that starts at 0, grows by one with each write transaction that alters the
+  kind, and never goes back.
+
+  ```rust
+  pub struct AccessRecord { pub key: String, pub record: Value }
+  pub struct AccessRecords { pub kind: String, pub revision: u64, pub records: Vec<AccessRecord> }   // by key
+  pub enum AccessChange { Put { kind: String, key: String, record: Value }, Remove { kind: String, key: String } }
+  impl SqlStore {
+      pub fn access_records(&self, kind: &str) -> Result<AccessRecords>;     // one read transaction
+      pub fn access_revision(&self, kind: &str) -> Result<u64>;             // one statement; 0 when never written
+      pub fn access_record(&self, kind: &str, key: &str) -> Result<Option<Value>>;
+      pub fn update_access<R, E: From<Error>>(&mut self, kinds: &[&str],
+          decide: impl FnOnce(&[AccessRecords]) -> core::result::Result<(Vec<AccessChange>, R), E>)
+          -> core::result::Result<R, E>;
+  }
+  ```
+
+  `update_access` is one write transaction: it makes each kind's revision row if missing and locks them in name
+  order (`FOR UPDATE` on PostgreSQL; SQLite's IMMEDIATE transaction holds the database), reads every kind in
+  `kinds` (in that order, for `decide`), writes the changes and moves the revision of each kind a change altered. No
+  other `update_access` on any of those kinds runs between the read and the write, so an insert when absent, or a
+  key unique across several kinds, holds across connections and processes. A put of the bytes already there or a
+  removal of nothing alters nothing. An `Err` from `decide` writes nothing; a change to a kind not in `kinds` is
+  `Error::Invalid`. The types are in `store`.
 - `SqlStore::connect(location: &str, settings) -> Result<SqlStore>` takes `sqlite:PATH`, `sqlite::memory:` or
   `postgres://user:password@host:port/db?sslmode=...` (coqui-db's locations; `verify-full` by default);
   `SqlStore::connect_with_password(location, password: Option<&str>, settings)` logs in with `password` when the

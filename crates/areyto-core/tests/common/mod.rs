@@ -467,6 +467,19 @@ impl TempDb {
         }
     }
 
+    /// The same database through coqui-db alone, with no schema of the store's: what changes it behind the store's
+    /// back.
+    pub fn raw(&self) -> coqui_db::Database {
+        let location = match &self.schema {
+            Some(schema) => schema.location().clone(),
+            None => coqui_db::Location::parse(&format!("sqlite://{}", self.path.display()))
+                .expect("a SQLite location"),
+        };
+        coqui_db::Database::builder(location)
+            .open()
+            .expect("a database")
+    }
+
     fn remove(&self) {
         for suffix in ["", "-wal", "-shm", "-journal"] {
             let mut path = self.path.clone().into_os_string();

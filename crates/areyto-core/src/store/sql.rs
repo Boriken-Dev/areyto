@@ -33,7 +33,8 @@ use crate::playlists::Playlist;
 use crate::query::{Query, Term, field, op};
 use crate::state::UserState;
 use crate::store::{
-    EVENTS_CHANNEL, EntryRow, EventRow, FacetCount, Listener, QueryResult, Store, postgres, sqlite,
+    AccessChange, AccessRecord, AccessRecords, EVENTS_CHANNEL, EntryRow, EventRow, FacetCount,
+    Listener, QueryResult, Store, postgres, sqlite,
 };
 use crate::times::{Bucket, histogram, span};
 use crate::{Error, Result, Settings, views};
@@ -195,14 +196,66 @@ fn event_row(row: &Row) -> Result<EventRow> {
 
 /// The store's schema on both databases.
 fn schema() -> Result<Schema> {
-    Ok(Schema::builder(VERSION_TABLE, 1)
+    Ok(Schema::builder(VERSION_TABLE, 2)
         .label("areyto-core")
         .objects(
             Text::new()
                 .sqlite(sqlite::SCHEMA)
                 .postgres(postgres::SCHEMA),
         )
+        // Version 2 keeps people's records in the catalog (`access_records`, `access_revisions`), which opening
+        // makes as missing tables; the version itself keeps a build that does not know them from opening it.
+        .step(2, Text::new().shared(""))
         .build()?)
+}
+
+/// A revision as kept: a `BIGINT` that only grows from 0.
+fn revision(kept: i64) -> u64 {
+    u64::try_from(kept).unwrap_or(0)
+}
+
+/// The revision of `kind` as `tx` sees it; 0 when it was never written.
+fn access_revision_in(tx: &mut Transaction<'_>, kind: &str, lock: &str) -> Result<u64> {
+    let sql = format!("SELECT revision FROM access_revisions WHERE kind = $1{lock}");
+    Ok(tx
+        .query_opt(&sql, params![kind])?
+        .map(|row| row.int(0))
+        .transpose()?
+        .map_or(0, revision))
+}
+
+/// Every record of `kind` as `tx` sees it, by key.
+fn access_records_in(tx: &mut Transaction<'_>, kind: &str) -> Result<Vec<AccessRecord>> {
+    tx.query(
+        "SELECT key, record FROM access_records WHERE kind = $1 ORDER BY key",
+        params![kind],
+    )?
+    .iter()
+    .map(|row| {
+        Ok(AccessRecord {
+            key: row.text(0)?,
+            record: decode_value(&row.bytes(1)?)?,
+        })
+    })
+    .collect()
+}
+
+/// Why [`SqlStore::update_access`] stopped: the store, or the caller's decision.
+enum Stopped<E> {
+    Store(Error),
+    Decided(E),
+}
+
+impl<E> From<coqui_db::Error> for Stopped<E> {
+    fn from(e: coqui_db::Error) -> Stopped<E> {
+        Stopped::Store(Error::from(e))
+    }
+}
+
+impl<E> From<Error> for Stopped<E> {
+    fn from(e: Error) -> Stopped<E> {
+        Stopped::Store(e)
+    }
 }
 
 /// Writes `job` under its id, with its claim columns.
@@ -460,6 +513,151 @@ impl SqlStore {
     /// be reached.
     pub fn listen(&self, channels: &[&str]) -> Result<Listener> {
         Ok(self.db.listen(channels)?)
+    }
+
+    /// Every record of `kind`, by key, with the kind's revision, read at one moment.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Database`] when they cannot be read; [`Error::Value`] for a record that does not decode.
+    pub fn access_records(&self, kind: &str) -> Result<AccessRecords> {
+        self.db.read(|tx| {
+            Ok(AccessRecords {
+                kind: kind.to_string(),
+                revision: access_revision_in(tx, kind, "")?,
+                records: access_records_in(tx, kind)?,
+            })
+        })
+    }
+
+    /// The revision of `kind` alone, in one small read: what to ask before reading its records again.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Database`] when it cannot be read.
+    pub fn access_revision(&self, kind: &str) -> Result<u64> {
+        let rows = self.db.read_one(
+            "SELECT revision FROM access_revisions WHERE kind = $1",
+            params![kind],
+        )?;
+        Ok(rows
+            .first()
+            .map(|row| row.int(0))
+            .transpose()?
+            .map_or(0, revision))
+    }
+
+    /// The record of `kind` under `key`, if there is one.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Database`] when it cannot be read; [`Error::Value`] when it does not decode.
+    pub fn access_record(&self, kind: &str, key: &str) -> Result<Option<Value>> {
+        self.db.read(|tx| {
+            tx.query_opt(
+                "SELECT record FROM access_records WHERE kind = $1 AND key = $2",
+                params![kind, key],
+            )?
+            .map(|row| decode_value(&row.bytes(0)?))
+            .transpose()
+        })
+    }
+
+    /// Reads `kinds` and changes them in one write transaction: `decide` is given each kind's records and revision,
+    /// in the order of `kinds`, and answers the changes to make and what to return. While it decides, no other
+    /// connection changes those kinds (their revision rows are locked, `FOR UPDATE` on PostgreSQL; SQLite's
+    /// IMMEDIATE transaction holds the whole database), so a record added only when absent is added once however
+    /// many connections try. Each kind a change alters moves its revision by one; a put of the record already there
+    /// or a removal of none alters nothing. An `Err` from `decide` writes nothing.
+    ///
+    /// # Errors
+    ///
+    /// `decide`'s error; else [`Error::Database`] when the kinds cannot be read or written, [`Error::Value`] for a
+    /// record that does not encode or decode, and [`Error::Invalid`] for a change to a kind not in `kinds`.
+    pub fn update_access<R, E: From<Error>>(
+        &mut self,
+        kinds: &[&str],
+        decide: impl FnOnce(&[AccessRecords]) -> core::result::Result<(Vec<AccessChange>, R), E>,
+    ) -> core::result::Result<R, E> {
+        // Locked in one order whoever asks, so two updates of the same kinds never wait on each other.
+        let locked: BTreeSet<&str> = kinds.iter().copied().collect();
+        let done = self.db.write(|tx| {
+            let lock = row_lock(tx.dialect());
+            for kind in &locked {
+                tx.execute(
+                    "INSERT INTO access_revisions (kind, revision) VALUES ($1, 0) ON CONFLICT (kind) DO NOTHING",
+                    params![*kind],
+                )?;
+            }
+            for kind in &locked {
+                access_revision_in(tx, kind, lock)?;
+            }
+            let mut read = Vec::with_capacity(kinds.len());
+            for kind in kinds {
+                read.push(AccessRecords {
+                    kind: (*kind).to_string(),
+                    revision: access_revision_in(tx, kind, "")?,
+                    records: access_records_in(tx, kind)?,
+                });
+            }
+            let (changes, answer) = decide(&read).map_err(Stopped::Decided)?;
+            let mut altered = BTreeSet::new();
+            for change in changes {
+                let (kind, key) = match &change {
+                    AccessChange::Put { kind, key, .. } | AccessChange::Remove { kind, key } => {
+                        (kind.clone(), key.clone())
+                    }
+                };
+                if !locked.contains(kind.as_str()) {
+                    return Err(Stopped::Store(Error::Invalid(format!(
+                        "a change to the kind `{kind}`, which was not read"
+                    ))));
+                }
+                let count = match change {
+                    AccessChange::Put { record, .. } => {
+                        let bytes = wire::to_bytes(&record).map_err(Error::from)?;
+                        let had = tx.query_opt(
+                            "SELECT record FROM access_records WHERE kind = $1 AND key = $2",
+                            params![kind.as_str(), key.as_str()],
+                        )?;
+                        if had.map(|row| row.bytes(0)).transpose()?.as_deref() == Some(&bytes[..]) {
+                            0
+                        } else {
+                            tx.execute(
+                                &upsert(
+                                    "access_records",
+                                    &["kind", "key"],
+                                    &["kind", "key", "record"],
+                                ),
+                                &[
+                                    Sql::from(kind.as_str()),
+                                    Sql::from(key.as_str()),
+                                    Sql::Bytes(bytes),
+                                ],
+                            )?
+                        }
+                    }
+                    AccessChange::Remove { .. } => tx.execute(
+                        "DELETE FROM access_records WHERE kind = $1 AND key = $2",
+                        params![kind.as_str(), key.as_str()],
+                    )?,
+                };
+                if count > 0 {
+                    altered.insert(kind);
+                }
+            }
+            for kind in &altered {
+                tx.execute(
+                    "UPDATE access_revisions SET revision = revision + 1 WHERE kind = $1",
+                    params![kind.as_str()],
+                )?;
+            }
+            Ok(answer)
+        });
+        done.map_err(|stopped| match stopped {
+            Stopped::Store(e) => E::from(e),
+            Stopped::Decided(e) => e,
+        })
     }
 
     /// Keeps `guard` until the store is dropped, after its connections close: what a test's own PostgreSQL schema

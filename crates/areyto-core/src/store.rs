@@ -73,6 +73,48 @@ pub struct EntryRow {
     pub gone: Option<i64>,
 }
 
+/// One of the records a server keeps of its people (keys, accounts, grants): a Guatiao value under a key, among the
+/// records of its kind ([`sql::SqlStore::access_records`]). The core never reads the value.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AccessRecord {
+    /// What identifies it among its kind's records.
+    pub key: String,
+    /// The record.
+    pub record: Value,
+}
+
+/// Every record of one kind, at the revision they are at.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AccessRecords {
+    /// The kind.
+    pub kind: String,
+    /// How many changes the kind has seen: 0 for one never written; it grows with every change and never goes back.
+    pub revision: u64,
+    /// The records, by key.
+    pub records: Vec<AccessRecord>,
+}
+
+/// A change [`sql::SqlStore::update_access`] makes to a kind it read.
+#[derive(Debug, Clone, PartialEq)]
+pub enum AccessChange {
+    /// Keeps `record` under `key`, replacing the one there.
+    Put {
+        /// The kind.
+        kind: String,
+        /// The key.
+        key: String,
+        /// The record.
+        record: Value,
+    },
+    /// Forgets the record under `key`, if there is one.
+    Remove {
+        /// The kind.
+        kind: String,
+        /// The key.
+        key: String,
+    },
+}
+
 /// An event kept for the processes sharing a catalog ([`sql::SqlStore::put_event`]).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct EventRow {
