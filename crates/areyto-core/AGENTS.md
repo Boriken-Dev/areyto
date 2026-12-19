@@ -6,7 +6,7 @@ documentation lives with the source at <https://github.com/Boriken-Dev/areyto>.
 
 Features: `sqlite` (default; SQLite bundled through `coqui-db` and `rusqlite` 0.41: built from source, FTS5 and R*Tree
 compiled in) and `postgres` (PostgreSQL through `coqui-db`'s `tokio-postgres`; nothing of it is built without the
-feature). MSRV: Rust 1.100. Depends on `areyto-api`, `coqui-db` (pinned by commit) and `sha2` 0.10.
+feature). MSRV: Rust 1.100. Depends on `areyto-api`, `coqui-db` (pinned by commit, with `records`) and `sha2` 0.10.
 
 Imports: the root re-exports `Item`, `PartOf`, `SqlStore`, `SqliteStore`, `Store`, `EntryRow`, `EventRow`, `QueryResult`, `FacetCount`, and defines
 `Error`, `Result` and `Settings`. Public modules: `access`, `collections`, `entities`, `facets`, `geocode`, `hash`, `icon`, `jobs`,
@@ -99,8 +99,9 @@ pub trait Store: Send {
 - `collection_items` answers a smart collection's query, or a manual one's members (in their order when
   `ordered`, else by id); an unknown id is `Error::NotFound`; `set_members` on a smart collection is
   `Error::Invalid`.
-- `EntryRow { source, key, stamp, item: Option<String>, gone: Option<i64> }`: a source's entry as the last scan
-  saw it; `item` is absent when nothing recognised it, `gone` (Unix seconds) when it was no longer listed.
+- `EntryRow { source, key, stamp, item: Option<String>, gone: Option<i64> }` (`ToValue`, `FromValue`, `Schema`): a
+  source's entry as the last scan saw it; `item` is absent when nothing recognised it, `gone` (Unix seconds) when it
+  was no longer listed.
 - `put_record`/`records` keep each layer's whole `Record` for an item (one per layer); `put_link` keeps one
   `MetaLink` per item and provider. `write_layer` clears the layer's stale mark.
 - `put_parts` replaces the parts `layer` reported of `parent` in one transaction: each `(Item, Enrichment)` is stored
@@ -111,7 +112,7 @@ pub trait Store: Send {
   links, stale marks, jobs, collection memberships, personal state). A catalog made before parts gains the
   `part_layer` column when opened.
 - Settings are a server's records (libraries, sources' settings, profiles): one `Value` per family and id, kept
-  whole; the core reads none of them.
+  as one column; the core reads none of them.
 - `put_job` inserts a job whose `id` is 0 and answers its id, else writes it under its id (never given to a later new
   job); `jobs` orders by priority (highest first), then id. `duplicates` groups items with the same `hash`, ids
   sorted, groups sorted.
@@ -130,10 +131,20 @@ pub trait Store: Send {
   connection (opening included); one made before nodes gains
   the `nodes` and `leases` tables and the jobs' `node` and `lease_until` columns when opened, and a catalog made
   before the schema was versioned opens as it is and gains the version table `catalog_version`. The schema is
-  version 4; a version 1 catalog (either database) gains `access_records` and `access_revisions` when opened, a
+  version 5; a version 1 catalog (either database) gains `access_records` and `access_revisions` when opened, a
   version 2 catalog's events table keeps its event as bytes from then on, its rows (JSON text) dropped (PostgreSQL
   keeps the id sequence), and a SQLite catalog older than version 4 gains `text_rows`, the full-text rows by item and
   source, filled from its texts. A newer build's catalog is `Error::Database` (`SchemaNewer`).
+- Layout: `nodes`, `playlists`, `settings`, `facet_defs`, `access_records`, `access_revisions`, `entries`, `audit` and
+  `collections` are coqui-db records (their version under `areyto-catalog` in `coqui_db_schema`): each model's fields
+  are typed columns, a nested field (a list, a struct, a setting's or a person's record's open value) one column in
+  the wire encoding, beside a `coqui_db_revision` column. The audit is keyed by an `id` outside the line, the largest
+  kept plus one. Every other table is SQL, its models kept whole in the wire encoding beside the columns the query
+  reads. Opening a catalog older than version 5 copies each of those nine tables into its columns in one transaction
+  (`entries` and `access_revisions`, already columns, are taken as they are): every row is decoded as its model, and
+  one that does not decode refuses the upgrade (`Error::Database`, naming the table and the field) with every row
+  kept; the version-5 step has already run then, so an older build refuses the catalog. A facet definition's
+  declaring type (`type_id`) is not kept.
 - Events, for the processes sharing a catalog (inherent on `SqlStore`): `put_event<T: Walk + ?Sized>(audience: &str,
   event: &T) -> Result<i64>` keeps a row, the event in the wire encoding (`EventRow { id, audience, event: Value,
   at }`, `Debug, Clone, PartialEq`, `at` the database's clock in ms) and answers its
@@ -142,11 +153,11 @@ pub trait Store: Send {
   same transaction. `event(id)`, `events_after(after, limit)` (oldest first), `last_event()` (0 when none),
   `prune_events(kept: Duration) -> Result<u64>` (rows older than `kept`). `listen(channels) -> Result<Listener>` is
   coqui-db's: PostgreSQL only (`Unsupported` on SQLite); a channel is the whole database's, so other schemas' ids are
-  heard too. `add_setting` is `ON CONFLICT DO NOTHING`: of connections adding one at once, exactly one wins.
+  heard too. `add_setting` inserts only when absent: of connections adding one at once, exactly one wins.
 - People's records, for a server's keys, accounts and grants (inherent on `SqlStore`; the core never reads them):
-  Guatiao values kept by kind and key (`access_records(kind, key, record)`, the record in the wire encoding), and a
-  revision per kind (`access_revisions`) that starts at 0, grows by one with each write transaction that alters the
-  kind, and never goes back.
+  Guatiao values kept by kind and key (`access_records(kind, key, record)`, the record one column in the wire
+  encoding), and a revision per kind (`access_revisions`) that starts at 0, grows by one with each write transaction
+  that alters the kind, and never goes back.
 
   ```rust
   pub struct AccessRecord { pub key: String, pub record: Value }
@@ -154,7 +165,7 @@ pub trait Store: Send {
   pub enum AccessChange { Put { kind: String, key: String, record: Value }, Remove { kind: String, key: String } }
   impl SqlStore {
       pub fn access_records(&self, kind: &str) -> Result<AccessRecords>;     // one read transaction
-      pub fn access_revision(&self, kind: &str) -> Result<u64>;             // one statement; 0 when never written
+      pub fn access_revision(&self, kind: &str) -> Result<u64>;             // 0 when never written
       pub fn access_record(&self, kind: &str, key: &str) -> Result<Option<Value>>;
       pub fn update_access<R, E: From<Error>>(&mut self, kinds: &[&str],
           decide: impl FnOnce(&[AccessRecords]) -> core::result::Result<(Vec<AccessChange>, R), E>)
@@ -162,13 +173,15 @@ pub trait Store: Send {
   }
   ```
 
-  `update_access` is one write transaction: it makes each kind's revision row if missing and locks them in name
-  order (`FOR UPDATE` on PostgreSQL; SQLite's IMMEDIATE transaction holds the database), reads every kind in
-  `kinds` (in that order, for `decide`), writes the changes and moves the revision of each kind a change altered. No
-  other `update_access` on any of those kinds runs between the read and the write, so an insert when absent, or a
-  key unique across several kinds, holds across connections and processes. A put of the bytes already there or a
-  removal of nothing alters nothing. An `Err` from `decide` writes nothing; a change to a kind not in `kinds` is
-  `Error::Invalid`. The types are in `store`.
+  `update_access` is one write transaction: it first makes each kind's revision row if missing, which holds the
+  revisions table until the transaction ends (on PostgreSQL a write holds its table; SQLite's IMMEDIATE transaction
+  holds the database), so updates of any kinds queue there; then it reads every kind in `kinds` (in that order, for
+  `decide`), writes the changes and moves the revision of each kind a change altered. No other `update_access` runs
+  between the read and the write, so an insert when absent, or a key unique across several kinds, holds across
+  connections and processes. A put of the record already there or a removal of nothing alters nothing. An `Err` from
+  `decide` writes nothing; a change to a kind not in `kinds` is `Error::Invalid`, and so is a transaction the
+  database ran again after `decide` answered (records rerun one PostgreSQL ends for a deadlock, which these writes,
+  always in one order, do not meet). The types are in `store`.
 - `SqlStore::connect(location: &str, settings) -> Result<SqlStore>` takes `sqlite:PATH`, `sqlite::memory:` or
   `postgres://user:password@host:port/db?sslmode=...` (coqui-db's locations; `verify-full` by default);
   `SqlStore::connect_with_password(location, password: Option<&str>, settings)` logs in with `password` when the
@@ -514,9 +527,9 @@ pub fn encode<T: Walk + ?Sized>(model: &T) -> Result<Vec<u8>>;   // Guatiao's wi
 pub fn decode<T: FromWalk>(bytes: &[u8]) -> Result<T>;           // Error::Value for bytes T does not read
 ```
 
-What the store keeps every model as (each through `to_value` first, the same bytes), and what the server answers a
-client asking for `application/vnd.guatiao.wire`. `#[derive(ToValue)]` implements `Walk`, `#[derive(FromValue)]`
-`FromWalk`; `Value` is both.
+What the store keeps a model kept whole as, and a record's nested field (each through `to_value` first, the same
+bytes), and what the server answers a client asking for `application/vnd.guatiao.wire`. `#[derive(ToValue)]`
+implements `Walk`, `#[derive(FromValue)]` `FromWalk`; `Value` is both.
 
 ## Errors
 

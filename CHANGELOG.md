@@ -181,6 +181,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **Breaking:** the catalog keeps nodes, playlists, settings, facet definitions, people's records, entries, the audit
+  and collections as typed columns, one per field of each model (coqui-db's records, which `coqui-db` is now pinned
+  with), rather than each model whole as a wire blob; a setting's and a person's record's open value is one column in
+  the wire encoding. The schema is version 5: opening an older catalog copies each of those tables into its columns
+  once, a row that does not decode refusing the upgrade with every row kept, and an older build refuses an upgraded
+  catalog. A facet definition no longer keeps which type declared it, which was never read. Back a catalog up before
+  opening it with this build.
 - **Breaking:** each answer is its model written once, straight into the body, and each body read once into the
   route's model: no JSON text parsed again. A JSON answer's keys come in the model's order rather than sorted; an
   integral float (a cluster's `lat`/`lon`) is written `12`, not `12.0`. `api::item_json` is gone (`Referenced`);
