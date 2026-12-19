@@ -112,8 +112,9 @@ pub trait Store: Send {
   `part_layer` column when opened.
 - Settings are a server's records (libraries, sources' settings, profiles): one `Value` per family and id, kept
   whole; the core reads none of them.
-- `put_job` inserts a job whose `id` is 0 and answers its id, else replaces it; `jobs` orders by priority (highest
-  first), then id. `duplicates` groups items with the same `hash`, ids sorted, groups sorted.
+- `put_job` inserts a job whose `id` is 0 and answers its id, else writes it under its id (never given to a later new
+  job); `jobs` orders by priority (highest first), then id. `duplicates` groups items with the same `hash`, ids
+  sorted, groups sorted.
 - `claim`: first every claim that lapsed, and every `running` job with no claim (left by a process that stopped),
   returns its job to `queued`; then up to `limit` queued jobs, highest
   priority then oldest, whose `needs` `node` meets and none of whose `requires` is queued or running for its item

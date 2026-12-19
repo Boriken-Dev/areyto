@@ -217,3 +217,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   there) or PostgreSQL (feature `postgres`, `SqlStore::connect("postgres://...")`): text by FTS5 or a `tsvector`,
   places by an R*Tree or a `box`, claims and leases on the database's clock, the schema versioned. Catalog files open
   unchanged. `Error::Database` holds a `coqui_db::Error`.
+
+### Fixed
+
+- On PostgreSQL, a job put under its own id moves the jobs' id sequence past it, so a new job is no longer given that
+  id and refused as a duplicate.

@@ -1595,6 +1595,15 @@ impl Store for SqlStore {
                 job.id
             };
             write_job(tx, &Job { id, ..job.clone() })?;
+            if job.id != 0 && tx.dialect() == Dialect::Postgres {
+                // An identity column's sequence never looks at the rows: moved past an id written by hand, so a new
+                // job is not given it. SQLite gives the largest id plus one.
+                tx.execute(
+                    "SELECT setval(pg_get_serial_sequence('jobs', 'id'), $1) WHERE $1 > \
+                     COALESCE(pg_sequence_last_value(pg_get_serial_sequence('jobs', 'id')::regclass), 0)",
+                    params![id],
+                )?;
+            }
             Ok(id)
         })
     }

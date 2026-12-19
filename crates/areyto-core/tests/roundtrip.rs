@@ -716,8 +716,6 @@ fn a_claim_finish_and_renewal_keep_the_job_as_answered() {
 
 /// A job put under an id the database did not give it leaves the ids the database gives next free.
 #[test]
-#[ignore = "on PostgreSQL a job put under its own id does not move the jobs' identity, so a later new job is given \
-            that id and its insert fails on jobs_pkey"]
 fn a_job_put_under_its_own_id_leaves_new_ids_free() {
     let mut s = store();
     let own = Job {
