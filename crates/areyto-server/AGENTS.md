@@ -19,13 +19,17 @@ areyto [--config PATH] serve                 # `web`: prints `listening on http:
                                              # else prints `working on CATALOG as ID` and runs jobs until stopped
 areyto [--config PATH] worker                # prints `working for URL as ID`, then claims and runs jobs until stopped
 areyto [--config PATH] key NAME [--group G]  # makes a bearer key (`ck_…`) for a new account in the catalog; prints it once
+areyto [--config PATH] key --rotate NAME     # a new key for the account NAME, its groups kept; prints it once
+areyto [--config PATH] key --remove NAME     # removes the account NAME's key (and the account); prints nothing
 areyto [--config PATH] grant SUBJECT RIGHT…  # in the catalog; SUBJECT: group:<g> | account:<name> | person:<id> | any
 ```
 
 Exit 0 on success, 1 with `areyto: <why>` on standard error. `key` and `grant` open the configured catalog (making
 the state directory and a catalog file's folder) and write there; a name taken already is refused (`... is taken`),
-and `grant` is refused while `[access] grants` sets the grants. A fresh catalog grants `group:admin` → `full`. The
-server writes no file but the catalog (and `serve`'s lock beside a SQLite one).
+`--rotate` and `--remove` of a name with no key (a password account's included) are refused ("there is no key named
+`NAME`"), `--group` with either is refused by the parser, and `grant` is refused while `[access] grants` sets the
+grants. A rotated or removed key is refused by every process on the catalog from its next request. A fresh catalog
+grants `group:admin` → `full`. The server writes no file but the catalog (and `serve`'s lock beside a SQLite one).
 `serve` on a database that cannot be shared by several processes (one without `LISTEN`; SQLite) holds `<file>.lock`
 beside a catalog file, else `catalog.lock` in the state directory, while it runs; a second `serve` exits 1 with
 "another areyto serves this catalog (...); its database does not support several processes at once". In-process
@@ -172,6 +176,8 @@ impl Access {
     pub fn add_key(&self, name: &str, groups: &[&str]) -> Result<String, AccessError>;   // the key, once
     pub fn add_password(&self, name: &str, password: &str, groups: &[&str]) -> Result<(), AccessError>;
     pub fn remove(&self, name: &str) -> Result<bool, AccessError>;   // a key's or a password account's
+    pub fn remove_key(&self, name: &str) -> Result<bool, AccessError>;   // a key's account only
+    pub fn rotate_key(&self, name: &str) -> Result<Option<String>, AccessError>;   // the new key, once; None: no key
     pub fn by_key(&self, key: &str) -> Result<Option<Who>, AccessError>;
     pub fn by_password(&self, name: &str, password: &str) -> Result<Option<Who>, AccessError>;
     pub fn grants_configured(&self) -> bool;
@@ -195,6 +201,10 @@ impl Access {
 - Without `configured`, a catalog's grants start with `group:admin` → `full`, written only while its grants were
   never written (so once per catalog, whoever opens first). With it, those are the grants: `grant` is refused
   ("the grants are set by `[access] grants` in areyto.cfg; change them there") and the catalog's are neither read nor seeded.
+- `rotate_key` is coqui-access-key's `put` of the name alone (another key, the id, groups, `disabled` and expiry
+  kept), refused inside its transaction when the kind holds no such key, so it never makes an account; `remove_key`
+  is the provider's `remove`, `false` for a name with no key. A password account of the name is never touched by
+  either.
 - An unknown right or subject is refused by name. A record that does not decode is an error for the kind ("could not
   find out"), never a refusal. Grants that cannot be read grant nothing. No error or `Debug` holds a key, password or
   hash.
@@ -306,6 +316,8 @@ is a `Refusal` `{"error", "code"}` in the negotiated format; every answer has `X
 | `GET /api/v1/forms/{library,source,play_profile}` [manage] | `{form, schema, layout}` |
 | `GET /api/v1/sources`, `PUT`/`DELETE /api/v1/sources/{id}` [manage] | `{sources, notices}`; 204; 409 while a library names it |
 | `GET /api/v1/libraries` [list], `GET`/`PUT /api/v1/libraries/{id}` [list/manage] | a `Library` value |
+| `POST /api/v1/keys/{name}/rotate` [manage] | `{key}`, the account's new key, once (its groups kept); 404 when it has no key |
+| `DELETE /api/v1/keys/{name}` [manage] | 204; 404 when the account has no key; the key is refused from the next request |
 | `POST /api/v1/libraries/{id}/scans` [manage] | 202 `{task}`, `Location: /api/v1/tasks/{task}`; scans run one at a time, with their enrichers when the process has `worker` |
 | `GET /api/v1/tasks/{task}` [manage] | `{task, kind, state: running\|done\|failed, report \| error, ...}`; a scan's report: `{new, changed, unchanged, gone, unrecognised, notices, jobs: {queued, done, failed, blocked}}`, items as refs; only on the process that runs the scan |
 | `GET /api/v1/items?q=&offset=&limit=` [list] | `{total, items, counts: [{facet, value, count}], views}`; each item with its `ref`; at most 100 a page |

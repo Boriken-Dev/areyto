@@ -66,9 +66,10 @@ lease within one `lease_s` of its lapsing.
 - **Settings.** Sources, providers and libraries are catalog records; a `web` process rebuilds its providers within
   a few seconds of another changing them, and a `worker` before it next claims.
 - **People and rights.** Bearer keys, password accounts and grants are catalog records: a key `areyto key` makes
-  with any process's configuration opens every frontend at once, and an account removed through one is refused by
-  all. A name is one account across keys and passwords, however many processes make it at once. Grants are the
-  catalog's (`areyto grant`) unless `[access] grants` in `areyto.cfg` sets them; then that list is the grants and
+  with any process's configuration opens every frontend at once, and one rotated or removed (`areyto key --rotate`
+  or `--remove`, or their routes) through any process is refused by all from their next request. A name is one
+  account across keys and passwords, however many processes make it at once. Grants are the catalog's
+  (`areyto grant`) unless `[access] grants` in `areyto.cfg` sets them; then that list is the grants and
   `areyto grant` is refused, so give every process the same one. Nothing is kept on a filesystem the processes share.
 
 ### Known gaps

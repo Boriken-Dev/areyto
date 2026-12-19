@@ -42,6 +42,11 @@ areyto key admin --group admin     # a bearer key for a new account, printed onc
 areyto serve                       # `listening on http://127.0.0.1:8650`
 ```
 
+`areyto key --rotate NAME` prints a new key for the account, its groups kept, and `areyto key --remove NAME` removes
+its key. Every process serving the catalog refuses the old key from its next request, so a leaked key is dealt with
+while the server runs. `POST /api/v1/keys/{name}/rotate` and `DELETE /api/v1/keys/{name}` do the same for a key with
+the `manage` right.
+
 One process serves a SQLite catalog. Built with the `postgres` feature, several processes serve one PostgreSQL
 catalog behind a load balancer, each in the roles its `[server] roles` names (`web`, `worker`); the deployment guide
 (`docs/deploying.md` on the site) says how.

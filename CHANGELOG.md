@@ -175,6 +175,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `node::Happening` and `node::Task`.
 - `areyto-core`: `wire::{encode, decode}`, a model in the catalog's encoding; `FacetCount` and `Cluster` are
   `ToValue`.
+- `areyto key --rotate NAME` (a new key for the account, its groups kept, printed once) and `areyto key --remove NAME`,
+  and the routes `POST /api/v1/keys/{name}/rotate` and `DELETE /api/v1/keys/{name}` [manage]; every process on the
+  catalog refuses the old key from its next request. `Access::rotate_key` and `Access::remove_key`.
 
 ### Changed
 
