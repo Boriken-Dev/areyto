@@ -79,6 +79,17 @@ fn an_items_records_are_each_layers_with_its_own_rows() {
         json!([{ "record": "shot", "rows": [{ "width": 4000, "lens": "wide" }] }]),
         "{mine}"
     );
+    // The capture type's own row of the file, as its probe wrote it.
+    let pcap = records
+        .iter()
+        .find(|r| r["layer"] == "type:pcap")
+        .unwrap_or_else(|| panic!("type:pcap: {body}"));
+    assert!(
+        pcap["record"]["own"].as_array().is_some_and(|own| own
+            .iter()
+            .any(|o| o["record"] == "file" && o["rows"].as_array().is_some_and(|r| r.len() == 1))),
+        "{pcap}"
+    );
     let other = format!("/api/v1/items/{}/records", support::item_ref(&ids[1]));
     let body = both_formats(&lab, &other, &lab.admin, 200);
     assert!(
@@ -114,6 +125,17 @@ fn the_tables_are_listed_and_dropped_by_either_name_with_manage() {
     assert_eq!(table["record"], "shot");
     assert_eq!(table["dropped"], false);
     assert!(table["schema"].is_object(), "{table}");
+    // The loaded plug-ins' own tables are listed beside it.
+    for name in ["areyto:type:pcap/file", "areyto:enricher:pcap-dissect/flow"] {
+        assert!(
+            body["tables"]
+                .as_array()
+                .expect("tables")
+                .iter()
+                .any(|t| t["name"] == name),
+            "{name}: {body}"
+        );
+    }
     let reader = lab.node.access.add_key("ana", &["readers"]).expect("a key");
     lab.node
         .access
