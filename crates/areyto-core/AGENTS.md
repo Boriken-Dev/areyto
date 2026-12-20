@@ -114,7 +114,7 @@ pub trait Store: Send {
 - Settings are a server's records (libraries, sources' settings, profiles): one `Value` per family and id, kept
   as one column; the core reads none of them.
 - `put_job` inserts a job whose `id` is 0 and answers its id, else writes it under its id (never given to a later new
-  job); `jobs` orders by priority (highest first), then id. `duplicates` groups items with the same `hash`, ids
+  job); an id is never given twice, a removed job's included. `jobs` orders by priority (highest first), then id. `duplicates` groups items with the same `hash`, ids
   sorted, groups sorted.
 - `claim`: first every claim that lapsed, and every `running` job with no claim (left by a process that stopped),
   returns its job to `queued`; then up to `limit` queued jobs, highest
@@ -122,11 +122,10 @@ pub trait Store: Send {
   (idle-priority ones only when `idle`), become `running`, held by `node.id` until now plus `lease`, `attempts` + 1
   (a lapsed run counts, so its re-claim shows 2). Each claim, renewal, finish and lease change is one write
   transaction (IMMEDIATE on SQLite, READ COMMITTED on PostgreSQL), so connections to one catalog never claim a job
-  twice: on PostgreSQL a claim reads its candidates `FOR UPDATE SKIP LOCKED` (rows another claim holds are passed
-  over, so a claim meeting only those answers none) and writes each only while it is still `queued`; renewals,
-  finishes lock their row, and a lease is written only over its row as read (by its revision), so of two takers one
-  holds it. Times (`lease_until`, a lease's end, a node's `seen`) are the database's clock
-  in ms. `finish` writes the job as given, keeps its `node` and clears `lease_until`, only while `node` holds it.
+  twice: a job is written only over its row as read (by its revision), and writers of the jobs table queue on it from
+  their first write, so of two claims one takes a job and the other passes it over; renewals, finishes and leases are
+  written the same way, so of two takers one holds a lease. Times (`lease_until`, a lease's end, a node's `seen`) are
+  the database's clock in ms. `finish` writes the job as given, keeps its `node` and clears `lease_until`, only while `node` holds it.
   `hold_lease` renews for its holder and, with `take`, takes a free or lapsed lease.
 - A file catalog uses WAL, writes in IMMEDIATE transactions, and waits up to 10 s for a lock held by another
   connection (opening included); one made before nodes gains
@@ -138,7 +137,7 @@ pub trait Store: Send {
   source, filled from its texts. A newer build's catalog is `Error::Database` (`SchemaNewer`).
 - Layout: `items`, `entities`, `relations`, `places`, `facet_values`, `times`, `links`, `user_state`, `stale`,
   `members`, `leases`, `nodes`, `playlists`, `settings`, `facet_defs`, `access_records`, `access_revisions`, `entries`,
-  `audit` and `collections` are coqui-db records (their version, 2, under `areyto-catalog` in `coqui_db_schema`): each model's fields are typed
+  `audit`, `collections` and `jobs` are coqui-db records (their version, 2, under `areyto-catalog` in `coqui_db_schema`): each model's fields are typed
   columns, a nested field (a list, a struct, a map, a setting's or a person's record's open value) one column in the
   wire encoding, beside a `coqui_db_revision` column. An item's `shape`, `part_of` (with its `selector`) and `source`
   are a column per field (`shape_temporality`, `part_of_layer`, `source_key`, ...); a relation is
@@ -149,15 +148,19 @@ pub trait Store: Send {
   `(item, value_source)`, `(value_facet, num)`, the rejections by `(item, value_facet, text)` and the text by
   `facet_values_text` (`(value_facet, text)` on SQLite, a hash of `text` on PostgreSQL), and the view `effective`
   holds the values no rejection hides; a time is `times(id, item, time_<field>...)`, indexed by `(item, time_source)`
-  and `time_start`. Items are indexed by `hash` and by `parent`. The audit is keyed by an `id` outside the line, the
+  and `time_start`. A job is `jobs(id, item, task, device, state, priority, attempts, model_version, reason,
+  needs_<field>..., requires, node, lease_until)`, `id` its own field and the key the database assigns (SQLite
+  `AUTOINCREMENT`, PostgreSQL identity, moved past an id given), indexed by `(state, priority)`, `(state,
+  lease_until)` and `item`. Items are indexed by `hash` and by `parent`. The audit is keyed by an `id` outside the line, the
   largest kept plus one. SQLite finds places through the R*Tree `place_index` (keyed by `places.id`), PostgreSQL
   through the GiST index `places_bounds` of `box(point(min_lon, min_lat), point(max_lon, max_lat))`. `texts` (the
-  full-text rows: FTS5 with `text_rows` on SQLite, a `tsvector` with a GIN index on PostgreSQL), `jobs`, `records`
-  and `events` are SQL, a job, a provider's record and an event kept whole in the wire encoding beside the columns
-  the query reads. Opening a catalog older than version 6 copies each table it kept in SQL that is now a
+  full-text rows: FTS5 with `text_rows` on SQLite, a `tsvector` with a GIN index on PostgreSQL), `records` and
+  `events` are SQL, a provider's record and an event kept whole in the wire encoding beside the columns the query
+  reads. Opening a catalog older than version 6 copies each table it kept in SQL that is now a
   record table into its columns in one transaction (`entries`, `access_revisions`, `stale`, `members` and `leases`,
   already columns, are copied as they are; relations, places, facet values and times keep their order by an id,
-  SQLite's rowid or a number PostgreSQL gives the rows as the table holds them): every row is decoded as its model,
+  SQLite's rowid or a number PostgreSQL gives the rows as the table holds them; jobs keep their ids, and new ids
+  follow the largest): every row is decoded as its model,
   and one that does not decode refuses the upgrade (`Error::Database`, naming the table and the field) with every
   row kept; the SQL schema's step has already run then, so an older build refuses the catalog. A facet definition's
   declaring type (`type_id`) is not kept. A whole number kept as a column holds at most `i64::MAX`: a person's

@@ -196,6 +196,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   value_<field>...)`, `times(id, item, time_<field>...)`), the view `effective` and the indexes by facet and text made
   beside them; opening a catalog of schema version 5 or older copies them into their columns with the rest, in the
   order they were kept. A time's `start` and `end` and a value's `at` read back truncated to the microsecond.
+- **Breaking:** jobs are kept as typed columns too (`jobs(id, item, task, device, state, priority, attempts,
+  model_version, reason, needs_<field>..., requires, node, lease_until)`), `id` the job's own field and the key the
+  database assigns, indexed by `(state, priority)`, `(state, lease_until)` and `item`; the devices a job needs and the
+  tasks it waits on are a column each in the wire encoding. Opening a catalog of schema version 5 or older copies its
+  jobs into their columns, each keeping its id and new ids following the largest, and a job that does not decode
+  refuses the upgrade with every row kept. A removed job's id is never given to another, on SQLite too.
 - **Breaking:** each answer is its model written once, straight into the body, and each body read once into the
   route's model: no JSON text parsed again. A JSON answer's keys come in the model's order rather than sorted; an
   integral float (a cluster's `lat`/`lon`) is written `12`, not `12.0`. `api::item_json` is gone (`Referenced`);

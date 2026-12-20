@@ -57,9 +57,10 @@ records in its catalog.
 - **The catalog.** One schema on SQLite (a file, in WAL) or PostgreSQL, through coqui-db; claims and leases are judged
   on the database's clock, so nodes on several hosts sharing a PostgreSQL catalog agree on when a claim lapsed. Items,
   entities, relations, places, links, people's state, collections and their members, nodes, playlists, settings, facet
-  definitions, people's records, entries, the audit, leases, facet values and times are coqui-db records: each
-  model's fields are typed columns, a nested field one column in Guatiao's wire encoding. Jobs, providers' records
-  and events are still kept whole in the wire encoding beside the columns the query reads. A catalog of an older layout is converted
+  definitions, people's records, entries, the audit, leases, facet values, times and jobs are coqui-db records: each
+  model's fields are typed columns, a nested field one column in Guatiao's wire encoding. Only a provider's record,
+  whose fields the core does not know, and an event, kept an hour at most, are kept whole in the wire encoding. A
+  catalog of an older layout is converted
   when a newer build opens it, and an older build then refuses it: back it up first.
 - **Several frontends.** One process serves a catalog its database cannot share (SQLite; it holds a lock beside the
   file); on PostgreSQL several `areyto serve` processes share one, each in its roles (`web`, `worker`): tickets are
