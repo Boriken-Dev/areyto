@@ -558,7 +558,7 @@ impl SqlStore {
                 // A row kept from before has its new columns empty, though the provider would fill them: an index
                 // alone changes no answer.
                 if !columns.is_empty() {
-                    stale = self.items_in(&table)?;
+                    stale = self.items_in(&old)?;
                 }
                 let mut next = new;
                 next.row.version = next_version;
@@ -653,15 +653,9 @@ impl SqlStore {
         })
     }
 
-    /// The items with rows in the providers' table `table`, in order.
-    fn items_in(&self, table: &str) -> Result<Vec<String>> {
-        self.db()?.read(|tx| {
-            texts(
-                tx,
-                &format!("SELECT DISTINCT item FROM {table} ORDER BY item"),
-                &[],
-            )
-        })
+    /// The items with rows in the providers' table `own`, in order.
+    fn items_in(&self, own: &OwnTable) -> Result<Vec<String>> {
+        self.records.read(|tx| items_of_own(tx, own))
     }
 
     fn put_registry(&self, row: &RecordTable) -> Result<()> {
@@ -675,15 +669,8 @@ impl SqlStore {
     /// Removes every row of `own`, and the facet values its rows held; answers the items that had rows.
     fn empty_own(&self, own: &OwnTable) -> Result<Vec<String>> {
         let t = &self.tables;
-        let table = own.row.table.clone();
         self.records.write(|tx| {
-            let items = in_sql(tx, |sql| {
-                texts(
-                    sql,
-                    &format!("SELECT DISTINCT item FROM {table} ORDER BY item"),
-                    &[],
-                )
-            })?;
+            let items = items_of_own(tx, own)?;
             drop_own_values_in(tx, t, own)?;
             tx.delete_all(&own.table)?;
             Ok(items)
@@ -1259,6 +1246,17 @@ fn remove_in(tx: &mut RecordTx<'_>, t: &Tables, owns: &Owns, id: &str) -> Result
     tx.delete_where(&t.jobs, &of_item)?;
     tx.delete(&t.items, &[Sql::from(id)])?;
     Ok(())
+}
+
+/// The items with rows in the providers' table `own`, in order.
+fn items_of_own(tx: &mut RecordTx<'_>, own: &OwnTable) -> Result<Vec<String>> {
+    let items: Vec<(String,)> = tx.select(
+        &records::Query::table(&own.table)
+            .columns(&[own::ITEM])
+            .distinct()
+            .order(Order::asc(own::ITEM)),
+    )?;
+    Ok(items.into_iter().map(|(item,)| item).collect())
 }
 
 /// Removes the facet values `own`'s rows held, of every item, with their texts.
