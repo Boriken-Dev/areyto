@@ -10,11 +10,12 @@ use alloc::sync::Arc;
 use std::sync::Mutex;
 
 use areyto_api::facets::Selector;
-use areyto_api::guatiao::Map;
 use areyto_api::guatiao::library::{Object, ProviderError};
+use areyto_api::guatiao::{Map, Value};
 use areyto_api::kinds::play_target::{
     Destination, Fit, Input, PlayRequest, SessionState, TargetInfo,
 };
+use areyto_api::models::ItemRecord;
 use areyto_api::testing::mocks::MockTarget;
 use areyto_api::{PlayEvents, PlaySession, PlayTarget, Source as _, names, needs};
 use areyto_core::play::{self, NEEDS_CONVERTER, Opening, PlayProfile};
@@ -22,6 +23,35 @@ use areyto_core::registry::Providers;
 use areyto_core::{Error, Item, SqlStore, Store, parts};
 use common::index::*;
 use common::store;
+
+/// A render target that keeps the item each `fit` is asked about.
+#[derive(Default)]
+struct Witness(Arc<Mutex<Vec<Map>>>);
+
+impl PlayTarget for Witness {
+    fn describe(&self) -> Result<TargetInfo, ProviderError> {
+        let mut info = MockTarget::new(names::mode::RENDER).describe()?;
+        info.id = "witness".to_string();
+        Ok(info)
+    }
+
+    fn destinations(&self) -> Result<Vec<Destination>, ProviderError> {
+        Ok(Vec::new())
+    }
+
+    fn fit(&self, item: &Map, destination: &str) -> Result<Fit, ProviderError> {
+        self.0.lock().expect("seen").push(item.clone());
+        MockTarget::new(names::mode::RENDER).fit(item, destination)
+    }
+
+    fn open(
+        &self,
+        request: PlayRequest,
+        events: Object<dyn PlayEvents>,
+    ) -> Result<Object<dyn PlaySession>, ProviderError> {
+        MockTarget::new(names::mode::RENDER).open(request, events)
+    }
+}
 
 /// Records what the session tells it.
 #[derive(Default)]
@@ -137,11 +167,12 @@ fn wide_profile() -> PlayProfile {
 }
 
 fn offered(w: &World, item: &Item, rights_held: &[&str], profile: &PlayProfile) -> Vec<String> {
-    let mut ids: Vec<String> = play::offers(&w.providers, item, &rights(rights_held), profile)
-        .expect("offers")
-        .into_iter()
-        .map(|o| o.target)
-        .collect();
+    let mut ids: Vec<String> =
+        play::offers(&w.store, &w.providers, item, &rights(rights_held), profile)
+            .expect("offers")
+            .into_iter()
+            .map(|o| o.target)
+            .collect();
     ids.sort();
     ids.dedup();
     ids
@@ -209,6 +240,7 @@ fn a_target_that_takes_another_format_is_offered_with_a_notice() {
     let mut other = w.clip.clone();
     other.format = Some("text/x-other".to_string());
     let offers = play::offers(
+        &w.store,
         &w.providers,
         &other,
         &ALL_RIGHTS.map(String::from),
@@ -264,12 +296,18 @@ fn opening(target: &str, destination: &str) -> Opening {
 }
 
 fn destination_of(w: &World, target: &str) -> String {
-    play::offers(&w.providers, &w.clip, &rights(&ALL_RIGHTS), &wide_profile())
-        .expect("offers")
-        .into_iter()
-        .find(|o| o.target == target)
-        .map(|o| o.destination.id)
-        .expect("offered")
+    play::offers(
+        &w.store,
+        &w.providers,
+        &w.clip,
+        &rights(&ALL_RIGHTS),
+        &wide_profile(),
+    )
+    .expect("offers")
+    .into_iter()
+    .find(|o| o.target == target)
+    .map(|o| o.destination.id)
+    .expect("offered")
 }
 
 #[test]
@@ -603,4 +641,60 @@ fn accepts_matches_each_list_it_names_and_any_item_when_empty() {
         },
     ];
     assert!(play::accepts(&either, clip), "any one of the list");
+}
+
+#[test]
+fn a_target_sees_the_items_facts_and_merged_record_when_offered_and_opened() {
+    let src = source(&[
+        ("a.mock", "#title A fox\nbody"),
+        ("a.mock.meta", "title = Red fox\nyear = 2026"),
+    ]);
+    let mut providers = providers(&src);
+    providers
+        .add_metadata(Arc::new(Scored::sidecar(100)))
+        .expect("the sidecar");
+    let witness = Witness::default();
+    let seen = Arc::clone(&witness.0);
+    providers
+        .add_target(Arc::new(witness))
+        .expect("the witness");
+    let mut store = store();
+    run_scan(&mut store, &providers, &library());
+    let item = store
+        .item(&id_of(&store, "a.mock"))
+        .expect("a lookup")
+        .expect("the item");
+    let offers = play::offers(
+        &store,
+        &providers,
+        &item,
+        &rights(&ALL_RIGHTS),
+        &wide_profile(),
+    )
+    .expect("offers");
+    assert!(offers.iter().any(|o| o.target == "witness"));
+    play::open(
+        &mut store,
+        &providers,
+        &item,
+        opening("witness", ""),
+        events(),
+    )
+    .expect("opened");
+    let seen = seen.lock().expect("seen");
+    assert_eq!(seen.len(), 2, "asked once to offer and once to open");
+    for map in seen.iter() {
+        let record = ItemRecord::from_map(map).expect("an item record");
+        assert_eq!(
+            record.facts.get("title"),
+            Some(&Value::from("A fox")),
+            "the probe's facts"
+        );
+        assert_eq!(
+            record.record.fields.get("title"),
+            Some(&Value::from("Red fox")),
+            "the merged record"
+        );
+        assert_eq!(record.record.fields.get("year"), Some(&Value::from("2026")));
+    }
 }

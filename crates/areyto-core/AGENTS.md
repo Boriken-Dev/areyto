@@ -541,7 +541,8 @@ pub struct AuditLine { pub at: Timestamp, pub person: String, pub item: String, 
 pub struct Opening { pub person: String, pub rights: Vec<String>, pub profile: PlayProfile, pub target: String,
                      pub destination: String, pub input: Input, pub start: Option<Resume>, pub options: Map }   // Default
 pub fn accepts(accepts: &[Applies], item: &Item) -> bool;
-pub fn offers(providers: &Providers, item: &Item, rights: &[String], profile: &PlayProfile) -> Result<Vec<Offer>>;
+pub fn offers(store: &dyn Store, providers: &Providers, item: &Item, rights: &[String], profile: &PlayProfile)
+    -> Result<Vec<Offer>>;
 pub fn open(store: &mut dyn Store, providers: &Providers, item: &Item, opening: Opening,
             events: Object<dyn PlayEvents>) -> Result<Object<dyn PlaySession>>;
 pub fn bytes(store: &dyn Store, providers: &Providers, item: &Item) -> Result<Object<dyn ByteStream>>;
@@ -552,7 +553,8 @@ pub fn export(store: &mut dyn Store, providers: &Providers, item: &Item, person:
 - The gate (`offers` and `open` alike): `accepts` covers the item (empty lists match anything; formats by
   `formats::matches`; a part is judged as its own record, the whole's format), the person holds the target's `right`,
   and the profile `allows` it: not hidden, every need in `needs` (the default leaves out `net.raw` and
-  `sends_content`), a privileged target named in `privileged`.
+  `sends_content`), a privileged target named in `privileged`. A target's `fit` sees the item as an enricher's job
+  does: `records::item_record` in the default library's order (its type's facts and its merged record).
 - `offers`: one offer per destination (an empty list is one implicit destination, id `""`) whose `fit` is direct, or
   not direct with a `needs_format` (then `notice` is `NEEDS_CONVERTER`). A target whose `destinations` or `fit` fails
   is left out.

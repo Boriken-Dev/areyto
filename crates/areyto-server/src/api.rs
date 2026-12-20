@@ -966,7 +966,13 @@ async fn targets(State(node): State<Shared>, person: Person, Path(id): Path<Stri
         let item = known(&node, &id)?;
         let built = node.built();
         let profile = node.play_profile(&person.who);
-        let targets = play::offers(built.providers(), &item, &person.rights, &profile)?;
+        let targets = play::offers(
+            &*node.store(),
+            built.providers(),
+            &item,
+            &person.rights,
+            &profile,
+        )?;
         Ok(answer(Targets { targets }))
     })
     .await

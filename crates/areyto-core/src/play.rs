@@ -17,6 +17,7 @@ use areyto_api::{
     ByteSink, ByteStream, PlayEvents, PlaySession, PlayTarget, formats, names, needs,
 };
 
+use crate::library::Library;
 use crate::registry::{Providers, Registered};
 use crate::store::Store;
 use crate::{Error, Item, Result};
@@ -142,22 +143,30 @@ fn gate(
         && profile.allows(&target.info)
 }
 
+/// `item` as a target's `fit` sees it: [`crate::records::item_record`] in the default library's order, as an
+/// enricher's job sees it.
+fn seen(store: &dyn Store, providers: &Providers, item: &Item) -> Result<areyto_api::guatiao::Map> {
+    crate::records::item_record(store, providers, &Library::default(), item)?
+        .to_map()
+        .map_err(|e| Error::Value(e.to_string()))
+}
+
 /// The targets that can take `item` for a person holding `rights` on it, under `profile`, one offer
-/// per destination it fits. A target that fails to answer is left out.
+/// per destination it fits. Each target's `fit` sees the item with its type's facts and merged record
+/// ([`crate::records::item_record`], the default library's order). A target that fails to answer is
+/// left out.
 ///
 /// # Errors
 ///
-/// When the item's record cannot be written as a map.
+/// When the store fails, or the item's record cannot be read or written as a map.
 pub fn offers(
+    store: &dyn Store,
     providers: &Providers,
     item: &Item,
     rights: &[String],
     profile: &PlayProfile,
 ) -> Result<Vec<Offer>> {
-    let record = item
-        .record()
-        .to_map()
-        .map_err(|e| Error::Value(e.to_string()))?;
+    let record = seen(store, providers, item)?;
     let mut offers = Vec::new();
     for target in providers
         .targets
@@ -221,8 +230,8 @@ fn now() -> Result<Timestamp> {
     Timestamp::from_unix(seconds, 0).map_err(|e| Error::Value(format!("the clock: {e:?}")))
 }
 
-/// Opens `opening.target` for `item`, checked as [`offers`] checks it, with the item's format and a
-/// part's selector in the request. Every opening whose mode is not `render` is written to the audit
+/// Opens `opening.target` for `item`, checked as [`offers`] checks it (its `fit` sees the same record),
+/// with the item's format and a part's selector in the request. Every opening whose mode is not `render` is written to the audit
 /// before the target is asked.
 ///
 /// # Errors
@@ -245,10 +254,7 @@ pub fn open(
             target.info.id, item.id, opening.person
         )));
     }
-    let record = item
-        .record()
-        .to_map()
-        .map_err(|e| Error::Value(e.to_string()))?;
+    let record = seen(&*store, providers, item)?;
     let fit = target
         .provider
         .fit(&record, &opening.destination)
