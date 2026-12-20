@@ -268,12 +268,9 @@ fn values_of_layer(item: &str, source: &str) -> Filter {
         .and(Filter::eq("rejected", false))
 }
 
-/// The `SELECT` of the ids of `parent`'s parts.
-fn parts_of() -> String {
-    format!(
-        "SELECT id FROM items WHERE parent = $1 AND {} IS NOT NULL",
-        column::PART_LAYER
-    )
+/// The items that are parts of `parent`.
+fn parts_of(parent: &str) -> Filter {
+    Filter::eq("parent", parent).and(Filter::not_null(column::PART_LAYER))
 }
 
 /// Why [`SqlStore::update_access`] stopped: the store, or the caller's decision.
@@ -1229,8 +1226,8 @@ fn put_item_in(tx: &mut RecordTx<'_>, t: &Tables, item: &Item) -> Result<()> {
 /// Removes `id` and what is said about it, its rows in every provider's table this store has attached included; its
 /// parts first.
 fn remove_in(tx: &mut RecordTx<'_>, t: &Tables, owns: &Owns, id: &str) -> Result<()> {
-    let parts = in_sql(tx, |sql| texts(sql, &parts_of(), params![id]))?;
-    for part in &parts {
+    let parts: Vec<(String,)> = tx.select(&all_items(t).filter(parts_of(id)))?;
+    for (part,) in &parts {
         remove_in(tx, t, owns, part)?;
     }
     in_sql(tx, |sql| {
@@ -1635,16 +1632,12 @@ impl Store for SqlStore {
             .write(|tx| put_parts_in(tx, t, owns, parent, layer, parts).map(|(new, _)| new))
     }
 
-    #[expect(
-        deprecated,
-        reason = "a subquery written in SQL, which only in_select takes"
-    )]
     fn parts(&self, item: &str) -> Result<Vec<Item>> {
         let t = &self.tables;
         let mut parts: Vec<Item> = self.records.read(|tx| -> Result<Vec<Item>> {
             Ok(rows(tx.find(
                 &t.items,
-                &Filter::in_select("id", &parts_of(), [item]),
+                &parts_of(item),
                 &Order::by_key(),
                 usize::MAX,
             )?))
@@ -1689,18 +1682,13 @@ impl Store for SqlStore {
         })
     }
 
-    #[expect(
-        deprecated,
-        reason = "a subquery written in SQL, which only in_select takes"
-    )]
     fn values(&self, item: &str) -> Result<Vec<FacetValue>> {
         let t = &self.tables;
-        let standing = format!("SELECT {ROW_ID} FROM effective WHERE item = $1");
         self.records.read(|tx| {
             Ok(rows(
                 tx.find(
                     &t.facet_values,
-                    &Filter::eq("item", item).and(Filter::in_select(ROW_ID, &standing, [item])),
+                    &Filter::eq("item", item).and(t.effective()),
                     &Order::asc(column::FACET)
                         .then_asc("text")
                         .then_asc(column::VALUE_SOURCE),
