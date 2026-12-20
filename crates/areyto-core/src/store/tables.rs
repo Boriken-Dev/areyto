@@ -31,7 +31,7 @@ const NAME: &str = "areyto-catalog";
 
 /// The record tables' version: 1 is the first layout in columns; 2 adds items, entities, relations, places, links,
 /// people's state, stale marks, collections' members, leases, facet values, times and jobs, and keeps the audit's
-/// time as nanoseconds since 1970 where version 1 kept Unix seconds in a double.
+/// time as whole Unix seconds and the nanoseconds after them where version 1 kept Unix seconds in a double.
 const VERSION: i64 = 2;
 
 /// The names the query's SQL reads that records make of a nested field: `<field>_<field of it>`.
@@ -315,7 +315,7 @@ impl Tables {
     /// copies the tables version 1 left in SQL the same way, jobs keeping their ids; `stale`, `members` and
     /// `leases`, whose columns were already their rows', are copied as they are; and the audit, the one table of
     /// version 1 with an instant, is copied into itself, its time converted from Unix seconds to the nearest
-    /// microsecond.
+    /// microsecond. Every instant column is coqui-db's default `TimeSpec`, exact to the nanosecond.
     pub(crate) fn schema(&self) -> Result<RecordSchema> {
         Ok(RecordSchema::builder(NAME, VERSION)
             .table(&self.nodes)

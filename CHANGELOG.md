@@ -196,12 +196,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   value_<field>...)`, `times(id, item, time_<field>...)`), the view `effective` and the indexes by facet and text made
   beside them; opening a catalog of schema version 5 or older copies them into their columns with the rest, in the
   order they were kept.
-- **Breaking:** every instant the catalog keeps reads back exactly, to the nanosecond: one kept as a column (a time's
-  `start` and `end`, a value's `at`, a person's `last_played`, an audit line's `at`) is nanoseconds since 1970 in a
-  64-bit integer (`coqui-db` pinned at ef9e4e5), so it holds 1677 to 2262, and one nested in a field is kept whole. A
-  `during` term compares those nanoseconds, so a time a nanosecond before a month's end is in that month and a span
-  outside those years matches nothing. Opening a catalog of schema version 5 converts its audit's times, kept as Unix
-  seconds in a double, to the nearest microsecond; one outside those years refuses the upgrade with every row kept.
+- **Breaking:** every instant the catalog keeps reads back exactly, to the nanosecond, from the year 0000 to 9999: one
+  kept as a column (a time's `start` and `end`, a value's `at`, a person's `last_played`, an audit line's `at`) is two
+  columns, `<name>` of whole Unix seconds and `<name>_nsec` of the nanoseconds after them (coqui-db's `TimeSpec`,
+  `coqui-db` pinned at dcca67a), and one nested in a field is kept whole. A `during` term compares an instant's
+  seconds and nanoseconds as one, so a time a nanosecond before a month's end is in that month. Opening a catalog of
+  schema version 5 converts its audit's times, kept as Unix seconds in a double, to the nearest microsecond; one
+  outside those years refuses the upgrade with every row kept.
 - **Breaking:** jobs are kept as typed columns too (`jobs(id, item, task, device, state, priority, attempts,
   model_version, reason, needs_<field>..., requires, node, lease_until)`), `id` the job's own field and the key the
   database assigns, indexed by `(state, priority)`, `(state, lease_until)` and `item`; the devices a job needs and the
