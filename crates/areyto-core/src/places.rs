@@ -121,7 +121,8 @@ pub fn center(geometry: &Geometry) -> Option<Point> {
 }
 
 /// Traffic on the map: from one host to another, both placed, over the items of a query.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, ToValue)]
+#[map(crate = ::areyto_api::guatiao)]
 pub struct Line {
     /// The host traffic came from: its entity id.
     pub from: String,

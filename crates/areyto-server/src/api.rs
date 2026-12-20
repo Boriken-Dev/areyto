@@ -17,7 +17,7 @@ use areyto_api::kinds::play_target::{Input, SessionState};
 use areyto_api::models::Notice;
 use areyto_api::{ByteStream, PlayEvents};
 use areyto_core::library::Library;
-use areyto_core::places::Cluster;
+use areyto_core::places::{Cluster, Line};
 use areyto_core::play::{self, Offer, Opening};
 use areyto_core::query::{Query, Term, text};
 use areyto_core::{FacetCount, Item, Store};
@@ -44,6 +44,8 @@ use crate::plugins::{PluginProvider, ScanSummary};
 extern crate alloc;
 
 mod nodes;
+mod personal;
+mod views;
 
 type Shared = Arc<Node>;
 type Answer = Result<Response, ApiError>;
@@ -89,6 +91,8 @@ pub fn router(node: Shared) -> Router {
         .route("/api/v1/tiles", get(tile_sets))
         .merge(crate::health::routes())
         .merge(nodes::routes())
+        .merge(views::routes())
+        .merge(personal::routes())
         .route_layer(axum::middleware::from_fn(crate::negotiate::acceptable))
         .route("/api/v1/items/{id}/stream", get(stream))
         .route("/api/v1/tiles/{set}/{z}/{x}/{y}", get(tile))
@@ -640,9 +644,37 @@ fn parsed(q: Option<&str>) -> Result<Query, ApiError> {
 #[map(crate = ::areyto_api::guatiao)]
 struct Items {
     total: usize,
-    items: Vec<Referenced>,
+    items: Vec<Listed>,
     counts: Vec<FacetCount>,
     views: Vec<String>,
+}
+
+/// An item as a page lists it: its own keys and `ref`, the values of the facets its kind lists as columns, and the
+/// asking person's state of it (null when they have none).
+#[derive(Debug, ToValue)]
+#[map(crate = ::areyto_api::guatiao)]
+struct Listed {
+    #[map(flatten)]
+    item: Item,
+    #[map(rename = "ref")]
+    reference: String,
+    values: Vec<FacetValue>,
+    state: Option<areyto_core::state::UserState>,
+}
+
+/// The list columns each item kind names, by content type and item kind, from the types loaded.
+fn list_columns(node: &Node) -> BTreeMap<(String, String), Vec<String>> {
+    let built = node.built();
+    let mut columns = BTreeMap::new();
+    for registered in &built.providers().content_types {
+        for kind in &registered.info.item_kinds {
+            columns.insert(
+                (registered.info.id.clone(), kind.id.clone()),
+                kind.list_columns.clone(),
+            );
+        }
+    }
+    columns
 }
 
 async fn items(
@@ -654,15 +686,35 @@ async fn items(
     let Params(page) = page?;
     blocking(move || {
         let query = parsed(page.q.as_deref())?;
+        let columns = list_columns(&node);
         let store = node.store();
         let result = store.query(&query)?;
         let offset = page.offset.unwrap_or(0);
         let limit = page.limit.unwrap_or(PAGE).min(PAGE);
+        let person_key = personal::person_key(&person);
         let mut items = Vec::new();
         for id in result.ids.iter().skip(offset).take(limit) {
-            if let Some(item) = store.item(id)? {
-                items.push(Referenced::from(item));
-            }
+            let Some(item) = store.item(id)? else {
+                continue;
+            };
+            let listed = columns
+                .get(&(item.content_type.clone(), item.item_kind.clone()))
+                .filter(|c| !c.is_empty());
+            let values = match listed {
+                Some(listed) => store
+                    .values(id)?
+                    .into_iter()
+                    .filter(|v| listed.contains(&v.facet))
+                    .collect(),
+                None => Vec::new(),
+            };
+            let state = store.user_state(&person_key, id)?;
+            items.push(Listed {
+                reference: item_ref(&item.id),
+                item,
+                values,
+                state,
+            });
         }
         Ok(answer(Items {
             total: result.ids.len(),
@@ -1202,12 +1254,13 @@ struct MapParams {
     bounds: Option<String>,
 }
 
-/// `GET /api/v1/map`: the zoom and its clusters.
+/// `GET /api/v1/map`: the zoom, its clusters, and the traffic between placed hosts of the same items.
 #[derive(Debug, ToValue)]
 #[map(crate = ::areyto_api::guatiao)]
-struct Clusters {
+struct MapAnswer {
     zoom: u8,
     clusters: Vec<Cluster>,
+    lines: Vec<Line>,
 }
 
 async fn map(
@@ -1226,10 +1279,13 @@ async fn map(
                 bounds,
             ));
         }
-        let clusters = node.store().clusters(&query, p.zoom)?;
-        Ok(answer(Clusters {
+        let store = node.store();
+        let clusters = store.clusters(&query, p.zoom)?;
+        let lines = store.lines(&query)?;
+        Ok(answer(MapAnswer {
             zoom: p.zoom,
             clusters,
+            lines,
         }))
     })
     .await

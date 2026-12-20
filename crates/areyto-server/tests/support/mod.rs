@@ -425,3 +425,48 @@ pub fn escape(text: &str) -> String {
 pub fn item_ref(id: &str) -> String {
     areyto_server::api::item_ref(id)
 }
+
+/// Guatiao's wire encoding, as the app asks for its answers.
+pub const WIRE: &str = "application/vnd.guatiao.wire";
+
+/// `path` asked for with `key` in JSON and in Guatiao's wire encoding: each answers `status` in the format asked for,
+/// and both hold the same value. The JSON answer, for the test to read.
+pub fn both_formats(lab: &Lab, path: &str, key: &str, status: u16) -> serde_json::Value {
+    use areyto_api::guatiao::{Alloc, Value};
+    use guatiao_serde::{Presentation, text};
+    let json = lab.get_as(path, Some(key), &[("Accept", "application/json")]);
+    assert_eq!(json.status, status, "{path} in JSON: {}", json.text());
+    assert_eq!(
+        json.header("content-type"),
+        Some("application/json"),
+        "{path}"
+    );
+    let wire = lab.get_as(path, Some(key), &[("Accept", WIRE)]);
+    assert_eq!(wire.status, status, "{path} in wire: {}", wire.text());
+    assert_eq!(wire.header("content-type"), Some(WIRE), "{path}");
+    let from_wire: Value = areyto_core::wire::decode(&wire.body).expect("wire bytes");
+    let how = Presentation::new().reading_data_uris();
+    let from_json: Value = text::json::from_str(&json.text(), Alloc::rust(), how).expect("JSON");
+    assert_eq!(from_wire, from_json, "{path}: JSON and wire hold one value");
+    json.json()
+}
+
+/// `method` `path` with `key` and a JSON `body`, for any method the API takes a body with.
+pub fn send(
+    lab: &Lab,
+    method: &str,
+    path: &str,
+    key: Option<&str>,
+    body: &serde_json::Value,
+) -> Answer {
+    let text = body.to_string();
+    let mut request = ureq::http::Request::builder()
+        .method(method)
+        .uri(lab.url(path))
+        .header("Content-Type", "application/json");
+    if let Some(key) = key {
+        request = request.header("Authorization", format!("Bearer {key}"));
+    }
+    let request = request.body(text.into_bytes()).expect("a request");
+    Lab::answer(lab.agent.run(request))
+}

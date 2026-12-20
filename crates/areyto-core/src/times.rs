@@ -1,5 +1,7 @@
 //! Times: the spans `during` matches and the timeline's buckets, in UTC.
 
+use areyto_api::guatiao::ToValue;
+
 use crate::{Error, Result};
 
 /// The units a histogram counts in.
@@ -13,7 +15,8 @@ pub mod unit {
 }
 
 /// One bucket of a histogram.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, ToValue)]
+#[map(crate = ::areyto_api::guatiao)]
 pub struct Bucket {
     /// The bucket as a date of its unit: `2026`, `2026-12`, `2026-12-05`.
     pub label: String,
