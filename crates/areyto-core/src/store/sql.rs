@@ -809,14 +809,15 @@ fn term(dialect: Dialect, t: &Term, params: &mut Vec<Sql>) -> Result<String> {
             sql
         }
         op::DURING => {
-            // The span's whole seconds as the nanoseconds since 1970 the instants are kept in: a bound past the
-            // instants they hold (1677 to 2262) stands at the end of that range, so a span beyond it matches nothing.
+            // An instant is the row (whole seconds, nanoseconds), compared as one with the span's bounds, which are
+            // whole seconds; an instant's end is its start (both columns of a time's end are empty together).
             let (from, to) = span(&t.value)?;
-            let nanos = |seconds: i64| seconds.saturating_mul(1_000_000_000);
-            params.extend([Sql::Int(nanos(to)), Sql::Int(nanos(from))]);
-            let (start, end) = (column::TIME_START, column::TIME_END);
+            params.extend([Sql::Int(to), Sql::Int(from)]);
+            let (start, start_ns) = (column::TIME_START, column::TIME_START_NSEC);
+            let (end, end_ns) = (column::TIME_END, column::TIME_END_NSEC);
             let mut sql = format!(
-                "SELECT item FROM times WHERE {start} < ? AND COALESCE({end}, {start}) >= ?"
+                "SELECT item FROM times WHERE ({start}, {start_ns}) < (?, 0) \
+                 AND (COALESCE({end}, {start}), COALESCE({end_ns}, {start_ns})) >= (?, 0)"
             );
             if t.facet != field::ANY_TIME {
                 params.push(facet);

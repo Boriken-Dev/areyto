@@ -110,15 +110,17 @@ fn during_matches_a_span_that_overlaps() {
     assert!(ids("taken", "2025").is_empty());
 }
 
-/// Instants are compared whole: a nanosecond either side of a month's end falls in the month it is in, and a span
-/// outside the instants a catalog keeps (1677 to 2262) matches nothing.
+/// Instants are compared whole, seconds and nanoseconds: a nanosecond either side of a month's end falls in the month
+/// it is in, before 1970 as after it, and the first and last years a catalog keeps are found.
 #[test]
 fn during_compares_instants_to_the_nanosecond() {
     let mut s = store();
-    add(&mut s, &["last", "first"]);
+    add(&mut s, &["last", "first", "old", "end"]);
     for (id, start) in [
         ("last", "2026-12-31T23:59:59.999999999Z"),
         ("first", "2027-01-01T00:00:00.000000001Z"),
+        ("old", "1600-01-01T00:00:00.000000001Z"),
+        ("end", "9999-12-31T23:59:59.999999999Z"),
     ] {
         let layer = Enrichment {
             times: vec![time(names::time_reason::TAKEN, start, None)],
@@ -137,8 +139,10 @@ fn during_compares_instants_to_the_nanosecond() {
     assert_eq!(ids("2026-12"), ["last"]);
     assert_eq!(ids("2027-01"), ["first"]);
     assert_eq!(ids("2026-12-31..2027-01-01"), ["first", "last"]);
-    assert!(ids("1600").is_empty());
-    assert!(ids("2300").is_empty());
+    assert_eq!(ids("1600"), ["old"]);
+    assert!(ids("1599").is_empty());
+    assert_eq!(ids("9999-12-31"), ["end"]);
+    assert_eq!(ids("9999"), ["end"]);
 }
 
 #[test]

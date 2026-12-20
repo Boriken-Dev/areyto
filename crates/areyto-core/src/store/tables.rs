@@ -50,10 +50,14 @@ pub(crate) mod column {
     pub(crate) const FACET: &str = "value_facet";
     /// The layer that wrote a facet value, or the person who rejected it.
     pub(crate) const VALUE_SOURCE: &str = "value_source";
-    /// When a time starts, or the instant.
+    /// When a time starts, or the instant: whole Unix seconds, floored.
     pub(crate) const TIME_START: &str = "time_start";
-    /// When a span ends; empty for an instant.
+    /// The nanoseconds after [`TIME_START`]'s second, 0 to 999 999 999.
+    pub(crate) const TIME_START_NSEC: &str = "time_start_nsec";
+    /// When a span ends, as [`TIME_START`]; empty for an instant.
     pub(crate) const TIME_END: &str = "time_end";
+    /// The nanoseconds after [`TIME_END`]'s second; empty with it.
+    pub(crate) const TIME_END_NSEC: &str = "time_end_nsec";
     /// Why a time is said of an item.
     pub(crate) const TIME_REASON: &str = "time_reason";
     /// The layer that wrote a time.
@@ -1007,6 +1011,12 @@ mod tests {
                 "times has no column {name}: {times:?}"
             );
         }
+        // A `TimeSpec`'s nanoseconds are the column `<name>_nsec` beside it, which records do not list.
+        assert_eq!(
+            column::TIME_START_NSEC,
+            format!("{}_nsec", column::TIME_START)
+        );
+        assert_eq!(column::TIME_END_NSEC, format!("{}_nsec", column::TIME_END));
         let jobs = names(&t.jobs);
         for name in [JOB_ID, "item", "task", "state"] {
             assert!(jobs.contains(&name), "jobs has no column {name}: {jobs:?}");
