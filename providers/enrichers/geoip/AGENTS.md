@@ -71,7 +71,7 @@ impl GeoIp {
 ## `GeoIp` as an `Enricher`
 
 - `describe`: id `geoip`; applies to `areyto-content-pcap` captures; produces no facets; input bytes; CPU; runs at
-  ingest; sends nothing.
+  ingest; sends nothing. No table of its own: everything it answers is a place.
 - `enrich`: walks the capture once. Every IP frame adds its length on the wire to both addresses; every TCP or UDP
   frame to its flow, whose client and server come from its first frame (`areyto_content_pcap::flow::orient`). Then:
   - each public address is looked up once (counted by `lookups`); one the database lacks is told in an `info` notice

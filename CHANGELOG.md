@@ -230,6 +230,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   into these rows once and drops `records`. An enricher's `ItemRecord` carries the type's facts and the merged record.
   Pictures keep their size and what each was taken with as a `photo` row, videos their format, size and length as a
   `file` row, rather than as facts.
+- **Breaking:** the other built-in providers keep what they read as rows of their own tables rather than as facts
+  and loose facets, each value once. Audio, books, games and captures each send one `file` row per probe (its
+  format and what else only the file says as columns, its facets as `x-facet` fields): audio its bitrate and track
+  number, games the archive entry, size, header format, maker and mapper; a capture's packet count is no longer also
+  a fact, an audio file's length, sample rate and channels are only its stream shape's, and a book's kind and count
+  of sections or pages only its item's. The labeller keeps each label's score in a `score` row keyed by the label
+  (`labelled` builds its answer), and the dissector counts each protocol path's frames and bytes in `protocol` rows
+  and each flow's client, packets and bytes in `flow` rows. NFO, cue sheets, extended attributes, book metadata and
+  GeoIP declare none: everything they read is a facet value, a part, a place or a row the catalog already keeps.
+- **Breaking:** a play target's `fit` sees the item with its type's facts and merged record, as an enricher does:
+  `play::offers` takes the store.
 - **Breaking:** each answer is its model written once, straight into the body, and each body read once into the
   route's model: no JSON text parsed again. A JSON answer's keys come in the model's order rather than sorted; an
   integral float (a cluster's `lat`/`lon`) is written `12`, not `12.0`. `api::item_json` is gone (`Referenced`);

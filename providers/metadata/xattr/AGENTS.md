@@ -17,7 +17,8 @@ pub const PREFIX: &str = "user.areyto.";
 pub const MAX_VALUE: usize = 64 * 1024;
 ```
 
-- `describe`: id `xattr`, content types `*`, location `xattr`, facets `title`, `summary`, `labels`, `writes`.
+- `describe`: id `xattr`, content types `*`, location `xattr`, facets `title`, `summary`, `labels`, `writes`. No
+  table of its own: each attribute it reads is a facet value named by the attribute, and a creator a person.
 - `find(item, at)`: reads `at.xattr(item.key)`; no attribute it knows → no candidate; otherwise one candidate keyed by
   the item's own key, titled by its `title`, confidence 100. An item without a key is `bad_value`.
 - `read(item, key, at)`: the record. `user.areyto.<facet>` sets `fields[<facet>]` as text; `user.xdg.comment` and

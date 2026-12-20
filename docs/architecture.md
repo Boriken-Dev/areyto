@@ -64,7 +64,10 @@ records in its catalog.
   a row. A provider may declare tables of its own in `describe` (`RecordDecl`, from a Guatiao schema): the catalog
   makes one per declaration, adds a column a later version adds, and for any other change makes it again and has the
   items concerned scanned or enriched again; a field annotated `x-facet` is that facet's value. A table outlives its
-  provider's removal, and is read and cleared with its items, until it is dropped. An
+  provider's removal, and is read and cleared with its items, until it is dropped. The built-in content types each
+  keep a row per probed file (`photo` for pictures, `file` for the others), the labeller a score per label and the
+  dissector a row per protocol path and per flow; a provider whose fields are all facet values, parts or places
+  declares none. An
   instant is kept exactly, to the nanosecond, from the year 0000 to 9999: in a column as whole Unix seconds and the
   nanoseconds after them, side by side, nested in a field whole. A catalog of an older layout is converted
   when a newer build opens it, and an older build then refuses it: back it up first.

@@ -19,7 +19,8 @@ pub fn places(key: &str) -> Vec<String>;
 ```
 
 - `describe`: content type `audio`, location `sidecar`, facets `title` and `people`; it neither writes nor has
-  artwork, and sends nothing away.
+  artwork, and sends nothing away. No table of its own: the album's title and performer are facet values and each
+  track is a part.
 - `places(key)`: the sheets that may describe the file `key`, in order: `<folder>/<stem>.cue`, then
   `<folder>/<name>.cue` (`Album.flac` → `Album.cue`, `Album.flac.cue`).
 - `find`: each place that exists. A sheet with tracks for this file is a candidate at confidence 95, titled with the

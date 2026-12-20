@@ -19,7 +19,8 @@ pub mod facet { ORIGINAL_TITLE, SORT_TITLE, TAGLINE, AGE_RATING, STUDIO, COUNTRY
 ```
 
 - `describe`: id `nfo`, content types `video/*`, location `sidecar`, `writes`; facets title, original_title,
-  sort_title, summary, tagline, age_rating, series, genre, labels, studio, country, year, people.
+  sort_title, summary, tagline, age_rating, series, genre, labels, studio, country, year, people. No table of its
+  own: every field it reads is a facet value, and its ids, people, times and positions have rows of their own.
 - `find(item, at)`: the NFOs that exist for the item. An item of kind `series`, or whose key is a folder:
   `<key>/tvshow.nfo` (confidence 95). Otherwise `<folder>/<stem>.nfo` (95), then `<folder>/movie.nfo` (80) unless the
   item is an `episode`. A candidate carries the NFO's `title` and `year` and `detail.root`, the root element's name.
