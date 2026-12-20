@@ -164,8 +164,13 @@ pub trait Store: Send {
   and one that does not decode refuses the upgrade (`Error::Database`, naming the table and the field) with every
   row kept; the SQL schema's step has already run then, so an older build refuses the catalog. A facet definition's
   declaring type (`type_id`) is not kept. A whole number kept as a column holds at most `i64::MAX`: a person's
-  `position_ms` past it is refused (`Error::Database`), while a nested one (an anchor's, a shape's) keeps any `u64`. An instant kept as a column or nested (a time's
-  `start` and `end`, a value's `at`) reads back truncated to its microsecond.
+  `position_ms` past it is refused (`Error::Database`), while a nested one (an anchor's, a shape's) keeps any `u64`.
+  An instant reads back exactly: one kept as a column (a time's `start` and `end`, a value's `at`, a person's
+  `last_played`, an audit line's `at`) is nanoseconds since 1970 in a 64-bit integer, so it holds 1677-09-21 to
+  2262-04-11 and one outside is refused (`Error::Database`); one nested (a track point's, a stream's `start_wall`) is
+  kept whole. A version 5 catalog's audit times, kept as Unix seconds in a double, are copied into nanoseconds to the
+  nearest microsecond, and one outside those years refuses the upgrade (`Error::Database`, naming `audit` and `at`)
+  with every row kept.
 - Events, for the processes sharing a catalog (inherent on `SqlStore`): `put_event<T: Walk + ?Sized>(audience: &str,
   event: &T) -> Result<i64>` keeps a row, the event in the wire encoding (`EventRow { id, audience, event: Value,
   at }`, `Debug, Clone, PartialEq`, `at` the database's clock in ms) and answers its

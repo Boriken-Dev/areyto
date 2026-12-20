@@ -59,8 +59,9 @@ records in its catalog.
   entities, relations, places, links, people's state, collections and their members, nodes, playlists, settings, facet
   definitions, people's records, entries, the audit, leases, facet values, times and jobs are coqui-db records: each
   model's fields are typed columns, a nested field one column in Guatiao's wire encoding. Only a provider's record,
-  whose fields the core does not know, and an event, kept an hour at most, are kept whole in the wire encoding. A
-  catalog of an older layout is converted
+  whose fields the core does not know, and an event, kept an hour at most, are kept whole in the wire encoding. An
+  instant is kept exactly, to the nanosecond, from 1677 to 2262: in a column as nanoseconds since 1970, nested in a
+  field whole. A catalog of an older layout is converted
   when a newer build opens it, and an older build then refuses it: back it up first.
 - **Several frontends.** One process serves a catalog its database cannot share (SQLite; it holds a lock beside the
   file); on PostgreSQL several `areyto serve` processes share one, each in its roles (`web`, `worker`): tickets are
