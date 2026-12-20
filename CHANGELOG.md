@@ -178,6 +178,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - `areyto key --rotate NAME` (a new key for the account, its groups kept, printed once) and `areyto key --remove NAME`,
   and the routes `POST /api/v1/keys/{name}/rotate` and `DELETE /api/v1/keys/{name}` [manage]; every process on the
   catalog refuses the old key from its next request. `Access::rotate_key` and `Access::remove_key`.
+- `clients/app`, the Flutter client of one node (Flutter `main` at the commit `tools/sdk.lock` names in its new `app`
+  group, with caney and Guatiao's Dart package pinned by commit): sign-in through caney's sign-in screen with an
+  account's key; a section per library with the views the node's answer says apply (cards in their kind's shape, a
+  list of the kind's columns, a map of the node's clusters and lines over its tiles, a timeline that opens from years
+  to days, a force-directed graph) and the result's facet filters, the view chosen kept per section; items played in
+  the targets the app hosts (`system`, `picture`, `pages`, `records`) inside the chrome their shape calls for, or in
+  the node's own targets; every answer read in Guatiao's wire encoding. The documentation site's "The app" page.
 
 ### Changed
 

@@ -76,6 +76,16 @@ RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features
 NO_MKDOCS_2_WARNING=1 mkdocs build --strict
 ```
 
+The app (`clients/app`) builds with the Flutter the lock's `app` group names, from that folder:
+
+```sh
+export FLUTTER_WINDOWING=true
+flutter pub get
+flutter analyze --fatal-infos
+flutter test
+dart format --output=none --set-exit-if-changed .
+```
+
 ### Releasing
 
 This project follows [Semantic Versioning](https://semver.org/) and keeps a
