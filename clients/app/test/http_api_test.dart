@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:areyto_app/api/api.dart';
 import 'package:areyto_app/api/http_api.dart';
+import 'package:areyto_app/api/models.dart';
 import 'package:areyto_app/api/wire.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -151,6 +152,117 @@ void main() {
     );
     await expectLater(api.items(), throwsA(isA<ApiRefusal>()));
     expect(told, 1);
+  });
+
+  test('a page\'s items carry their list values and the person\'s state', () async {
+    final api = HttpAreytoApi(
+      base: Uri.parse('http://node.test'),
+      token: 'k',
+      client: MockClient(
+        (_) async => wire({
+          'total': 2,
+          'items': [
+            {
+              'id': 'lib:src:a',
+              'ref': 'a',
+              'content_type': 'kit',
+              'item_kind': 'tall',
+              'shape': {'temporality': 'recorded', 'structure': 'stream'},
+              'values': [
+                {'facet': 'year', 'value': 1999, 'source': 'provider:kit'},
+                {'facet': 'maker', 'value': 'North', 'source': 'person:1'},
+              ],
+              'state': {
+                'person': 'person:1',
+                'item': 'lib:src:a',
+                'position_ms': 15000,
+                'played': 2,
+                'last_played': '2026-12-20T10:00:00Z',
+                'favourite': true,
+                'rating': 4,
+                'hidden': false,
+              },
+            },
+            {
+              'id': 'lib:src:b',
+              'ref': 'b',
+              'content_type': 'kit',
+              'item_kind': 'even',
+              'shape': {'temporality': 'static', 'structure': 'single'},
+              'values': <Object?>[],
+              'state': null,
+            },
+          ],
+          'counts': <Object?>[],
+          'views': ['card'],
+        }),
+      ),
+    );
+    final page = await api.items();
+    final a = page.items.first;
+    expect(a.valueOf('year'), '1999');
+    expect(a.valueOf('maker'), 'North');
+    expect(a.state!.positionMs, 15000);
+    expect(a.state!.played, 2);
+    expect(a.state!.favourite, isTrue);
+    expect(a.state!.rating, 4);
+    expect(a.state!.lastPlayed, '2026-12-20T10:00:00Z');
+    expect(page.items.last.state, isNull);
+    expect(page.items.last.values, isEmpty);
+  });
+
+  test('the types answer gives card shapes, list columns and facet titles', () async {
+    late http.Request seen;
+    final api = HttpAreytoApi(
+      base: Uri.parse('http://node.test'),
+      token: 'k',
+      client: MockClient((request) async {
+        seen = request;
+        return wire({
+          'types': [
+            {
+              'id': 'kit',
+              'title': 'Kit',
+              'icon': {'symbol': 'table'},
+              'item_kinds': [
+                {
+                  'id': 'tall',
+                  'title': 'Tall',
+                  'card': 'poster',
+                  'shape': {'temporality': 'static', 'structure': 'single'},
+                  'list_columns': ['year', 'maker'],
+                  'detail': ['year'],
+                  'selectors': <Object?>[],
+                },
+              ],
+              'facets': [
+                {'id': 'year', 'title': 'Year', 'value': 'number', 'multi': false, 'hierarchical': false},
+                {'id': 'layer', 'title': 'Layer', 'value': 'term', 'hierarchical': true},
+              ],
+              'vocabularies': <Object?>[],
+              'formats': ['x/kit'],
+              'name_hints': <Object?>[],
+              'records': <Object?>[],
+            },
+          ],
+        });
+      }),
+    );
+    final catalog = await api.catalog();
+    expect(seen.url.path, '/api/v1/types');
+    final kind = catalog.kindOf(
+      const Item(
+        ref: 'a',
+        id: 'x',
+        contentType: 'kit',
+        itemKind: 'tall',
+        shape: Shape(temporality: 'static', structure: 'single'),
+      ),
+    );
+    expect(kind!.card, 'poster');
+    expect(kind.listColumns, ['year', 'maker']);
+    expect(catalog.facetTitle('year'), 'Year');
+    expect(catalog.hierarchical('layer'), isTrue);
   });
 
   test('a tile template keeps the places the map fills', () {

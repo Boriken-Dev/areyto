@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../api/api.dart';
@@ -11,6 +13,17 @@ import '../views/list.dart';
 import '../views/map.dart';
 import '../views/timeline.dart';
 
+/// The node's content types (`GET /api/v1/types`); none when it does not describe them, so cards are square and lists
+/// show titles. A refusal of the token is passed on.
+Future<Catalog> describedTypes(AreytoApi api) async {
+  try {
+    return await api.catalog();
+  } on ApiRefusal catch (e) {
+    if (e.unauthorized) rethrow;
+    return const Catalog([]);
+  }
+}
+
 /// A section of the catalog: its items in whichever of the views the node says apply, the result's facet filters
 /// beside them, and a search box. The view chosen is kept in the [LayoutStore] under `view:<section>`.
 class LibrarySection extends StatefulWidget {
@@ -20,7 +33,7 @@ class LibrarySection extends StatefulWidget {
     required this.layout,
     required this.section,
     this.query = '',
-    this.catalog,
+    this.types,
     this.onOpen,
   });
 
@@ -33,9 +46,12 @@ class LibrarySection extends StatefulWidget {
   /// The section's own query, in the text form; filters and the search add to it.
   final String query;
 
-  /// The node's content types, when the caller has them already.
-  final Catalog? catalog;
-  final ValueChanged<Item>? onOpen;
+  /// The node's content types as the session holds them; asked of the node when unset.
+  final Future<Catalog>? types;
+
+  /// Opens an item; the section reads its page again when what this answers completes (the person's state of the
+  /// item may have moved).
+  final FutureOr<void> Function(Item item)? onOpen;
 
   @override
   State<LibrarySection> createState() => _LibrarySectionState();
@@ -55,7 +71,6 @@ class _LibrarySectionState extends State<LibrarySection> {
   @override
   void initState() {
     super.initState();
-    _catalog = widget.catalog;
     _load();
   }
 
@@ -65,9 +80,14 @@ class _LibrarySectionState extends State<LibrarySection> {
     if (old.query != widget.query || old.api != widget.api) _load();
   }
 
+  Future<void> _open(Item item) async {
+    await widget.onOpen?.call(item);
+    if (mounted) _load();
+  }
+
   Future<void> _load() async {
     try {
-      final catalog = _catalog ?? await _catalogOrNone();
+      final catalog = _catalog ?? await (widget.types ?? describedTypes(widget.api));
       final page = await widget.api.items(query: _query);
       if (!mounted) return;
       setState(() {
@@ -77,16 +97,6 @@ class _LibrarySectionState extends State<LibrarySection> {
       });
     } on ApiRefusal catch (e) {
       if (mounted) setState(() => _error = e);
-    }
-  }
-
-  /// The node's content types; none when it does not describe them, so cards are square and lists show titles.
-  Future<Catalog> _catalogOrNone() async {
-    try {
-      return await widget.api.catalog();
-    } on ApiRefusal catch (e) {
-      if (e.unauthorized) rethrow;
-      return const Catalog([]);
     }
   }
 
@@ -175,10 +185,10 @@ class _LibrarySectionState extends State<LibrarySection> {
   }
 
   Widget _viewOf(String view, ItemsPage page, Catalog catalog) => switch (view) {
-    'list' => ItemListView(items: page.items, catalog: catalog, api: widget.api, onOpen: widget.onOpen),
+    'list' => ItemListView(items: page.items, catalog: catalog, api: widget.api, onOpen: _open),
     'map' => MapView(api: widget.api, query: _query),
     'timeline' => TimelineView(api: widget.api, query: _query),
     'graph' => GraphView(api: widget.api, query: _query),
-    _ => CardView(items: page.items, catalog: catalog, onOpen: widget.onOpen, headers: widget.api.headers),
+    _ => CardView(items: page.items, catalog: catalog, onOpen: _open, headers: widget.api.headers),
   };
 }

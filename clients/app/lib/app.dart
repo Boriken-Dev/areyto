@@ -126,6 +126,9 @@ class CatalogHome extends StatefulWidget {
 
 class _CatalogHomeState extends State<CatalogHome> {
   List<LibraryInfo> _libraries = const [];
+
+  /// The node's types, asked once for the session (this widget lives as long as one) and shared by every section.
+  late final Future<Catalog> _types = describedTypes(widget.api);
   Catalog? _catalog;
 
   @override
@@ -134,12 +137,12 @@ class _CatalogHomeState extends State<CatalogHome> {
     widget.api.libraries().then((l) {
       if (mounted) setState(() => _libraries = l);
     }, onError: (Object _) {});
-    widget.api.catalog().then((c) {
+    _types.then((c) {
       if (mounted) setState(() => _catalog = c);
     }, onError: (Object _) {});
   }
 
-  void _open(Item item) => Navigator.of(context).push(
+  Future<void> _open(Item item) => Navigator.of(context).push(
     MaterialPageRoute<void>(
       builder: (_) => ItemPage(item: item, api: widget.api, registry: widget.registry, catalog: _catalog),
     ),
@@ -149,14 +152,8 @@ class _CatalogHomeState extends State<CatalogHome> {
     id: id,
     title: title,
     icon: icon,
-    builder: (_) => LibrarySection(
-      api: widget.api,
-      layout: widget.layout,
-      section: id,
-      query: query,
-      catalog: _catalog,
-      onOpen: _open,
-    ),
+    builder: (_) =>
+        LibrarySection(api: widget.api, layout: widget.layout, section: id, query: query, types: _types, onOpen: _open),
   );
 
   @override

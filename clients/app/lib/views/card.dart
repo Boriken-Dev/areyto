@@ -37,6 +37,7 @@ class CardView extends StatelessWidget {
     final kind = catalog.kindOf(item);
     final aspect = cardAspect(kind?.card);
     final theme = Theme.of(context);
+    final progress = item.progress;
     return SizedBox(
       key: ValueKey('card:${item.ref}'),
       width: pictureHeight * aspect,
@@ -52,8 +53,19 @@ class CardView extends StatelessWidget {
                 borderRadius: BorderRadius.circular(8),
                 child: ColoredBox(
                   color: theme.colorScheme.surfaceContainerHighest,
-                  child: Center(
-                    child: ItemIcon(icon: item.icon, size: 40, headers: headers),
+                  child: Stack(
+                    children: [
+                      Center(
+                        child: ItemIcon(icon: item.icon, size: 40, headers: headers),
+                      ),
+                      if (progress != null)
+                        Positioned(
+                          left: 0,
+                          right: 0,
+                          bottom: 0,
+                          child: LinearProgressIndicator(key: ValueKey('card-progress:${item.ref}'), value: progress),
+                        ),
+                    ],
                   ),
                 ),
               ),

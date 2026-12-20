@@ -157,6 +157,8 @@ class Item {
     this.format,
     this.parent,
     this.icon = const IconRef(),
+    this.values = const [],
+    this.state,
   });
 
   factory Item.of(Object? value) {
@@ -171,8 +173,25 @@ class Item {
       format: f.maybeText('format'),
       parent: f.maybeText('parent'),
       icon: IconRef.of(f.map['icon']),
+      values: f.list('values', FacetValue.of),
+      state: f.maybe('state') == null ? null : UserState.of(f.map['state']),
     );
   }
+
+  /// This item with [values] and [state] in place of its own.
+  Item listed({List<FacetValue>? values, UserState? state}) => Item(
+    ref: ref,
+    id: id,
+    contentType: contentType,
+    itemKind: itemKind,
+    shape: shape,
+    title: title,
+    format: format,
+    parent: parent,
+    icon: icon,
+    values: values ?? this.values,
+    state: state ?? this.state,
+  );
 
   final String ref;
   final String id;
@@ -183,6 +202,89 @@ class Item {
   final String? format;
   final String? parent;
   final IconRef icon;
+
+  /// As a page lists it: its values of the facets its kind shows as list columns.
+  final List<FacetValue> values;
+
+  /// As a page lists it: the asking person's own state of it, `null` when they have none.
+  final UserState? state;
+
+  /// The shown values of [facet], joined.
+  String valueOf(String facet) =>
+      values.where((v) => v.facet == facet).map((v) => v.shown).where((s) => s.isNotEmpty).join(', ');
+
+  /// How far the person is through it, 0 to 1: their time over its length, or the unit they reached over the
+  /// sequence's count; `null` when either is unknown.
+  double? get progress {
+    final s = state;
+    if (s == null) return null;
+    final length = shape.stream?.durationMs;
+    final at = s.positionMs;
+    if (at != null && length != null && length > 0) return (at / length).clamp(0.0, 1.0);
+    final count = shape.sequence?.count;
+    final unit = s.unit;
+    if (unit != null && count != null && count > 0) return ((unit + 1) / count).clamp(0.0, 1.0);
+    return null;
+  }
+}
+
+/// A person's own state of an item: where they stopped (a time or a unit), how often they finished it, whether it is
+/// a favourite, their rating, whether they hid it. The node keeps it whole: a write sends every field.
+class UserState {
+  const UserState({
+    this.positionMs,
+    this.unit,
+    this.played = 0,
+    this.lastPlayed,
+    this.favourite = false,
+    this.rating,
+    this.hidden = false,
+  });
+
+  factory UserState.of(Object? value) {
+    final f = Fields.of(value);
+    return UserState(
+      positionMs: f.maybeInteger('position_ms'),
+      unit: f.maybeInteger('unit'),
+      played: f.integer('played'),
+      lastPlayed: f.maybeText('last_played'),
+      favourite: f.flag('favourite'),
+      rating: f.maybeInteger('rating'),
+      hidden: f.flag('hidden'),
+    );
+  }
+
+  final int? positionMs;
+  final int? unit;
+  final int played;
+
+  /// An RFC 3339 instant, as the node wrote it.
+  final String? lastPlayed;
+  final bool favourite;
+  final int? rating;
+  final bool hidden;
+
+  /// This state with the person's place moved.
+  UserState at({int? positionMs, int? unit}) => UserState(
+    positionMs: positionMs ?? this.positionMs,
+    unit: unit ?? this.unit,
+    played: played,
+    lastPlayed: lastPlayed,
+    favourite: favourite,
+    rating: rating,
+    hidden: hidden,
+  );
+
+  /// What a write sends: every field the person sets, an absent one left out.
+  Map<String, Object?> get body => {
+    'position_ms': ?positionMs,
+    'unit': ?unit,
+    'played': played,
+    'last_played': ?lastPlayed,
+    'favourite': favourite,
+    'rating': ?rating,
+    'hidden': hidden,
+  };
 }
 
 /// How many items of a result hold one value of a facet.

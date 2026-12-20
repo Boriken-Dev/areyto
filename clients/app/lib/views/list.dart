@@ -16,7 +16,8 @@ List<String> listColumns(List<Item> items, Catalog catalog) {
   return columns;
 }
 
-/// The items as rows: the title, then the columns their kinds name, values from each item's facets; sortable.
+/// The items as rows: the title, then the columns their kinds name, with the values the page listed each item with;
+/// sortable.
 class ItemListView extends StatefulWidget {
   const ItemListView({super.key, required this.items, required this.catalog, required this.api, this.onOpen});
 
@@ -30,35 +31,10 @@ class ItemListView extends StatefulWidget {
 }
 
 class _ItemListViewState extends State<ItemListView> {
-  final Map<String, ItemDetail> _details = {};
   String? _sortBy;
   bool _ascending = true;
 
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  @override
-  void didUpdateWidget(ItemListView old) {
-    super.didUpdateWidget(old);
-    if (old.items != widget.items) _load();
-  }
-
-  Future<void> _load() async {
-    for (final item in widget.items) {
-      if (_details.containsKey(item.ref)) continue;
-      try {
-        final detail = await widget.api.item(item.ref);
-        if (mounted) setState(() => _details[item.ref] = detail);
-      } on ApiRefusal {
-        // A row whose values cannot be read shows its title alone.
-      }
-    }
-  }
-
-  String _cell(Item item, String column) => _details[item.ref]?.valueOf(column) ?? '';
+  String _cell(Item item, String column) => item.valueOf(column);
 
   List<Item> get _sorted {
     final by = _sortBy;

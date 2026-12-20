@@ -74,10 +74,18 @@ class FakeApi implements AreytoApi {
   @override
   Map<String, String> get headers => const {'Authorization': 'Bearer test'};
 
+  /// The person's state of each item, by ref, listed with it as the node's page does.
+  final Map<String, UserState> states = {};
+
   @override
   Future<ItemsPage> items({String query = '', int offset = 0, int limit = 100}) async {
     asked.add('items $query');
-    return ItemsPage(total: itemList.length, items: itemList, counts: counts, views: views);
+    return ItemsPage(
+      total: itemList.length,
+      items: [for (final i in itemList) i.listed(values: values[i.ref], state: states[i.ref])],
+      counts: counts,
+      views: views,
+    );
   }
 
   @override
@@ -87,8 +95,10 @@ class FakeApi implements AreytoApi {
   }
 
   @override
-  Future<Catalog> catalog() async =>
-      describesTypes ? catalogAnswer : throw const ApiRefusal(404, 'no route', code: 'not_found');
+  Future<Catalog> catalog() async {
+    asked.add('types');
+    return describesTypes ? catalogAnswer : throw const ApiRefusal(404, 'no route', code: 'not_found');
+  }
 
   @override
   Future<List<LibraryInfo>> libraries() async {

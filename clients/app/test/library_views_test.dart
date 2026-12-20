@@ -1,7 +1,9 @@
 import 'package:areyto_app/api/models.dart';
+import 'package:areyto_app/app.dart';
 import 'package:areyto_app/layout_store.dart';
 import 'package:areyto_app/sections/library.dart';
 import 'package:areyto_app/strings.dart';
+import 'package:areyto_app/targets/registry.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -47,6 +49,57 @@ void main() {
     expect(find.text('North'), findsOneWidget);
     expect(find.text('4 MB'), findsOneWidget);
     expect(find.text('01:02:03'), findsOneWidget);
+    expect(api.asked.where((a) => a.startsWith('item ')), isEmpty, reason: 'the page carries each row\'s values');
+  });
+
+  testWidgets('a card shows the person\'s progress from the state the page lists', (tester) async {
+    final api = FakeApi(
+      views: const ['card'],
+      items: [
+        fakeItem(
+          'a',
+          'broad',
+          shape: const Shape(temporality: 'recorded', structure: 'stream', stream: StreamShape(durationMs: 60000)),
+        ),
+        fakeItem(
+          'b',
+          'tall',
+          shape: const Shape(temporality: 'static', structure: 'sequence', sequence: SequenceShape(count: 10)),
+        ),
+        fakeItem('c', 'even'),
+      ],
+    );
+    api.states['a'] = const UserState(positionMs: 15000);
+    api.states['b'] = const UserState(unit: 4);
+    await tester.pumpWidget(host(LibrarySection(api: api, layout: MemoryLayoutStore(), section: 'all')));
+    await tester.pumpAndSettle();
+
+    double progressOf(String ref) =>
+        tester.widget<LinearProgressIndicator>(find.byKey(ValueKey('card-progress:$ref'))).value!;
+    expect(progressOf('a'), closeTo(0.25, 1e-9));
+    expect(progressOf('b'), closeTo(0.5, 1e-9), reason: 'the fifth of ten units reached');
+    expect(find.byKey(const ValueKey('card-progress:c')), findsNothing, reason: 'no state, no bar');
+    expect(api.asked.where((a) => a.startsWith('item ')), isEmpty);
+  });
+
+  testWidgets('the node\'s types are asked once a session, whatever the sections', (tester) async {
+    final api = FakeApi(views: const ['card', 'list']);
+    tester.view.physicalSize = const Size(1200, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: CatalogHome(api: api, layout: MemoryLayoutStore(), registry: TargetRegistry.standard()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('One'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(strings.everything));
+    await tester.pumpAndSettle();
+
+    expect(api.asked.where((a) => a == 'types'), hasLength(1));
+    expect(aspectOf(tester, 'a'), closeTo(2 / 3, 1e-9), reason: 'cards still take their shapes from the types');
   });
 
   testWidgets('the chosen view survives a rebuild through the layout store', (tester) async {
