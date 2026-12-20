@@ -1,5 +1,7 @@
 //! The store every part of the core reads and writes through.
 
+mod layers;
+mod own;
 mod postgres;
 pub mod sql;
 pub mod sqlite;
@@ -20,7 +22,7 @@ use core::time::Duration;
 use areyto_api::facets::{FacetDef, FacetValue};
 use areyto_api::guatiao::{FromValue, Schema, ToValue, Value};
 use areyto_api::kinds::enricher::Enrichment;
-use areyto_api::models::{Notice, Record};
+use areyto_api::models::{Notice, Record, RecordDecl};
 use areyto_api::place::PlaceValue;
 
 use crate::Result;
@@ -118,6 +120,67 @@ pub enum AccessChange {
     },
 }
 
+/// What one layer states about an item, written whole, in one transaction, by [`Store::write_record`]: what it
+/// wrote before goes.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct LayerWrite {
+    /// The layer's record, for a layer that has one (a content type's facts, a metadata provider's, a person's
+    /// edits): its fields, ids, people, positions, artwork, children and own rows. Its times, places and parts are not
+    /// read here: they are the [`layer`](LayerWrite::layer)'s and the [`parts`](LayerWrite::parts)'.
+    pub record: Option<Record>,
+    /// Its facet values, entities, relations, times, places and the rows of its own tables.
+    pub layer: Enrichment,
+    /// The parts it reports, each checked and made an item ([`crate::parts::prepare`]); `None` leaves its parts as
+    /// they are.
+    pub parts: Option<Vec<(Item, Enrichment)>>,
+}
+
+/// One of the providers' own tables the catalog keeps ([`Store::declare_records`]): what the provider declared, and
+/// the table it is kept in.
+#[derive(Debug, Clone, PartialEq, ToValue, FromValue, Schema)]
+#[map(crate = ::areyto_api::guatiao)]
+pub struct RecordTable {
+    /// Its record schema's name: `areyto:<layer>/<record>`.
+    pub name: String,
+    /// The layer whose rows it keeps: `type:<id>`, `metadata:<id>`, `enricher:<id>`.
+    pub layer: String,
+    /// The record's name among the provider's.
+    pub record: String,
+    /// The table's name in the database.
+    pub table: String,
+    /// What to show.
+    #[map(default)]
+    pub title: String,
+    /// The schema of a row, as declared.
+    pub schema: Value,
+    /// The fields that, with the item, key a row.
+    #[map(default)]
+    pub key: Vec<String>,
+    /// The fields indexed together.
+    #[map(default)]
+    pub indexes: Vec<Vec<String>>,
+    /// The provider's version of the declaration the table was made for.
+    pub declared: i64,
+    /// The record schema's version in the database: raised by each change to the table.
+    pub version: i64,
+    /// How many times the table was made again, its rows recomputed: 1 for the first.
+    pub generation: i64,
+    /// The columns the table has, as a digest: what a declaration is compared by.
+    pub shape: String,
+    /// Whether it was dropped: its rows are gone, and the table goes when the catalog is next opened.
+    #[map(default)]
+    pub dropped: bool,
+}
+
+/// What [`Store::declare_records`] did.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Declared {
+    /// What a provider should hear: a table kept read-only, a field refused.
+    pub notices: Vec<Notice>,
+    /// The items whose rows a table made again dropped: what they said in the layer is to be recomputed.
+    pub rebuilt: Vec<String>,
+}
+
 /// An event kept for the processes sharing a catalog ([`sql::SqlStore::put_event`]).
 #[derive(Debug, Clone, PartialEq)]
 pub struct EventRow {
@@ -149,9 +212,37 @@ pub trait Store: Send {
     /// The facet filed as `id`.
     fn facet_def(&self, id: &str) -> Result<Option<FacetDef>>;
 
-    /// Replaces what `source` said about `item`: its facet values, relations, times and places. Entities are shared
-    /// across items and replaced by id. Every value's source is `source`.
+    /// Replaces what `source` said about `item`: its facet values, relations, times, places and own rows. Entities are
+    /// shared across items and replaced by id. Every value's source is `source`. It is
+    /// [`write_record`](Store::write_record) with no record and no parts: the layer's record goes, its parts stay.
     fn write_layer(&mut self, item: &str, source: &str, layer: &Enrichment) -> Result<()>;
+
+    /// Replaces everything `layer` says about `item` in one transaction: its record, its values, its own rows and,
+    /// when given, its parts. A record's scalar fields are kept as facet values of the layer, in order, and every other
+    /// field, id, person, position, artwork and child in a table of its own; a field of an own row marked as a facet's
+    /// value is kept as that facet's value only. Rows of an own table the layer has not declared, or keeps read-only,
+    /// are not written: each is a notice. Answers the ids of the parts new to the store or whose selector changed, and
+    /// the notices.
+    fn write_record(
+        &mut self,
+        item: &str,
+        layer: &str,
+        write: &LayerWrite,
+    ) -> Result<(Vec<String>, Vec<Notice>)>;
+
+    /// Declares `layer`'s own tables, as its provider's `describe` lists them, and brings each to its declaration:
+    /// a new one made; the same columns kept; columns that may be empty and indexes added; any other change made again
+    /// empty, its rows to be recomputed, when the provider's version is not below the one the table was made for. A
+    /// provider of a lower version writes into the table as it is, or reads it only, with a notice, when its rows no
+    /// longer fit. Tables the call leaves out are kept.
+    fn declare_records(&mut self, layer: &str, decls: &[RecordDecl]) -> Result<Declared>;
+
+    /// The providers' own tables the catalog keeps, by name, dropped ones included.
+    fn record_tables(&self) -> Result<Vec<RecordTable>>;
+
+    /// Drops `layer`'s own table `record`: its rows and every facet value they hold, at once; the table itself goes when
+    /// the catalog is next opened. Whether there was one.
+    fn drop_records(&mut self, layer: &str, record: &str) -> Result<bool>;
 
     /// Replaces the parts `layer` reported of `parent` with `parts`: each is stored as an item with its own values
     /// written as `layer`'s; a part `layer` no longer reports is removed with all that was said about it. Answers the
@@ -212,11 +303,16 @@ pub trait Store: Send {
     /// Adds or replaces an entry.
     fn put_entry(&mut self, entry: &EntryRow) -> Result<()>;
 
-    /// Keeps the record a layer (`metadata:<id>`, `person:<id>`) holds for `item`, replacing it.
-    fn put_record(&mut self, item: &str, layer: &str, record: &Record) -> Result<()>;
+    /// The record `layer` holds for `item`, as its tables keep it: fields (scalars from the layer's facet values),
+    /// ids, people, positions, artwork, children and own rows; its times and places as the layer's, and its parts as
+    /// the part items the layer made. `None` when the layer holds no record.
+    fn record(&self, item: &str, layer: &str) -> Result<Option<Record>>;
 
-    /// Every layer's record for `item`, by layer.
+    /// Every layer's record for `item`, as [`record`](Store::record) reads each, by layer.
     fn records(&self, item: &str) -> Result<Vec<(String, Record)>>;
+
+    /// Every field of every layer's record for `item`: layer, field and value, by layer, then in the record's order.
+    fn layer_fields(&self, item: &str) -> Result<Vec<(String, String, Value)>>;
 
     /// Adds or replaces the link of an item to a provider's candidate; an item keeps one link per provider.
     fn put_link(&mut self, link: &MetaLink) -> Result<()>;

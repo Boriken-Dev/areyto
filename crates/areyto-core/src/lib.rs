@@ -36,6 +36,7 @@ pub mod play;
 pub mod playlists;
 pub mod profile;
 pub mod query;
+pub mod records;
 pub mod registry;
 pub mod scan;
 pub mod state;
@@ -54,7 +55,9 @@ struct ReadmeDoctests;
 pub use model::{Item, PartOf};
 pub use store::sql::SqlStore;
 pub use store::sqlite::SqliteStore;
-pub use store::{EntryRow, EventRow, FacetCount, QueryResult, Store};
+pub use store::{
+    Declared, EntryRow, EventRow, FacetCount, LayerWrite, QueryResult, RecordTable, Store,
+};
 
 /// What went wrong in the store.
 #[derive(Debug)]

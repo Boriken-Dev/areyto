@@ -142,7 +142,7 @@ async fn claim(
         )?;
         let mut answered = Vec::new();
         for mut job in claimed {
-            match jobs::describe(&*store, &job) {
+            match jobs::describe(&*store, node.built().providers(), &job) {
                 Ok(work) => {
                     let path = if record.sources.contains(&work.source) {
                         None

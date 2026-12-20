@@ -12,7 +12,6 @@ use crate::store::tables;
 pub type SqliteStore = crate::store::sql::SqlStore;
 
 pub(crate) const SCHEMA: &str = r"
-CREATE TABLE IF NOT EXISTS records (item TEXT NOT NULL, layer TEXT NOT NULL, record BLOB NOT NULL, PRIMARY KEY (item, layer));
 CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY AUTOINCREMENT, audience TEXT NOT NULL, event BLOB NOT NULL, at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS events_at ON events (at);

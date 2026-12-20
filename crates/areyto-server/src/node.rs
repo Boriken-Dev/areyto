@@ -355,6 +355,10 @@ impl Node {
                 built.notices.push(format!("{id}: {why}"));
             }
         }
+        // The providers' own tables, brought to what they declare before anything writes their rows.
+        let declared =
+            areyto_core::records::register(&mut *self.store(), &built.assembled.providers)?;
+        built.notices.extend(declared.into_iter().map(|n| n.text));
         *unpoisoned(self.built.write()) = Arc::new(built);
         Ok(true)
     }

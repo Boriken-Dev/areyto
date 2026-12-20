@@ -8,9 +8,10 @@ Features: `sqlite` (default; SQLite bundled through `coqui-db` and `rusqlite` 0.
 compiled in) and `postgres` (PostgreSQL through `coqui-db`'s `tokio-postgres`; nothing of it is built without the
 feature). MSRV: Rust 1.100. Depends on `areyto-api`, `coqui-db` (pinned by commit, with `records`) and `sha2` 0.10.
 
-Imports: the root re-exports `Item`, `PartOf`, `SqlStore`, `SqliteStore`, `Store`, `EntryRow`, `EventRow`, `QueryResult`, `FacetCount`, and defines
+Imports: the root re-exports `Item`, `PartOf`, `SqlStore`, `SqliteStore`, `Store`, `EntryRow`, `EventRow`, `QueryResult`, `FacetCount`,
+`LayerWrite`, `RecordTable`, `Declared`, and defines
 `Error`, `Result` and `Settings`. Public modules: `access`, `collections`, `entities`, `facets`, `geocode`, `hash`, `icon`, `jobs`,
-`lease`, `library`, `merge`, `model`, `nodes`, `pair`, `parts`, `places`, `playlists`, `profile`, `query` (with `query::text`), `registry`,
+`lease`, `library`, `merge`, `model`, `nodes`, `pair`, `parts`, `places`, `playlists`, `profile`, `query` (with `query::text`), `records`, `registry`,
 `scan`, `state`, `store` (with `store::sql`, `store::sqlite`, `store::EVENTS_CHANNEL` (`"areyto_events"`), and coqui-db's
 `Dialect`, `Listener`, `Notification`, `Event` as `Heard` and `location::redact` as `redact`), `times`, `views`. The core names no content type: a test fails if its
 source quotes one. It takes providers as the kinds' traits, never through a loader, and never opens a path.
@@ -43,8 +44,13 @@ pub trait Store: Send {
     fn collection_items(&self, id: &str) -> Result<Vec<String>>;
     fn entries(&self, source: &str) -> Result<Vec<EntryRow>>;
     fn put_entry(&mut self, entry: &EntryRow) -> Result<()>;
-    fn put_record(&mut self, item: &str, layer: &str, record: &Record) -> Result<()>;
-    fn records(&self, item: &str) -> Result<Vec<(String, Record)>>;
+    fn write_record(&mut self, item: &str, layer: &str, write: &LayerWrite) -> Result<(Vec<String>, Vec<Notice>)>;
+    fn record(&self, item: &str, layer: &str) -> Result<Option<Record>>;
+    fn records(&self, item: &str) -> Result<Vec<(String, Record)>>;          // by layer
+    fn layer_fields(&self, item: &str) -> Result<Vec<(String, String, Value)>>; // (layer, field, value)
+    fn declare_records(&mut self, layer: &str, decls: &[RecordDecl]) -> Result<Declared>;
+    fn record_tables(&self) -> Result<Vec<RecordTable>>;                   // by name
+    fn drop_records(&mut self, layer: &str, record: &str) -> Result<bool>;  // whether there was one
     fn put_link(&mut self, link: &MetaLink) -> Result<()>;
     fn links(&self, item: &str) -> Result<Vec<MetaLink>>;
     fn set_stale(&mut self, item: &str, source: &str, stale: bool) -> Result<()>;
@@ -78,7 +84,31 @@ pub trait Store: Send {
 - `write_layer` replaces everything `source` (`enricher:<id>`, `metadata:<id>`, `person:<id>`) said about `item`: its
   facet values, relations, times and places, with `source` written as each value's source. Entities are shared across
   items and replaced by id. Parts and sensitivity in the `Enrichment` are not stored here (`parts::write` stores parts). A facet value must be text,
-  a number or a bool (`Error::Invalid` otherwise); a place needs a point, a box or a track.
+  a number or a bool (`Error::Invalid` otherwise); a place needs a point, a box or a track. It is `write_record` with
+  no record: the layer's record and its own rows go.
+- `write_record` replaces everything `layer` said about `item` in one transaction, or nothing when any of it fails:
+  `LayerWrite { record: Option<Record>, layer: Enrichment, parts: Option<Vec<(Item, Enrichment)>> }` (`Default`).
+  Each value is kept once: the record's scalar fields (and a list's scalar elements, by `position`) as facet values
+  of the layer, any other field a `layer_fields` row; ids (`external_ids`, an id that is not text keeping its value),
+  people, positions, artwork and children a row each by `position`; the record's own rows and the layer's
+  (`Enrichment::own`) in the provider's tables, each `x-facet` field a facet value naming its table in `own`. Rows for
+  a table not declared, or kept read-only, are a notice and not written. Times, places and parts are the layer's
+  (`record.times`, `places` and `parts` are not read: put them in `layer` and `parts`, the parts from
+  `parts::prepare`); answers the parts new or changed, as `put_parts` does, and the notices.
+- `record` reads a layer's record back from those rows: fields in the order written, its times, places and parts as
+  stored (each time's `source` the layer, each part rebuilt from its item), its own rows with each `x-facet` field in
+  the schema's place. `None` for a layer that wrote no record. `records` answers every layer's, by layer;
+  `layer_fields` every field each layer wrote, in order.
+- `declare_records` makes `layer`'s tables as declared (`RecordTable { name: "areyto:<layer>/<record>", layer, record,
+  table, title, schema, key, indexes, declared, version, generation, shape, dropped }`, kept in `record_tables`; the
+  database table `r_<layer>_<record>` in lowercase, a digest added past 63 bytes): a declaration whose table is the
+  same is kept; one adding only fields that may be absent or indexes adds them (coqui-db version + 1); any other
+  change makes the table again in generation + 1, its rows and their facet values dropped, the items concerned in
+  `Declared { notices, rebuilt }` and, for a `type:` or `metadata:` layer, their entries' stamps cleared so the next
+  scan reads them again. A declaration older (`version` lower) than the table writes into it when its fields fit, and
+  is read-only otherwise (a notice). A table of a provider not loaded is kept, read and cleared with its items.
+- `drop_records` deletes a table's rows and its facet values at once and marks it `dropped`; the table and its
+  registry row go when the catalog is next opened.
 - `reject` records that a person says a value is wrong: `values` and every query hide it, whoever wrote it, through
   later reruns. `values` answers what stands, ordered by facet, value, source.
 - `declare_facets` files each `FacetDef` under its id unless a type before it declared that id with another `value`;
@@ -102,13 +132,13 @@ pub trait Store: Send {
 - `EntryRow { source, key, stamp, item: Option<String>, gone: Option<i64> }` (`ToValue`, `FromValue`, `Schema`): a
   source's entry as the last scan saw it; `item` is absent when nothing recognised it, `gone` (Unix seconds) when it
   was no longer listed.
-- `put_record`/`records` keep each layer's whole `Record` for an item (one per layer); `put_link` keeps one
-  `MetaLink` per item and provider. `write_layer` clears the layer's stale mark.
+- `put_link` keeps one `MetaLink` per item and provider. `write_layer` and `write_record` clear the layer's stale mark.
 - `put_parts` replaces the parts `layer` reported of `parent` in one transaction: each `(Item, Enrichment)` is stored
   with its values as `layer`'s, a part `layer` no longer reports is removed, and the ids of parts new to the store are
   answered, with those whose selector changed. `parts(item)` answers an item's parts by first position (decimal index),
   then `Selector::start`, then a numeric key by number, then key.
-  `remove_item` removes an item, its parts, and every row about it (values, texts, relations, times, places, records,
+  `remove_item` removes an item, its parts, and every row about it (values, texts, relations, times, places, records
+  and the rows of every provider's table, its provider loaded or not,
   links, stale marks, jobs, collection memberships, personal state). A catalog made before parts gains the
   `part_layer` column when opened.
 - Settings are a server's records (libraries, sources' settings, profiles): one `Value` per family and id, kept
@@ -131,7 +161,7 @@ pub trait Store: Send {
   connection (opening included); one made before nodes gains
   the `nodes` and `leases` tables and the jobs' `node` and `lease_until` columns when opened, and a catalog made
   before the schema was versioned opens as it is and gains the version table `catalog_version`. The schema is
-  version 6; a version 1 catalog (either database) gains `access_records` and `access_revisions` when opened, a
+  version 7; a version 1 catalog (either database) gains `access_records` and `access_revisions` when opened, a
   version 2 catalog's events table keeps its event as bytes from then on, its rows (JSON text) dropped (PostgreSQL
   keeps the id sequence), and a SQLite catalog older than version 4 gains `text_rows`, the full-text rows by item and
   source, filled from its texts. A newer build's catalog is `Error::Database` (`SchemaNewer`).
@@ -154,9 +184,13 @@ pub trait Store: Send {
   lease_until)` and `item`. Items are indexed by `hash` and by `parent`. The audit is keyed by an `id` outside the line, the
   largest kept plus one. SQLite finds places through the R*Tree `place_index` (keyed by `places.id`), PostgreSQL
   through the GiST index `places_bounds` of `box(point(min_lon, min_lat), point(max_lon, max_lat))`. `texts` (the
-  full-text rows: FTS5 with `text_rows` on SQLite, a `tsvector` with a GIN index on PostgreSQL), `records` and
-  `events` are SQL, a provider's record and an event kept whole in the wire encoding beside the columns the query
-  reads. Opening a catalog older than version 6 copies each table it kept in SQL that is now a
+  full-text rows: FTS5 with `text_rows` on SQLite, a `tsvector` with a GIN index on PostgreSQL) and `events` are
+  SQL, an event kept whole in the wire encoding. A record is `record_layers(item, layer)`, `layer_fields(item, layer,
+  position, field, list, value)`, `external_ids(item, layer, position, catalog, id, value)` (indexed by `(catalog,
+  id)`), `people`, `layer_positions`, `artwork` and `layer_children`, each keyed by `(item, layer, position)`, and
+  facet values with `position` and `own`; a provider's table is a coqui-db record schema of its own (version 1 and up
+  under its name), keyed by `item` and its key. Opening a catalog older than version 7 decodes each row of `records`
+  (a record kept whole) into those rows once, in one transaction, and drops `records`. Opening a catalog older than version 6 copies each table it kept in SQL that is now a
   record table into its columns in one transaction (`entries`, `access_revisions`, `stale`, `members` and `leases`,
   already columns, are copied as they are; relations, places, facet values and times keep their order by an id,
   SQLite's rowid or a number PostgreSQL gives the rows as the table holds them; jobs keep their ids, and new ids
@@ -248,6 +282,8 @@ container has no `source`. A part's id is `<whole>#<layer>#<key>` (`parts::id`);
 ```rust
 pub fn id(parent: &str, layer: &str, key: &str) -> String;
 pub fn item(providers: &Providers, parent: &Item, layer: &str, part: &Part) -> (Item, Enrichment);
+pub fn prepare(store: &dyn Store, providers: &Providers, parent: &str, layer: &str, parts: &[Part])
+    -> Result<(Option<PartItems>, Vec<Notice>)>;   // PartItems = Vec<(Item, Enrichment)>, for LayerWrite::parts
 pub fn write(store: &mut dyn Store, providers: &Providers, parent: &str, layer: &str, parts: &[Part])
     -> Result<Written>;
 pub struct Written { pub new: Vec<String>, pub notices: Vec<Notice> }
@@ -360,6 +396,7 @@ changed: Vec<String>, unchanged, gone, unrecognised: usize, containers: Vec<Stri
 ```rust
 pub fn pair(store: &mut dyn Store, providers: &Providers, library: &Library, item: &Item) -> Result<Vec<Notice>>;
 pub fn merged(store: &dyn Store, providers: &Providers, library: &Library, item: &str) -> Result<Merged>;
+pub fn ordered(store: &dyn Store, providers: &Providers, library: &Library, item: &str) -> Result<Vec<(String, Record)>>;
 pub fn edit(store: &mut dyn Store, providers: &Providers, library: &Library, item: &str, field: &str, value: Value,
             person: &str) -> Result<Vec<Notice>>;
 pub struct MetaLink { pub item, pub provider, pub key: String, pub confidence: u8, pub chosen_by: String,
@@ -370,8 +407,8 @@ pub fn merge::merge(layers: &[(String, Record)]) -> Result<Merged>;      // late
 
 - `pair` asks each provider the profile ranks that covers the item's type (`content_types` names it or `*`) to `find`,
   through a read-only `access::Access`. The best candidate at or above `auto_accept` is linked and read: its record
-  is kept as layer `metadata:<id>` and its scalar fields (a list's scalar elements) written as that layer's facet
-  values, with its times and places (named by `geocode::name_layer`); a person's `edit` writes its layer alike. One below waits as `pending`. A locked link is used as chosen. Then the item's `title` is the merged one.
+  is written as layer `metadata:<id>` by `write_record`, with its times, places (named by `geocode::name_layer`) and
+  parts; a person's `edit` writes its layer alike. One below waits as `pending`. A locked link is used as chosen. Then the item's `title` is the merged one.
 - `merged` layers the records with the least preferred first and a person's (`person:<id>`) last, through Guatiao's
   `MergeMode::Substitute`; `sources` names the layer of each top-level field.
 - `edit` sets a person's field: the top layer, kept through rescans. With `write_metadata` it writes the merged record
@@ -404,7 +441,8 @@ impl Scheduler {
     pub fn accept(&self, store: &mut dyn Store, providers: &Providers, node: &str, id: i64, outcome: Outcome)
         -> Result<Option<(bool, Vec<String>)>>;   // None: node does not hold it; else (done, new part ids)
 }
-pub fn describe(store: &dyn Store, job: &Job) -> Result<Work>;   // NotFound when the item or its whole is gone
+pub fn describe(store: &dyn Store, providers: &Providers, job: &Job) -> Result<Work>;   // NotFound when gone
+pub fn requeue(store: &mut dyn Store, providers: &Providers, task: &str, items: &[String]) -> Result<usize>;
 pub struct Work { pub job: Job, pub item: ItemRef, pub record: Map, pub selector: Option<Selector>,
                   pub source: String, pub key: String, pub bytes: String /* the item whose bytes are the entry */ }
 pub enum Outcome { Enriched(Box<Enrichment>, Option<String>), Hashed(String), Failed(String) }
@@ -441,6 +479,22 @@ pub const hash::{SHA256 = "sha256:", SAMPLED = "sample256:", SAMPLE: u64 = 1 MiB
   parts run before `run` returns; the result of a job whose item went meanwhile (a part its whole's rerun dropped)
   is dropped, and the parts' notices are the job's `reason`. A job on a part carries the part's selector in `enricher::Job::selector`, and its
   input serves the whole's bytes.
+
+- `describe`'s `record` is `records::item_record` of the item (the default library's order). `requeue` marks
+  `task`'s done jobs on `items` stale and queues each again at `IDLE`, as `refresh_models` does.
+
+## Records (`records`)
+
+```rust
+pub fn register(store: &mut dyn Store, providers: &Providers) -> Result<Vec<Notice>>;
+pub fn item_record(store: &dyn Store, providers: &Providers, library: &Library, item: &Item) -> Result<ItemRecord>;
+```
+
+- `register` declares every registered provider's tables (`describe().records`) under its layer (`type:<id>`,
+  `metadata:<id>`, `enricher:<id>`) and queues an enricher's jobs again on the items a table made again dropped. A
+  server calls it whenever its providers are loaded.
+- `item_record` is an item as a slot sees it: `Item::record()`, `facts` the fields of its type's layer, `record` its
+  metadata merged in `library`'s order (`pair::ordered`) with each id from the most preferred layer having it.
 
 ## Nodes and leases (`nodes`, `lease`)
 

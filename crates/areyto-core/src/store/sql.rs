@@ -3,12 +3,12 @@
 //!
 //! Items, entities, relations, places, links, people's state, stale marks, collections and their members, nodes,
 //! playlists, settings, facet definitions, people's records, entries, the audit, leases, facet values, times and jobs
-//! are kept through coqui-db's records, their models' fields as typed columns. Providers' records and events are kept
-//! in SQL, each model whole beside its indexed columns in Guatiao's wire encoding, so what is read back is what was
-//! written. A query compiles to one compound `SELECT` of item ids (`INTERSECT` for `all`, `UNION`
-//! within `any`,
-//! `EXCEPT` for `not`), which the counts, views, clusters, histogram and graph reuse as a subquery. A statement is
-//! written once where both databases read it alike; text search, places and clusters differ by dialect.
+//! are kept through coqui-db's records, their models' fields as typed columns, and so are providers' records, each part
+//! of a record in a table of its own, and providers' own tables, each a record schema of its own. Events are kept in
+//! SQL, each whole in Guatiao's wire encoding. A query compiles to one compound `SELECT` of item ids (`INTERSECT` for
+//! `all`, `UNION` within `any`, `EXCEPT` for `not`), which the counts, views, clusters, histogram and graph reuse as a
+//! subquery. A statement is written once where both databases read it alike; text search, places and clusters differ
+//! by dialect.
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use core::any::Any;
@@ -16,12 +16,12 @@ use core::time::Duration;
 use std::path::Path;
 
 use areyto_api::facets::{FacetDef, FacetValue, Relation, Selector};
-use areyto_api::guatiao::{FromValue, Timestamp, ToValue, Value, Walk};
+use areyto_api::guatiao::{FromValue, Timestamp, Value, Walk};
 use areyto_api::kinds::enricher::Enrichment;
-use areyto_api::models::{Notice, Record};
-use areyto_api::names::{place_reason, relation};
+use areyto_api::models::{Notice, OwnRows, Record, RecordDecl};
+use areyto_api::names::{self, place_reason, relation};
 use areyto_api::place::PlaceValue;
-use coqui_db::records::{self, Filter, Order, RecordTx, Stored};
+use coqui_db::records::{self, Filter, Order, RecordTx, Retire, Step, Stored};
 use coqui_db::{
     Database, Dialect, ErrorKind, Location, Row, Schema, Text, Transaction, Value as Sql,
 };
@@ -38,13 +38,15 @@ use crate::play::AuditLine;
 use crate::playlists::Playlist;
 use crate::query::{Query, Term, field, op};
 use crate::state::UserState;
+use crate::store::layers::{self, Owns, Placed};
+use crate::store::own::{self, Change, OwnTable};
 use crate::store::tables::{
     self, AUDIT_ID, AccessRevision, AccessRow, JOB_ID, LeaseRow, Member, PlaceRow, ROW_ID,
     RelationRow, Setting, StaleRow, Tables, TimeRow, ValueRow, column, rejected,
 };
 use crate::store::{
-    AccessChange, AccessRecord, AccessRecords, EVENTS_CHANNEL, EntryRow, EventRow, FacetCount,
-    Listener, QueryResult, Store, postgres, sqlite,
+    AccessChange, AccessRecord, AccessRecords, Declared, EVENTS_CHANNEL, EntryRow, EventRow,
+    FacetCount, LayerWrite, Listener, QueryResult, RecordTable, Store, postgres, sqlite,
 };
 use crate::times::{Bucket, histogram, span};
 use crate::{Error, Result, Settings, views, wire};
@@ -63,6 +65,8 @@ pub struct SqlStore {
     // Dropped before `held`: a test's schema outlives the connections to it.
     records: records::Store,
     tables: Tables,
+    /// The providers' own tables attached, by record schema name.
+    owns: Owns,
     dialect: Dialect,
     settings: Settings,
     held: Vec<Box<dyn Any + Send>>,
@@ -82,21 +86,12 @@ macro_rules! params {
     ($($value:expr),* $(,)?) => { &[$(Sql::from($value)),*] };
 }
 
-fn encode<T: ToValue>(model: &T) -> Result<Sql> {
-    Ok(Sql::Bytes(wire::encode(&model.to_value()?)?))
-}
-
 fn decode<T: FromValue>(bytes: &[u8]) -> Result<T> {
     Ok(T::from_value(&decode_value(bytes)?)?)
 }
 
 fn decode_value(bytes: &[u8]) -> Result<Value> {
     wire::decode(bytes)
-}
-
-/// The model kept whole in column `index`.
-fn decoded<T: FromValue>(row: &Row, index: usize) -> Result<T> {
-    decode(&row.bytes(index)?)
 }
 
 /// The first column of every row, as text.
@@ -142,27 +137,6 @@ fn numbered(sql: &str) -> String {
     out
 }
 
-/// An `INSERT` of `columns` that replaces the row with the same `keys`.
-fn upsert(table: &str, keys: &[&str], columns: &[&str]) -> String {
-    let values: Vec<String> = (1..=columns.len()).map(|n| format!("${n}")).collect();
-    let set: Vec<String> = columns
-        .iter()
-        .filter(|c| !keys.contains(c))
-        .map(|c| format!("{c} = excluded.{c}"))
-        .collect();
-    let action = if set.is_empty() {
-        "NOTHING".to_string()
-    } else {
-        format!("UPDATE SET {}", set.join(", "))
-    };
-    format!(
-        "INSERT INTO {table} ({}) VALUES ({}) ON CONFLICT ({}) DO {action}",
-        columns.join(", "),
-        values.join(", "),
-        keys.join(", ")
-    )
-}
-
 fn event_row(row: &Row) -> Result<EventRow> {
     Ok(EventRow {
         id: row.int(0)?,
@@ -174,7 +148,7 @@ fn event_row(row: &Row) -> Result<EventRow> {
 
 /// The store's SQL schema on both databases: the tables records do not keep.
 fn schema() -> Result<Schema> {
-    Ok(Schema::builder(VERSION_TABLE, 6)
+    Ok(Schema::builder(VERSION_TABLE, 7)
         .label("areyto-core")
         .objects(
             Text::new()
@@ -212,6 +186,9 @@ fn schema() -> Result<Schema> {
             6,
             Text::new().sqlite(sqlite::MOVED).postgres(postgres::MOVED),
         )
+        // Version 7 keeps providers' records in columns: opening decodes each row of `records`, the records kept whole,
+        // into their tables once and drops it. The version keeps a build that reads `records` from opening the catalog.
+        .step(7, Text::new().shared(""))
         .build()?)
 }
 
@@ -265,7 +242,7 @@ fn last_audit(tx: &mut RecordTx<'_>, t: &Tables) -> Result<i64> {
 /// Runs `work` in SQL inside the records' transaction `tx`, so it commits or rolls back with the records: what the
 /// tables kept in SQL are written and read through. A database error goes back through `tx`, so a write the database
 /// asks to run again runs again.
-fn in_sql<T>(
+pub(crate) fn in_sql<T>(
     tx: &mut RecordTx<'_>,
     work: impl FnOnce(&mut Transaction<'_>) -> Result<T>,
 ) -> Result<T> {
@@ -439,12 +416,277 @@ impl SqlStore {
         let dialect = db.dialect();
         let tables = Tables::new();
         let records = records::Store::with_database(db, &tables.schema()?)?;
-        Ok(SqlStore {
+        let mut store = SqlStore {
             records,
             tables,
+            owns: Owns::new(),
             dialect,
             settings,
             held: Vec::new(),
+        };
+        store.convert_records()?;
+        store.open_owns()?;
+        Ok(store)
+    }
+
+    /// Decodes each row of `records`, where a catalog older than version 7 kept providers' records whole, into the
+    /// record tables, the layer's facet values written again at their places, then drops `records`: all in one
+    /// transaction, so a row that does not decode leaves the catalog as it was.
+    fn convert_records(&self) -> Result<()> {
+        let found = self.db()?.read(|tx| {
+            let sql = if tx.dialect() == Dialect::Sqlite {
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'records'"
+            } else {
+                "SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = 'records'"
+            };
+            Ok::<_, Error>(tx.query_opt(sql, &[])?.is_some())
+        })?;
+        if !found {
+            return Ok(());
+        }
+        let t = &self.tables;
+        self.records.write(|tx| {
+            let kept = in_sql(tx, |sql| {
+                sql.query(
+                    "SELECT item, layer, record FROM records ORDER BY item, layer",
+                    &[],
+                )?
+                .iter()
+                .map(|row| Ok((row.text(0)?, row.text(1)?, row.bytes(2)?)))
+                .collect::<Result<Vec<(String, String, Vec<u8>)>>>()
+            })?;
+            for (item, layer, bytes) in &kept {
+                let record: Record = decode(bytes).map_err(|e| {
+                    Error::Value(format!(
+                        "the record of item '{item}' in layer '{layer}' does not decode, so the catalog is left as \
+                         it was: {e}"
+                    ))
+                })?;
+                let placed = layers::put_record_in(tx, t, item, layer, &record)?;
+                write_values_in(tx, t, item, layer, &placed)?;
+            }
+            in_sql(tx, |sql| {
+                sql.batch("DROP TABLE records")?;
+                Ok(())
+            })
+        })
+    }
+
+    /// Attaches every provider's table the registry keeps, so its rows are read and cleared with their items whether
+    /// or not its provider is loaded; a dropped one is retired, its table gone. A table another node changes meanwhile
+    /// is read again.
+    fn open_owns(&mut self) -> Result<()> {
+        let mut tries = 0;
+        'again: loop {
+            tries += 1;
+            for row in self.registry()? {
+                let name = row.name.clone();
+                if row.dropped {
+                    self.records.retire(&name, Retire::EvenWithRows)?;
+                    let t = &self.tables;
+                    self.records.write(|tx| {
+                        tx.delete(&t.record_tables, &[Sql::from(name.as_str())])?;
+                        Ok::<_, Error>(())
+                    })?;
+                    continue;
+                }
+                let own = OwnTable::of(row)?;
+                match self.records.attach(&own.schema(Vec::new())?) {
+                    Ok(()) => {
+                        self.owns.insert(name, own);
+                    }
+                    Err(e) if e.kind() == ErrorKind::SchemaNewer && tries < 4 => continue 'again,
+                    Err(e) => return Err(e.into()),
+                }
+            }
+            return Ok(());
+        }
+    }
+
+    /// The registry of providers' tables.
+    fn registry(&self) -> Result<Vec<RecordTable>> {
+        let t = &self.tables;
+        self.records.read(|tx| {
+            Ok(rows(tx.find(
+                &t.record_tables,
+                &Filter::all(),
+                &Order::by_key(),
+                usize::MAX,
+            )?))
+        })
+    }
+
+    /// Brings one declaration of `layer` to its table, as [`Store::declare_records`] says.
+    fn declare_one(
+        &mut self,
+        layer: &str,
+        decl: &RecordDecl,
+        declared: &mut Declared,
+    ) -> Result<()> {
+        let name = own::schema_name(layer, &decl.name);
+        let registry = self.registry()?;
+        let refused = |e: Error| {
+            Notice::warning(
+                layer,
+                format!("'{layer}' record '{}' is not kept: {e}", decl.name),
+            )
+        };
+        let Some(row) = registry.iter().find(|r| r.name == name).cloned() else {
+            let taken = |table: &str| registry.iter().any(|r| r.table == table);
+            let table = own::table_name(layer, &decl.name, &taken);
+            let own = match own::declared(layer, decl, &table, 1, 1) {
+                Ok(own) => own,
+                Err(e) => {
+                    declared.notices.push(refused(e));
+                    return Ok(());
+                }
+            };
+            self.records.attach(&own.schema(Vec::new())?)?;
+            self.put_registry(&own.row)?;
+            self.owns.insert(name, own);
+            return Ok(());
+        };
+        let old = OwnTable::of(row.clone())?;
+        let new = match own::declared(layer, decl, &row.table, row.version, row.generation) {
+            Ok(own) => own,
+            Err(e) => {
+                declared.notices.push(refused(e));
+                return Ok(());
+            }
+        };
+        self.records.attach(&old.schema(Vec::new())?)?;
+        if i64::from(decl.version) < row.declared {
+            let mut kept = old;
+            kept.read_only = own::unfit(&kept, &new);
+            if let Some(why) = &kept.read_only {
+                declared.notices.push(Notice::warning(
+                    layer,
+                    format!(
+                        "'{layer}' record '{}' is read-only here: the catalog's table is version {} of it, this \
+                         provider's is {}, and {why}",
+                        decl.name, row.declared, decl.version
+                    ),
+                ));
+            }
+            self.owns.insert(name, kept);
+            return Ok(());
+        }
+        let next_version = row.version + 1;
+        let table = row.table.clone();
+        let next = match own::change(&old, &new) {
+            Change::Same => {
+                let mut same = old;
+                same.row.declared = i64::from(decl.version);
+                same.row.title.clone_from(&decl.title);
+                same.row.dropped = false;
+                if same.row != row {
+                    self.put_registry(&same.row)?;
+                }
+                self.owns.insert(name, same);
+                return Ok(());
+            }
+            Change::Added { columns, indexes } => {
+                let mut next = new;
+                next.row.version = next_version;
+                let mut steps: Vec<(i64, Step)> = columns
+                    .iter()
+                    .map(|c| (next_version, Step::add_column(&table, c)))
+                    .collect();
+                for index in &indexes {
+                    let index: Vec<&str> = index.iter().map(String::as_str).collect();
+                    steps.push((next_version, Step::add_index(&table, &index)));
+                }
+                self.records.attach(&next.schema(steps)?)?;
+                next
+            }
+            Change::Other => {
+                let items = self.empty_own(&old)?;
+                let dropping = self.indexes_of(&table)?;
+                let dropping: Vec<&str> = dropping.iter().map(String::as_str).collect();
+                let mut next = new;
+                next.row.version = next_version;
+                next.row.generation = row.generation + 1;
+                let step = Step::copy(&old.table, &table, Ok).dropping(&dropping);
+                self.records
+                    .attach(&next.schema(vec![(next_version, step)])?)?;
+                if layer.starts_with(&format!("{}:", names::source::TYPE))
+                    || layer.starts_with(&format!("{}:", names::source::METADATA))
+                {
+                    self.rescan(&items)?;
+                }
+                declared.rebuilt.extend(items);
+                next
+            }
+        };
+        self.put_registry(&next.row)?;
+        self.owns.insert(name, next);
+        Ok(())
+    }
+
+    fn put_registry(&self, row: &RecordTable) -> Result<()> {
+        let t = &self.tables;
+        self.records.write(|tx| {
+            tx.put(&t.record_tables, row)?;
+            Ok(())
+        })
+    }
+
+    /// Removes every row of `own`, and the facet values its rows held; answers the items that had rows.
+    fn empty_own(&self, own: &OwnTable) -> Result<Vec<String>> {
+        let t = &self.tables;
+        let table = own.row.table.clone();
+        self.records.write(|tx| {
+            let items = in_sql(tx, |sql| {
+                texts(
+                    sql,
+                    &format!("SELECT DISTINCT item FROM {table} ORDER BY item"),
+                    &[],
+                )
+            })?;
+            drop_own_values_in(tx, t, own)?;
+            tx.delete_all(&own.table)?;
+            Ok(items)
+        })
+    }
+
+    /// The indexes the database keeps of `table` besides its key's, by their names: what a copy making it again drops.
+    fn indexes_of(&self, table: &str) -> Result<Vec<String>> {
+        self.db()?.read(|tx| {
+            let sql = if tx.dialect() == Dialect::Sqlite {
+                "SELECT name FROM pragma_index_list($1) WHERE origin = 'c'"
+            } else {
+                "SELECT x.relname::text FROM pg_catalog.pg_index i \
+                 JOIN pg_catalog.pg_class x ON x.oid = i.indexrelid JOIN pg_catalog.pg_class t ON t.oid = i.indrelid \
+                 JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace \
+                 WHERE t.relname::text = $1 AND n.nspname = current_schema() AND NOT i.indisprimary"
+            };
+            texts(tx, sql, params![table])
+        })
+    }
+
+    /// Clears the stamp of every entry whose item is one of `items`, so the next scan reads each again.
+    fn rescan(&self, items: &[String]) -> Result<()> {
+        if items.is_empty() {
+            return Ok(());
+        }
+        let t = &self.tables;
+        self.records.write(|tx| {
+            let found = rows(tx.find(
+                &t.entries,
+                &Filter::in_list("item", items.iter().map(String::as_str)),
+                &Order::by_key(),
+                usize::MAX,
+            )?);
+            for entry in found {
+                tx.put(
+                    &t.entries,
+                    &EntryRow {
+                        stamp: String::new(),
+                        ..entry
+                    },
+                )?;
+            }
+            Ok(())
         })
     }
 
@@ -924,11 +1166,12 @@ fn put_item_in(tx: &mut RecordTx<'_>, t: &Tables, item: &Item) -> Result<()> {
     Ok(())
 }
 
-/// Removes `id` and what is said about it; its parts first.
-fn remove_in(tx: &mut RecordTx<'_>, t: &Tables, id: &str) -> Result<()> {
+/// Removes `id` and what is said about it, its rows in every provider's table this store has attached included; its
+/// parts first.
+fn remove_in(tx: &mut RecordTx<'_>, t: &Tables, owns: &Owns, id: &str) -> Result<()> {
     let parts = in_sql(tx, |sql| texts(sql, &parts_of(), params![id]))?;
     for part in &parts {
-        remove_in(tx, t, part)?;
+        remove_in(tx, t, owns, part)?;
     }
     in_sql(tx, |sql| {
         if sql.dialect() == Dialect::Sqlite {
@@ -944,9 +1187,9 @@ fn remove_in(tx: &mut RecordTx<'_>, t: &Tables, id: &str) -> Result<()> {
         } else {
             sql.execute("DELETE FROM texts WHERE item = $1", params![id])?;
         }
-        sql.execute("DELETE FROM records WHERE item = $1", params![id])?;
         Ok(())
     })?;
+    layers::clear_item_in(tx, t, owns, id)?;
     let of_item = Filter::eq("item", id);
     tx.delete_where(&t.facet_values, &of_item)?;
     tx.delete_where(&t.times, &of_item)?;
@@ -961,15 +1204,60 @@ fn remove_in(tx: &mut RecordTx<'_>, t: &Tables, id: &str) -> Result<()> {
     Ok(())
 }
 
-/// Replaces what `source` said about `item`, inside `tx`.
+/// Removes the facet values `own`'s rows held, of every item, with their texts.
+fn drop_own_values_in(tx: &mut RecordTx<'_>, t: &Tables, own: &OwnTable) -> Result<()> {
+    let layer = own.row.layer.as_str();
+    tx.delete_where(
+        &t.facet_values,
+        &Filter::eq(column::VALUE_SOURCE, layer)
+            .and(Filter::eq("own", own.row.record.as_str()))
+            .and(Filter::eq("rejected", false)),
+    )?;
+    for facet in &own.facets {
+        let facet = facet.facet.as_str();
+        in_sql(tx, |sql| {
+            if sql.dialect() == Dialect::Sqlite {
+                sql.execute(
+                    "DELETE FROM text_rows WHERE id IN (SELECT rowid FROM texts WHERE source = $1 AND facet = $2)",
+                    params![layer, facet],
+                )?;
+            }
+            sql.execute(
+                "DELETE FROM texts WHERE source = $1 AND facet = $2",
+                params![layer, facet],
+            )?;
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+/// Replaces everything `source` said about `item`, inside `tx`, as [`Store::write_record`] says.
 fn write_layer_in(
     tx: &mut RecordTx<'_>,
     t: &Tables,
+    owns: &Owns,
     item: &str,
     source: &str,
-    layer: &Enrichment,
-) -> Result<()> {
-    write_values_in(tx, t, item, source, layer)?;
+    write: &LayerWrite,
+) -> Result<(Vec<String>, Vec<Notice>)> {
+    let layer = &write.layer;
+    let mut values: Vec<Placed> = layer.facets.iter().map(Placed::stated).collect();
+    let own_rows: Vec<&OwnRows> = layer
+        .own
+        .iter()
+        .chain(write.record.iter().flat_map(|r| r.own.iter()))
+        .collect();
+    match &write.record {
+        Some(record) => values.extend(layers::put_record_in(tx, t, item, source, record)?),
+        None => layers::clear_record_in(tx, t, item, source)?,
+    }
+    let (own_values, mut notices, wrote) = layers::put_own_in(tx, owns, item, source, &own_rows)?;
+    values.extend(own_values);
+    if write.record.is_none() && wrote {
+        layers::mark_in(tx, t, item, source)?;
+    }
+    write_values_in(tx, t, item, source, &values)?;
     for entity in &layer.entities {
         tx.put(&t.entities, entity)?;
     }
@@ -1038,16 +1326,80 @@ fn write_layer_in(
         }
     }
     tx.delete_where(&t.stale, &of_layer(item, source))?;
-    Ok(())
+    let new = match &write.parts {
+        Some(parts) => {
+            let (new, more) = put_parts_in(tx, t, owns, item, source, parts)?;
+            notices.extend(more);
+            new
+        }
+        None => Vec::new(),
+    };
+    Ok((new, notices))
 }
 
-/// Replaces `source`'s facet values of `item`, and their texts, kept in SQL beside them.
+/// Replaces the parts `layer` reported of `parent`, inside `tx`, as [`Store::put_parts`] says.
+fn put_parts_in(
+    tx: &mut RecordTx<'_>,
+    t: &Tables,
+    owns: &Owns,
+    parent: &str,
+    layer: &str,
+    parts: &[(Item, Enrichment)],
+) -> Result<(Vec<String>, Vec<Notice>)> {
+    let before: BTreeMap<String, Option<Selector>> = rows(tx.find(
+        &t.items,
+        &Filter::eq("parent", parent).and(Filter::eq(column::PART_LAYER, layer)),
+        &Order::by_key(),
+        usize::MAX,
+    )?)
+    .into_iter()
+    .map(|item| (item.id, item.part_of.map(|o| o.selector)))
+    .collect();
+    let mut new = Vec::new();
+    let mut notices = Vec::new();
+    for (part, values) in parts {
+        put_item_in(tx, t, part)?;
+        let write = LayerWrite {
+            layer: values.clone(),
+            ..LayerWrite::default()
+        };
+        let (_, more) = write_layer_in(tx, t, owns, &part.id, layer, &write)?;
+        notices.extend(more);
+        let selector = part.part_of.as_ref().map(|o| o.selector.clone());
+        if before.get(&part.id) != Some(&selector) {
+            new.push(part.id.clone());
+        }
+    }
+    let kept: BTreeSet<&str> = parts.iter().map(|(p, _)| p.id.as_str()).collect();
+    for gone in before.keys().filter(|id| !kept.contains(id.as_str())) {
+        remove_in(tx, t, owns, gone)?;
+    }
+    Ok((new, notices))
+}
+
+/// `parts` in the store's order: by their first position, then where their selector starts, then by key.
+pub(crate) fn part_order(parts: &mut [Item]) {
+    parts.sort_by_cached_key(|p| {
+        let position = p
+            .positions
+            .first()
+            .and_then(|pos| pos.index.parse::<u64>().ok())
+            .unwrap_or(u64::MAX);
+        let part_of = p.part_of.as_ref();
+        let start = part_of.and_then(|o| o.selector.start()).unwrap_or(u64::MAX);
+        let key = part_of.map(|o| o.key.clone()).unwrap_or_default();
+        // Numbered keys (a person's 1, 2, ... 10) in number order.
+        (position, start, key.parse::<u64>().unwrap_or(u64::MAX), key)
+    });
+}
+
+/// Replaces `source`'s facet values of `item` with `values`, and their texts, kept in SQL beside them.
 fn write_values_in(
     tx: &mut RecordTx<'_>,
     t: &Tables,
     item: &str,
     source: &str,
-    layer: &Enrichment,
+    values: &[Placed],
 ) -> Result<()> {
     tx.delete_where(&t.facet_values, &values_of_layer(item, source))?;
     in_sql(tx, |sql| {
@@ -1069,7 +1421,8 @@ fn write_values_in(
         }
         Ok(())
     })?;
-    for value in &layer.facets {
+    for placed in values {
+        let value = &placed.value;
         let (indexed_text, number) = indexed(&value.value)?;
         tx.insert_assigned(
             &t.facet_values,
@@ -1082,6 +1435,8 @@ fn write_values_in(
                     source: source.to_string(),
                     ..value.clone()
                 },
+                position: placed.position,
+                own: placed.own.clone(),
             },
         )?;
         if number.is_some() {
@@ -1159,9 +1514,54 @@ impl Store for SqlStore {
     }
 
     fn write_layer(&mut self, item: &str, source: &str, layer: &Enrichment) -> Result<()> {
-        let t = &self.tables;
+        let write = LayerWrite {
+            layer: layer.clone(),
+            ..LayerWrite::default()
+        };
+        self.write_record(item, source, &write).map(|_| ())
+    }
+
+    fn write_record(
+        &mut self,
+        item: &str,
+        layer: &str,
+        write: &LayerWrite,
+    ) -> Result<(Vec<String>, Vec<Notice>)> {
+        let (t, owns) = (&self.tables, &self.owns);
         self.records
-            .write(|tx| write_layer_in(tx, t, item, source, layer))
+            .write(|tx| write_layer_in(tx, t, owns, item, layer, write))
+    }
+
+    fn declare_records(&mut self, layer: &str, decls: &[RecordDecl]) -> Result<Declared> {
+        let mut declared = Declared::default();
+        for decl in decls {
+            self.declare_one(layer, decl, &mut declared)?;
+        }
+        Ok(declared)
+    }
+
+    fn record_tables(&self) -> Result<Vec<RecordTable>> {
+        self.registry()
+    }
+
+    fn drop_records(&mut self, layer: &str, record: &str) -> Result<bool> {
+        let name = own::schema_name(layer, record);
+        let Some(mut row) = self.registry()?.into_iter().find(|r| r.name == name) else {
+            return Ok(false);
+        };
+        let t = &self.tables;
+        let attached = self.owns.get(&name);
+        self.records.write(|tx| {
+            if let Some(own) = attached {
+                drop_own_values_in(tx, t, own)?;
+                tx.delete_all(&own.table)?;
+            }
+            row.dropped = true;
+            tx.put(&t.record_tables, &row)?;
+            Ok::<_, Error>(())
+        })?;
+        self.owns.remove(&name);
+        Ok(true)
     }
 
     fn put_parts(
@@ -1170,32 +1570,9 @@ impl Store for SqlStore {
         layer: &str,
         parts: &[(Item, Enrichment)],
     ) -> Result<Vec<String>> {
-        let t = &self.tables;
-        self.records.write(|tx| {
-            let before: BTreeMap<String, Option<Selector>> = rows(tx.find(
-                &t.items,
-                &Filter::eq("parent", parent).and(Filter::eq(column::PART_LAYER, layer)),
-                &Order::by_key(),
-                usize::MAX,
-            )?)
-            .into_iter()
-            .map(|item| (item.id, item.part_of.map(|o| o.selector)))
-            .collect();
-            let mut new = Vec::new();
-            for (part, values) in parts {
-                put_item_in(tx, t, part)?;
-                write_layer_in(tx, t, &part.id, layer, values)?;
-                let selector = part.part_of.as_ref().map(|o| o.selector.clone());
-                if before.get(&part.id) != Some(&selector) {
-                    new.push(part.id.clone());
-                }
-            }
-            let kept: BTreeSet<&str> = parts.iter().map(|(p, _)| p.id.as_str()).collect();
-            for gone in before.keys().filter(|id| !kept.contains(id.as_str())) {
-                remove_in(tx, t, gone)?;
-            }
-            Ok(new)
-        })
+        let (t, owns) = (&self.tables, &self.owns);
+        self.records
+            .write(|tx| put_parts_in(tx, t, owns, parent, layer, parts).map(|(new, _)| new))
     }
 
     fn parts(&self, item: &str) -> Result<Vec<Item>> {
@@ -1208,24 +1585,13 @@ impl Store for SqlStore {
                 usize::MAX,
             )?))
         })?;
-        parts.sort_by_cached_key(|p| {
-            let position = p
-                .positions
-                .first()
-                .and_then(|pos| pos.index.parse::<u64>().ok())
-                .unwrap_or(u64::MAX);
-            let part_of = p.part_of.as_ref();
-            let start = part_of.and_then(|o| o.selector.start()).unwrap_or(u64::MAX);
-            let key = part_of.map(|o| o.key.clone()).unwrap_or_default();
-            // Numbered keys (a person's 1, 2, ... 10) in number order.
-            (position, start, key.parse::<u64>().unwrap_or(u64::MAX), key)
-        });
+        part_order(&mut parts);
         Ok(parts)
     }
 
     fn remove_item(&mut self, id: &str) -> Result<()> {
-        let t = &self.tables;
-        self.records.write(|tx| remove_in(tx, t, id))
+        let (t, owns) = (&self.tables, &self.owns);
+        self.records.write(|tx| remove_in(tx, t, owns, id))
     }
 
     fn reject(&mut self, item: &str, facet: &str, value: &str, source: &str) -> Result<()> {
@@ -1241,6 +1607,8 @@ impl Store for SqlStore {
             num: None,
             rejected: true,
             value: rejection,
+            position: None,
+            own: None,
         };
         let t = &self.tables;
         self.records.write(|tx| {
@@ -1562,26 +1930,43 @@ impl Store for SqlStore {
         })
     }
 
-    fn put_record(&mut self, item: &str, layer: &str, record: &Record) -> Result<()> {
-        self.db()?.write(|tx| {
-            tx.execute(
-                &upsert("records", &["item", "layer"], &["item", "layer", "record"]),
-                &[Sql::from(item), Sql::from(layer), encode(record)?],
-            )?;
-            Ok(())
-        })
+    fn record(&self, item: &str, layer: &str) -> Result<Option<Record>> {
+        let (t, owns) = (&self.tables, &self.owns);
+        self.records
+            .read(|tx| layers::record_in(tx, t, owns, item, layer))
     }
 
     fn records(&self, item: &str) -> Result<Vec<(String, Record)>> {
-        self.db()?.read(|tx| {
-            tx.query(
-                "SELECT layer, record FROM records WHERE item = $1 ORDER BY layer",
-                params![item],
-            )?
-            .iter()
-            .map(|row| Ok((row.text(0)?, decoded(row, 1)?)))
-            .collect()
+        let (t, owns) = (&self.tables, &self.owns);
+        self.records.read(|tx| {
+            let mut found = Vec::new();
+            for layer in layers::layers_in(tx, t, item)? {
+                if let Some(record) = layers::record_in(tx, t, owns, item, &layer)? {
+                    found.push((layer, record));
+                }
+            }
+            Ok(found)
         })
+    }
+
+    fn layer_fields(&self, item: &str) -> Result<Vec<(String, String, Value)>> {
+        Ok(self
+            .records(item)?
+            .into_iter()
+            .flat_map(|(layer, record)| {
+                record
+                    .fields
+                    .iter()
+                    .map(|entry| {
+                        (
+                            layer.clone(),
+                            entry.key().to_string(),
+                            entry.value().clone(),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect())
     }
 
     fn put_link(&mut self, link: &MetaLink) -> Result<()> {

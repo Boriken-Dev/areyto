@@ -10,7 +10,9 @@ use areyto_api::facets::{Entity, FacetDef, FacetValue, Relation};
 use areyto_api::guatiao::{
     Bytes, FromValue, FromWalk, Map, MapError, Schema, ToValue, TryAsRef, Value,
 };
+use areyto_api::models::{ArtRef, Person};
 use areyto_api::place::PlaceValue;
+use areyto_api::shape::Position;
 use areyto_api::time::TimeValue;
 use coqui_db::records::{ColumnKind, Filter, RecordSchema, Step, Table};
 use coqui_db::{Dialect, Text};
@@ -23,7 +25,7 @@ use crate::pair::MetaLink;
 use crate::play::AuditLine;
 use crate::playlists::Playlist;
 use crate::state::UserState;
-use crate::store::EntryRow;
+use crate::store::{EntryRow, RecordTable};
 use crate::{Result, wire};
 
 /// The name the record tables' version is kept under, beside the SQL schema's `catalog_version`.
@@ -31,8 +33,10 @@ const NAME: &str = "areyto-catalog";
 
 /// The record tables' version: 1 is the first layout in columns; 2 adds items, entities, relations, places, links,
 /// people's state, stale marks, collections' members, leases, facet values, times and jobs, and keeps the audit's
-/// time as whole Unix seconds and the nanoseconds after them where version 1 kept Unix seconds in a double.
-const VERSION: i64 = 2;
+/// time as whole Unix seconds and the nanoseconds after them where version 1 kept Unix seconds in a double; 3 keeps
+/// providers' records in columns (record layers, their fields, external ids, people, positions, artwork, children and
+/// the registry of providers' own tables), and gives a facet value its place in a record.
+const VERSION: i64 = 3;
 
 /// The names the query's SQL reads that records make of a nested field: `<field>_<field of it>`.
 pub(crate) mod column {
@@ -91,6 +95,116 @@ pub(crate) struct ValueRow {
     pub rejected: bool,
     /// The value, a column per field; its source is the layer's, or the rejecting person's.
     pub value: FacetValue,
+    /// For a value of a record's field, its place: 0 for a field of one value, the element's index for a list;
+    /// empty for a value stated on its own.
+    pub position: Option<i64>,
+    /// For a field of a row of the layer's own table, that table's record name.
+    pub own: Option<String>,
+}
+
+/// That one layer of an item holds a record: what [`Store::record`](crate::store::Store::record) finds, an empty
+/// record included.
+#[derive(Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(crate = ::areyto_api::guatiao)]
+pub(crate) struct RecordLayer {
+    /// The item.
+    pub item: String,
+    /// The layer.
+    pub layer: String,
+}
+
+/// A field of a layer's record, at its place among the record's fields: its value is kept here when it is not text,
+/// a number or a bool (or a list of them, not empty), else as facet values.
+#[derive(Debug, Clone, PartialEq, ToValue, FromValue, Schema)]
+#[map(crate = ::areyto_api::guatiao)]
+pub(crate) struct FieldRow {
+    /// The item.
+    pub item: String,
+    /// The layer.
+    pub layer: String,
+    /// Its place among the record's fields, from 0.
+    pub position: i64,
+    /// The field.
+    pub field: String,
+    /// Whether its facet values are a list's elements rather than one value.
+    #[map(default)]
+    pub list: bool,
+    /// Its value, when it is not kept as facet values.
+    pub value: Option<Value>,
+}
+
+/// One of a record's ids in another catalog, found by catalog and id.
+#[derive(Debug, Clone, PartialEq, ToValue, FromValue, Schema)]
+#[map(crate = ::areyto_api::guatiao)]
+pub(crate) struct IdRow {
+    /// The item.
+    pub item: String,
+    /// The layer.
+    pub layer: String,
+    /// Its place among the record's ids, from 0.
+    pub position: i64,
+    /// The catalog: `imdb`, `tmdb`, `isbn`.
+    pub catalog: String,
+    /// The id, as text: a number or a bool as written.
+    pub id: String,
+    /// The id as given, when it is not text.
+    pub value: Option<Value>,
+}
+
+/// A person a record names, at their place in it.
+#[derive(Debug, Clone, PartialEq, ToValue, FromValue, Schema)]
+#[map(crate = ::areyto_api::guatiao)]
+pub(crate) struct PersonRow {
+    /// The item.
+    pub item: String,
+    /// The layer.
+    pub layer: String,
+    /// Their place among the record's people, from 0.
+    pub position: i64,
+    /// The person, a column per field.
+    pub person: Person,
+}
+
+/// Where a record places its item in a set, at its place among them.
+#[derive(Debug, Clone, PartialEq, ToValue, FromValue, Schema)]
+#[map(crate = ::areyto_api::guatiao)]
+pub(crate) struct PositionRow {
+    /// The item.
+    pub item: String,
+    /// The layer.
+    pub layer: String,
+    /// Its place among the record's positions, from 0.
+    pub position: i64,
+    /// The position, a column per field.
+    pub at: Position,
+}
+
+/// Artwork a record names, at its place among them.
+#[derive(Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(crate = ::areyto_api::guatiao)]
+pub(crate) struct ArtRow {
+    /// The item.
+    pub item: String,
+    /// The layer.
+    pub layer: String,
+    /// Its place among the record's artwork, from 0.
+    pub position: i64,
+    /// The artwork, a column per field.
+    pub art: ArtRef,
+}
+
+/// A record of one of the item's parts, as a record carries it, at its place among them.
+#[derive(Debug, Clone, PartialEq, ToValue, FromValue, Schema)]
+#[map(crate = ::areyto_api::guatiao)]
+pub(crate) struct ChildRow {
+    /// The item.
+    pub item: String,
+    /// The layer.
+    pub layer: String,
+    /// Its place among the record's children, from 0.
+    pub position: i64,
+    /// The child record.
+    pub child: Map,
 }
 
 /// A time one layer of an item states: keyed by a number the database assigns, in the order written.
@@ -231,6 +345,15 @@ pub(crate) struct Tables {
     pub leases: Table<LeaseRow>,
     pub facet_values: Table<ValueRow>,
     pub times: Table<TimeRow>,
+    pub record_layers: Table<RecordLayer>,
+    pub layer_fields: Table<FieldRow>,
+    pub external_ids: Table<IdRow>,
+    pub people: Table<PersonRow>,
+    pub layer_positions: Table<PositionRow>,
+    pub artwork: Table<ArtRow>,
+    pub layer_children: Table<ChildRow>,
+    /// The providers' own tables, by their record schema's name.
+    pub record_tables: Table<RecordTable>,
     /// Jobs by their own id, which the database assigns: what a job needs a column per field.
     pub jobs: Table<Job>,
 }
@@ -298,6 +421,26 @@ impl Tables {
                 .flatten("time")
                 .index(&["item", column::TIME_SOURCE])
                 .index(&[column::TIME_START]),
+            record_layers: Table::new::<RecordLayer>("record_layers").key(&["item", "layer"]),
+            layer_fields: Table::new::<FieldRow>("layer_fields")
+                .key(&["item", "layer", "position"]),
+            external_ids: Table::new::<IdRow>("external_ids")
+                .key(&["item", "layer", "position"])
+                .index(&["catalog", "id"]),
+            people: Table::new::<PersonRow>("people")
+                .key(&["item", "layer", "position"])
+                .flatten("person"),
+            layer_positions: Table::new::<PositionRow>("layer_positions")
+                .key(&["item", "layer", "position"])
+                .flatten("at"),
+            artwork: Table::new::<ArtRow>("artwork")
+                .key(&["item", "layer", "position"])
+                .flatten("art"),
+            layer_children: Table::new::<ChildRow>("layer_children")
+                .key(&["item", "layer", "position"]),
+            record_tables: Table::new::<RecordTable>("record_tables")
+                .key(&["name"])
+                .index(&["layer"]),
             // The queue by priority and the claims by when they lapse, as a claim reads them; an item's jobs go
             // with it.
             jobs: Table::new::<Job>("jobs")
@@ -339,6 +482,14 @@ impl Tables {
             .table(&self.facet_values)
             .table(&self.times)
             .table(&self.jobs)
+            .table(&self.record_layers)
+            .table(&self.layer_fields)
+            .table(&self.external_ids)
+            .table(&self.people)
+            .table(&self.layer_positions)
+            .table(&self.artwork)
+            .table(&self.layer_children)
+            .table(&self.record_tables)
             .objects(
                 Text::new()
                     .sqlite(SQLITE_OBJECTS)
@@ -512,6 +663,16 @@ impl Tables {
                     job,
                 ),
             )
+            .step(3, Step::add_column("facet_values", "position"))
+            .step(3, Step::add_column("facet_values", "own"))
+            .step(3, Step::add_table("record_layers"))
+            .step(3, Step::add_table("layer_fields"))
+            .step(3, Step::add_table("external_ids"))
+            .step(3, Step::add_table("people"))
+            .step(3, Step::add_table("layer_positions"))
+            .step(3, Step::add_table("artwork"))
+            .step(3, Step::add_table("layer_children"))
+            .step(3, Step::add_table("record_tables"))
             .build()?)
     }
 }
@@ -803,6 +964,8 @@ fn facet_value(old: Value) -> core::result::Result<Value, MapError> {
         num: optional(&old, "num")?,
         rejected: rejected != 0,
         value: decoded(&old, "value")?,
+        position: None,
+        own: None,
     };
     as_row(&row, "value")
 }
@@ -953,6 +1116,42 @@ mod tests {
                 "times.time_end",
             ]
         );
+        let third = [
+            instants(&t.record_layers),
+            instants(&t.layer_fields),
+            instants(&t.external_ids),
+            instants(&t.people),
+            instants(&t.layer_positions),
+            instants(&t.artwork),
+            instants(&t.layer_children),
+            instants(&t.record_tables),
+        ]
+        .concat();
+        assert!(third.is_empty(), "{third:?}");
+    }
+
+    /// A record's tables are keyed by item, layer and the place of each row, and a facet value names its place and
+    /// its provider's table by the columns the record code filters on.
+    #[test]
+    fn a_records_tables_are_keyed_by_item_layer_and_place() {
+        let t = Tables::new();
+        let values = names(&t.facet_values);
+        assert!(
+            values.contains(&"position") && values.contains(&"own"),
+            "{values:?}"
+        );
+        for table in [
+            names(&t.layer_fields),
+            names(&t.external_ids),
+            names(&t.people),
+            names(&t.layer_positions),
+            names(&t.artwork),
+            names(&t.layer_children),
+        ] {
+            assert_eq!(table[..3], ["item", "layer", "position"], "{table:?}");
+        }
+        assert_eq!(names(&t.record_layers)[..2], ["item", "layer"]);
+        assert_eq!(names(&t.record_tables)[0], "name");
     }
 
     /// Every column the query's SQL reads by name is a column of its table as records make it.

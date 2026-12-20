@@ -1,10 +1,10 @@
-//! Pairing items with metadata: candidates found and linked, records read and kept per provider, merged in the
-//! profile's order with a person's edits on top, and edits written back where the library allows.
+//! Pairing items with metadata: candidates found and linked, records read and kept per provider (each layer written
+//! whole, record, values and parts, in one transaction), merged in the profile's order with a person's edits on top,
+//! and edits written back where the library allows.
 
 use alloc::sync::Arc;
 
-use areyto_api::facets::FacetValue;
-use areyto_api::guatiao::{FromValue, List, Schema, ToValue, Value};
+use areyto_api::guatiao::{FromValue, Schema, ToValue, Value};
 use areyto_api::kinds::enricher::Enrichment;
 use areyto_api::kinds::metadata::MetadataInfo;
 use areyto_api::models::{Notice, Record};
@@ -15,7 +15,7 @@ use crate::library::Library;
 use crate::merge::{Merged, merge};
 use crate::model::Item;
 use crate::registry::{Providers, Registered};
-use crate::store::Store;
+use crate::store::{LayerWrite, Store};
 use crate::{Error, Result};
 
 /// The states of a link.
@@ -96,23 +96,34 @@ fn layer_of(provider: &str) -> String {
     names::source::of(names::source::METADATA, provider)
 }
 
-/// A record's fields as facet values: text, numbers and bools, a list as one value per element.
-fn facet_values(record: &Record) -> Vec<FacetValue> {
-    let mut values = Vec::new();
-    for entry in record.fields.iter() {
-        let one = |value: &Value| FacetValue {
-            facet: entry.key().to_string(),
-            value: value.clone(),
-            ..FacetValue::default()
-        };
-        let scalar = |value: &Value| crate::facets::indexed(value).is_ok();
-        if let Ok(list) = <&List>::try_from(entry.value()) {
-            values.extend(list.iter().filter(|v| scalar(v)).map(one));
-        } else if scalar(entry.value()) {
-            values.push(one(entry.value()));
-        }
-    }
-    values
+/// `record` written whole as `layer`'s of `item`: its fields (the scalars as the layer's facet values), times, places
+/// (named by the geocoder), own rows and, when `parts` is given, its parts, in one transaction.
+fn write(
+    store: &mut dyn Store,
+    providers: &Providers,
+    item: &str,
+    layer: &str,
+    record: Record,
+    parts: bool,
+) -> Result<Vec<Notice>> {
+    let mut values = Enrichment {
+        times: record.times.clone(),
+        places: record.places.clone(),
+        ..Enrichment::default()
+    };
+    crate::geocode::name_layer(providers, &mut values);
+    let (prepared, mut notices) = if parts {
+        crate::parts::prepare(store, providers, item, layer, &record.parts)?
+    } else {
+        (None, Vec::new())
+    };
+    let write = LayerWrite {
+        record: Some(record),
+        layer: values,
+        parts: prepared,
+    };
+    notices.extend(store.write_record(item, layer, &write)?.1);
+    Ok(notices)
 }
 
 /// Finds, links and reads `item`'s metadata, then merges it. A provider that fails is a notice; the rest go on.
@@ -175,19 +186,14 @@ pub fn pair(
             .read(reference.clone(), &link.key, &mut at)
         {
             Ok(record) => {
-                let facets = facet_values(&record);
-                store.put_record(&item.id, &layer_of(id), &record)?;
-                let mut layer = Enrichment {
-                    facets,
-                    times: record.times.clone(),
-                    places: record.places.clone(),
-                    ..Enrichment::default()
-                };
-                crate::geocode::name_layer(providers, &mut layer);
-                store.write_layer(&item.id, &layer_of(id), &layer)?;
-                let wrote =
-                    crate::parts::write(store, providers, &item.id, &layer_of(id), &record.parts)?;
-                notices.extend(wrote.notices);
+                notices.extend(write(
+                    store,
+                    providers,
+                    &item.id,
+                    &layer_of(id),
+                    record,
+                    true,
+                )?);
             }
             Err(e) => notices.push(Notice::warning(
                 &item.id,
@@ -210,6 +216,21 @@ pub fn merged(
     library: &Library,
     item: &str,
 ) -> Result<Merged> {
+    merge(&ordered(store, providers, library, item)?)
+}
+
+/// `item`'s metadata and person records, as [`merged`] layers them: the profile's least preferred first, a person's
+/// last; a layer of a provider not registered or not in the profile is left out.
+///
+/// # Errors
+///
+/// When the store fails.
+pub fn ordered(
+    store: &dyn Store,
+    providers: &Providers,
+    library: &Library,
+    item: &str,
+) -> Result<Vec<(String, Record)>> {
     let mut layers: Vec<(usize, String, Record)> = Vec::new();
     for (source, record) in store.records(item)? {
         let order = match source.split_once(':') {
@@ -225,8 +246,7 @@ pub fn merged(
         }
     }
     layers.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
-    let layers: Vec<(String, Record)> = layers.into_iter().map(|(_, s, r)| (s, r)).collect();
-    merge(&layers)
+    Ok(layers.into_iter().map(|(_, s, r)| (s, r)).collect())
 }
 
 /// Sets `item`'s title from its merged record.
@@ -271,22 +291,11 @@ pub fn edit(
     let stored = store
         .item(item)?
         .ok_or_else(|| Error::NotFound(format!("item '{item}'")))?;
-    let mut record = store
-        .records(item)?
-        .into_iter()
-        .find(|(source, _)| source == person)
-        .map(|(_, r)| r)
-        .unwrap_or_default();
+    let mut record = store.record(item, person)?.unwrap_or_default();
     record.fields.set(field, value);
-    store.put_record(item, person, &record)?;
-    let mut layer = Enrichment {
-        facets: facet_values(&record),
-        times: record.times.clone(),
-        places: record.places.clone(),
-        ..Enrichment::default()
-    };
-    crate::geocode::name_layer(providers, &mut layer);
-    store.write_layer(item, person, &layer)?;
+    // A person's parts are their own items, made and changed one by one ([`crate::parts::create`]).
+    record.parts.clear();
+    write(store, providers, item, person, record, false)?;
     retitle(store, providers, library, item)?;
     let mut notices = Vec::new();
     if !library.settings.write_metadata {

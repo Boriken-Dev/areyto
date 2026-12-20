@@ -9,7 +9,7 @@ use areyto_api::guatiao::{Alloc, FromValue, Map, MergeMode, ToValue};
 use areyto_api::kinds::content_type::{ContentTypeInfo, Probe, Recognition};
 use areyto_api::kinds::enricher::Enrichment;
 use areyto_api::kinds::source::Entry;
-use areyto_api::models::{GroupKey, Notice};
+use areyto_api::models::{GroupKey, Notice, Record};
 use areyto_api::shape::{Shape, structure, temporality};
 use areyto_api::{ContentType, error, names};
 
@@ -19,7 +19,7 @@ use crate::library::Library;
 use crate::model::{Item, SourceRef};
 use crate::pair::{self, link_state};
 use crate::registry::{Providers, Registered, RegisteredSource};
-use crate::store::{EntryRow, Store};
+use crate::store::{EntryRow, LayerWrite, Store};
 use crate::{Error, Result};
 
 /// What a scan did.
@@ -305,6 +305,8 @@ fn index(
         str::to_string,
     );
     let mut probed = Enrichment::default();
+    // The probe's facts and own rows: the type layer's record.
+    let mut facts = Record::default();
     // A probe that failed says nothing: the type's layer and parts from before stay.
     let mut probe_failed = false;
     match source
@@ -317,6 +319,8 @@ fn index(
             probed.facets = p.facets;
             probed.times = p.times;
             probed.parts = p.parts;
+            facts.fields = p.facts;
+            facts.own = p.own;
         }
         Err(e) if error::is_unsupported(&e) => {}
         Err(e) => {
@@ -356,9 +360,16 @@ fn index(
     store.put_item(&item)?;
     let layer = names::source::of(names::source::TYPE, &t.info.id);
     if !probe_failed {
-        store.write_layer(&id, &layer, &probed)?;
-        let wrote = crate::parts::write(store, providers, &id, &layer, &probed.parts)?;
-        report.notices.extend(wrote.notices);
+        let (parts, notices) = crate::parts::prepare(store, providers, &id, &layer, &probed.parts)?;
+        report.notices.extend(notices);
+        let write = LayerWrite {
+            record: Some(facts),
+            layer: probed,
+            parts,
+        };
+        report
+            .notices
+            .extend(store.write_record(&id, &layer, &write)?.1);
     }
     report
         .notices
@@ -390,7 +401,6 @@ fn icon(
     kind: Option<areyto_api::models::IconRef>,
 ) -> Result<areyto_api::models::IconRef> {
     let links = store.links(&item.id)?;
-    let records = store.records(&item.id)?;
     let supplier = links
         .iter()
         .filter(|l| l.state == link_state::LINKED)
@@ -399,19 +409,20 @@ fn icon(
             Some((library.metadata.rank(&m.info.id, &m.info.location)?, m))
         })
         .min_by_key(|(rank, _)| *rank)
-        .and_then(|(_, m)| {
+        .map(|(_, m)| {
             let layer = names::source::of(names::source::METADATA, &m.info.id);
-            let record = records.iter().find(|(s, _)| *s == layer)?;
-            let map = record
-                .1
-                .to_value()
-                .ok()
-                .and_then(|v| Map::try_from(v).ok())?;
-            Some((&*m.provider, item.reference(), map))
-        });
+            let map = store
+                .record(&item.id, &layer)?
+                .and_then(|record| record.to_value().ok())
+                .and_then(|v| Map::try_from(v).ok());
+            Ok::<_, Error>(map.map(|map| (&*m.provider, item.reference(), map)))
+        })
+        .transpose()?
+        .flatten();
+    let seen = crate::records::item_record(store, providers, library, item)?;
     let chain = IconChain {
         metadata: supplier,
-        content_type: item.record().to_map().ok().map(|m| (&*t.provider, m)),
+        content_type: seen.to_map().ok().map(|m| (&*t.provider, m)),
         kind,
         ..IconChain::default()
     };

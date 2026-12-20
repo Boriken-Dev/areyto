@@ -18,7 +18,7 @@ use areyto_core::nodes::Node;
 use areyto_core::profile::DeviceLimit;
 use areyto_core::query::{Query, Term, field, op};
 use areyto_core::store::{AccessChange, Dialect};
-use areyto_core::{Error, SqlStore, Store, times, views};
+use areyto_core::{Error, LayerWrite, SqlStore, Store, times, views};
 use common::v3::{
     ACCESS_KIND, CUTTER, Catalog, LEASE, PLACE_INDEX, SOURCE, TABLES, VERSION, VERSION_TABLE,
 };
@@ -83,7 +83,8 @@ fn one(term: Term) -> Query {
     }
 }
 
-/// The whole's values that stand, as `values` orders them: by facet, then value.
+/// The whole's values that stand, as `values` orders them: by facet, then value. The record's scalar fields are values
+/// of its layer, as the upgrade writes them.
 fn standing(c: &Catalog) -> Vec<FacetValue> {
     let mut values: Vec<FacetValue> = c
         .layer
@@ -95,6 +96,13 @@ fn standing(c: &Catalog) -> Vec<FacetValue> {
             ..v.clone()
         })
         .collect();
+    let (layer, record) = &c.record;
+    values.extend(record.fields.iter().map(|field| FacetValue {
+        facet: field.key().to_string(),
+        value: field.value().clone(),
+        source: layer.clone(),
+        ..FacetValue::default()
+    }));
     values.sort_by(|a, b| a.facet.cmp(&b.facet));
     values
 }
@@ -245,7 +253,9 @@ fn reads_back_whole(s: &SqlStore, c: &Catalog) {
         ("count", "3"),
         ("labels", "red fox"),
         ("mood", "calm"),
+        ("title", "Red fox"),
         ("wild", "true"),
+        ("year", "2026"),
     ]
     .iter()
     .map(|(f, v)| ((*f).to_string(), (*v).to_string(), 1))
@@ -307,6 +317,11 @@ fn reads_back_whole(s: &SqlStore, c: &Catalog) {
     assert_eq!(
         s.records(whole).expect("records"),
         core::slice::from_ref(&c.record)
+    );
+    assert_eq!(
+        s.record(whole, &c.record.0).expect("a record"),
+        Some(c.record.1.clone()),
+        "read back field for field from its tables"
     );
     assert_eq!(
         s.links(whole).expect("links"),
@@ -531,8 +546,15 @@ fn written_by_the_store(s: &mut SqlStore, c: &Catalog) {
     for entry in &c.entries {
         s.put_entry(entry).expect("an entry");
     }
-    s.put_record(&c.whole.id, &c.record.0, &c.record.1)
-        .expect("the record");
+    s.write_record(
+        &c.whole.id,
+        &c.record.0,
+        &LayerWrite {
+            record: Some(c.record.1.clone()),
+            ..LayerWrite::default()
+        },
+    )
+    .expect("the record");
     s.put_link(&c.link).expect("the link");
     s.set_stale(&c.whole.id, &c.stale, true).expect("stale");
     for job in &c.jobs {
@@ -918,6 +940,8 @@ const BYTES_COLUMNS: &[(&str, &str)] = &[
     ("entities", "properties"),
     // An event is kept for an hour at most, whole as it was sent.
     ("events", "event"),
+    // An id that is not text, as it was given.
+    ("external_ids", "value"),
     ("facet_defs", "applies_to"),
     ("facet_defs", "use_for"),
     ("facet_values", "value_anchor"),
@@ -931,16 +955,24 @@ const BYTES_COLUMNS: &[(&str, &str)] = &[
     ("items", "shape_toc"),
     ("jobs", "needs_devices"),
     ("jobs", "requires"),
+    // A record of a part, whose fields the core does not know.
+    ("layer_children", "child"),
+    // A field of a record that is neither text, a number, a bool nor a list of them.
+    ("layer_fields", "value"),
+    ("layer_positions", "at_set"),
     ("nodes", "converters"),
     ("nodes", "devices"),
     ("nodes", "interfaces"),
     ("nodes", "networks"),
     ("nodes", "sources"),
+    ("people", "person_ids"),
     ("places", "place_geometry"),
     ("places", "place_name"),
     ("playlists", "entries"),
-    // A provider's record, whose fields the core does not know.
-    ("records", "record"),
+    // A provider's table as declared, kept so the table is read without its provider.
+    ("record_tables", "indexes"),
+    ("record_tables", "key"),
+    ("record_tables", "schema"),
     ("relations", "relation_anchor"),
     ("relations", "relation_facets"),
     ("settings", "value"),
@@ -970,8 +1002,8 @@ fn bytes_columns(db: &Database) -> Vec<(String, String)> {
         .collect()
 }
 
-/// No column of a new catalog, nor of one upgraded from version 5, keeps a model whole but an event's and a provider's
-/// record's: each other model, a job's included, is a column per field.
+/// No column of a new catalog, nor of one upgraded from version 5, keeps a model whole but an event: each other model, a
+/// job and a provider's record included, is a column per field.
 #[test]
 fn a_catalog_keeps_its_models_as_columns() {
     let new = TempDb::new("columns-new");

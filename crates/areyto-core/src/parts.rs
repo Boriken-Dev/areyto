@@ -57,6 +57,9 @@ pub fn item(providers: &Providers, parent: &Item, layer: &str, part: &Part) -> (
     (item, values)
 }
 
+/// Parts made items, each with its values: what [`prepare`] answers and [`crate::store::LayerWrite::parts`] takes.
+pub type PartItems = Vec<(Item, Enrichment)>;
+
 /// What [`write()`] did.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Written {
@@ -66,36 +69,37 @@ pub struct Written {
     pub notices: Vec<Notice>,
 }
 
-/// Writes the parts `layer` reports of `parent`, replacing those it reported before. Each part's selector is checked
-/// as a person's is ([`check`]); a part whose slice another layer already reports is the other layer's; a part of a
-/// part is not kept. A refused part is a notice.
+/// The parts `layer` reports of `parent`, each checked as a person's is ([`check`]) and made an item, for
+/// [`LayerWrite::parts`](crate::store::LayerWrite::parts): a part whose slice another layer already reports is the
+/// other layer's, and a refused part is a notice. `None`, leaving the parts as they are, for a part's parts (a notice
+/// when there are any) and for no parts of an item not in the store.
 ///
 /// # Errors
 ///
 /// When the store fails, or `parent` is not in the store and `parts` is not empty.
-pub fn write(
-    store: &mut dyn Store,
+pub fn prepare(
+    store: &dyn Store,
     providers: &Providers,
     parent: &str,
     layer: &str,
     parts: &[Part],
-) -> Result<Written> {
-    let mut written = Written::default();
+) -> Result<(Option<PartItems>, Vec<Notice>)> {
+    let mut notices = Vec::new();
     let Some(whole) = store.item(parent)? else {
         return if parts.is_empty() {
-            Ok(written)
+            Ok((None, notices))
         } else {
             Err(Error::NotFound(format!("item '{parent}'")))
         };
     };
     if whole.part_of.is_some() {
         if !parts.is_empty() {
-            written.notices.push(Notice::warning(
+            notices.push(Notice::warning(
                 parent,
                 format!("'{layer}' reported parts of a part: a part is cut from its whole"),
             ));
         }
-        return Ok(written);
+        return Ok((None, notices));
     }
     let elsewhere: Vec<(String, Selector)> = store
         .parts(parent)?
@@ -109,7 +113,7 @@ pub fn write(
         let selector = match check(providers, &whole, part.selector.clone()) {
             Ok(selector) => selector,
             Err(e) => {
-                written.notices.push(Notice::warning(
+                notices.push(Notice::warning(
                     parent,
                     format!("'{layer}' part '{}' is not kept: {e}", part.key),
                 ));
@@ -125,8 +129,27 @@ pub fn write(
         };
         items.push(item(providers, &whole, layer, &checked));
     }
-    written.new = store.put_parts(parent, layer, &items)?;
-    Ok(written)
+    Ok((Some(items), notices))
+}
+
+/// Writes the parts `layer` reports of `parent`, replacing those it reported before, as [`prepare`] makes them.
+///
+/// # Errors
+///
+/// When the store fails, or `parent` is not in the store and `parts` is not empty.
+pub fn write(
+    store: &mut dyn Store,
+    providers: &Providers,
+    parent: &str,
+    layer: &str,
+    parts: &[Part],
+) -> Result<Written> {
+    let (items, notices) = prepare(store, providers, parent, layer, parts)?;
+    let new = match items {
+        Some(items) => store.put_parts(parent, layer, &items)?,
+        None => Vec::new(),
+    };
+    Ok(Written { new, notices })
 }
 
 /// What a content type's refusal becomes: a selector it does not accept is the caller's mistake.

@@ -29,10 +29,14 @@ use areyto_core::play::AuditLine;
 use areyto_core::playlists::{Playlist, PlaylistEntry};
 use areyto_core::profile::DeviceLimit;
 use areyto_core::query::{Query, Term, field, op};
+use areyto_core::registry::Providers;
 use areyto_core::state::UserState;
 use areyto_core::store::{AccessChange, EntryRow};
-use areyto_core::{Error, Item, PartOf, SqlStore, Store, times};
+use areyto_core::{Error, Item, LayerWrite, PartOf, SqlStore, Store, parts, times};
 use common::*;
+
+/// A metadata provider's layer.
+const SIDECAR: &str = "metadata:sidecar";
 
 /// Text no ASCII-only or quote-naive column would keep: accents, CJK, an emoji, both quotes, `LIKE`'s wildcards.
 const AWKWARD: &str = "Café — 東京 🦊 \"double\" 'single' 50%_off \\ end";
@@ -545,31 +549,97 @@ fn entries_keep_every_field_and_are_replaced_by_key() {
     assert_eq!(s.entries("mem").expect("entries"), [empty, gone]);
 }
 
+/// `record` written whole as a layer writes it: its times and places are the layer's, its parts made items.
+fn layer_write(record: &Record, whole: &Item, layer: &str) -> LayerWrite {
+    LayerWrite {
+        record: Some(record.clone()),
+        layer: Enrichment {
+            times: record.times.clone(),
+            places: record.places.clone(),
+            ..Enrichment::default()
+        },
+        parts: Some(
+            record
+                .parts
+                .iter()
+                .map(|part| parts::item(&Providers::default(), whole, layer, part))
+                .collect(),
+        ),
+    }
+}
+
 #[test]
 fn records_keep_every_field_one_per_layer() {
     let mut s = store();
-    add(&mut s, &["a"]);
-    s.put_record("a", "person:a", &Record::default())
+    add(&mut s, &["a", "b"]);
+    let (a, b) = (item("a"), item("b"));
+    s.write_record("a", PERSON, &layer_write(&Record::default(), &a, PERSON))
         .expect("an empty record");
-    s.put_record("a", "metadata:sidecar", &full_record())
+    s.write_record("a", SIDECAR, &layer_write(&full_record(), &a, SIDECAR))
         .expect("a full record");
-    s.put_record("b", "metadata:sidecar", &Record::default())
+    s.write_record("b", SIDECAR, &layer_write(&Record::default(), &b, SIDECAR))
         .expect("another item's");
+    // Read back from their homes: each time and part value as the layer's, each part as the item it made, in the
+    // store's order of parts (the unnumbered one last).
+    let full = full_record();
+    let as_layer = |time: &TimeValue| TimeValue {
+        source: SIDECAR.to_string(),
+        ..time.clone()
+    };
+    let read = Record {
+        times: full.times.iter().map(as_layer).collect(),
+        parts: [full_part(), Part::default()]
+            .into_iter()
+            .map(|part| Part {
+                facets: part
+                    .facets
+                    .iter()
+                    .map(|v| FacetValue {
+                        source: SIDECAR.to_string(),
+                        ..v.clone()
+                    })
+                    .collect(),
+                times: part.times.iter().map(as_layer).collect(),
+                ..part
+            })
+            .collect(),
+        ..full
+    };
     assert_eq!(
         s.records("a").expect("records"),
         [
-            ("metadata:sidecar".to_string(), full_record()),
-            ("person:a".to_string(), Record::default()),
+            (SIDECAR.to_string(), read.clone()),
+            (PERSON.to_string(), Record::default()),
         ]
     );
-    s.put_record("a", "metadata:sidecar", &Record::default())
+    assert_eq!(s.record("a", SIDECAR).expect("a record"), Some(read));
+    assert_eq!(s.record("a", ENRICHER).expect("none"), None);
+    let fields: Vec<(String, String)> = s
+        .layer_fields("a")
+        .expect("fields")
+        .into_iter()
+        .map(|(layer, field, _)| (layer, field))
+        .collect();
+    assert_eq!(
+        fields,
+        [
+            (SIDECAR.to_string(), "title".to_string()),
+            (SIDECAR.to_string(), "year".to_string()),
+            (SIDECAR.to_string(), "payload".to_string()),
+        ]
+    );
+    s.write_record("a", SIDECAR, &layer_write(&Record::default(), &a, SIDECAR))
         .expect("replaced");
     assert_eq!(
         s.records("a").expect("records"),
         [
-            ("metadata:sidecar".to_string(), Record::default()),
-            ("person:a".to_string(), Record::default()),
+            (SIDECAR.to_string(), Record::default()),
+            (PERSON.to_string(), Record::default()),
         ]
+    );
+    assert!(
+        s.parts("a").expect("parts").is_empty(),
+        "its parts went with it"
     );
 }
 

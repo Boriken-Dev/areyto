@@ -14,11 +14,12 @@ use areyto_api::{Source, formats, names};
 
 use crate::Result;
 use crate::access::Input;
+use crate::library::Library;
 use crate::model::Item;
 use crate::nodes::{Needs, Node, device_is};
 use crate::profile::ComputeProfile;
 use crate::registry::Providers;
-use crate::store::Store;
+use crate::store::{LayerWrite, Store};
 
 /// The task that fills an item's content hash. An enricher's task is its layer, `enricher:<id>`.
 pub const HASH: &str = "hash";
@@ -169,12 +170,13 @@ pub struct Work {
     pub bytes: String,
 }
 
-/// What a node elsewhere needs to run `job`.
+/// What a node elsewhere needs to run `job`: the item's record as [`crate::records::item_record`] gives it, its
+/// metadata merged in the default profile's order.
 ///
 /// # Errors
 ///
 /// [`crate::Error::NotFound`] when the item, its bytes or its whole are gone; when the store fails.
-pub fn describe(store: &dyn Store, job: &Job) -> Result<Work> {
+pub fn describe(store: &dyn Store, providers: &Providers, job: &Job) -> Result<Work> {
     use crate::Error;
     let item = store
         .item(&job.item)?
@@ -192,8 +194,7 @@ pub fn describe(store: &dyn Store, job: &Job) -> Result<Work> {
             .ok_or_else(|| Error::NotFound(format!("the whole '{parent}' of '{}'", at.id)))?;
         bytes = at.id.clone();
     }
-    let record = item
-        .record()
+    let record = crate::records::item_record(store, providers, &Library::default(), &item)?
         .to_map()
         .map_err(|e| Error::Invalid(e.to_string()))?;
     Ok(Work {
@@ -205,6 +206,43 @@ pub fn describe(store: &dyn Store, job: &Job) -> Result<Work> {
         key: reference.key,
         bytes,
     })
+}
+
+/// Queues `task` (an enricher's layer) again at idle priority for each of `items` it ran on: its done job marked stale,
+/// and the layer too, as [`Scheduler::refresh_models`] does for a model replaced. Answers how many it queued.
+///
+/// # Errors
+///
+/// When the store fails.
+pub fn requeue(
+    store: &mut dyn Store,
+    providers: &Providers,
+    task: &str,
+    items: &[String],
+) -> Result<usize> {
+    if items.is_empty() {
+        return Ok(0);
+    }
+    let mut count = 0;
+    for mut job in store.jobs(Some(state::DONE))? {
+        if job.task != task || !items.contains(&job.item) {
+            continue;
+        }
+        job.state = state::STALE.to_string();
+        store.put_job(&job)?;
+        store.set_stale(&job.item, task, true)?;
+        let Some(item) = store.item(&job.item)? else {
+            continue;
+        };
+        store.put_job(&Scheduler::queued(
+            providers,
+            &item,
+            task.to_string(),
+            priority::IDLE,
+        ))?;
+        count += 1;
+    }
+    Ok(count)
 }
 
 /// How long a claim holds a job before another node may take it, unless renewed.
@@ -522,7 +560,10 @@ impl Scheduler {
             .source(&reference.source)
             .ok_or_else(|| failed(format!("source '{}' is not registered", reference.source)))?;
         let device = self.device_for(providers, &job.task)?;
-        let record = item.record().to_map().map_err(|e| failed(e.to_string()))?;
+        let record = crate::records::item_record(store, providers, &Library::default(), &item)
+            .map_err(|e| failed(e.to_string()))?
+            .to_map()
+            .map_err(|e| failed(e.to_string()))?;
         Ok(Ready {
             job: job.clone(),
             device,
@@ -640,12 +681,23 @@ impl Scheduler {
         let done = match outcome {
             Outcome::Enriched(mut enrichment, version) => {
                 crate::geocode::name_layer(providers, &mut enrichment);
-                store.write_layer(&job.item, &job.task, &enrichment)?;
-                let wrote =
-                    crate::parts::write(store, providers, &job.item, &job.task, &enrichment.parts)?;
-                new_parts.extend(wrote.new);
-                if !wrote.notices.is_empty() {
-                    let texts: Vec<&str> = wrote.notices.iter().map(|n| n.text.as_str()).collect();
+                let (parts, mut notices) = crate::parts::prepare(
+                    store,
+                    providers,
+                    &job.item,
+                    &job.task,
+                    &enrichment.parts,
+                )?;
+                let write = LayerWrite {
+                    record: None,
+                    layer: *enrichment,
+                    parts,
+                };
+                let (new, more) = store.write_record(&job.item, &job.task, &write)?;
+                notices.extend(more);
+                new_parts.extend(new);
+                if !notices.is_empty() {
+                    let texts: Vec<&str> = notices.iter().map(|n| n.text.as_str()).collect();
                     job.reason = Some(texts.join("; "));
                 }
                 job.model_version = version;
