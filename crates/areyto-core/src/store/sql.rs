@@ -32,7 +32,7 @@ use crate::facets::{UNDER_ESCAPE, filed_as, indexed, under_pattern};
 use crate::jobs::{Job, priority, state};
 use crate::model::Item;
 use crate::nodes::Node;
-use crate::pair::MetaLink;
+use crate::pair::{MetaLink, link_state};
 use crate::places::{Bounds, Cluster, Line, cell, lines};
 use crate::play::AuditLine;
 use crate::playlists::Playlist;
@@ -60,6 +60,10 @@ pub(crate) const VERSION_TABLE: &str = "catalog_version";
 
 /// How many times an audit line is numbered again when another connection took its number first.
 const AUDIT_TRIES: usize = 16;
+
+/// How many items one statement finds the entries of when they are to be read again: far below either database's
+/// limit on a statement's parameters.
+const RESCAN_BATCH: usize = 1_000;
 
 /// The store, in one SQLite file, in memory, or on a PostgreSQL server.
 pub struct SqlStore {
@@ -639,8 +643,10 @@ impl SqlStore {
         Ok(())
     }
 
-    /// The items `layer` has said something about, in order: those it holds a record of, and those a job of its task
-    /// finished for.
+    /// The items `layer` has said something about, in order, judged from what every catalog version keeps, not only
+    /// the record layers this one writes: those it holds a record of; those a job of its task finished for, the one
+    /// mark an enricher's run leaves on the item it ran on; for a `type:` layer every item of that content type; for a
+    /// `metadata:` layer every item linked to that provider, the link being the pairing a read follows.
     fn layer_items(&self, layer: &str) -> Result<Vec<String>> {
         let t = &self.tables;
         self.records.read(|tx| {
@@ -659,6 +665,29 @@ impl SqlStore {
                     .into_iter()
                     .map(|j| j.item),
             );
+            match layer.split_once(':') {
+                Some((names::source::TYPE, id)) => items.extend(
+                    rows(tx.find(
+                        &t.items,
+                        &Filter::eq("content_type", id),
+                        &Order::by_key(),
+                        usize::MAX,
+                    )?)
+                    .into_iter()
+                    .map(|i| i.id),
+                ),
+                Some((names::source::METADATA, id)) => items.extend(
+                    rows(tx.find(
+                        &t.links,
+                        &Filter::eq("provider", id).and(Filter::eq("state", link_state::LINKED)),
+                        &Order::by_key(),
+                        usize::MAX,
+                    )?)
+                    .into_iter()
+                    .map(|l| l.item),
+                ),
+                _ => {}
+            }
             Ok(items.into_iter().collect())
         })
     }
@@ -722,20 +751,23 @@ impl SqlStore {
         }
         let t = &self.tables;
         self.records.write(|tx| {
-            let found = rows(tx.find(
-                &t.entries,
-                &Filter::in_list("item", items.iter().map(String::as_str)),
-                &Order::by_key(),
-                usize::MAX,
-            )?);
-            for entry in found {
-                tx.put(
+            // A list is one parameter per item: a type's items can pass SQLite's 32 766 and PostgreSQL's 65 535.
+            for some in items.chunks(RESCAN_BATCH) {
+                let found = rows(tx.find(
                     &t.entries,
-                    &EntryRow {
-                        stamp: String::new(),
-                        ..entry
-                    },
-                )?;
+                    &Filter::in_list("item", some.iter().map(String::as_str)),
+                    &Order::by_key(),
+                    usize::MAX,
+                )?);
+                for entry in found {
+                    tx.put(
+                        &t.entries,
+                        &EntryRow {
+                            stamp: String::new(),
+                            ..entry
+                        },
+                    )?;
+                }
             }
             Ok(())
         })

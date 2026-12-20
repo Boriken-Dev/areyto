@@ -105,7 +105,9 @@ pub trait Store: Send {
   same is kept; one adding only fields that may be absent or indexes adds them (coqui-db version + 1); any other
   change makes the table again in generation + 1, its rows and their facet values dropped. The items to recompute
   are in `Declared { notices, rebuilt }`: for a table new to the catalog, those the layer holds a record of or
-  finished a job for; for columns added, those with rows (an index alone recomputes nothing); for a table made
+  finished a job for, and every item of a `type:` layer's content type or linked (`linked` state) to a `metadata:`
+  layer's provider, so a catalog an older build wrote, with no record of a type's layer, fills in too; for columns
+  added, those with rows (an index alone recomputes nothing); for a table made
   again, those whose rows went. For a `type:` or `metadata:` layer their entries' stamps are cleared so the next
   scan reads them again. A declaration older (`version` lower) than the table recomputes nothing, writes into it when
   its fields fit, and is read-only otherwise (a notice). A table of a provider not loaded is kept, read and cleared

@@ -1,7 +1,8 @@
 //! Providers' records in columns: a provider's own table made, added to, made again and dropped as its declaration
 //! changes; kept, read and cleared with its items when its provider is not loaded; each value in one home; a layer
-//! written whole or not at all; and an enricher seeing the item's facts and merged record. Runs on the backend the run
-//! chose (`AREYTO_TEST_POSTGRES_URL`).
+//! written whole or not at all; an enricher seeing the item's facts and merged record; and a table new to the catalog,
+//! or columns added, filling in for the items catalogued before, a catalog written by a build from before providers'
+//! tables included. Runs on the backend the run chose (`AREYTO_TEST_POSTGRES_URL`).
 
 extern crate alloc;
 
@@ -14,17 +15,22 @@ use areyto_api::guatiao::library::ProviderError;
 use areyto_api::guatiao::{FromValue, List, Map, Schema, ToValue, Value};
 use areyto_api::kinds::content_type::{ContentTypeInfo, Probe, Probed, Recognition};
 use areyto_api::kinds::enricher::{EnrichInput, Enricher, EnricherInfo, Enrichment, Job};
-use areyto_api::models::{IconRef, ItemRecord, OwnRows, Record, RecordDecl};
+use areyto_api::kinds::metadata::{Candidate, Metadata, MetadataInfo};
+use areyto_api::kinds::source::SourceAccess;
+use areyto_api::models::{IconRef, ItemRecord, ItemRef, OwnRows, Record, RecordDecl};
 use areyto_api::place::{Geometry, PlaceValue};
-use areyto_api::testing::mocks::{MemorySource, MockEnricher};
+use areyto_api::testing::mocks::{MemorySource, MockEnricher, MockMetadata};
 use areyto_api::{ByteStream, ContentType, facets::Part, facets::Selector, names};
 use areyto_core::jobs::{Scheduler, priority, state};
+use areyto_core::model::SourceRef;
+use areyto_core::pair::{AUTO, MetaLink, link_state};
 use areyto_core::profile::ComputeProfile;
 use areyto_core::registry::Providers;
 use areyto_core::scan::ScanReport;
 use areyto_core::store::EntryRow;
-use areyto_core::{LayerWrite, SqlStore, Store, parts, records};
+use areyto_core::{Item, LayerWrite, SqlStore, Store, parts, records};
 use common::*;
+use coqui_db::Value as Sql;
 
 const TYPE: &str = "type:mock";
 const META: &str = "metadata:mock-sidecar";
@@ -912,5 +918,324 @@ fn only_the_node_declaring_the_higher_version_recomputes() {
         shots::<ShotV2>(&older_node, &item, TYPE),
         [filled_v2()],
         "the newer node's rows stand"
+    );
+}
+
+/// The mock sidecar with the shot table, sending a shot row with every record it reads.
+struct Paired;
+
+impl Metadata for Paired {
+    fn describe(&self) -> Result<MetadataInfo, ProviderError> {
+        let mut info = MockMetadata::sidecar().describe()?;
+        info.records = shot_decls(1);
+        Ok(info)
+    }
+
+    fn find(
+        &self,
+        item: ItemRef,
+        at: &mut dyn SourceAccess,
+    ) -> Result<Vec<Candidate>, ProviderError> {
+        MockMetadata::sidecar().find(item, at)
+    }
+
+    fn read(
+        &self,
+        item: ItemRef,
+        key: &str,
+        at: &mut dyn SourceAccess,
+    ) -> Result<Record, ProviderError> {
+        let mut record = MockMetadata::sidecar().read(item, key, at)?;
+        record.own = shot_rows(1);
+        Ok(record)
+    }
+}
+
+/// The stamp the memory source gives a file never changed.
+const UNCHANGED: &str = "v1";
+
+/// Writes into `db`, never opened by the store, a catalog as a build from before providers' tables left it: schema
+/// version 3's layout, with an item of the mock type for each of `keys`, its entry at the stamp the memory source
+/// still gives it. Each is linked to the mock sidecar, and those of `recorded` hold the sidecar's record, with a title;
+/// each has a done hash job, and a done [`FILLING`] job with that enricher's values. No layer of the type holds a
+/// record and no job's task is the type. Answers the items.
+fn written_before_tables(db: &TempDb, keys: &[&str], recorded: &[&str]) -> Vec<String> {
+    let mut ids = Vec::new();
+    db.raw()
+        .write(|tx| {
+            old_layout(tx)?;
+            let owned: Vec<String> = keys.iter().map(|k| (*k).to_string()).collect();
+            ids = scanned_before_tables(tx, &owned)?;
+            for (key, id) in keys.iter().zip(ids.clone()) {
+                let link = MetaLink {
+                    item: id.clone(),
+                    provider: "mock-sidecar".to_string(),
+                    key: format!("{key}.meta"),
+                    confidence: 100,
+                    chosen_by: AUTO.to_string(),
+                    locked: false,
+                    state: link_state::LINKED.to_string(),
+                };
+                tx.execute(
+                    "INSERT INTO links (item, provider, link) VALUES ($1, $2, $3)",
+                    &[
+                        Sql::from(id.as_str()),
+                        Sql::from(link.provider.as_str()),
+                        v3::bytes(&link),
+                    ],
+                )?;
+                if recorded.contains(key) {
+                    let mut fields = Map::new();
+                    fields.set("title", *key);
+                    let record = Record {
+                        fields,
+                        ..Record::default()
+                    };
+                    tx.execute(
+                        "INSERT INTO records (item, layer, record) VALUES ($1, $2, $3)",
+                        &[Sql::from(id.as_str()), Sql::from(META), v3::bytes(&record)],
+                    )?;
+                }
+                v3::layer_rows(tx, &id, FILLING, &facets(vec![text("labels", "red fox")]))?;
+                for task in ["hash", FILLING] {
+                    // As the store added a job: a row for the database to number, then the job under that number.
+                    let number = tx
+                        .query_opt(
+                            "INSERT INTO jobs (item, task, state, priority, job) VALUES ($1, $2, $3, $4, $5) \
+                             RETURNING id",
+                            &[
+                                Sql::from(id.as_str()),
+                                Sql::from(task),
+                                Sql::from(state::DONE),
+                                Sql::from(priority::INGEST),
+                                Sql::Bytes(Vec::new()),
+                            ],
+                        )?
+                        .expect("a job's id")
+                        .int(0)?;
+                    let job = areyto_core::jobs::Job {
+                        id: number,
+                        item: id.clone(),
+                        task: task.to_string(),
+                        state: state::DONE.to_string(),
+                        priority: priority::INGEST,
+                        attempts: 1,
+                        ..areyto_core::jobs::Job::default()
+                    };
+                    tx.execute(
+                        "UPDATE jobs SET job = $2 WHERE id = $1",
+                        &[Sql::from(number), v3::bytes(&job)],
+                    )?;
+                }
+            }
+            Ok::<_, coqui_db::Error>(())
+        })
+        .expect("the old catalog is written");
+    ids
+}
+
+/// Schema version 3's tables, recording that version alone.
+fn old_layout(tx: &mut coqui_db::Transaction<'_>) -> coqui_db::Result<()> {
+    let sqlite = tx.dialect() == coqui_db::Dialect::Sqlite;
+    tx.batch(if sqlite { v3::SQLITE } else { v3::POSTGRES })?;
+    tx.execute(
+        &format!("INSERT INTO {} (version) VALUES ($1)", v3::VERSION_TABLE),
+        &[Sql::Int(v3::VERSION)],
+    )?;
+    Ok(())
+}
+
+/// The items of the mock type scanned from `keys` of the memory source, and their entries at [`UNCHANGED`], as schema
+/// version 3 keeps them, a few hundred to a statement; answers their ids.
+fn scanned_before_tables(
+    tx: &mut coqui_db::Transaction<'_>,
+    keys: &[String],
+) -> coqui_db::Result<Vec<String>> {
+    let mut ids = Vec::new();
+    for some in keys.chunks(500) {
+        let (mut items, mut item_values) = (Vec::new(), Vec::new());
+        let (mut entries, mut entry_values) = (Vec::new(), Vec::new());
+        for key in some {
+            let id = format!("{}:{}:{key}", index::LIBRARY, index::SOURCE);
+            let scanned = Item {
+                library: Some(index::LIBRARY.to_string()),
+                source: Some(SourceRef {
+                    source: index::SOURCE.to_string(),
+                    key: key.clone(),
+                    stamp: UNCHANGED.to_string(),
+                }),
+                format: Some("application/x-mock".to_string()),
+                ..item(&id)
+            };
+            // The columns `v3::item_row` writes, in its order.
+            let row = [
+                Sql::from(id.as_str()),
+                Sql::from(scanned.content_type.as_str()),
+                Sql::from(scanned.item_kind.as_str()),
+                Sql::from(scanned.shape.temporality.as_str()),
+                Sql::from(scanned.shape.structure.as_str()),
+                Sql::Null,
+                Sql::from(index::LIBRARY),
+                Sql::Null,
+                Sql::Null,
+                Sql::Null,
+                v3::bytes(&scanned),
+            ];
+            items.push(places(item_values.len(), row.len()));
+            item_values.extend(row);
+            let row = [
+                Sql::from(index::SOURCE),
+                Sql::from(key.as_str()),
+                Sql::from(UNCHANGED),
+                Sql::from(id.as_str()),
+            ];
+            entries.push(places(entry_values.len(), row.len()));
+            entry_values.extend(row);
+            ids.push(id);
+        }
+        tx.execute(
+            &format!(
+                "INSERT INTO items (id, content_type, item_kind, temporality, structure, title, library, parent, \
+                 hash, part_layer, item) VALUES {}",
+                items.join(", ")
+            ),
+            &item_values,
+        )?;
+        tx.execute(
+            &format!(
+                "INSERT INTO entries (source, key, stamp, item) VALUES {}",
+                entries.join(", ")
+            ),
+            &entry_values,
+        )?;
+    }
+    Ok(ids)
+}
+
+/// `($n, ...)` for `count` parameters after the first `before`.
+fn places(before: usize, count: usize) -> String {
+    let numbers: Vec<String> = (before + 1..=before + count)
+        .map(|n| format!("${n}"))
+        .collect();
+    format!("({})", numbers.join(", "))
+}
+
+/// The stamps of `items`' entries, in their order.
+fn stamps(s: &SqlStore, items: &[String]) -> Vec<String> {
+    let entries = s.entries(index::SOURCE).expect("entries");
+    items
+        .iter()
+        .map(|id| {
+            entries
+                .iter()
+                .find(|e| e.item.as_deref() == Some(id.as_str()))
+                .map(|e| e.stamp.clone())
+                .unwrap_or_else(|| panic!("no entry of {id}"))
+        })
+        .collect()
+}
+
+#[test]
+fn a_catalog_written_before_providers_tables_fills_in_its_types_table() {
+    let src = index::source(&[("a.mock", "red fox"), ("b.mock", "grey wolf")]);
+    let db = TempDb::new("records-before-tables-type");
+    let items = written_before_tables(&db, &["a.mock", "b.mock"], &["a.mock"]);
+    let mut s = db.open();
+    assert!(
+        items
+            .iter()
+            .all(|id| s.record(id, TYPE).expect("a record").is_none()),
+        "no layer of the type holds a record"
+    );
+    assert!(
+        values_of(&s, &items[0], "title").contains(&format!("{META}=a.mock")),
+        "the sidecar's values stand: {:?}",
+        values_of(&s, &items[0], "title")
+    );
+
+    let providers = tabled(&src, 1, 1);
+    records::register(&mut s, &providers).expect("registered with the tables");
+    assert_eq!(
+        stamps(&s, &items),
+        ["", ""],
+        "every item of the type is read again"
+    );
+    assert_eq!(
+        queued(&s, FILLING),
+        items
+            .iter()
+            .map(|id| (id.clone(), priority::IDLE))
+            .collect::<Vec<_>>(),
+        "the enricher's done jobs are queued again"
+    );
+    let rescan = scan_and_run(&mut s, &providers);
+    assert_eq!(rescan.changed, items);
+    for id in &items {
+        assert_eq!(shots::<ShotV1>(&s, id, TYPE), [filled_v1()], "{id}");
+        assert_eq!(shots::<ShotV1>(&s, id, FILLING), [filled_v1()], "{id}");
+    }
+    drop(s);
+
+    let mut s = db.open();
+    records::register(&mut s, &providers).expect("opened again");
+    assert!(
+        queued(&s, FILLING).is_empty(),
+        "the same declaration queues nothing"
+    );
+    let again = index::run_scan(&mut s, &providers, &index::library());
+    assert!(again.changed.is_empty(), "{:?}", again.changed);
+    assert_eq!(again.unchanged, 2);
+}
+
+#[test]
+fn a_metadata_providers_new_table_fills_in_for_every_item_linked_to_it() {
+    let src = index::source(&[
+        ("a.mock", "red fox"),
+        ("b.mock", "grey wolf"),
+        ("a.mock.meta", "title=Red fox"),
+        ("b.mock.meta", "title=Grey wolf"),
+    ]);
+    let db = TempDb::new("records-before-tables-metadata");
+    // b's link stands though its record was never written: the read failed, or the catalog lost it.
+    let items = written_before_tables(&db, &["a.mock", "b.mock"], &["a.mock"]);
+    let mut s = db.open();
+    let mut providers = index::providers(&src);
+    providers
+        .add_metadata(Arc::new(Paired))
+        .expect("the metadata provider");
+    records::register(&mut s, &providers).expect("registered with the table");
+    assert_eq!(
+        stamps(&s, &items),
+        ["", ""],
+        "every item linked to the provider is read again"
+    );
+    let rescan = index::run_scan(&mut s, &providers, &index::library());
+    assert_eq!(rescan.changed, items);
+    for id in &items {
+        assert_eq!(shots::<ShotV1>(&s, id, META), [filled_v1()], "{id}");
+    }
+}
+
+/// More items of one type than one statement may carry as parameters on SQLite (32 766); PostgreSQL allows twice
+/// that, and the same batches serve it.
+const MANY: usize = 33_000;
+
+#[test]
+fn every_item_of_a_type_larger_than_a_statements_parameters_is_read_again() {
+    let db = TempDb::new("records-before-tables-many");
+    db.raw()
+        .write(|tx| {
+            old_layout(tx)?;
+            let keys: Vec<String> = (0..MANY).map(|n| format!("{n}.mock")).collect();
+            scanned_before_tables(tx, &keys)?;
+            Ok::<_, coqui_db::Error>(())
+        })
+        .expect("the old catalog is written");
+    let mut s = db.open();
+    records::register(&mut s, &tabled(&index::source(&[]), 1, 0))
+        .expect("registered with the table");
+    assert_eq!(
+        count(&db.raw(), "SELECT COUNT(*) FROM entries WHERE stamp = ''"),
+        i64::try_from(MANY).expect("a count")
     );
 }

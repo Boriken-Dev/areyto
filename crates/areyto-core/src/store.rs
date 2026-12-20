@@ -180,7 +180,8 @@ pub struct Declared {
     pub notices: Vec<Notice>,
     /// The items whose say in the layer is to be recomputed: those whose rows a table made again dropped, those whose
     /// rows lack the columns just added, and, for a table the catalog did not have, those the layer holds a record of
-    /// or finished a job for.
+    /// or finished a job for, and every item of a `type:` layer's content type or linked to a `metadata:` layer's
+    /// provider.
     pub rebuilt: Vec<String>,
 }
 

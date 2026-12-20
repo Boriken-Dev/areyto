@@ -312,6 +312,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `records::register` clears the entries of a type's or a metadata provider's items so the next scan reads them
   again, and queues an enricher's done jobs again at idle priority, as a table made again did. A provider declaring
   a lower version than the catalog's table, the same declaration opened again, or an index added recompute nothing.
+- A catalog written before providers' tables fills them in: a type's new table recomputes every item of that content
+  type and a metadata provider's every item linked to it, not only the items with a record of the layer, which an
+  older build never wrote for a type. Entries are cleared a thousand items to a statement, so a type with more items
+  than SQLite's or PostgreSQL's limit on a statement's parameters is read again too.
 - An `under` term narrows the map's lines and the graph again with a coqui-db that holds a filter's SQL to a plain
   subset: `facets::under_pattern` escapes `LIKE`'s wildcards with `!` (`facets::UNDER_ESCAPE`), not a backslash.
 - On PostgreSQL, a job put under its own id moves the jobs' id sequence past it, so a new job is no longer given that
