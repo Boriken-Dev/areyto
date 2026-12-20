@@ -24,6 +24,19 @@ pub enum Format { Epub, Cbz, Cbr, Pdf }
 impl Format { pub fn kind(self) -> &'static str; }   // Epub, Pdf: book; Cbz, Cbr: comic
 pub fn sniff(head: &[u8], name: &str) -> Option<(Format, u8)>;
 pub fn reading_order(names: impl IntoIterator<Item = String>) -> Vec<String>;
+pub const FILE_RECORD: &str = "file";
+#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+pub struct BookFile {
+    pub format: String,                               // the MIME type it was read as
+    // Every other field is the facet of its name (x-facet); the lists default to empty.
+    pub author: Vec<String>, pub series: Option<String>, pub language: Option<String>,
+    pub publisher: Option<String>, pub isbn: Option<String>, pub subject: Vec<String>,
+    pub writer: Vec<String>, pub penciller: Vec<String>, pub inker: Vec<String>, pub colourist: Vec<String>,
+    pub letterer: Vec<String>, pub imprint: Option<String>, pub genre: Vec<String>, pub characters: Vec<String>,
+    pub teams: Vec<String>, pub locations: Vec<String>, pub age_rating: Option<String>,
+    pub story_arc: Option<String>, pub manga: Option<bool>,
+}
+impl BookFile { pub fn declaration() -> Result<RecordDecl, ProviderError>; }   // table `file`, one row a file, version 1
 ```
 
 - `sniff`: a ZIP whose first entry is `mimetype` holding `application/epub+zip` is `Epub` (95); another ZIP is
@@ -43,6 +56,8 @@ pub struct Books;
   `pairs_after_cover`; parent `comic_volume`), and containers `book_series`, `comic_series`, `comic_volume` (parent
   `comic_series`) and `story_arc`, and `chapter` (shaped as a book: a part of one); card `portrait`; the sixteen
   facets; formats EPUB, CBZ, CBR, PDF. `book` and `comic` declare a `units` selector (examples `0-0`, `2-5`).
+  `records`: the `file` table (`BookFile::declaration`): `format` a column, every other field that facet's value of
+  the item.
 - `recognise`: `sniff` on the head and name; its kind and confidence, or `not_mine`.
 - `check_selector`: a `units` selector of a `book` or `comic`, normalised; anything else `bad_value`. `select` is the
   default (`unsupported`): a reader opens the whole at the part's first unit.
@@ -57,8 +72,10 @@ pub struct Books;
     `YesAndRightToLeft`, spreads `pairs_after_cover`; `units` flags pages typed `FrontCover` or `BackCover` as
     covers and `DoublePage="True"` as double; `toc` from page `Bookmark`s.
   - PDF: unit `page`, no count, `fixed`, `ltr`, spreads `none`. CBR: as a comic with no count.
-  - `facts`: `format`, `kind`, and `sections` or `pages`. Facets as below, source `type:books`; a time `published`
-    from `dc:date` or `Year`/`Month`/`Day` at its precision.
+  - One `file` row in `own`: `format` (EPUB for an archive read as one, CBZ for another archive, PDF, CBR) and the
+    facets below, each in its field. No facts and no facets of its own: the kind and the count of sections or pages
+    are the item's kind and shape. A time `published`, source `type:books`, from `dc:date` or `Year`/`Month`/`Day`
+    at its precision.
   - Parts of an EPUB: each `toc` entry a `chapter` part keyed `1`, `2`, …, `units` from the section it opens to
     the one before the next entry's, the last to the end of the spine; an entry opening a section no later than
     the entry before it (a heading inside the same document) is folded into that one, so the parts never overlap.
@@ -78,7 +95,8 @@ pub struct Books;
 pub struct BookInfo;
 ```
 
-- `describe`: id `book_info`, content types `books`, location `embedded`, does not write.
+- `describe`: id `book_info`, content types `books`, location `embedded`, does not write. No table of its own:
+  every field it reads is a facet value, and its people, time and positions have rows of their own.
 - `find(item, at)`: reads the item's own key through `areyto_kit::KeyReader`. An EPUB, or a comic whose
   `ComicInfo.xml` names a title, series or person, is one candidate keyed by the item, titled (a comic without a
   title: `<series> #<number>`), with its year, confidence 100. Otherwise none.

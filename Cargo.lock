@@ -114,6 +114,7 @@ name = "areyto-content-books"
 version = "0.0.0"
 dependencies = [
  "areyto-api",
+ "areyto-core",
  "areyto-kit",
  "quick-xml",
  "zip",

@@ -55,6 +55,7 @@ assert_eq!(pages, ["p2.jpg", "p10.jpg"]);
 | `sniff`, `Format` | the format of a file's first bytes and name, and how sure that is |
 | `reading_order` | a comic archive's pages among its names, in reading order |
 | `kind`, `facet`, `MAX_ENTRY`, `PAGE_EXTENSIONS` | the item kinds, facets and limits it knows |
+| `BookFile`, `FILE_RECORD` | the type's own table: a row per file, the format it was read as and its facets |
 
 The full surface is in `AGENTS.md` beside this file.
 

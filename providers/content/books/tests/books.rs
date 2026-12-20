@@ -1,16 +1,24 @@
 //! Books and comics recognised, probed and read, from archives made here.
 
+extern crate alloc;
+
+use alloc::sync::Arc;
 use std::io::{Cursor, Write};
 
 use areyto_api::guatiao::{Bytes, FromValue, Status};
-use areyto_api::kinds::content_type::Probe;
+use areyto_api::kinds::content_type::{Probe, Probed};
 use areyto_api::models::{ItemRef, Record};
 use areyto_api::names;
 use areyto_api::shape::Shape;
 use areyto_api::testing::mocks::{MemorySource, MockStream};
 use areyto_api::testing::suites;
 use areyto_api::{ContentType, Metadata};
-use areyto_content_books::{BookInfo, Books, Format, kind, reading_order, sniff};
+use areyto_content_books::{
+    BookFile, BookInfo, Books, FILE_RECORD, Format, kind, reading_order, sniff,
+};
+use areyto_core::library::Library;
+use areyto_core::registry::Providers;
+use areyto_core::{SqliteStore, Store};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
@@ -260,7 +268,7 @@ fn formats_are_told_by_their_first_bytes_and_name() {
 #[test]
 fn an_epub_is_a_reflowable_sequence_of_sections_with_a_table_of_contents() {
     let probed = Books.probe(&mut MockStream::new(epub("en"))).unwrap();
-    let shape = probed.shape.expect("a shape");
+    let shape = probed.shape.clone().expect("a shape");
     assert_eq!(
         (shape.temporality.as_str(), shape.structure.as_str()),
         ("static", "sequence")
@@ -275,20 +283,21 @@ fn an_epub_is_a_reflowable_sequence_of_sections_with_a_table_of_contents() {
         .map(|t| (t.label.as_str(), t.unit_index))
         .collect();
     assert_eq!(toc, [("One", 0), ("Two", 1)]);
-    let facet = |id: &str| {
-        probed
-            .facets
-            .iter()
-            .filter(|f| f.facet == id)
-            .filter_map(|f| String::from_value(&f.value).ok())
-            .collect::<Vec<_>>()
-    };
+    assert!(
+        probed.facets.is_empty() && probed.facts.is_empty(),
+        "the type facets are the file row's"
+    );
+    let file = file_row(&probed);
     assert_eq!(
-        facet("author"),
+        file.author,
         ["An Author"],
         "the translator is not an author"
     );
-    assert_eq!(facet("isbn"), ["9780000000002"]);
+    assert_eq!(file.isbn.as_deref(), Some("9780000000002"));
+    assert_eq!(
+        (file.format.as_str(), file.subject.as_slice()),
+        ("application/epub+zip", ["Fiction".to_string()].as_slice())
+    );
     assert_eq!(probed.times[0].reason, names::time_reason::PUBLISHED);
 
     let record = record("a.epub", &epub("en"));
@@ -435,10 +444,7 @@ fn pages_are_in_reading_order() {
     );
     let probed = Books.probe(&mut MockStream::new(cbz("No"))).unwrap();
     assert_eq!(
-        probed
-            .facts
-            .get("pages")
-            .and_then(|v| u64::from_value(v).ok()),
+        probed.shape.and_then(|s| s.sequence).and_then(|s| s.count),
         Some(10),
         "debris is not a page"
     );
@@ -599,4 +605,145 @@ fn a_book_is_cut_into_units_only() {
         let refused = check(kind, selector).expect_err("refused");
         assert_eq!(refused.status, Status::GUATIAO_ERR_BAD_VALUE);
     }
+}
+
+/// The probe's one row of the file table.
+fn file_row(probed: &Probed) -> BookFile {
+    assert_eq!(probed.own.len(), 1);
+    assert_eq!(probed.own[0].record, FILE_RECORD);
+    let rows = probed.own[0].read::<BookFile>().expect("a file row");
+    assert_eq!(rows.len(), 1);
+    rows[0].clone()
+}
+
+#[test]
+fn the_content_type_declares_the_file_table() {
+    let info = Books.describe().unwrap();
+    let names: Vec<&str> = info.records.iter().map(|r| r.name.as_str()).collect();
+    assert_eq!(names, [FILE_RECORD]);
+    let decl = &info.records[0];
+    assert!(decl.key.is_empty(), "one row a file");
+    assert_eq!(decl.version, 1);
+    let schema = decl.schema.to_string();
+    for facet in info
+        .facets
+        .iter()
+        .map(|f| f.id.as_str())
+        .chain(["series", "language", "genre"])
+    {
+        assert!(
+            schema.contains(&format!("\"{facet}\"")),
+            "{facet} in {schema}"
+        );
+    }
+}
+
+#[test]
+fn a_comic_s_row_holds_its_people_and_lists_and_a_pdf_s_its_format() {
+    let file = file_row(
+        &Books
+            .probe(&mut MockStream::new(cbz("YesAndRightToLeft")))
+            .unwrap(),
+    );
+    assert_eq!(
+        file,
+        BookFile {
+            format: "application/vnd.comicbook+zip".to_string(),
+            series: Some("Saga".to_string()),
+            publisher: Some("Image".to_string()),
+            writer: vec!["Brian K. Vaughan".to_string()],
+            penciller: vec!["Fiona Staples".to_string()],
+            genre: vec!["Science Fiction".to_string(), "Fantasy".to_string()],
+            story_arc: Some("The Beginning".to_string()),
+            manga: Some(true),
+            ..BookFile::default()
+        }
+    );
+    let pdf = file_row(
+        &Books
+            .probe(&mut MockStream::new(b"%PDF-1.7\n".to_vec()))
+            .unwrap(),
+    );
+    assert_eq!(
+        pdf,
+        BookFile {
+            format: "application/pdf".to_string(),
+            ..BookFile::default()
+        }
+    );
+}
+
+#[test]
+fn a_scanned_comic_s_row_reads_back_from_its_table_each_value_kept_once() {
+    let bytes = cbz("No");
+    let source = MemorySource::with_files([("Saga 006.cbz", bytes.as_slice())]);
+    let mut providers = Providers::default();
+    providers
+        .add_source("disk", Arc::new(source))
+        .expect("the source");
+    providers
+        .add_content_type(Arc::new(Books), 0)
+        .expect("the type");
+    let mut store = SqliteStore::in_memory(areyto_core::Settings::default()).expect("a store");
+    // As a server does once its providers are loaded.
+    areyto_core::records::register(&mut store, &providers).expect("the tables");
+    areyto_core::scan::scan(&mut store, &providers, &Library::new("books", &["disk"]))
+        .expect("a scan");
+    let item = store
+        .query(&areyto_core::query::Query::default())
+        .expect("a query")
+        .ids
+        .into_iter()
+        .find(|i| i.ends_with("Saga 006.cbz"))
+        .expect("the comic");
+    let table = store
+        .record_tables()
+        .expect("the registry")
+        .into_iter()
+        .find(|t| t.name == "areyto:type:books/file")
+        .expect("the file table");
+    assert_eq!((table.layer.as_str(), table.key.len()), ("type:books", 0));
+    let record = store
+        .record(&item, "type:books")
+        .expect("a read")
+        .expect("the type's record");
+    assert!(
+        record.fields.is_empty(),
+        "nothing of the probe's is a field of the layer"
+    );
+    let rows = record
+        .own
+        .iter()
+        .find(|o| o.record == FILE_RECORD)
+        .expect("the file rows")
+        .read::<BookFile>()
+        .expect("file rows");
+    assert_eq!(
+        rows,
+        [file_row(
+            &Books.probe(&mut MockStream::new(bytes.clone())).unwrap()
+        )]
+    );
+    let mut values: Vec<(String, String)> = store
+        .values(&item)
+        .expect("values")
+        .into_iter()
+        .filter(|v| v.source == "type:books")
+        .map(|v| (v.facet, v.value.to_string().replace('"', "")))
+        .collect();
+    values.sort();
+    assert_eq!(
+        values,
+        [
+            ("genre", "Fantasy"),
+            ("genre", "Science Fiction"),
+            ("penciller", "Fiona Staples"),
+            ("publisher", "Image"),
+            ("series", "Saga"),
+            ("story_arc", "The Beginning"),
+            ("writer", "Brian K. Vaughan"),
+        ]
+        .map(|(f, v)| (f.to_string(), v.to_string())),
+        "each facet value once; the format a column, the page count the shape's"
+    );
 }

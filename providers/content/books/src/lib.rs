@@ -19,12 +19,14 @@ use std::io::{Read, Seek, SeekFrom};
 
 use areyto_api::facets::{FacetDef, FacetValue, Part, Selector, id};
 use areyto_api::guatiao::library::ProviderError;
-use areyto_api::guatiao::{List, Map, Provider, Value};
+use areyto_api::guatiao::{FromValue, List, Map, Provider, Schema, ToValue, Value};
 use areyto_api::kinds::content_type::{
     ContentTypeInfo, ItemKindInfo, Probe, Probed, Recognition, SelectorDef,
 };
 use areyto_api::kinds::metadata::{Candidate, MetadataInfo};
-use areyto_api::models::{GroupKey, IconRef, ItemRecord, ItemRef, Person, Record};
+use areyto_api::models::{
+    GroupKey, IconRef, ItemRecord, ItemRef, OwnRows, Person, Record, RecordDecl,
+};
 use areyto_api::shape::{self, Position, SequenceShape, SetRef, Shape, TocEntry, UnitFlags};
 use areyto_api::time::TimeValue;
 use areyto_api::{ByteStream, ContentType, Metadata, SourceAccess, error, formats, names};
@@ -94,6 +96,141 @@ pub mod facet {
     pub const STORY_ARC: &str = "story_arc";
     /// Whether it is manga.
     pub const MANGA: &str = "manga";
+}
+
+/// The name of the content type's own table, one [`BookFile`] row per probed file.
+pub const FILE_RECORD: &str = "file";
+
+/// A probed file's row in the content type's table: the format it was read as, and its type facets, each
+/// a facet value of the item kept once. Its kind and its count of sections or pages are the item's kind
+/// and shape.
+#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(crate = ::areyto_api::guatiao)]
+pub struct BookFile {
+    /// The format it was read as, a MIME type: an archive holding an EPUB's container is an EPUB, whatever
+    /// its name.
+    pub format: String,
+    /// An EPUB's authors: the `author` facet.
+    #[map(default)]
+    #[schema(annotate("x-facet", "author"))]
+    pub author: Vec<String>,
+    /// The series: the `series` facet.
+    #[schema(annotate("x-facet", "series"))]
+    pub series: Option<String>,
+    /// The language: the `language` facet.
+    #[schema(annotate("x-facet", "language"))]
+    pub language: Option<String>,
+    /// The publisher: the `publisher` facet.
+    #[schema(annotate("x-facet", "publisher"))]
+    pub publisher: Option<String>,
+    /// An EPUB's ISBN, digits only: the `isbn` facet.
+    #[schema(annotate("x-facet", "isbn"))]
+    pub isbn: Option<String>,
+    /// An EPUB's subjects: the `subject` facet.
+    #[map(default)]
+    #[schema(annotate("x-facet", "subject"))]
+    pub subject: Vec<String>,
+    /// A comic's writers: the `writer` facet.
+    #[map(default)]
+    #[schema(annotate("x-facet", "writer"))]
+    pub writer: Vec<String>,
+    /// A comic's pencillers: the `penciller` facet.
+    #[map(default)]
+    #[schema(annotate("x-facet", "penciller"))]
+    pub penciller: Vec<String>,
+    /// A comic's inkers: the `inker` facet.
+    #[map(default)]
+    #[schema(annotate("x-facet", "inker"))]
+    pub inker: Vec<String>,
+    /// A comic's colourists: the `colourist` facet.
+    #[map(default)]
+    #[schema(annotate("x-facet", "colourist"))]
+    pub colourist: Vec<String>,
+    /// A comic's letterers: the `letterer` facet.
+    #[map(default)]
+    #[schema(annotate("x-facet", "letterer"))]
+    pub letterer: Vec<String>,
+    /// A comic's imprint: the `imprint` facet.
+    #[schema(annotate("x-facet", "imprint"))]
+    pub imprint: Option<String>,
+    /// A comic's genres: the `genre` facet.
+    #[map(default)]
+    #[schema(annotate("x-facet", "genre"))]
+    pub genre: Vec<String>,
+    /// A comic's characters: the `characters` facet.
+    #[map(default)]
+    #[schema(annotate("x-facet", "characters"))]
+    pub characters: Vec<String>,
+    /// A comic's teams: the `teams` facet.
+    #[map(default)]
+    #[schema(annotate("x-facet", "teams"))]
+    pub teams: Vec<String>,
+    /// A comic's locations: the `locations` facet.
+    #[map(default)]
+    #[schema(annotate("x-facet", "locations"))]
+    pub locations: Vec<String>,
+    /// A comic's age rating: the `age_rating` facet.
+    #[schema(annotate("x-facet", "age_rating"))]
+    pub age_rating: Option<String>,
+    /// A comic's story arc: the `story_arc` facet.
+    #[schema(annotate("x-facet", "story_arc"))]
+    pub story_arc: Option<String>,
+    /// Whether a comic is manga, when it says it is: the `manga` facet.
+    #[schema(annotate("x-facet", "manga"))]
+    pub manga: Option<bool>,
+}
+
+impl BookFile {
+    /// The declaration of the table, as the content type's `describe` gives it.
+    pub fn declaration() -> Result<RecordDecl, ProviderError> {
+        let decl = RecordDecl::of::<BookFile>(FILE_RECORD)
+            .map_err(|e| error::bad_value(&format!("the file table: {e:?}")))?;
+        Ok(decl.title("Book file"))
+    }
+
+    /// The row of `book`, read as `format`: each of its facet values in its field.
+    fn of(book: &Book, format: &str) -> BookFile {
+        let mut row = BookFile {
+            format: format.to_string(),
+            ..BookFile::default()
+        };
+        for (facet, value) in facets_of(book) {
+            if facet == facet::MANGA {
+                row.manga = bool::from_value(&value).ok();
+                continue;
+            }
+            let Ok(text) = String::from_value(&value) else {
+                continue;
+            };
+            let (one, many) = match facet {
+                facet::AUTHOR => (None, Some(&mut row.author)),
+                facet::SUBJECT => (None, Some(&mut row.subject)),
+                facet::WRITER => (None, Some(&mut row.writer)),
+                facet::PENCILLER => (None, Some(&mut row.penciller)),
+                facet::INKER => (None, Some(&mut row.inker)),
+                facet::COLOURIST => (None, Some(&mut row.colourist)),
+                facet::LETTERER => (None, Some(&mut row.letterer)),
+                facet::CHARACTERS => (None, Some(&mut row.characters)),
+                facet::TEAMS => (None, Some(&mut row.teams)),
+                facet::LOCATIONS => (None, Some(&mut row.locations)),
+                id::GENRE => (None, Some(&mut row.genre)),
+                id::SERIES => (Some(&mut row.series), None),
+                id::LANGUAGE => (Some(&mut row.language), None),
+                facet::PUBLISHER => (Some(&mut row.publisher), None),
+                facet::ISBN => (Some(&mut row.isbn), None),
+                facet::IMPRINT => (Some(&mut row.imprint), None),
+                facet::AGE_RATING => (Some(&mut row.age_rating), None),
+                facet::STORY_ARC => (Some(&mut row.story_arc), None),
+                _ => (None, None),
+            };
+            if let Some(one) = one {
+                *one = Some(text);
+            } else if let Some(many) = many {
+                many.push(text);
+            }
+        }
+        row
+    }
 }
 
 /// What a file holds, by its first bytes and name.
@@ -644,6 +781,7 @@ impl ContentType for Books {
             name_hints: ["*.epub", "*.cbz", "*.cbr", "*.pdf"]
                 .map(String::from)
                 .to_vec(),
+            records: vec![BookFile::declaration()?],
             ..ContentTypeInfo::default()
         })
     }
@@ -673,46 +811,25 @@ impl ContentType for Books {
         // The stream carries no name: an archive is told EPUB or comic by what it holds.
         let book = load(Reader::new(stream), "")?;
         let source = names::source::of(names::source::TYPE, ID);
-        let mut facts = Map::new();
         let format = match &book {
-            Book::Epub(e) => {
-                facts.set("sections", e.spine.len() as u64);
-                formats::EPUB
-            }
-            Book::Comic(c) => {
-                facts.set("pages", c.pages.len() as u64);
-                formats::CBZ
-            }
+            Book::Epub(_) => formats::EPUB,
+            Book::Comic(_) => formats::CBZ,
             Book::Opaque(Format::Pdf) => formats::PDF,
             Book::Opaque(_) => formats::CBR,
         };
-        facts.set("format", format);
-        facts.set(
-            "kind",
-            match &book {
-                Book::Epub(_) | Book::Opaque(Format::Pdf | Format::Epub) => kind::BOOK,
-                _ => kind::COMIC,
-            },
-        );
         let parts = match &book {
             Book::Epub(e) => toc_parts(e, &source),
             _ => Vec::new(),
         };
+        let own = OwnRows::of(FILE_RECORD, &[BookFile::of(&book, format)])
+            .map_err(|e| error::bad_value(&format!("a file row: {e:?}")))?;
         Ok(Probed {
-            own: Vec::new(),
-            facts,
+            own: vec![own],
+            facts: Map::new(),
             parts,
             shape: Some(shape_of(&book)),
             times: published(&book, &source).into_iter().collect(),
-            facets: facets_of(&book)
-                .into_iter()
-                .map(|(facet, value)| FacetValue {
-                    facet: facet.to_string(),
-                    value,
-                    source: source.clone(),
-                    ..FacetValue::default()
-                })
-                .collect(),
+            facets: Vec::new(),
         })
     }
 
