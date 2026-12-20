@@ -900,7 +900,7 @@ dependencies = [
 [[package]]
 name = "coqui-db"
 version = "0.0.0-alpha.0"
-source = "git+https://github.com/Boriken-Dev/coqui-db?rev=ef9e4e58d1e20ff3ef5f6162f48b35474540f7e3#ef9e4e58d1e20ff3ef5f6162f48b35474540f7e3"
+source = "git+https://github.com/Boriken-Dev/coqui-db?rev=dcca67a088283447a6ce1153de473eae8102e84b#dcca67a088283447a6ce1153de473eae8102e84b"
 dependencies = [
  "coqui-builder",
  "guatiao",
