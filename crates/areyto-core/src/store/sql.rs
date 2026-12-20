@@ -2322,15 +2322,15 @@ impl Store for SqlStore {
                 &by_priority(),
                 usize::MAX,
             )?;
-            let busy: BTreeSet<(String, String)> = in_sql(tx, |sql| {
-                sql.query(
-                    "SELECT item, task FROM jobs WHERE state IN ($1, $2)",
-                    params![state::QUEUED, state::RUNNING],
+            let busy: BTreeSet<(String, String)> = tx
+                .select::<(String, String)>(
+                    &records::Query::table(&t.jobs)
+                        .columns(&["item", "task"])
+                        .filter(Filter::in_list("state", [state::QUEUED, state::RUNNING]))
+                        .distinct(),
                 )?
-                .iter()
-                .map(|row| Ok((row.text(0)?, row.text(1)?)))
-                .collect()
-            })?;
+                .into_iter()
+                .collect();
             let mut claimed = Vec::new();
             for stored in &queued {
                 if claimed.len() >= limit {
