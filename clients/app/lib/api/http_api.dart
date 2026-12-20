@@ -146,5 +146,26 @@ class HttpAreytoApi implements AreytoApi {
       Fields.of(await _send('GET', '/api/v1/libraries')).list('libraries', LibraryInfo.of);
 
   @override
+  Future<List<Map<String, Object?>>> rows(String session, {int offset = 0, int count = 100}) async => Fields.of(
+    await _send(
+      'GET',
+      '/api/v1/sessions/${Uri.encodeComponent(session)}/rows',
+      query: {'offset': '$offset', 'count': '$count'},
+    ),
+  ).list('rows', (r) => Fields.of(r).map);
+
+  @override
+  Future<PagePixels> page(String session, int unit, {required int width, required int height}) async => PagePixels.of(
+    await _send(
+      'GET',
+      '/api/v1/sessions/${Uri.encodeComponent(session)}/pages/$unit',
+      query: {'width': '$width', 'height': '$height'},
+    ),
+  );
+
+  @override
+  Future<void> stop(String session) async => _send('DELETE', '/api/v1/sessions/${Uri.encodeComponent(session)}');
+
+  @override
   Future<void> signOut() async => _send('DELETE', '/api/v1/sign-in');
 }

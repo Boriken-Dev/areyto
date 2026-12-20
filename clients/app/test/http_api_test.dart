@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:areyto_app/api/api.dart';
 import 'package:areyto_app/api/http_api.dart';
@@ -263,6 +264,68 @@ void main() {
     expect(kind.listColumns, ['year', 'maker']);
     expect(catalog.facetTitle('year'), 'Year');
     expect(catalog.hierarchical('layer'), isTrue);
+  });
+
+  test('a session\'s rows are asked from an offset and come as maps', () async {
+    late http.Request seen;
+    final api = HttpAreytoApi(
+      base: Uri.parse('http://node.test'),
+      token: 'k',
+      client: MockClient((request) async {
+        seen = request;
+        return wire({
+          'offset': 100,
+          'rows': [
+            {'n': 100, 'from': 'h1'},
+            {'n': 101, 'from': 'h2', 'note': 'x'},
+          ],
+        });
+      }),
+    );
+    final rows = await api.rows('s1', offset: 100, count: 100);
+    expect(seen.url.path, '/api/v1/sessions/s1/rows');
+    expect(seen.url.queryParameters, {'offset': '100', 'count': '100'});
+    expect(rows, [
+      {'n': 100, 'from': 'h1'},
+      {'n': 101, 'from': 'h2', 'note': 'x'},
+    ]);
+  });
+
+  test('a session\'s page comes as bgrx bytes at the size asked', () async {
+    late http.Request seen;
+    final api = HttpAreytoApi(
+      base: Uri.parse('http://node.test'),
+      token: 'k',
+      client: MockClient((request) async {
+        seen = request;
+        return wire({
+          'unit': 2,
+          'width': 2,
+          'height': 1,
+          'format': 'bgrx',
+          'pixels': Uint8List.fromList([1, 2, 3, 0, 4, 5, 6, 0]),
+        });
+      }),
+    );
+    final page = await api.page('s1', 2, width: 2, height: 1);
+    expect(seen.url.path, '/api/v1/sessions/s1/pages/2');
+    expect(seen.url.queryParameters, {'width': '2', 'height': '1'});
+    expect((page.unit, page.width, page.height, page.format), (2, 2, 1, 'bgrx'));
+    expect(page.pixels, [1, 2, 3, 0, 4, 5, 6, 0]);
+  });
+
+  test('stopping a session deletes it', () async {
+    late http.Request seen;
+    final api = HttpAreytoApi(
+      base: Uri.parse('http://node.test'),
+      token: 'k',
+      client: MockClient((request) async {
+        seen = request;
+        return http.Response('', 204);
+      }),
+    );
+    await api.stop('s1');
+    expect((seen.method, seen.url.path), ('DELETE', '/api/v1/sessions/s1'));
   });
 
   test('a tile template keeps the places the map fills', () {

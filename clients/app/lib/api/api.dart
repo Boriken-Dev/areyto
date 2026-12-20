@@ -58,6 +58,16 @@ abstract interface class AreytoApi {
   /// The libraries: the sections the app shows. Refused with 401 when the key the app holds is not accepted.
   Future<List<LibraryInfo>> libraries();
 
+  /// A `records` session's rows from [offset], at most [count] (the node keeps it to 100), each a map of column to
+  /// value; fewer, or none, at the end so far. A live item's grow.
+  Future<List<Map<String, Object?>>> rows(String session, {int offset = 0, int count = 100});
+
+  /// A `pages` session's [unit] rendered at [width] by [height] pixels.
+  Future<PagePixels> page(String session, int unit, {required int width, required int height});
+
+  /// Stops one of the node's sessions.
+  Future<void> stop(String session);
+
   /// Ends the sign-in whose token this client holds, for every process of the node. A key is no sign-in: the node
   /// refuses it with 400.
   Future<void> signOut();

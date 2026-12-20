@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:areyto_app/api/api.dart';
 import 'package:areyto_app/api/models.dart';
 
@@ -143,6 +145,33 @@ class FakeApi implements AreytoApi {
 
   @override
   Future<Ticket> ticket(String ref) async => Ticket(ticket: 't', url: 'http://node.invalid/api/v1/items/$ref/stream');
+
+  /// The rows every session of the fake's gives; a test adds to it as a live item's clock would.
+  final List<Map<String, Object?>> rowTable = [];
+
+  @override
+  Future<List<Map<String, Object?>>> rows(String session, {int offset = 0, int count = 100}) async {
+    asked.add('rows $session $offset $count');
+    final end = (offset + count.clamp(0, 100)).clamp(0, rowTable.length);
+    return offset >= end ? const [] : rowTable.sublist(offset, end);
+  }
+
+  /// A unit's pixels: every pixel blue `unit * 10`, green 20, red 30, as `bgrx`.
+  @override
+  Future<PagePixels> page(String session, int unit, {required int width, required int height}) async {
+    asked.add('page $session $unit $width $height');
+    final pixels = Uint8List(width * height * 4);
+    for (var i = 0; i < pixels.length; i += 4) {
+      pixels
+        ..[i] = unit * 10
+        ..[i + 1] = 20
+        ..[i + 2] = 30;
+    }
+    return PagePixels(unit: unit, width: width, height: height, pixels: pixels);
+  }
+
+  @override
+  Future<void> stop(String session) async => asked.add('stop $session');
 
   @override
   Future<void> signOut() async => asked.add('sign-out');

@@ -1,6 +1,8 @@
 // The models the node answers, read from the plain Dart tree Guatiao's wire decoding gives (maps keyed by the
-// server's field names, an absent `Option` left out). Each mirrors one server model; the words in them (shapes, card
-// shapes, outputs) are the server's vocabularies, compared as written.
+// server's field names, an absent `Option` left out, bytes as a `Uint8List`). Each mirrors one server model; the words
+// in them (shapes, card shapes, outputs) are the server's vocabularies, compared as written.
+
+import 'dart:typed_data';
 
 /// Reads one answer's map, tolerating an absent key as the server's `Option` does.
 extension type const Fields(Map<String, Object?> map) {
@@ -623,6 +625,7 @@ class Offer {
     this.destinationName = '',
     this.fit = const Fit(),
     this.needs = const [],
+    this.output,
   });
 
   factory Offer.of(Object? value) {
@@ -636,6 +639,7 @@ class Offer {
       destinationName: d.text('name'),
       fit: Fit.of(f.map['fit']),
       needs: f.texts('needs'),
+      output: f.maybeText('output'),
     );
   }
 
@@ -646,6 +650,9 @@ class Offer {
   final String destinationName;
   final Fit fit;
   final List<String> needs;
+
+  /// What a `render` target draws (`records`, `pages`), when the node says; its offers do not name it yet.
+  final String? output;
 }
 
 /// A ticket to read one item's bytes, and the URL that carries it.
@@ -720,4 +727,34 @@ class SignInAnswer {
   final int seconds;
   final String name;
   final List<String> rights;
+}
+
+/// A `pages` session's unit rendered: [width] by [height] pixels of [format] (`bgrx`: blue, green, red and a byte
+/// unused), in rows from the top.
+class PagePixels {
+  const PagePixels({
+    required this.unit,
+    required this.width,
+    required this.height,
+    required this.pixels,
+    this.format = 'bgrx',
+  });
+
+  factory PagePixels.of(Object? value) {
+    final f = Fields.of(value);
+    final pixels = f.map['pixels'];
+    return PagePixels(
+      unit: f.integer('unit'),
+      width: f.integer('width'),
+      height: f.integer('height'),
+      format: f.text('format'),
+      pixels: pixels is Uint8List ? pixels : Uint8List(0),
+    );
+  }
+
+  final int unit;
+  final int width;
+  final int height;
+  final String format;
+  final Uint8List pixels;
 }

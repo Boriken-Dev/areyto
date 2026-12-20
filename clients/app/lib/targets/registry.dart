@@ -8,6 +8,7 @@ import '../strings.dart';
 import 'pages.dart';
 import 'picture.dart';
 import 'records.dart';
+import 'session.dart';
 import 'system.dart';
 import 'target.dart';
 
@@ -83,9 +84,16 @@ class _ItemPlayerState extends State<ItemPlayer> {
   @override
   Widget build(BuildContext context) {
     final item = widget.item;
-    final here = widget.registry.fitting(item);
-    final offers = _offers;
-    if (offers == null) return Center(child: Text(strings.loading));
+    final all = _offers;
+    if (all == null) return Center(child: Text(strings.loading));
+    // The node's render targets draw here, from a session; its other targets are offered beside.
+    final sessions = <RenderTarget>[];
+    final offers = <Offer>[];
+    for (final o in all) {
+      final output = sessionOutput(o, item);
+      output == null ? offers.add(o) : sessions.add(SessionTarget(o, output));
+    }
+    final here = [...widget.registry.fitting(item), ...sessions];
     final container = item.shape.structure == 'container';
     if (here.isEmpty && offers.isEmpty && !container) return Center(child: Text(strings.noTarget));
     final chosen = _chosen != null && here.contains(_chosen) ? _chosen! : (here.isEmpty ? null : here.first);

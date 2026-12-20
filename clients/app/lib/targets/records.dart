@@ -13,6 +13,9 @@ abstract class RowSource extends ChangeNotifier {
   int get count;
 
   Future<List<List<Object?>>> rows(int offset, int count);
+
+  /// The table drew its last row: a source that reads ahead in pages reads the next one.
+  void reachedEnd() {}
 }
 
 /// A virtual table over a [RowSource]: only the rows in view are read, a page at a time. Live, it follows the clock,
@@ -41,6 +44,8 @@ class _RecordsViewState extends State<RecordsView> {
   void initState() {
     super.initState();
     widget.source.addListener(_changed);
+    // Rows the source read before the table was shown are followed too.
+    if (_follow) WidgetsBinding.instance.addPostFrameCallback((_) => _toEnd());
   }
 
   @override
@@ -83,6 +88,8 @@ class _RecordsViewState extends State<RecordsView> {
           for (var i = 0; i < rows.length; i++) {
             _rows[start + i] = rows[i];
           }
+          // A short page is asked again once the source has more of it.
+          if (rows.length < widget.page) _asked.remove(start);
         });
       });
     }
@@ -144,7 +151,10 @@ class _RecordsViewState extends State<RecordsView> {
               controller: _scroll,
               itemExtent: widget.rowHeight,
               itemCount: widget.source.count,
-              itemBuilder: (context, i) => cells(_row(i)),
+              itemBuilder: (context, i) {
+                if (i == widget.source.count - 1) widget.source.reachedEnd();
+                return cells(_row(i));
+              },
             ),
           ),
         ),
