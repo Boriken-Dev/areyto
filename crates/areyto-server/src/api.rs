@@ -45,7 +45,10 @@ extern crate alloc;
 
 mod nodes;
 mod personal;
+mod sessions;
 mod views;
+
+pub use sessions::{MOST_PIXELS, PIXELS};
 
 type Shared = Arc<Node>;
 type Answer = Result<Response, ApiError>;
@@ -93,6 +96,7 @@ pub fn router(node: Shared) -> Router {
         .merge(nodes::routes())
         .merge(views::routes())
         .merge(personal::routes())
+        .merge(sessions::routes())
         .route_layer(axum::middleware::from_fn(crate::negotiate::acceptable))
         .route("/api/v1/items/{id}/stream", get(stream))
         .route("/api/v1/tiles/{set}/{z}/{x}/{y}", get(tile))

@@ -699,6 +699,23 @@ impl Node {
         out
     }
 
+    /// Runs `use_it` on session `id` when `person` may see it (their own; any with `manage`), holding the sessions
+    /// while it runs; `None` when there is no such session for them.
+    pub fn with_session<R>(
+        &self,
+        id: &str,
+        person: &str,
+        manages: bool,
+        use_it: impl FnOnce(&mut dyn PlaySession) -> R,
+    ) -> Option<R> {
+        let mut sessions = unpoisoned(self.sessions.lock());
+        let kept = sessions.get_mut(id)?;
+        if !manages && kept.owner != person {
+            return None;
+        }
+        Some(use_it(&mut *kept.session))
+    }
+
     /// Stops session `id` when `person` may (their own; any with `manage`): the target is told
     /// to cancel, the session dropped and its ticket revoked. Whether there was one to stop.
     pub fn stop_session(&self, id: &str, person: &str, manages: bool) -> bool {
