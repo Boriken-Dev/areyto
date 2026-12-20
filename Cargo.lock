@@ -260,6 +260,7 @@ version = "0.0.0"
 dependencies = [
  "areyto-api",
  "areyto-content-pcap",
+ "areyto-core",
  "areyto-kit",
  "areyto-vocabulary-basic",
  "etherparse",

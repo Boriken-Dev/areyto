@@ -59,6 +59,7 @@ in the test.
 | --- | --- |
 | `Dissect` | the enricher `pcap-dissect` (a Guatiao provider) |
 | `facet` | the facets it fills: `protocol`, `application`, `service`, `server_name`, `credentials` |
+| `ProtocolRow`, `FlowRow`, `declarations` | its own tables: frames and bytes per protocol path, and per flow |
 | `inspect`, `Seen` | what one TCP or UDP payload says: its application, server names, DNS answers, credentials |
 | `ID`, `MAX_FLOWS` | the enricher's id; the most flows and hosts followed in one capture |
 

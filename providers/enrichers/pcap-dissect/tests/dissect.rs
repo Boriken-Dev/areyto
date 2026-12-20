@@ -1,6 +1,9 @@
 //! The dissector over a capture made here: DNS, a TLS ClientHello, HTTP with Basic credentials,
 //! and a frame cut short.
 
+extern crate alloc;
+
+use alloc::sync::Arc;
 use core::net::Ipv4Addr;
 use std::io::Cursor;
 
@@ -10,8 +13,16 @@ use areyto_api::kinds::enricher::{Enrichment, FrameList, FrameSpec, Job};
 use areyto_api::testing::mocks::{MemoryInput, MemorySource};
 use areyto_api::testing::suites;
 use areyto_api::{ByteStream, ContentType, EnrichInput, Enricher};
+use areyto_content_pcap::Pcap;
 use areyto_content_pcap::flow::{self, FlowKey};
-use areyto_enricher_pcap_dissect::{Dissect, inspect};
+use areyto_core::jobs::Scheduler;
+use areyto_core::library::Library;
+use areyto_core::profile::ComputeProfile;
+use areyto_core::registry::Providers;
+use areyto_core::{SqliteStore, Store};
+use areyto_enricher_pcap_dissect::{
+    Dissect, FLOW_RECORD, FlowRow, PROTOCOL_RECORD, ProtocolRow, inspect,
+};
 use etherparse::PacketBuilder;
 use simple_dns::rdata::{A, RData};
 use simple_dns::{CLASS, Name, Packet, Question, ResourceRecord, TYPE};
@@ -447,5 +458,149 @@ fn what_is_not_a_capture_is_said_so() {
     assert_eq!(
         error.status,
         areyto_api::guatiao::Status::GUATIAO_ERR_BAD_VALUE
+    );
+}
+
+/// The rows of `record` among `own`.
+fn rows_of<T: FromValue>(own: &[areyto_api::models::OwnRows], record: &str) -> Vec<T> {
+    own.iter()
+        .find(|o| o.record == record)
+        .unwrap_or_else(|| panic!("rows of {record}"))
+        .read::<T>()
+        .expect("rows of the type")
+}
+
+#[test]
+fn the_enricher_declares_a_table_of_paths_and_one_of_flows() {
+    let info = Dissect.describe().unwrap();
+    let tables: Vec<(&str, Vec<String>, u32)> = info
+        .records
+        .iter()
+        .map(|r| (r.name.as_str(), r.key.clone(), r.version))
+        .collect();
+    assert_eq!(
+        tables,
+        [
+            (PROTOCOL_RECORD, vec!["path".to_string()], 1),
+            (FLOW_RECORD, vec!["flow".to_string()], 1),
+        ]
+    );
+}
+
+#[test]
+fn each_path_counts_its_frames_and_bytes_and_each_flow_its_own() {
+    let bytes = capture();
+    let found = run(&bytes);
+    let paths: Vec<ProtocolRow> = rows_of(&found.own, PROTOCOL_RECORD);
+    let named: Vec<&str> = paths.iter().map(|p| p.path.as_str()).collect();
+    assert_eq!(
+        named,
+        values(&found, "protocol"),
+        "a row for each protocol value"
+    );
+    assert_eq!(
+        paths.iter().map(|p| p.frames).sum::<u64>(),
+        8,
+        "every frame under one path"
+    );
+    let wire: u64 = paths.iter().map(|p| p.bytes).sum();
+    let http = paths
+        .iter()
+        .find(|p| p.path == "eth/ipv4/tcp/http")
+        .expect("the HTTP path");
+    assert_eq!(http.frames, 3, "the request, the response and its body");
+    assert!(wire > http.bytes);
+    let flows: Vec<FlowRow> = rows_of(&found.own, FLOW_RECORD);
+    let keys: Vec<&str> = flows.iter().map(|f| f.flow.as_str()).collect();
+    let parts: Vec<&str> = found.parts.iter().map(|p| p.key.as_str()).collect();
+    assert_eq!(keys, parts, "a row for each flow's part");
+    let tls = flows
+        .iter()
+        .find(|f| f.flow.contains(":443"))
+        .expect("the TLS flow");
+    assert_eq!(
+        (tls.client.as_str(), tls.packets),
+        ("10.0.0.2:49152", 2),
+        "opened by the client's SYN"
+    );
+}
+
+#[test]
+fn a_captures_rows_read_back_from_the_tables_each_value_kept_once() {
+    let bytes = capture();
+    let source = MemorySource::with_files([("lab/c.pcap", bytes.as_slice())]);
+    let mut providers = Providers::default();
+    providers
+        .add_source("lab", Arc::new(source))
+        .expect("the source");
+    providers
+        .add_content_type(Arc::new(Pcap), 0)
+        .expect("the type");
+    providers
+        .add_enricher(Arc::new(Dissect))
+        .expect("the dissector");
+    let mut store = SqliteStore::in_memory(areyto_core::Settings::default()).expect("a store");
+    // As a server does once its providers are loaded.
+    areyto_core::records::register(&mut store, &providers).expect("the tables");
+    let tables: Vec<(String, Vec<String>)> = store
+        .record_tables()
+        .expect("the registry")
+        .into_iter()
+        .filter(|t| t.layer == "enricher:pcap-dissect")
+        .map(|t| (t.name, t.key))
+        .collect();
+    assert_eq!(
+        tables,
+        [
+            (
+                "areyto:enricher:pcap-dissect/flow".to_string(),
+                vec!["flow".to_string()]
+            ),
+            (
+                "areyto:enricher:pcap-dissect/protocol".to_string(),
+                vec!["path".to_string()]
+            ),
+        ]
+    );
+    let report =
+        areyto_core::scan::scan(&mut store, &providers, &Library::new("captures", &["lab"]))
+            .expect("a scan");
+    let scheduler = Scheduler::new(ComputeProfile::default());
+    scheduler
+        .queue_new(&mut store, &providers, &report.new)
+        .expect("queued");
+    scheduler.run(&mut store, &providers, false).expect("ran");
+    let item = store
+        .query(&areyto_core::query::Query::default())
+        .expect("a query")
+        .ids
+        .into_iter()
+        .find(|i| i.ends_with("c.pcap"))
+        .expect("the capture");
+    let record = store
+        .record(&item, "enricher:pcap-dissect")
+        .expect("a read")
+        .expect("the dissector's rows");
+    assert!(record.fields.is_empty());
+    let found = run(&bytes);
+    let mut paths: Vec<ProtocolRow> = rows_of(&record.own, PROTOCOL_RECORD);
+    paths.sort_by(|a, b| a.path.cmp(&b.path));
+    assert_eq!(paths, rows_of::<ProtocolRow>(&found.own, PROTOCOL_RECORD));
+    let mut flows: Vec<FlowRow> = rows_of(&record.own, FLOW_RECORD);
+    flows.sort_by(|a, b| a.flow.cmp(&b.flow));
+    let mut expected: Vec<FlowRow> = rows_of(&found.own, FLOW_RECORD);
+    expected.sort_by(|a, b| a.flow.cmp(&b.flow));
+    assert_eq!(flows, expected);
+    let protocols: Vec<String> = store
+        .values(&item)
+        .expect("values")
+        .into_iter()
+        .filter(|v| v.source == "enricher:pcap-dissect" && v.facet == "protocol")
+        .filter_map(|v| String::from_value(&v.value).ok())
+        .collect();
+    let named: Vec<String> = paths.iter().map(|p| p.path.clone()).collect();
+    assert_eq!(
+        protocols, named,
+        "each path one value; its counts only in the table"
     );
 }

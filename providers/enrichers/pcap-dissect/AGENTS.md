@@ -27,6 +27,14 @@ pub struct Seen {
     pub answers: Vec<(String, IpAddr)>,    // DNS A and AAAA answers
     pub credentials: Option<&'static str>, // "http_basic", "ftp_pass"
 }
+
+pub const PROTOCOL_RECORD: &str = "protocol";
+pub const FLOW_RECORD: &str = "flow";
+#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+pub struct ProtocolRow { pub path: String, pub frames: u64, pub bytes: u64 }
+#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+pub struct FlowRow { pub flow: String, pub client: String, pub packets: u64, pub bytes: u64 }
+pub fn declarations() -> Result<Vec<RecordDecl>, ProviderError>;   // `protocol` keyed by `path`, `flow` by `flow`; version 1
 ```
 
 ## `Dissect` as an `Enricher`
@@ -34,7 +42,9 @@ pub struct Seen {
 - `describe`: applies to content type `pcap`, item kind `capture`; input `bytes`, compute `cpu`, when `ingest`, sends no
   content, no model. Produces five multi facets, each applying to `capture` and `flow`: `protocol` (term, vocabulary
   `protocol`, hierarchical), `application` (term), `service` (term, vocabulary `iana.services`), `server_name` (text),
-  `credentials` (term, `sensitive`).
+  `credentials` (term, `sensitive`). `records`: `declarations()`: the `protocol` table, one row a path the capture
+  carries, keyed by the path (also its `protocol` value); the `flow` table, one row a flow followed, keyed by its
+  key (also its part's key).
 - `enrich`: reads the capture once through `areyto_content_pcap::walk::frames`. Answers:
   - facets on the capture: every protocol path seen, each application, service, server name and credentials kind;
   - `parts`: one per TCP or UDP flow, kind `flow`, key and selector `{flow, <FlowKey text>}`, title
@@ -44,6 +54,9 @@ pub struct Seen {
   - `relations`: `talked_to` from client to server per pair of hosts, `weight` the bytes, facets `bytes`, `packets`,
     `applications`;
   - `sensitivity`: `secret`, reason `credentials`, when credentials were seen;
+  - `own`: a `protocol` row per path, its `frames` and their `bytes` on the wire (every frame read counted under
+    one path); a `flow` row per part, its key, `client` (the end that opened it: `<address>:<port>`), `packets` and
+    `bytes`;
   - notices: a warning `frames` counting frames cut short or malformed; `flows` counting frames of flows past
     `MAX_FLOWS`; `capture` when the capture breaks partway.
   Every value's source is `enricher:pcap-dissect`.

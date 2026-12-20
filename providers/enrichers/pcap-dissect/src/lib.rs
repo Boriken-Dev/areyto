@@ -21,9 +21,9 @@ use std::io::Read;
 
 use areyto_api::facets::{Entity, FacetDef, FacetValue, Part, Relation, Selector, Sensitivity};
 use areyto_api::guatiao::library::ProviderError;
-use areyto_api::guatiao::{List, Map, Provider, Value};
+use areyto_api::guatiao::{FromValue, List, Map, Provider, Schema, ToValue, Value};
 use areyto_api::kinds::enricher::{Applies, EnrichInput, Enricher, EnricherInfo, Enrichment, Job};
-use areyto_api::models::Notice;
+use areyto_api::models::{Notice, OwnRows, RecordDecl};
 use areyto_api::{ByteStream, Vocabulary, error, names};
 use areyto_content_pcap::flow::{self, FlowKey};
 use areyto_content_pcap::walk::{self, Stop};
@@ -54,6 +54,59 @@ pub mod facet {
     pub const CREDENTIALS: &str = "credentials";
 }
 
+/// The name of the enricher's table of protocol paths, one [`ProtocolRow`] per path a capture carries.
+pub const PROTOCOL_RECORD: &str = "protocol";
+
+/// The name of the enricher's table of flows, one [`FlowRow`] per flow followed.
+pub const FLOW_RECORD: &str = "flow";
+
+/// How much of a capture one protocol path carried: a row keyed by the capture and the path, which is
+/// also the capture's `protocol` facet value.
+#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(crate = ::areyto_api::guatiao)]
+pub struct ProtocolRow {
+    /// The path, as the `protocol` facet holds it: `eth/ipv4/tcp/tls`.
+    pub path: String,
+    /// Frames whose path it is.
+    pub frames: u64,
+    /// Their bytes on the wire.
+    pub bytes: u64,
+}
+
+/// How much one flow carried and which end opened it: a row keyed by the capture and the flow's key, the
+/// key of the flow's part.
+#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(crate = ::areyto_api::guatiao)]
+pub struct FlowRow {
+    /// The flow's key, as its part and selector hold it: `tcp 10.0.0.1:49152 10.0.0.2:443`.
+    pub flow: String,
+    /// The end that opened it, one of the key's two: `10.0.0.1:49152`.
+    pub client: String,
+    /// Frames followed in it.
+    pub packets: u64,
+    /// Their bytes on the wire.
+    pub bytes: u64,
+}
+
+/// The declarations of the enricher's tables, as its `describe` gives them.
+///
+/// # Errors
+///
+/// `bad_value` when a row type cannot be declared, which does not happen for these.
+pub fn declarations() -> Result<Vec<RecordDecl>, ProviderError> {
+    let declared = |e| error::bad_value(&format!("a table: {e:?}"));
+    Ok(vec![
+        RecordDecl::of::<ProtocolRow>(PROTOCOL_RECORD)
+            .map_err(declared)?
+            .title("Protocol paths")
+            .key(&["path"]),
+        RecordDecl::of::<FlowRow>(FLOW_RECORD)
+            .map_err(declared)?
+            .title("Flows")
+            .key(&["flow"]),
+    ])
+}
+
 /// One flow, as it was followed.
 #[derive(Debug, Clone)]
 struct Flow {
@@ -77,7 +130,8 @@ struct Host {
 #[derive(Debug, Default)]
 struct Dissection {
     frames: u64,
-    paths: BTreeSet<String>,
+    /// Each path, with the frames and bytes it carried.
+    paths: BTreeMap<String, (u64, u64)>,
     flows: BTreeMap<FlowKey, Flow>,
     hosts: BTreeMap<IpAddr, Host>,
     answers: Vec<(String, IpAddr)>,
@@ -100,6 +154,13 @@ fn root(link: i32) -> Result<Option<&'static str>, ()> {
 }
 
 impl Dissection {
+    /// Counts a frame of `bytes` under `path`.
+    fn count(&mut self, path: String, bytes: u64) {
+        let seen = self.paths.entry(path).or_default();
+        seen.0 += 1;
+        seen.1 += bytes;
+    }
+
     fn host(&mut self, address: IpAddr, bytes: u64) {
         if self.hosts.len() >= MAX_FLOWS && !self.hosts.contains_key(&address) {
             return;
@@ -122,7 +183,7 @@ impl Dissection {
                 if frame.link == 1 || frame.link == 113 || frame.link == 0 || frame.link == 108 {
                     self.truncated += 1;
                 }
-                self.paths.insert(path.join("/"));
+                self.count(path.join("/"), bytes);
             }
             return;
         };
@@ -178,7 +239,7 @@ impl Dissection {
         };
         let Some((transport, source, destination)) = flow::endpoints(&packet) else {
             if !path.is_empty() {
-                self.paths.insert(path.join("/"));
+                self.count(path.join("/"), bytes);
             }
             return;
         };
@@ -231,7 +292,7 @@ impl Dissection {
             self.answers.extend(seen.answers);
             self.credentials.extend(seen.credentials);
         }
-        self.paths.insert(path);
+        self.count(path, bytes);
     }
 }
 
@@ -317,7 +378,7 @@ pub struct Dissect;
 impl Enricher for Dissect {
     fn describe(&self) -> Result<EnricherInfo, ProviderError> {
         Ok(EnricherInfo {
-            records: Vec::new(),
+            records: declarations()?,
             id: ID.to_string(),
             title: "Packet dissector".to_string(),
             applies_to: vec![Applies {
@@ -426,11 +487,14 @@ impl Enricher for Dissect {
             ));
         }
         let _ = input.progress(1.0);
-        Ok(enrichment(found, notices))
+        enrichment(found, notices)
     }
 }
 
-fn enrichment(mut found: Dissection, mut notices: Vec<Notice>) -> Enrichment {
+fn enrichment(
+    mut found: Dissection,
+    mut notices: Vec<Notice>,
+) -> Result<Enrichment, ProviderError> {
     let source = names::source::of(names::source::ENRICHER, ID);
     if found.truncated > 0 {
         notices.push(Notice::warning(
@@ -460,7 +524,14 @@ fn enrichment(mut found: Dissection, mut notices: Vec<Notice>) -> Enrichment {
     let mut server_names = BTreeSet::new();
     let mut talks: BTreeMap<(IpAddr, IpAddr), (u64, u64, BTreeSet<&'static str>)> = BTreeMap::new();
     let mut parts = Vec::new();
+    let mut flows = Vec::new();
     for (key, flow) in &found.flows {
+        flows.push(FlowRow {
+            flow: key.to_string(),
+            client: flow.client.to_string(),
+            packets: flow.packets,
+            bytes: flow.bytes,
+        });
         let service = service(flow.server.port(), key.transport);
         applications.extend(flow.app);
         services.extend(service.clone());
@@ -505,9 +576,23 @@ fn enrichment(mut found: Dissection, mut notices: Vec<Notice>) -> Enrichment {
     }
     let mut facets: Vec<FacetValue> = found
         .paths
-        .iter()
+        .keys()
         .map(|p| text_value(facet::PROTOCOL, p, &source))
         .collect();
+    let protocols: Vec<ProtocolRow> = found
+        .paths
+        .iter()
+        .map(|(path, (frames, bytes))| ProtocolRow {
+            path: path.clone(),
+            frames: *frames,
+            bytes: *bytes,
+        })
+        .collect();
+    let rows = |e| error::bad_value(&format!("a row: {e:?}"));
+    let own = vec![
+        OwnRows::of(PROTOCOL_RECORD, &protocols).map_err(rows)?,
+        OwnRows::of(FLOW_RECORD, &flows).map_err(rows)?,
+    ];
     facets.extend(
         applications
             .iter()
@@ -565,7 +650,7 @@ fn enrichment(mut found: Dissection, mut notices: Vec<Notice>) -> Enrichment {
             }
         })
         .collect();
-    Enrichment {
+    Ok(Enrichment {
         facets,
         entities,
         relations,
@@ -576,8 +661,9 @@ fn enrichment(mut found: Dissection, mut notices: Vec<Notice>) -> Enrichment {
             source: source.clone(),
         }),
         notices,
+        own,
         ..Enrichment::default()
-    }
+    })
 }
 
 /// The README's examples, compiled and run as doctests so they stay true.
