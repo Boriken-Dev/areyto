@@ -1,0 +1,132 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../api/api.dart';
+import '../api/models.dart';
+import '../player/browser.dart';
+import '../player/chrome.dart';
+import '../strings.dart';
+import 'pages.dart';
+import 'picture.dart';
+import 'records.dart';
+import 'system.dart';
+import 'target.dart';
+
+export 'pages.dart' show PageSourceFactory;
+export 'records.dart' show RowSourceFactory;
+export 'target.dart';
+
+/// The render targets the app hosts, in the order they are preferred.
+class TargetRegistry {
+  const TargetRegistry(this.targets);
+
+  /// The targets every platform has: the platform's player, pictures, pages and rows. Pages and rows are drawn by
+  /// what [pageSources] and [rowSources] find for an item.
+  factory TargetRegistry.standard({
+    List<PageSourceFactory> pageSources = const [],
+    List<RowSourceFactory> rowSources = const [],
+  }) => TargetRegistry([SystemTarget(), const PictureTarget(), PagesTarget(pageSources), RecordsTarget(rowSources)]);
+
+  final List<RenderTarget> targets;
+
+  /// The targets that draw [item] here.
+  List<RenderTarget> fitting(Item item) => [
+    for (final t in targets)
+      if (t.fit(item).plays) t,
+  ];
+}
+
+/// Plays an item: in the first render target here that fits it, inside the chrome its shape calls for, with the
+/// node's own targets that fit it offered beside; a container shows its parts. With none of these it says so.
+class ItemPlayer extends StatefulWidget {
+  const ItemPlayer({super.key, required this.item, required this.registry, required this.api, this.onOpen});
+
+  final Item item;
+  final TargetRegistry registry;
+  final AreytoApi api;
+
+  /// Opens another item (a container's part).
+  final ValueChanged<Item>? onOpen;
+
+  @override
+  State<ItemPlayer> createState() => _ItemPlayerState();
+}
+
+class _ItemPlayerState extends State<ItemPlayer> {
+  List<Offer>? _offers;
+  RenderTarget? _chosen;
+  String? _started;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.api
+        .targets(widget.item.ref)
+        .then(
+          (offers) {
+            if (mounted) setState(() => _offers = offers.where((o) => o.fit.plays).toList());
+          },
+          onError: (Object _) {
+            if (mounted) setState(() => _offers = const []);
+          },
+        );
+  }
+
+  Future<void> _start(Offer offer) async {
+    try {
+      final session = await widget.api.play(widget.item.ref, target: offer.target, destination: offer.destination);
+      if (mounted) setState(() => _started = session);
+    } on ApiRefusal catch (e) {
+      if (mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('$e')));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final item = widget.item;
+    final here = widget.registry.fitting(item);
+    final offers = _offers;
+    if (offers == null) return Center(child: Text(strings.loading));
+    final container = item.shape.structure == 'container';
+    if (here.isEmpty && offers.isEmpty && !container) return Center(child: Text(strings.noTarget));
+    final chosen = _chosen != null && here.contains(_chosen) ? _chosen! : (here.isEmpty ? null : here.first);
+    final Widget body = switch (chosen) {
+      final RenderTarget t => PlayerChrome(shape: item.shape, child: t.open(context, item, widget.api)),
+      null when container => PartsBrowser(item: item, api: widget.api, onOpen: widget.onOpen),
+      null => Center(child: Text(_started == null ? '' : strings.play)),
+    };
+    return Column(
+      children: [
+        if (here.length > 1 || offers.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.all(8),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                if (here.length > 1)
+                  for (final t in here)
+                    ChoiceChip(
+                      label: Text(t.output),
+                      selected: t == chosen,
+                      onSelected: (_) => setState(() => _chosen = t),
+                    ),
+                for (final o in offers)
+                  Tooltip(
+                    message: [
+                      if (o.needs.isNotEmpty) strings.needs(o.needs),
+                      if (!o.fit.direct) strings.needsConversion,
+                    ].join('\n'),
+                    child: ActionChip(
+                      avatar: const Icon(Icons.play_arrow, size: 18),
+                      label: Text(o.destinationName.isEmpty ? o.title : '${o.title}: ${o.destinationName}'),
+                      onPressed: () => _start(o),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        Expanded(child: body),
+      ],
+    );
+  }
+}

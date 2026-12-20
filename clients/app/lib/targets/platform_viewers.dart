@@ -1,0 +1,27 @@
+import 'package:flutter/widgets.dart';
+
+import 'platform_viewers_none.dart' if (dart.library.js_interop) 'platform_viewers_web.dart' as here;
+
+/// The platform's own players the app can host, by what they play: a browser's media element on the web. Media3's
+/// view on Android and a desktop engine join this table as they are added.
+abstract interface class PlatformViewers {
+  /// The table for the platform the app runs on.
+  static PlatformViewers get current => here.viewers;
+
+  /// Whether this platform has a player for [format] (a MIME type; `null` when the item names none).
+  bool plays(String? format);
+
+  /// The platform's player over [url], a ticketed stream of the node's.
+  Widget player(String url, {String? format});
+}
+
+/// No player of the platform's own.
+class NoPlatformViewers implements PlatformViewers {
+  const NoPlatformViewers();
+
+  @override
+  bool plays(String? format) => false;
+
+  @override
+  Widget player(String url, {String? format}) => const SizedBox();
+}
