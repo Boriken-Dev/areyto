@@ -202,6 +202,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   (`Access::by_person`), so a removed or disabled account is refused at once. `areyto password NAME [--group G]`
   makes an account from a password on standard input, `--remove NAME` removes one. `Node::sign_in`, `signed_in`,
   `set_sign_in_lasts`, `with_session`; `Tickets::issue_lasting`, `tickets::SIGN_IN`.
+- The app on those routes: a password signs in at `POST /api/v1/sign-in` for a token kept in memory (a key, `ck_…`,
+  in the same field still signs in as it is), sign-in is asked again when the token's seconds run out or the node
+  refuses it, and signing out deletes the sign-in; the types are asked once a session; lists read each row's values
+  and cards the person's progress from the items page, with no request per item; a render target of the node's plays
+  in a session whose rows (columns from their keys, a live session followed) or pages (`bgrx` pixels drawn as a
+  picture) the app draws, stopped when the player closes; the person's place is written with `PUT
+  /api/v1/items/{ref}/state` on pause, on close and every 30 s while it moves, and the reader and the browser's player
+  start from it.
 
 ### Changed
 
