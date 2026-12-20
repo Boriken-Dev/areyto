@@ -22,11 +22,24 @@ pub mod format { FLAC = "audio/flac", MPEG = "audio/mpeg", MP4 = "audio/mp4", VO
 pub enum Container { Flac, Mpeg, Mp4 { book: bool }, Vorbis, Opus, Wav }   // Copy, Eq; format() -> &str
 pub fn sniff(head: &[u8]) -> Option<Container>;
 pub fn sheet_names(name: &str) -> Vec<String>;   // "<stem>.cue", "<name>.cue"
+pub const FILE_RECORD: &str = "file";
+#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+pub struct AudioFile {
+    pub format: String,                  // the container's MIME type
+    pub bitrate_kbps: Option<u32>,
+    pub track: Option<u32>,              // the tag's track number
+    pub title: Option<String>, pub artist: Option<String>,   // x-facet title, people
+    pub album: Option<String>, pub genre: Option<String>,    // x-facet album, genre
+    pub year: Option<u32>,               // x-facet year
+}
+impl AudioFile { pub fn declaration() -> Result<RecordDecl, ProviderError>; }   // table `file`, one row a file, version 1
 ```
 
 - `describe`: kinds `track`, `album` (card `square`), `audiobook` (card `portrait`) and `chapter` (card `wide`), all
   `recorded`, `stream`, clock `media`; the first three declare a `time` selector (examples `0-180000`, `180000-`).
-  Facet `album` (text). The six formats; name hints `*.<ext>` for `EXTENSIONS`.
+  Facet `album` (text). The six formats; name hints `*.<ext>` for `EXTENSIONS`. `records`: the `file` table
+  (`AudioFile::declaration`); the catalog keeps `format`, `bitrate_kbps` and `track` as columns and each `x-facet`
+  field as that facet's value of the item.
 - `sniff`: `fLaC`; `ID3`, or a frame sync `0xFF 0xE?` whose layer bits are not 0 (ADTS AAC is not claimed); `ftyp`
   at 4 with brand `M4A `/`M4P ` (`book: false`) or `M4B ` (`book: true`), any other brand is a video's; `OggS`
   whose first packet is `OpusHead` or `\x01vorbis` (other Ogg streams are not claimed); `RIFF` … `WAVE`.
@@ -35,10 +48,10 @@ pub fn sheet_names(name: &str) -> Vec<String>;   // "<stem>.cue", "<name>.cue"
   cue sheet, else `audiobook` for an M4B (brand or extension), else `track`. No group, positions or hints.
 - `probe`: FLAC: its blocks (`flac::read`), the comment's sheet's tracks when it reads, else the block's, as
   `areyto_kit::cue::parts` of kind `track`. MP4: its chapter list (`mp4::chapters`) as `areyto_kit::chapters::parts`
-  of kind `chapter`. Then `lofty` (cover art not read): facts `format`, `duration_ms`, `sample_rate`, `channels`,
-  `bitrate_kbps`, `track`; facets `title`, `people` (artist), `album`, `genre`, `year` from the primary tag, else
-  the first; one audio track with `sample_rate` and `channels`, and the length. Values and parts by `type:audio`.
-  What lofty cannot read is `bad_value`.
+  of kind `chapter`. Then `lofty` (cover art not read): one audio track with `sample_rate` and `channels`, and the
+  length; and one `file` row in `own`: `format`, `bitrate_kbps`, and from the primary tag, else the first, `track`,
+  `title`, `artist` (the `people` facet), `album`, `genre` and `year`. No facts and no facets of its own: the
+  length, sample rate and channels are the shape's. Parts by `type:audio`. What lofty cannot read is `bad_value`.
 - `check_selector`: a `time` selector of a `track`, `album` or `audiobook`, normalised; anything else `bad_value`.
   `select` is the default (`unsupported`): a part plays by its time.
 

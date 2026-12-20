@@ -14,17 +14,17 @@ pub mod mp4;
 
 use std::io::{BufReader, Read, Seek, SeekFrom};
 
-use areyto_api::facets::{FacetDef, FacetValue, Selector, id};
+use areyto_api::facets::{FacetDef, Selector};
 use areyto_api::guatiao::library::ProviderError;
-use areyto_api::guatiao::{Map, Provider, Value};
+use areyto_api::guatiao::{FromValue, Map, Provider, Schema, ToValue};
 use areyto_api::kinds::content_type::{
     ContentTypeInfo, ItemKindInfo, Probe, Probed, Recognition, SelectorDef,
 };
-use areyto_api::models::{IconRef, ItemRecord};
+use areyto_api::models::{IconRef, ItemRecord, OwnRows, RecordDecl};
 use areyto_api::shape::{self, Shape, StreamShape, Track};
 use areyto_api::{ByteStream, ContentType, error, names, selector};
 use areyto_kit::{Reader, chapters, cue, from_io};
-use lofty::file::{AudioFile, TaggedFileExt};
+use lofty::file::{AudioFile as _, TaggedFileExt};
 use lofty::tag::Accessor;
 
 /// The content type's id.
@@ -49,6 +49,47 @@ pub mod kind {
 pub mod facet {
     /// The album a track is on.
     pub const ALBUM: &str = "album";
+}
+
+/// The name of the content type's own table, one [`AudioFile`] row per probed file.
+pub const FILE_RECORD: &str = "file";
+
+/// A probed file's row in the content type's table: what its container and tags say that the item's
+/// stream shape does not (its length, sample rate and channels are the shape's). The tag's title,
+/// artist, album, genre and year are facet values of the item, each kept once.
+#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(crate = ::areyto_api::guatiao)]
+pub struct AudioFile {
+    /// The container, as a MIME type ([`format`](mod@format)).
+    pub format: String,
+    /// The audio bitrate, in kilobits a second.
+    pub bitrate_kbps: Option<u32>,
+    /// The tag's track number.
+    pub track: Option<u32>,
+    /// The tag's title: the `title` facet.
+    #[schema(annotate("x-facet", "title"))]
+    pub title: Option<String>,
+    /// The tag's artist: the `people` facet.
+    #[schema(annotate("x-facet", "people"))]
+    pub artist: Option<String>,
+    /// The tag's album: the `album` facet.
+    #[schema(annotate("x-facet", "album"))]
+    pub album: Option<String>,
+    /// The tag's genre: the `genre` facet.
+    #[schema(annotate("x-facet", "genre"))]
+    pub genre: Option<String>,
+    /// The year of the tag's date: the `year` facet.
+    #[schema(annotate("x-facet", "year"))]
+    pub year: Option<u32>,
+}
+
+impl AudioFile {
+    /// The declaration of the table, as the content type's `describe` gives it.
+    pub fn declaration() -> Result<RecordDecl, ProviderError> {
+        let decl = RecordDecl::of::<AudioFile>(FILE_RECORD)
+            .map_err(|e| error::bad_value(&format!("the file table: {e:?}")))?;
+        Ok(decl.title("Audio file"))
+    }
 }
 
 /// The formats it recognises, as MIME types.
@@ -191,15 +232,6 @@ fn kind_info(id: &str, title: &str, card: &str, cut: bool) -> ItemKindInfo {
     }
 }
 
-fn text(facet: &str, value: &str) -> FacetValue {
-    FacetValue {
-        facet: facet.to_string(),
-        value: Value::from(value),
-        source: source(),
-        ..FacetValue::default()
-    }
-}
-
 /// The kind of the file `name` with `head`, among `siblings`: an album when a cue sheet sits
 /// beside it or in its head, an audiobook when it is an M4B, else a track.
 fn kind_of(
@@ -259,6 +291,7 @@ impl ContentType for Audio {
             .map(String::from)
             .to_vec(),
             name_hints: EXTENSIONS.iter().map(|e| format!("*.{e}")).collect(),
+            records: vec![AudioFile::declaration()?],
             ..ContentTypeInfo::default()
         })
     }
@@ -312,41 +345,28 @@ impl ContentType for Audio {
         let duration_ms = u64::try_from(properties.duration().as_millis())
             .ok()
             .filter(|ms| *ms > 0);
-        let mut facts = Map::new();
-        facts.set("format", found.format());
         let mut detail = Map::new();
-        if let Some(ms) = duration_ms {
-            facts.set("duration_ms", ms);
-        }
         if let Some(rate) = properties.sample_rate() {
-            facts.set("sample_rate", u64::from(rate));
             detail.set("sample_rate", u64::from(rate));
         }
         if let Some(channels) = properties.channels() {
-            facts.set("channels", u64::from(channels));
             detail.set("channels", u64::from(channels));
         }
-        if let Some(kbps) = properties.audio_bitrate() {
-            facts.set("bitrate_kbps", u64::from(kbps));
-        }
-        let mut facets = Vec::new();
+        let mut file = AudioFile {
+            format: found.format().to_string(),
+            bitrate_kbps: properties.audio_bitrate(),
+            ..AudioFile::default()
+        };
         if let Some(tag) = tagged.primary_tag().or_else(|| tagged.first_tag()) {
-            facets.extend(tag.title().map(|v| text(id::TITLE, &v)));
-            facets.extend(tag.artist().map(|v| text(id::PEOPLE, &v)));
-            facets.extend(tag.album().map(|v| text(facet::ALBUM, &v)));
-            facets.extend(tag.genre().map(|v| text(id::GENRE, &v)));
-            if let Some(date) = tag.date() {
-                facets.push(FacetValue {
-                    facet: id::YEAR.to_string(),
-                    value: Value::from(u64::from(date.year)),
-                    source: source(),
-                    ..FacetValue::default()
-                });
-            }
-            if let Some(number) = tag.track() {
-                facts.set("track", u64::from(number));
-            }
+            file.title = tag.title().map(|v| v.into_owned());
+            file.artist = tag.artist().map(|v| v.into_owned());
+            file.album = tag.album().map(|v| v.into_owned());
+            file.genre = tag.genre().map(|v| v.into_owned());
+            file.year = tag.date().map(|d| u32::from(d.year));
+            file.track = tag.track();
         }
+        let own = OwnRows::of(FILE_RECORD, &[file])
+            .map_err(|e| error::bad_value(&format!("a file row: {e:?}")))?;
         let track = Track {
             kind: shape::track::AUDIO.to_string(),
             format: None,
@@ -354,10 +374,9 @@ impl ContentType for Audio {
             detail,
         };
         Ok(Probed {
-            facts,
             shape: Some(stream_shape(Some(track), duration_ms)),
-            facets,
             parts,
+            own: vec![own],
             ..Probed::default()
         })
     }

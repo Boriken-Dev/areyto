@@ -11,7 +11,7 @@ use areyto_api::kinds::content_type::{Probe, Probed, Recognition};
 use areyto_api::testing::mocks::{MemorySource, MockStream};
 use areyto_api::testing::suites;
 use areyto_api::{ByteStream, ContentType, names};
-use areyto_content_audio::{Audio, Container, kind, sniff};
+use areyto_content_audio::{Audio, AudioFile, Container, FILE_RECORD, kind, sniff};
 use areyto_core::library::Library;
 use areyto_core::registry::Providers;
 use areyto_core::{SqliteStore, Store};
@@ -344,25 +344,142 @@ fn an_embedded_sheet_gives_the_album_its_tracks_as_parts() {
             .flat_map(|p| &p.facets)
             .all(|f| f.source == "type:audio")
     );
-    let value = |facet: &str| {
-        probed
-            .facets
-            .iter()
-            .find(|f| f.facet == facet)
-            .map(|f| f.value.clone())
-    };
-    assert_eq!(value(id::TITLE), Some("An Album".into()));
-    assert_eq!(value(id::PEOPLE), Some("The Band".into()));
-    assert_eq!(value("album"), Some("An Album".into()));
-    assert_eq!(value(id::GENRE), Some("Folk".into()));
-    assert_eq!(value(id::YEAR), Some(2010u64.into()));
-    let fact = |name: &str| probed.facts.get(name).and_then(|v| u64::from_value(v).ok());
-    assert_eq!(fact("duration_ms"), Some(600_000));
-    assert_eq!(fact("sample_rate"), Some(RATE));
-    assert_eq!(fact("channels"), Some(2));
+    assert!(
+        probed.facets.is_empty() && probed.facts.is_empty(),
+        "the tags and the container are the file row's"
+    );
+    let file = file_row(&probed);
+    assert_eq!(
+        (file.title, file.artist, file.album, file.genre, file.year),
+        (
+            Some("An Album".to_string()),
+            Some("The Band".to_string()),
+            Some("An Album".to_string()),
+            Some("Folk".to_string()),
+            Some(2010)
+        )
+    );
+    assert_eq!(file.format, "audio/flac");
     let stream = probed.shape.and_then(|s| s.stream).expect("a stream");
-    assert_eq!(stream.duration_ms, Some(600_000));
+    assert_eq!(
+        stream.duration_ms,
+        Some(600_000),
+        "the length is the shape's"
+    );
     assert_eq!(stream.tracks[0].kind, "audio");
+    let detail = |name: &str| {
+        stream.tracks[0]
+            .detail
+            .get(name)
+            .and_then(|v| u64::from_value(v).ok())
+    };
+    assert_eq!(
+        (detail("sample_rate"), detail("channels")),
+        (Some(RATE), Some(2))
+    );
+}
+
+/// The probe's one row of the file table.
+fn file_row(probed: &Probed) -> AudioFile {
+    assert_eq!(probed.own.len(), 1);
+    assert_eq!(probed.own[0].record, FILE_RECORD);
+    let rows = probed.own[0].read::<AudioFile>().expect("a file row");
+    assert_eq!(rows.len(), 1);
+    rows[0].clone()
+}
+
+#[test]
+fn the_content_type_declares_the_file_table() {
+    let info = Audio.describe().unwrap();
+    let names: Vec<&str> = info.records.iter().map(|r| r.name.as_str()).collect();
+    assert_eq!(names, [FILE_RECORD]);
+    let decl = &info.records[0];
+    assert!(decl.key.is_empty(), "one row a file");
+    assert_eq!(decl.version, 1);
+    let schema = decl.schema.to_string();
+    for facet in [
+        "\"title\"",
+        "\"people\"",
+        "\"album\"",
+        "\"genre\"",
+        "\"year\"",
+    ] {
+        assert!(schema.contains(facet), "{facet} in {schema}");
+    }
+}
+
+#[test]
+fn a_scanned_files_row_reads_back_from_its_table_each_value_kept_once() {
+    let bytes = flac(
+        &[
+            "TITLE=One",
+            "ARTIST=The Band",
+            "ALBUM=An Album",
+            "GENRE=Folk",
+            "DATE=2010",
+            "TRACKNUMBER=3",
+        ],
+        None,
+    );
+    let (store, item) = scanned(&[("Album.flac", &bytes)]);
+    let table = store
+        .record_tables()
+        .expect("the registry")
+        .into_iter()
+        .find(|t| t.name == "areyto:type:audio/file")
+        .expect("the file table");
+    assert_eq!(
+        (table.layer.as_str(), table.record.as_str(), table.key.len()),
+        ("type:audio", FILE_RECORD, 0)
+    );
+    let record = store
+        .record(&item, "type:audio")
+        .expect("a read")
+        .expect("the type's record");
+    assert!(
+        record.fields.is_empty(),
+        "nothing of the probe's is a field of the layer"
+    );
+    let rows = record
+        .own
+        .iter()
+        .find(|o| o.record == FILE_RECORD)
+        .expect("the file rows")
+        .read::<AudioFile>()
+        .expect("file rows");
+    assert_eq!(
+        rows,
+        [AudioFile {
+            format: "audio/flac".to_string(),
+            bitrate_kbps: rows[0].bitrate_kbps,
+            track: Some(3),
+            title: Some("One".to_string()),
+            artist: Some("The Band".to_string()),
+            album: Some("An Album".to_string()),
+            genre: Some("Folk".to_string()),
+            year: Some(2010),
+        }]
+    );
+    let mut values: Vec<(String, String)> = store
+        .values(&item)
+        .expect("values")
+        .into_iter()
+        .filter(|v| v.source == "type:audio")
+        .map(|v| (v.facet, v.value.to_string().replace('"', "")))
+        .collect();
+    values.sort();
+    assert_eq!(
+        values,
+        [
+            ("album", "An Album"),
+            ("genre", "Folk"),
+            ("people", "The Band"),
+            ("title", "One"),
+            ("year", "2010"),
+        ]
+        .map(|(f, v)| (f.to_string(), v.to_string())),
+        "each tag a facet value once, the container's facts none"
+    );
 }
 
 #[test]
@@ -501,6 +618,8 @@ fn scanned(files: &[(&str, &[u8])]) -> (SqliteStore, String) {
         .expect("the type");
     providers.add_metadata(Arc::new(Cue)).expect("the sheets");
     let mut store = SqliteStore::in_memory(areyto_core::Settings::default()).expect("a store");
+    // As a server does once its providers are loaded.
+    areyto_core::records::register(&mut store, &providers).expect("the tables");
     areyto_core::scan::scan(&mut store, &providers, &Library::new("music", &["disk"]))
         .expect("a scan");
     let album = store
