@@ -3,7 +3,8 @@
 //! Two providers share this crate. [`Pictures`] is the content type: it recognises JPEG, PNG,
 //! TIFF and the RAW formats built on it, WebP, HEIF and AVIF, and GIF by their first bytes, groups
 //! files of one shot that differ only in extension, and probes a picture's EXIF for when it was
-//! taken and with what camera, lens, focal length, aperture and ISO. [`Exif`] is the embedded
+//! taken, its size, and with what camera, lens, focal length, aperture and ISO, kept as a row of
+//! its own table ([`Photo`]). [`Exif`] is the embedded
 //! metadata provider that answers the same EXIF as a record, with the place the picture was taken
 //! from its GPS fields, read through the source the core lends.
 
@@ -11,12 +12,12 @@
 
 pub mod shot;
 
-use areyto_api::facets::{FacetDef, FacetValue};
+use areyto_api::facets::FacetDef;
 use areyto_api::guatiao::library::ProviderError;
-use areyto_api::guatiao::{Map, Provider, ToValue, Value};
+use areyto_api::guatiao::{FromValue, Map, Provider, Schema, ToValue, Value};
 use areyto_api::kinds::content_type::{ContentTypeInfo, ItemKindInfo, Probe, Probed, Recognition};
 use areyto_api::kinds::metadata::{Candidate, MetadataInfo};
-use areyto_api::models::{GroupKey, IconRef, ItemRecord, ItemRef, Record};
+use areyto_api::models::{GroupKey, IconRef, ItemRecord, ItemRef, OwnRows, Record, RecordDecl};
 use areyto_api::place::{Geometry, PlaceValue, Point};
 use areyto_api::shape::{self, Shape};
 use areyto_api::time::TimeValue;
@@ -51,6 +52,58 @@ pub mod facet {
     pub const APERTURE: &str = "aperture";
     /// ISO sensitivity.
     pub const ISO: &str = "iso";
+}
+
+/// The name of the content type's own table, one [`Photo`] row per picture.
+pub const PHOTO_RECORD: &str = "photo";
+
+/// A picture's row in the content type's table: its size as columns, and what it was taken with as
+/// facet values of the picture, each kept once.
+#[derive(Debug, Clone, Default, PartialEq, ToValue, FromValue, Schema)]
+#[map(crate = ::areyto_api::guatiao)]
+pub struct Photo {
+    /// Pixel width.
+    pub width: Option<u32>,
+    /// Pixel height.
+    pub height: Option<u32>,
+    /// The camera: the `camera` facet.
+    #[schema(annotate("x-facet", "camera"))]
+    pub camera: Option<String>,
+    /// The lens model: the `lens` facet.
+    #[schema(annotate("x-facet", "lens"))]
+    pub lens: Option<String>,
+    /// Focal length, millimetres: the `focal_length` facet.
+    #[schema(annotate("x-facet", "focal_length"))]
+    pub focal_length: Option<f64>,
+    /// The f-number: the `aperture` facet.
+    #[schema(annotate("x-facet", "aperture"))]
+    pub aperture: Option<f64>,
+    /// ISO sensitivity: the `iso` facet.
+    #[schema(annotate("x-facet", "iso"))]
+    pub iso: Option<u32>,
+}
+
+impl Photo {
+    /// The row of `shot`, or `None` when its EXIF gives none of these.
+    pub fn of(shot: &Shot) -> Option<Photo> {
+        let photo = Photo {
+            width: shot.size.map(|(w, _)| w),
+            height: shot.size.map(|(_, h)| h),
+            camera: shot.camera.clone(),
+            lens: shot.lens.clone(),
+            focal_length: shot.focal_mm,
+            aperture: shot.aperture,
+            iso: shot.iso,
+        };
+        (photo != Photo::default()).then_some(photo)
+    }
+
+    /// The declaration of the table, as the content type's `describe` gives it.
+    pub fn declaration() -> Result<RecordDecl, ProviderError> {
+        let decl = RecordDecl::of::<Photo>(PHOTO_RECORD)
+            .map_err(|e| error::bad_value(&format!("the photo table: {e:?}")))?;
+        Ok(decl.title("Photo"))
+    }
 }
 
 /// Picture formats `areyto_api::formats` does not name.
@@ -215,6 +268,7 @@ impl ContentType for Pictures {
             .map(String::from)
             .to_vec(),
             name_hints: EXTENSIONS.iter().map(|e| format!("*.{e}")).collect(),
+            records: vec![Photo::declaration()?],
             ..ContentTypeInfo::default()
         })
     }
@@ -266,26 +320,17 @@ impl ContentType for Pictures {
 
     fn probe(&self, stream: &mut dyn ByteStream) -> Result<Probed, ProviderError> {
         let shot = shot::read(Reader::new(stream))?.unwrap_or_default();
-        let source = type_source();
-        let mut facts = Map::new();
-        if let Some((width, height)) = shot.size {
-            facts.set("width", u64::from(width));
-            facts.set("height", u64::from(height));
-        }
-        let facets = shot_facets(&shot)
-            .into_iter()
-            .map(|(facet, value)| FacetValue {
-                facet: facet.to_string(),
-                value,
-                source: source.clone(),
-                ..FacetValue::default()
-            })
-            .collect();
+        let own = match Photo::of(&shot) {
+            Some(photo) => vec![
+                OwnRows::of(PHOTO_RECORD, &[photo])
+                    .map_err(|e| error::bad_value(&format!("a photo row: {e:?}")))?,
+            ],
+            None => Vec::new(),
+        };
         Ok(Probed {
-            facts,
             shape: Some(photo_shape()),
-            times: taken_time(&shot, source.clone()).into_iter().collect(),
-            facets,
+            times: taken_time(&shot, type_source()).into_iter().collect(),
+            own,
             ..Probed::default()
         })
     }
@@ -305,6 +350,7 @@ fn own_key(item: &ItemRef) -> Result<&str, ProviderError> {
 impl Metadata for Exif {
     fn describe(&self) -> Result<MetadataInfo, ProviderError> {
         Ok(MetadataInfo {
+            records: Vec::new(),
             id: EXIF_ID.to_string(),
             title: "EXIF".to_string(),
             content_types: vec![ID.to_string()],
@@ -313,7 +359,6 @@ impl Metadata for Exif {
             writes: false,
             artwork: false,
             sends_content: false,
-            records: Vec::new(),
         })
     }
 

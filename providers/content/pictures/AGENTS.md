@@ -16,6 +16,18 @@ pub const EXIF_ID: &str = "exif";
 pub mod kind { PHOTO = "photo", PHOTO_STACK = "photo_stack" }
 pub mod facet { CAMERA = "camera", LENS = "lens", FOCAL_LENGTH = "focal_length", APERTURE = "aperture", ISO = "iso" }
 pub mod format { TIFF = "image/tiff", WEBP = "image/webp", HEIC = "image/heic", AVIF = "image/avif", GIF = "image/gif" }
+pub const PHOTO_RECORD: &str = "photo";
+#[derive(Debug, Clone, Default, PartialEq, ToValue, FromValue, Schema)]
+pub struct Photo {
+    pub width: Option<u32>, pub height: Option<u32>,
+    pub camera: Option<String>, pub lens: Option<String>,          // x-facet camera, lens
+    pub focal_length: Option<f64>, pub aperture: Option<f64>,      // x-facet focal_length, aperture
+    pub iso: Option<u32>,                                          // x-facet iso
+}
+impl Photo {
+    pub fn of(shot: &Shot) -> Option<Photo>;                  // None when the EXIF gives none of these
+    pub fn declaration() -> Result<RecordDecl, ProviderError>; // table `photo`, one row a picture, version 1
+}
 pub const EXTENSIONS: &[&str];   // jpg jpeg png tif tiff webp heic heif avif gif dng cr2 cr3 nef arw orf rw2 raf pef srw
 pub fn sniff(head: &[u8]) -> Option<&'static str>;
 ```
@@ -34,13 +46,15 @@ pub struct Pictures;
 
 - `describe`: item kinds `photo` (shape `static`, `single`; card `square`; parent `photo_stack`) and `photo_stack`
   (`static`, `container`); the five facets (`focal_length` in `mm`, `aperture` in `f`); the seven formats;
-  `*.<ext>` name hints for every extension.
+  `*.<ext>` name hints for every extension; `records`: the `photo` table (`Photo::declaration`). The catalog keeps
+  `width` and `height` as columns and each `x-facet` field as that facet's value of the picture.
 - `recognise`: a probe whose head `sniff` knows is a `photo`, confidence 90, with the photo shape; otherwise
   `not_mine`. When a sibling has the same stem and a different extension from `EXTENSIONS` (case ignored), the photo
   is grouped: `GroupKey { kind: photo_stack, key: "<folder>/<stem>", title: <stem> }`.
-- `probe`: the photo shape; `facts.width`, `facts.height` from `PixelXDimension` and `PixelYDimension`; a time
-  `taken` (below); facets camera, lens (text), focal length, aperture (numbers), ISO (integer), each present when
-  the EXIF has it, source `type:pictures`. A picture without EXIF answers the shape alone. Errors as `shot::read`.
+- `probe`: the photo shape; a time `taken` (below), source `type:pictures`; and in `own` one `photo` row: width and
+  height from `PixelXDimension` and `PixelYDimension`, camera, lens (text), focal length, aperture (numbers), ISO
+  (integer), each present when the EXIF has it. No facts and no facets of its own. A picture without EXIF answers the
+  shape alone. Errors as `shot::read`.
 - `icon`: the symbol of the item's kind.
 
 ## The embedded metadata (`Exif`)

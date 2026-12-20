@@ -2,14 +2,14 @@
 
 use std::io::Cursor;
 
-use areyto_api::guatiao::{Bytes, FromValue};
+use areyto_api::guatiao::Bytes;
 use areyto_api::kinds::content_type::Probe;
 use areyto_api::models::ItemRef;
 use areyto_api::names;
 use areyto_api::testing::mocks::{MemorySource, MockStream};
 use areyto_api::testing::suites;
 use areyto_api::{ContentType, Metadata};
-use areyto_content_pictures::{Exif, Pictures, facet, kind, sniff};
+use areyto_content_pictures::{Exif, PHOTO_RECORD, Photo, Pictures, kind, sniff};
 use exif::experimental::Writer;
 use exif::{Field, In, Rational, Tag, Value};
 
@@ -155,31 +155,40 @@ fn a_jpeg_is_a_single_static_photo_taken_when_its_exif_says() {
     // 2024-03-05 14:30:15 at UTC-4 is 18:30:15 UTC.
     assert_eq!(taken.start.seconds(), 1_709_663_415);
     assert_eq!(taken.tz.as_deref(), Some("-04:00"));
-    let value = |id: &str| {
-        probed
-            .facets
-            .iter()
-            .find(|f| f.facet == id)
-            .map(|f| f.value.clone())
-    };
-    assert_eq!(
-        value(facet::CAMERA)
-            .and_then(|v| String::from_value(&v).ok())
-            .as_deref(),
-        Some("Canon EOS R6")
+    assert!(
+        probed.facets.is_empty(),
+        "what it was taken with is the photo row's"
     );
+    assert_eq!(probed.own.len(), 1);
+    assert_eq!(probed.own[0].record, PHOTO_RECORD);
     assert_eq!(
-        value(facet::FOCAL_LENGTH).and_then(|v| f64::from_value(&v).ok()),
-        Some(50.0)
+        probed.own[0].read::<Photo>().expect("a photo row"),
+        [Photo {
+            width: None,
+            height: None,
+            camera: Some("Canon EOS R6".to_string()),
+            lens: Some("RF50mm F1.8 STM".to_string()),
+            focal_length: Some(50.0),
+            aperture: Some(1.8),
+            iso: Some(400),
+        }]
     );
+}
+
+#[test]
+fn the_content_type_declares_the_photo_table() {
+    let info = Pictures.describe().unwrap();
+    assert_eq!(info.records.len(), 1);
+    let decl = &info.records[0];
     assert_eq!(
-        value(facet::APERTURE).and_then(|v| f64::from_value(&v).ok()),
-        Some(1.8)
+        (decl.name.as_str(), decl.version, decl.key.len()),
+        (PHOTO_RECORD, 1, 0),
+        "one row a picture"
     );
-    assert_eq!(
-        value(facet::ISO).and_then(|v| u64::from_value(&v).ok()),
-        Some(400)
-    );
+    let schema = decl.schema.to_string();
+    for facet in ["camera", "lens", "focal_length", "aperture", "iso"] {
+        assert!(schema.contains(facet), "{facet} in {schema}");
+    }
 }
 
 #[test]
@@ -206,7 +215,7 @@ fn the_exif_places_the_photo_where_it_was_taken() {
 #[test]
 fn a_picture_without_exif_is_still_a_photo() {
     let probed = Pictures.probe(&mut MockStream::new(png())).unwrap();
-    assert!(probed.times.is_empty() && probed.facets.is_empty());
+    assert!(probed.times.is_empty() && probed.own.is_empty());
     assert_eq!(
         probed.shape.map(|s| s.structure),
         Some("single".to_string())
