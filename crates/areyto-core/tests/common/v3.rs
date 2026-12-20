@@ -438,7 +438,7 @@ impl Catalog {
                         h: Some(0.0625),
                         ..Anchor::default()
                     }),
-                    at: Some(at("2026-12-05T10:30:00Z")),
+                    at: Some(at("2026-12-05T10:30:00.123456789Z")),
                     model: Some("mock@1".to_string()),
                     ..FacetValue::default()
                 },
@@ -477,8 +477,8 @@ impl Catalog {
                 anchor: None,
             }],
             times: vec![TimeValue {
-                start: at("2026-12-05T10:00:00Z"),
-                end: Some(at("2026-12-05T11:00:00Z")),
+                start: at("2026-12-05T10:00:00.000000001Z"),
+                end: Some(at("2026-12-05T11:00:00.999999999Z")),
                 reason: names::time_reason::RECORDED.to_string(),
                 precision: names::precision::SECOND.to_string(),
                 tz: Some("America/Puerto_Rico".to_string()),
@@ -631,13 +631,13 @@ impl Catalog {
                 item: whole.id.clone(),
                 position_ms: Some(1_500),
                 played: 2,
-                last_played: Some(at("2026-12-06T20:00:00Z")),
+                last_played: Some(at("2026-12-06T20:00:00.987654321Z")),
                 favourite: true,
                 rating: Some(4),
                 ..UserState::default()
             },
             audit: AuditLine {
-                at: at("2026-12-06T21:00:00Z"),
+                at: at("2026-12-06T21:00:00.123456789Z"),
                 person: PERSON.to_string(),
                 item: whole.id.clone(),
                 target: "replay".to_string(),

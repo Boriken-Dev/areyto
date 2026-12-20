@@ -34,12 +34,31 @@ fn fixture(name: &str) -> (TempDb, Catalog) {
     (db, catalog)
 }
 
-/// A catalog of the test's own holding the version 5 fixture, never opened by the store before.
+/// A catalog of the test's own holding the version 5 fixture, never opened by the store before, and the models it
+/// reads back: its audit line's time, kept as Unix seconds in a double, to the nearest microsecond.
 fn fixture5(name: &str) -> (TempDb, Catalog) {
     let db = TempDb::new(name);
-    let catalog = Catalog::new();
+    let mut catalog = Catalog::new();
     v5::write(&catalog, &db.raw());
+    catalog.audit.at = at("2026-12-06T21:00:00.123457Z");
     (db, catalog)
+}
+
+/// The whole's time as its columns keep it once the catalog is upgraded: the nanoseconds its blob held.
+fn time_is_exact(db: &TempDb, c: &Catalog) {
+    let time = &c.layer.times[0];
+    let row = db
+        .raw()
+        .read_one(
+            "SELECT time_start, time_end FROM times WHERE item = $1",
+            &[Sql::from(c.whole.id.as_str())],
+        )
+        .expect("the whole's time")
+        .remove(0);
+    assert_eq!(
+        (row.int(0).expect("a start"), row.int(1).expect("an end")),
+        (nanos(time.start), nanos(time.end.expect("an end")))
+    );
 }
 
 fn ids(store: &SqlStore, query: Query) -> Vec<String> {
@@ -73,6 +92,7 @@ fn standing(c: &Catalog) -> Vec<FacetValue> {
 fn a_version_3_catalog_opens_and_reads_back_whole() {
     let (db, c) = fixture("v3-reads");
     reads_back_whole(&db.open(), &c);
+    time_is_exact(&db, &c);
 }
 
 /// Version 4 is version 3 with SQLite's texts found by `text_rows`; the catalog as a version 4 build left it.
@@ -92,12 +112,66 @@ fn a_version_4_catalog_opens_and_reads_back_whole() {
         })
         .expect("the catalog as version 4 left it");
     reads_back_whole(&db.open(), &c);
+    time_is_exact(&db, &c);
 }
 
 #[test]
 fn a_version_5_catalog_opens_and_reads_back_whole() {
     let (db, c) = fixture5("v5-reads");
     reads_back_whole(&db.open(), &c);
+    time_is_exact(&db, &c);
+}
+
+/// A version 5 audit line's time, kept as Unix seconds in a double, is copied into nanoseconds since 1970, to the
+/// nearest microsecond.
+#[test]
+fn a_version_5_audit_time_is_copied_into_nanoseconds() {
+    let (db, c) = fixture5("v5-audit-at");
+    drop(db.open());
+    let kept = db
+        .raw()
+        .read_one("SELECT at FROM audit", &[])
+        .expect("the line")[0]
+        .int(0)
+        .expect("nanoseconds");
+    assert_eq!(kept, nanos(c.audit.at));
+}
+
+/// A version 5 audit time past the instants a catalog keeps (to 2262) refuses the upgrade naming the table and the
+/// field; every row stays, and the catalog opens once the row is mended.
+#[test]
+fn a_version_5_time_out_of_range_refuses_the_upgrade_and_keeps_every_row() {
+    let (db, c) = fixture5("v5-at-refused");
+    let raw = db.raw();
+    let good = raw.read_one("SELECT at FROM audit", &[]).expect("the line")[0]
+        .real(0)
+        .expect("Unix seconds");
+    // The year 5138.
+    raw.write(|tx| tx.execute("UPDATE audit SET at = $1", &[Sql::Real(1e11)]))
+        .expect("a time no catalog keeps");
+    let refused = db
+        .try_open(areyto_core::Settings::default())
+        .expect_err("the upgrade is refused");
+    let message = refused.to_string();
+    assert!(
+        message.contains("audit") && message.contains(" at "),
+        "names the table and the field: {message}"
+    );
+    for (table, _, _) in v5::TABLES {
+        let kept = raw
+            .read_one(&format!("SELECT COUNT(*) FROM {table}"), &[])
+            .unwrap_or_else(|e| panic!("{table} is still there: {e}"))[0]
+            .int(0)
+            .expect("a count");
+        assert!(kept > 0, "{table} keeps its rows");
+    }
+    raw.write(|tx| tx.execute("UPDATE audit SET at = $1", &[Sql::Real(good)]))
+        .expect("the time mended");
+    let s = db.open();
+    assert_eq!(
+        s.audit(None).expect("the audit"),
+        core::slice::from_ref(&c.audit)
+    );
 }
 
 fn reads_back_whole(s: &SqlStore, c: &Catalog) {

@@ -30,7 +30,8 @@ use crate::{Result, wire};
 const NAME: &str = "areyto-catalog";
 
 /// The record tables' version: 1 is the first layout in columns; 2 adds items, entities, relations, places, links,
-/// people's state, stale marks, collections' members, leases, facet values, times and jobs.
+/// people's state, stale marks, collections' members, leases, facet values, times and jobs, and keeps the audit's
+/// time as nanoseconds since 1970 where version 1 kept Unix seconds in a double.
 const VERSION: i64 = 2;
 
 /// The names the query's SQL reads that records make of a nested field: `<field>_<field of it>`.
@@ -308,7 +309,9 @@ impl Tables {
     /// with records starts at version 0, the layout of whole-model blobs: each blob table is copied into its columns,
     /// and `entries` and `access_revisions`, whose columns were already the model's, are taken as they are. Version 2
     /// copies the tables version 1 left in SQL the same way, jobs keeping their ids; `stale`, `members` and
-    /// `leases`, whose columns were already their rows', are copied as they are.
+    /// `leases`, whose columns were already their rows', are copied as they are; and the audit, the one table of
+    /// version 1 with an instant, is copied into itself, its time converted from Unix seconds to the nearest
+    /// microsecond.
     pub(crate) fn schema(&self) -> Result<RecordSchema> {
         Ok(RecordSchema::builder(NAME, VERSION)
             .table(&self.nodes)
@@ -470,6 +473,7 @@ impl Tables {
                     whole::<UserState>("state"),
                 ),
             )
+            .step(2, Step::copy(&self.audit, "audit", Ok))
             .step(2, Step::copy(&self.stale, "stale", Ok))
             .step(2, Step::copy(&self.members, "members", Ok))
             .step(2, Step::copy(&self.leases, "leases", Ok))
@@ -883,6 +887,60 @@ mod tests {
 
     fn names<T>(table: &Table<T>) -> Vec<&str> {
         table.columns().iter().map(|c| c.name()).collect()
+    }
+
+    /// `table.column` of each column of `table` that keeps an instant.
+    fn instants<T>(table: &Table<T>) -> Vec<String> {
+        table
+            .columns()
+            .iter()
+            .filter(|c| c.kind() == ColumnKind::Timestamp)
+            .map(|c| format!("{}.{}", table.name(), c.name()))
+            .collect()
+    }
+
+    /// The columns that keep an instant. Of version 1's tables only the audit has one, which version 2 copies to
+    /// convert it; the others are made at version 2.
+    #[test]
+    fn the_instants_are_these_columns() {
+        let t = Tables::new();
+        let first = [
+            instants(&t.nodes),
+            instants(&t.playlists),
+            instants(&t.settings),
+            instants(&t.facet_defs),
+            instants(&t.access_records),
+            instants(&t.access_revisions),
+            instants(&t.entries),
+            instants(&t.audit),
+            instants(&t.collections),
+        ]
+        .concat();
+        assert_eq!(first, ["audit.at"]);
+        let second = [
+            instants(&t.items),
+            instants(&t.entities),
+            instants(&t.relations),
+            instants(&t.places),
+            instants(&t.links),
+            instants(&t.user_state),
+            instants(&t.stale),
+            instants(&t.members),
+            instants(&t.leases),
+            instants(&t.facet_values),
+            instants(&t.times),
+            instants(&t.jobs),
+        ]
+        .concat();
+        assert_eq!(
+            second,
+            [
+                "user_state.last_played",
+                "facet_values.value_at",
+                "times.time_start",
+                "times.time_end",
+            ]
+        );
     }
 
     /// Every column the query's SQL reads by name is a column of its table as records make it.

@@ -91,6 +91,11 @@ pub fn at(text: &str) -> Timestamp {
     text.parse().expect("an RFC 3339 time")
 }
 
+/// `at` as a catalog keeps it in a column: nanoseconds since 1970.
+pub fn nanos(at: Timestamp) -> i64 {
+    at.seconds() * 1_000_000_000 + i64::from(at.nanoseconds())
+}
+
 pub fn time(reason: &str, start: &str, end: Option<&str>) -> TimeValue {
     TimeValue {
         start: at(start),
