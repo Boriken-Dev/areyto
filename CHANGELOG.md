@@ -216,6 +216,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   tasks it waits on are a column each in the wire encoding. Opening a catalog of schema version 5 or older copies its
   jobs into their columns, each keeping its id and new ids following the largest, and a job that does not decode
   refuses the upgrade with every row kept. A removed job's id is never given to another, on SQLite too.
+- **Breaking:** a provider's record is kept in columns rather than whole: each field a layer's record states is a
+  facet value of that layer (`facet_values` gains `position`, the place in a list, and `own`, the provider's table a
+  value belongs to), a field that is neither a scalar nor a list of them a row of `layer_fields` in the wire encoding,
+  and its ids, people, positions, artwork and children rows of `external_ids`, `people`, `layer_positions`,
+  `artwork` and `layer_children`; its times, places and parts are the layer's own rows and items. A provider may
+  declare tables of its own (`RecordDecl` in `describe`, rows sent as `OwnRows`): the catalog makes one table per
+  declaration, adds a column a later version adds, and makes the table again (its rows emptied and the items
+  concerned scanned or enriched again) for any other change; a field annotated `x-facet` is kept as that facet's
+  value rather than as a column. `Store::put_record` is gone: `write_record` writes a layer whole in one
+  transaction, `record`, `records` and `layer_fields` read it back, `declare_records`, `record_tables` and
+  `drop_records` keep the tables. The schema is version 7: opening an older catalog decodes each record kept whole
+  into these rows once and drops `records`. An enricher's `ItemRecord` carries the type's facts and the merged record.
+  Pictures keep their size and what each was taken with as a `photo` row, videos their format, size and length as a
+  `file` row, rather than as facts.
 - **Breaking:** each answer is its model written once, straight into the body, and each body read once into the
   route's model: no JSON text parsed again. A JSON answer's keys come in the model's order rather than sorted; an
   integral float (a cluster's `lat`/`lon`) is written `12`, not `12.0`. `api::item_json` is gone (`Referenced`);

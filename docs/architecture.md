@@ -58,8 +58,13 @@ records in its catalog.
   on the database's clock, so nodes on several hosts sharing a PostgreSQL catalog agree on when a claim lapsed. Items,
   entities, relations, places, links, people's state, collections and their members, nodes, playlists, settings, facet
   definitions, people's records, entries, the audit, leases, facet values, times and jobs are coqui-db records: each
-  model's fields are typed columns, a nested field one column in Guatiao's wire encoding. Only a provider's record,
-  whose fields the core does not know, and an event, kept an hour at most, are kept whole in the wire encoding. An
+  model's fields are typed columns, a nested field one column in Guatiao's wire encoding. Only an event, kept an hour
+  at most, is kept whole. A provider's record is kept field by field, each value once: a scalar field as a facet
+  value of its layer, ids, people, positions, artwork and children as rows of their own, and any other field whole in
+  a row. A provider may declare tables of its own in `describe` (`RecordDecl`, from a Guatiao schema): the catalog
+  makes one per declaration, adds a column a later version adds, and for any other change makes it again and has the
+  items concerned scanned or enriched again; a field annotated `x-facet` is that facet's value. A table outlives its
+  provider's removal, and is read and cleared with its items, until it is dropped. An
   instant is kept exactly, to the nanosecond, from the year 0000 to 9999: in a column as whole Unix seconds and the
   nanoseconds after them, side by side, nested in a field whole. A catalog of an older layout is converted
   when a newer build opens it, and an older build then refuses it: back it up first.
