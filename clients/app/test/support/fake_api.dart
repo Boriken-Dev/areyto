@@ -91,9 +91,12 @@ class FakeApi implements AreytoApi {
       describesTypes ? catalogAnswer : throw const ApiRefusal(404, 'no route', code: 'not_found');
 
   @override
-  Future<List<LibraryInfo>> libraries() async => const [
-    LibraryInfo(id: 'one', name: 'One', contentTypes: ['kit']),
-  ];
+  Future<List<LibraryInfo>> libraries() async {
+    asked.add('libraries');
+    return const [
+      LibraryInfo(id: 'one', name: 'One', contentTypes: ['kit']),
+    ];
+  }
 
   @override
   Future<MapAnswer> map({String query = '', required int zoom, String? box}) async {
@@ -130,4 +133,7 @@ class FakeApi implements AreytoApi {
 
   @override
   Future<Ticket> ticket(String ref) async => Ticket(ticket: 't', url: 'http://node.invalid/api/v1/items/$ref/stream');
+
+  @override
+  Future<void> signOut() async => asked.add('sign-out');
 }

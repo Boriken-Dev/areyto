@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import 'api/api.dart';
+import 'api/http_api.dart';
 import 'api/models.dart';
 import 'layout_store.dart';
 import 'sections/item.dart';
@@ -12,40 +15,97 @@ import 'targets/registry.dart';
 
 /// The app: sign in to a node, then its catalog by section.
 class AreytoApp extends StatefulWidget {
-  const AreytoApp({super.key, this.api, this.registry});
+  const AreytoApp({super.key, this.session, this.registry, this.makeApi, this.signIn});
 
   /// A node already signed in to; the sign-in screen first when unset.
-  final AreytoApi? api;
+  final NodeSession? session;
   final TargetRegistry? registry;
+
+  /// How the sign-in screen makes a client and signs in; the node's HTTP API when unset.
+  final ApiFactory? makeApi;
+  final PasswordSignIn? signIn;
 
   @override
   State<AreytoApp> createState() => _AreytoAppState();
 }
 
 class _AreytoAppState extends State<AreytoApp> {
-  late AreytoApi? _api = widget.api;
+  NodeSession? _session;
+  Uri? _base;
+  String? _notice;
+  Timer? _lapse;
   final LayoutStore _layout = MemoryLayoutStore();
 
   @override
+  void initState() {
+    super.initState();
+    final session = widget.session;
+    if (session != null) _start(session);
+  }
+
+  @override
   void dispose() {
+    _lapse?.cancel();
     _layout.dispose();
     super.dispose();
   }
 
+  /// Holds [session], and asks for sign-in again when its token lapses. The token is kept in memory only.
+  void _start(NodeSession session) {
+    _lapse?.cancel();
+    _session = session;
+    _base = session.base;
+    _notice = null;
+    final lasts = session.lasts;
+    _lapse = lasts == null ? null : Timer(lasts, _ended);
+  }
+
+  void _signedIn(NodeSession session) => setState(() => _start(session));
+
+  /// The node no longer takes the token: it lapsed, was ended elsewhere, or its key was removed.
+  void _ended() {
+    if (!mounted || _session == null) return;
+    _lapse?.cancel();
+    setState(() {
+      _session = null;
+      _notice = strings.signInLapsed;
+    });
+  }
+
+  void _signOut() {
+    final session = _session;
+    _lapse?.cancel();
+    setState(() {
+      _session = null;
+      _notice = null;
+    });
+    // A sign-in is ended on the node for every process; a key is only forgotten here.
+    if (session != null && session.signedIn) session.api.signOut().catchError((Object _) {});
+  }
+
   @override
   Widget build(BuildContext context) {
-    final api = _api;
+    final session = _session;
     return MaterialApp(
       title: strings.appName,
       theme: ThemeData(colorSchemeSeed: Colors.teal),
       darkTheme: ThemeData(colorSchemeSeed: Colors.teal, brightness: Brightness.dark),
-      home: api == null
-          ? NodeSignIn(onSignedIn: (api) => setState(() => _api = api))
+      home: session == null
+          ? NodeSignIn(
+              key: ValueKey(_notice),
+              onSignedIn: _signedIn,
+              onUnauthorized: _ended,
+              notice: _notice,
+              node: _base,
+              makeApi: widget.makeApi ?? httpApi,
+              signIn: widget.signIn ?? signInWithPassword,
+            )
           : CatalogHome(
-              api: api,
+              key: ObjectKey(session),
+              api: session.api,
               layout: _layout,
               registry: widget.registry ?? TargetRegistry.standard(),
-              onSignOut: () => setState(() => _api = null),
+              onSignOut: _signOut,
             ),
     );
   }

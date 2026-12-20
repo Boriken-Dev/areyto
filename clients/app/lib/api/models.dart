@@ -598,3 +598,24 @@ class LibraryInfo {
   /// The query that holds this library's items: its content types.
   String get query => contentTypes.isEmpty ? '' : 'type:in:${contentTypes.join(',')}';
 }
+
+/// What signing in with a password answers: the token to send as the bearer, how many seconds it lasts, and the
+/// account's name and rights.
+class SignInAnswer {
+  const SignInAnswer({required this.token, required this.seconds, this.name = '', this.rights = const []});
+
+  factory SignInAnswer.of(Object? value) {
+    final f = Fields.of(value);
+    return SignInAnswer(
+      token: f.text('token'),
+      seconds: f.integer('seconds'),
+      name: f.text('name'),
+      rights: f.texts('rights'),
+    );
+  }
+
+  final String token;
+  final int seconds;
+  final String name;
+  final List<String> rights;
+}

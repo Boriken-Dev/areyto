@@ -15,7 +15,7 @@ void main() {
     late http.Request seen;
     final api = HttpAreytoApi(
       base: Uri.parse('http://node.test:8650'),
-      key: 'ck_test',
+      token: 'ck_test',
       client: MockClient((request) async {
         seen = request;
         return wire({
@@ -63,7 +63,7 @@ void main() {
   test('a refusal carries the node\'s words and code', () async {
     final api = HttpAreytoApi(
       base: Uri.parse('http://node.test'),
-      key: 'bad',
+      token: 'bad',
       client: MockClient((_) async => wire({'error': 'no such key', 'code': 'unauthorized'}, status: 401)),
     );
     await expectLater(
@@ -79,7 +79,7 @@ void main() {
   test('a refusal in JSON from a byte route still refuses, by its status', () async {
     final api = HttpAreytoApi(
       base: Uri.parse('http://node.test'),
-      key: 'k',
+      token: 'k',
       client: MockClient(
         (_) async => http.Response(jsonEncode({'error': 'gone'}), 404, headers: {'content-type': 'application/json'}),
       ),
@@ -87,8 +87,74 @@ void main() {
     await expectLater(api.item('x'), throwsA(isA<ApiRefusal>().having((r) => r.status, 'status', 404)));
   });
 
+  test('signing in posts the name and password in the wire encoding, with no bearer, for a token', () async {
+    late http.Request seen;
+    final answer = await signInWithPassword(
+      Uri.parse('http://node.test'),
+      'ana',
+      'secret',
+      client: MockClient((request) async {
+        seen = request;
+        return wire({
+          'token': 'tok',
+          'seconds': 43200,
+          'name': 'ana',
+          'rights': ['list', 'view', 'play'],
+        });
+      }),
+    );
+    expect(seen.method, 'POST');
+    expect(seen.url.path, '/api/v1/sign-in');
+    expect(seen.headers.containsKey('Authorization'), isFalse);
+    expect(seen.headers['Content-Type'], wireMediaType);
+    expect(wireToDart(seen.bodyBytes), {'name': 'ana', 'password': 'secret'});
+    expect(answer.token, 'tok');
+    expect(answer.seconds, 43200);
+    expect(answer.rights, ['list', 'view', 'play']);
+  });
+
+  test('a refused sign-in is a 401 refusal', () async {
+    await expectLater(
+      signInWithPassword(
+        Uri.parse('http://node.test'),
+        'ana',
+        'wrong',
+        client: MockClient((_) async => wire({'error': 'not signed in', 'code': 'unauthorized'}, status: 401)),
+      ),
+      throwsA(isA<ApiRefusal>().having((r) => r.unauthorized, 'unauthorized', true)),
+    );
+  });
+
+  test('signing out deletes the sign-in with its token as the bearer', () async {
+    late http.Request seen;
+    final api = HttpAreytoApi(
+      base: Uri.parse('http://node.test'),
+      token: 'tok',
+      client: MockClient((request) async {
+        seen = request;
+        return http.Response('', 204);
+      }),
+    );
+    await api.signOut();
+    expect(seen.method, 'DELETE');
+    expect(seen.url.path, '/api/v1/sign-in');
+    expect(seen.headers['Authorization'], 'Bearer tok');
+  });
+
+  test('a 401 on any route tells the app the token is no longer taken', () async {
+    var told = 0;
+    final api = HttpAreytoApi(
+      base: Uri.parse('http://node.test'),
+      token: 'old',
+      onUnauthorized: () => told++,
+      client: MockClient((_) async => wire({'error': 'expired', 'code': 'unauthorized'}, status: 401)),
+    );
+    await expectLater(api.items(), throwsA(isA<ApiRefusal>()));
+    expect(told, 1);
+  });
+
   test('a tile template keeps the places the map fills', () {
-    final api = HttpAreytoApi(base: Uri.parse('http://node.test'), key: 'k');
+    final api = HttpAreytoApi(base: Uri.parse('http://node.test'), token: 'k');
     expect(api.tileTemplate('osm'), 'http://node.test/api/v1/tiles/osm/{z}/{x}/{y}');
   });
 }

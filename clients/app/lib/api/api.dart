@@ -57,4 +57,8 @@ abstract interface class AreytoApi {
 
   /// The libraries: the sections the app shows. Refused with 401 when the key the app holds is not accepted.
   Future<List<LibraryInfo>> libraries();
+
+  /// Ends the sign-in whose token this client holds, for every process of the node. A key is no sign-in: the node
+  /// refuses it with 400.
+  Future<void> signOut();
 }

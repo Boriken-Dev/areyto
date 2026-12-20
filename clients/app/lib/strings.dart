@@ -35,8 +35,11 @@ class AppStrings {
   // Sign-in.
   String get node => 'Node address';
   String get connect => 'Continue';
-  String get keyMethod => 'Key';
+  String get passwordMethod => 'Password';
+  String get passwordOrKey => 'Password or key';
+  String get passwordRefused => 'That name and password are not accepted here.';
   String get keyRefused => 'This node does not accept that key.';
+  String get signInLapsed => 'Your sign-in has ended. Sign in again.';
   String unreachable(String why) => 'The node cannot be reached: $why';
   String get signOut => 'Sign out';
 

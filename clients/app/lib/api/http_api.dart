@@ -9,54 +9,83 @@ import 'wire.dart';
 /// The media type of Guatiao's wire encoding, which the node answers in when asked.
 const String wireMediaType = 'application/vnd.guatiao.wire';
 
+Uri _at(Uri base, String path, [Map<String, String>? query]) =>
+    base.replace(path: '${base.path}$path', queryParameters: query == null || query.isEmpty ? null : query);
+
+/// Sends [request] asking for the wire encoding, and answers the model it carries; a status outside 2xx throws the
+/// node's refusal, and a node that cannot be reached throws status 0.
+Future<Object?> _exchange(http.Client client, http.Request request, {Object? body}) async {
+  request.headers['Accept'] = wireMediaType;
+  if (body != null) {
+    request.headers['Content-Type'] = wireMediaType;
+    request.bodyBytes = dartToWire(body);
+  }
+  final http.StreamedResponse streamed;
+  try {
+    streamed = await client.send(request);
+  } on Exception catch (e) {
+    throw ApiRefusal(0, '$e');
+  }
+  final response = await http.Response.fromStream(streamed);
+  final answer = _read(response);
+  if (response.statusCode >= 200 && response.statusCode < 300) return answer;
+  final f = Fields.of(answer);
+  throw ApiRefusal(
+    response.statusCode,
+    f.text('error', response.reasonPhrase ?? '${response.statusCode}'),
+    code: f.maybeText('code'),
+  );
+}
+
+/// The answer's model, when it is in the wire encoding; a refusal from a byte route may come in another.
+Object? _read(http.Response response) {
+  final type = response.headers['content-type'] ?? '';
+  if (response.bodyBytes.isEmpty || !type.toLowerCase().startsWith(wireMediaType)) return null;
+  try {
+    return wireToDart(Uint8List.fromList(response.bodyBytes));
+  } on Exception {
+    return null;
+  }
+}
+
+/// Signs in to the node at [base] with an account's [name] and [password], for a token to send as the bearer. A wrong
+/// password, an unknown name and a disabled account are all refused with 401.
+Future<SignInAnswer> signInWithPassword(Uri base, String name, String password, {http.Client? client}) async {
+  final c = client ?? http.Client();
+  try {
+    final request = http.Request('POST', _at(base, '/api/v1/sign-in'));
+    return SignInAnswer.of(await _exchange(c, request, body: {'name': name, 'password': password}));
+  } finally {
+    if (client == null) c.close();
+  }
+}
+
 /// [AreytoApi] over the node's HTTP API, every answer in Guatiao's wire encoding.
 class HttpAreytoApi implements AreytoApi {
-  HttpAreytoApi({required this.base, required this._key, http.Client? client}) : _client = client ?? http.Client();
+  /// The token is a key, or a sign-in's token; [onUnauthorized] is told when the node stops accepting it.
+  HttpAreytoApi({required this.base, required this._token, http.Client? client, this.onUnauthorized})
+    : _client = client ?? http.Client();
 
   /// The node's address, with no trailing slash.
   final Uri base;
-  final String _key;
+  final String _token;
   final http.Client _client;
 
-  @override
-  Map<String, String> get headers => {'Authorization': 'Bearer $_key'};
+  /// Called when the node answers 401: the key was removed, or the sign-in lapsed or was ended.
+  final void Function()? onUnauthorized;
 
-  Uri _uri(String path, [Map<String, String>? query]) =>
-      base.replace(path: '${base.path}$path', queryParameters: query == null || query.isEmpty ? null : query);
+  @override
+  Map<String, String> get headers => {'Authorization': 'Bearer $_token'};
+
+  Uri _uri(String path, [Map<String, String>? query]) => _at(base, path, query);
 
   Future<Object?> _send(String method, String path, {Map<String, String>? query, Object? body}) async {
-    final request = http.Request(method, _uri(path, query))
-      ..headers.addAll(headers)
-      ..headers['Accept'] = wireMediaType;
-    if (body != null) {
-      request.headers['Content-Type'] = wireMediaType;
-      request.bodyBytes = dartToWire(body);
-    }
-    final http.StreamedResponse streamed;
+    final request = http.Request(method, _uri(path, query))..headers.addAll(headers);
     try {
-      streamed = await _client.send(request);
-    } on Exception catch (e) {
-      throw ApiRefusal(0, '$e');
-    }
-    final response = await http.Response.fromStream(streamed);
-    final answer = _read(response);
-    if (response.statusCode >= 200 && response.statusCode < 300) return answer;
-    final f = Fields.of(answer);
-    throw ApiRefusal(
-      response.statusCode,
-      f.text('error', response.reasonPhrase ?? '${response.statusCode}'),
-      code: f.maybeText('code'),
-    );
-  }
-
-  /// The answer's model, when it is in the wire encoding; a refusal from a byte route may come in another.
-  Object? _read(http.Response response) {
-    final type = response.headers['content-type'] ?? '';
-    if (response.bodyBytes.isEmpty || !type.toLowerCase().startsWith(wireMediaType)) return null;
-    try {
-      return wireToDart(Uint8List.fromList(response.bodyBytes));
-    } on Exception {
-      return null;
+      return await _exchange(_client, request, body: body);
+    } on ApiRefusal catch (e) {
+      if (e.unauthorized) onUnauthorized?.call();
+      rethrow;
     }
   }
 
@@ -115,4 +144,7 @@ class HttpAreytoApi implements AreytoApi {
   @override
   Future<List<LibraryInfo>> libraries() async =>
       Fields.of(await _send('GET', '/api/v1/libraries')).list('libraries', LibraryInfo.of);
+
+  @override
+  Future<void> signOut() async => _send('DELETE', '/api/v1/sign-in');
 }
