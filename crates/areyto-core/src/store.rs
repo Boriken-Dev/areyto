@@ -1,5 +1,6 @@
 //! The store every part of the core reads and writes through.
 
+mod joined;
 mod layers;
 mod own;
 mod postgres;

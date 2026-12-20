@@ -38,6 +38,7 @@ use crate::play::AuditLine;
 use crate::playlists::Playlist;
 use crate::query::{Query, Term, field, op};
 use crate::state::UserState;
+use crate::store::joined;
 use crate::store::layers::{self, Owns, Placed};
 use crate::store::own::{self, Change, OwnTable};
 use crate::store::tables::{
@@ -973,7 +974,10 @@ impl SqlStore {
 }
 
 /// The `SELECT` of item ids one term matches.
-fn term(dialect: Dialect, t: &Term, params: &mut Vec<Sql>) -> Result<String> {
+fn term(dialect: Dialect, owns: &Owns, t: &Term, params: &mut Vec<Sql>) -> Result<String> {
+    if let Some(sql) = joined::term(dialect, owns, t, params)? {
+        return Ok(sql);
+    }
     let column = match t.facet.as_str() {
         field::TYPE => Some("content_type"),
         field::KIND => Some("item_kind"),
@@ -1134,11 +1138,11 @@ fn item_term(column: &str, t: &Term, params: &mut Vec<Sql>) -> Result<String> {
 
 /// The query as one compound `SELECT`. Its `INTERSECT`s all come before its `EXCEPT`s, so PostgreSQL, where
 /// `INTERSECT` binds tighter, reads it as SQLite does, left to right.
-fn compile(dialect: Dialect, q: &Query) -> Result<Compiled> {
+fn compile(dialect: Dialect, owns: &Owns, q: &Query) -> Result<Compiled> {
     let mut params = Vec::new();
     let mut sql = String::from("SELECT id FROM items");
     for t in &q.all {
-        let sub = term(dialect, t, &mut params)?;
+        let sub = term(dialect, owns, t, &mut params)?;
         sql.push_str(&format!(" INTERSECT SELECT * FROM ({sub}) AS t"));
     }
     if !q.any.is_empty() {
@@ -1146,7 +1150,7 @@ fn compile(dialect: Dialect, q: &Query) -> Result<Compiled> {
         for t in &q.any {
             subs.push(format!(
                 "SELECT * FROM ({}) AS t",
-                term(dialect, t, &mut params)?
+                term(dialect, owns, t, &mut params)?
             ));
         }
         sql.push_str(&format!(
@@ -1155,7 +1159,7 @@ fn compile(dialect: Dialect, q: &Query) -> Result<Compiled> {
         ));
     }
     for t in &q.not {
-        let sub = term(dialect, t, &mut params)?;
+        let sub = term(dialect, owns, t, &mut params)?;
         sql.push_str(&format!(" EXCEPT SELECT * FROM ({sub}) AS t"));
     }
     Ok(Compiled { sql, params })
@@ -1646,7 +1650,7 @@ impl Store for SqlStore {
     }
 
     fn query(&self, query: &Query) -> Result<QueryResult> {
-        let q = compile(self.dialect(), query)?;
+        let q = compile(self.dialect(), &self.owns, query)?;
         self.db()?.read(|tx| {
             let ids = run(
                 tx,
@@ -1702,7 +1706,7 @@ impl Store for SqlStore {
                 self.settings.max_zoom
             )));
         }
-        let q = compile(self.dialect(), query)?;
+        let q = compile(self.dialect(), &self.owns, query)?;
         let (width, height) = cell(zoom);
         let last = i64::from((1u32 << zoom) - 1);
         let mut params = vec![
@@ -1740,7 +1744,7 @@ impl Store for SqlStore {
     }
 
     fn lines(&self, query: &Query) -> Result<Vec<Line>> {
-        let q = compile(self.dialect(), query)?;
+        let q = compile(self.dialect(), &self.owns, query)?;
         let t = &self.tables;
         self.records.read(|tx| {
             let places: Vec<PlaceValue> = rows(
@@ -1791,7 +1795,7 @@ impl Store for SqlStore {
     }
 
     fn histogram(&self, query: &Query, unit: &str, reason: Option<&str>) -> Result<Vec<Bucket>> {
-        let q = compile(self.dialect(), query)?;
+        let q = compile(self.dialect(), &self.owns, query)?;
         let mut filter = answered(&q);
         if let Some(reason) = reason {
             filter = filter.and(Filter::eq(column::TIME_REASON, reason));
@@ -1813,7 +1817,7 @@ impl Store for SqlStore {
     }
 
     fn graph(&self, query: &Query) -> Result<Graph> {
-        let q = compile(self.dialect(), query)?;
+        let q = compile(self.dialect(), &self.owns, query)?;
         let t = &self.tables;
         self.records.read(|tx| {
             let edges: Vec<Relation> = rows(tx.find(

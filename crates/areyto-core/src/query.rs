@@ -68,6 +68,10 @@ pub mod field {
     pub const ANY_TIME: &str = "time";
     /// A place of any reason.
     pub const ANY_PLACE: &str = "place";
+    /// What starts a provider column's term, `@<table>.<column>`: `<table>` is the table's name in the database
+    /// ([`RecordTable::table`](crate::store::RecordTable::table)), `<column>` one of its columns of text, a number
+    /// or a bool. A column kept as a facet's value is queried as that facet.
+    pub const RECORD: &str = "@";
 }
 
 /// A query.
