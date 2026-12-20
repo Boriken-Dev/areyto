@@ -545,7 +545,9 @@ impl SqlStore {
             self.records.attach(&own.schema(Vec::new())?)?;
             self.put_registry(&own.row)?;
             self.owns.insert(name, own);
-            return Ok(());
+            // The items the layer already said something about have no rows in it yet.
+            let items = self.layer_items(layer)?;
+            return self.recompute(layer, items, declared);
         };
         let old = OwnTable::of(row.clone())?;
         let new = match own::declared(layer, decl, &row.table, row.version, row.generation) {
@@ -574,6 +576,7 @@ impl SqlStore {
         }
         let next_version = row.version + 1;
         let table = row.table.clone();
+        let mut stale = Vec::new();
         let next = match own::change(&old, &new) {
             Change::Same => {
                 let mut same = old;
@@ -587,6 +590,11 @@ impl SqlStore {
                 return Ok(());
             }
             Change::Added { columns, indexes } => {
+                // A row kept from before has its new columns empty, though the provider would fill them: an index
+                // alone changes no answer.
+                if !columns.is_empty() {
+                    stale = self.items_in(&table)?;
+                }
                 let mut next = new;
                 next.row.version = next_version;
                 let mut steps: Vec<(i64, Step)> = columns
@@ -610,18 +618,60 @@ impl SqlStore {
                 let step = Step::copy(&old.table, &table, Ok).dropping(&dropping);
                 self.records
                     .attach(&next.schema(vec![(next_version, step)])?)?;
-                if layer.starts_with(&format!("{}:", names::source::TYPE))
-                    || layer.starts_with(&format!("{}:", names::source::METADATA))
-                {
-                    self.rescan(&items)?;
-                }
-                declared.rebuilt.extend(items);
+                stale = items;
                 next
             }
         };
         self.put_registry(&next.row)?;
         self.owns.insert(name, next);
+        self.recompute(layer, stale, declared)
+    }
+
+    /// Has what `layer` said about `items` said again: for a `type:` or `metadata:` layer their entries are read
+    /// again by the next scan; every layer's items are added to `declared.rebuilt`, for its enricher's jobs.
+    fn recompute(&self, layer: &str, items: Vec<String>, declared: &mut Declared) -> Result<()> {
+        if layer.starts_with(&format!("{}:", names::source::TYPE))
+            || layer.starts_with(&format!("{}:", names::source::METADATA))
+        {
+            self.rescan(&items)?;
+        }
+        declared.rebuilt.extend(items);
         Ok(())
+    }
+
+    /// The items `layer` has said something about, in order: those it holds a record of, and those a job of its task
+    /// finished for.
+    fn layer_items(&self, layer: &str) -> Result<Vec<String>> {
+        let t = &self.tables;
+        self.records.read(|tx| {
+            let mut items: BTreeSet<String> = rows(tx.find(
+                &t.record_layers,
+                &Filter::eq("layer", layer),
+                &Order::by_key(),
+                usize::MAX,
+            )?)
+            .into_iter()
+            .map(|r| r.item)
+            .collect();
+            let done = Filter::eq("task", layer).and(Filter::eq("state", state::DONE));
+            items.extend(
+                rows(tx.find(&t.jobs, &done, &Order::by_key(), usize::MAX)?)
+                    .into_iter()
+                    .map(|j| j.item),
+            );
+            Ok(items.into_iter().collect())
+        })
+    }
+
+    /// The items with rows in the providers' table `table`, in order.
+    fn items_in(&self, table: &str) -> Result<Vec<String>> {
+        self.db()?.read(|tx| {
+            texts(
+                tx,
+                &format!("SELECT DISTINCT item FROM {table} ORDER BY item"),
+                &[],
+            )
+        })
     }
 
     fn put_registry(&self, row: &RecordTable) -> Result<()> {

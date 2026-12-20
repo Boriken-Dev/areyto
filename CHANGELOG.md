@@ -300,6 +300,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A provider's own table new to the catalog, or columns added to one, fill in for the items already catalogued:
+  `records::register` clears the entries of a type's or a metadata provider's items so the next scan reads them
+  again, and queues an enricher's done jobs again at idle priority, as a table made again did. A provider declaring
+  a lower version than the catalog's table, the same declaration opened again, or an index added recompute nothing.
 - An `under` term narrows the map's lines and the graph again with a coqui-db that holds a filter's SQL to a plain
   subset: `facets::under_pattern` escapes `LIKE`'s wildcards with `!` (`facets::UNDER_ESCAPE`), not a backslash.
 - On PostgreSQL, a job put under its own id moves the jobs' id sequence past it, so a new job is no longer given that

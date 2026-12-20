@@ -178,7 +178,9 @@ pub struct RecordTable {
 pub struct Declared {
     /// What a provider should hear: a table kept read-only, a field refused.
     pub notices: Vec<Notice>,
-    /// The items whose rows a table made again dropped: what they said in the layer is to be recomputed.
+    /// The items whose say in the layer is to be recomputed: those whose rows a table made again dropped, those whose
+    /// rows lack the columns just added, and, for a table the catalog did not have, those the layer holds a record of
+    /// or finished a job for.
     pub rebuilt: Vec<String>,
 }
 
@@ -233,9 +235,11 @@ pub trait Store: Send {
 
     /// Declares `layer`'s own tables, as its provider's `describe` lists them, and brings each to its declaration:
     /// a new one made; the same columns kept; columns that may be empty and indexes added; any other change made again
-    /// empty, its rows to be recomputed, when the provider's version is not below the one the table was made for. A
-    /// provider of a lower version writes into the table as it is, or reads it only, with a notice, when its rows no
-    /// longer fit. Tables the call leaves out are kept.
+    /// empty, when the provider's version is not below the one the table was made for. What a table new to the
+    /// catalog, a column added or a table made again leaves without its rows or columns is to be recomputed
+    /// ([`Declared::rebuilt`]); an index added recomputes nothing. A provider of a lower version writes into the
+    /// table as it is, or reads it only, with a notice, when its rows no longer fit. Tables the call leaves out are
+    /// kept.
     fn declare_records(&mut self, layer: &str, decls: &[RecordDecl]) -> Result<Declared>;
 
     /// The providers' own tables the catalog keeps, by name, dropped ones included.

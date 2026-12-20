@@ -13,9 +13,10 @@ use crate::store::Store;
 
 /// Declares every registered provider's own tables with `store` ([`Store::declare_records`]): each content type's as
 /// layer `type:<id>`, each metadata provider's as `metadata:<id>`, each enricher's as `enricher:<id>`. What a table
-/// made again dropped is recomputed: the store clears the entries of a type's or a metadata provider's items so the
-/// next scan reads them again, and an enricher's jobs on those items are queued again at idle priority. Tables of
-/// providers not registered are kept. Answers the notices.
+/// new to the catalog, a column added or a table made again leaves without its rows is recomputed: the store clears
+/// the entries of a type's or a metadata provider's items so the next scan reads them again, and an enricher's done
+/// jobs on those items are queued again at idle priority. A provider declaring a lower version than the catalog's
+/// table recomputes nothing. Tables of providers not registered are kept. Answers the notices.
 ///
 /// # Errors
 ///

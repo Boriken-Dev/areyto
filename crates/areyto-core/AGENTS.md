@@ -103,10 +103,13 @@ pub trait Store: Send {
   table, title, schema, key, indexes, declared, version, generation, shape, dropped }`, kept in `record_tables`; the
   database table `r_<layer>_<record>` in lowercase, a digest added past 63 bytes): a declaration whose table is the
   same is kept; one adding only fields that may be absent or indexes adds them (coqui-db version + 1); any other
-  change makes the table again in generation + 1, its rows and their facet values dropped, the items concerned in
-  `Declared { notices, rebuilt }` and, for a `type:` or `metadata:` layer, their entries' stamps cleared so the next
-  scan reads them again. A declaration older (`version` lower) than the table writes into it when its fields fit, and
-  is read-only otherwise (a notice). A table of a provider not loaded is kept, read and cleared with its items.
+  change makes the table again in generation + 1, its rows and their facet values dropped. The items to recompute
+  are in `Declared { notices, rebuilt }`: for a table new to the catalog, those the layer holds a record of or
+  finished a job for; for columns added, those with rows (an index alone recomputes nothing); for a table made
+  again, those whose rows went. For a `type:` or `metadata:` layer their entries' stamps are cleared so the next
+  scan reads them again. A declaration older (`version` lower) than the table recomputes nothing, writes into it when
+  its fields fit, and is read-only otherwise (a notice). A table of a provider not loaded is kept, read and cleared
+  with its items.
 - `drop_records` deletes a table's rows and its facet values at once and marks it `dropped`; the table and its
   registry row go when the catalog is next opened.
 - `reject` records that a person says a value is wrong: `values` and every query hide it, whoever wrote it, through
@@ -498,8 +501,9 @@ pub fn item_record(store: &dyn Store, providers: &Providers, library: &Library, 
 ```
 
 - `register` declares every registered provider's tables (`describe().records`) under its layer (`type:<id>`,
-  `metadata:<id>`, `enricher:<id>`) and queues an enricher's jobs again on the items a table made again dropped. A
-  server calls it whenever its providers are loaded.
+  `metadata:<id>`, `enricher:<id>`) and queues an enricher's done jobs again, at `IDLE`, on the items `Declared`
+  says to recompute (a new table, columns added, a table made again); the store has already cleared a type's or
+  metadata provider's entries for the next scan. A server calls it whenever its providers are loaded.
 - `item_record` is an item as a slot sees it: `Item::record()`, `facts` the fields of its type's layer, `record` its
   metadata merged in `library`'s order (`pair::ordered`) with each id from the most preferred layer having it.
 

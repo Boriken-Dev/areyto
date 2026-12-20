@@ -12,14 +12,16 @@ use std::sync::Mutex;
 
 use areyto_api::guatiao::library::ProviderError;
 use areyto_api::guatiao::{FromValue, List, Map, Schema, ToValue, Value};
+use areyto_api::kinds::content_type::{ContentTypeInfo, Probe, Probed, Recognition};
 use areyto_api::kinds::enricher::{EnrichInput, Enricher, EnricherInfo, Enrichment, Job};
-use areyto_api::models::{ItemRecord, OwnRows, Record, RecordDecl};
+use areyto_api::models::{IconRef, ItemRecord, OwnRows, Record, RecordDecl};
 use areyto_api::place::{Geometry, PlaceValue};
-use areyto_api::testing::mocks::MockEnricher;
-use areyto_api::{facets::Part, facets::Selector, names};
+use areyto_api::testing::mocks::{MemorySource, MockEnricher};
+use areyto_api::{ByteStream, ContentType, facets::Part, facets::Selector, names};
 use areyto_core::jobs::{Scheduler, priority, state};
 use areyto_core::profile::ComputeProfile;
 use areyto_core::registry::Providers;
+use areyto_core::scan::ScanReport;
 use areyto_core::store::EntryRow;
 use areyto_core::{LayerWrite, SqlStore, Store, parts, records};
 use common::*;
@@ -159,7 +161,11 @@ fn a_providers_table_is_made_added_to_and_made_again_as_its_declaration_changes(
     let added = s
         .declare_records(TYPE, &[decl::<ShotV2>(2)])
         .expect("added");
-    assert!(added.rebuilt.is_empty(), "a column added keeps every row");
+    assert_eq!(
+        added.rebuilt,
+        ["a"],
+        "a column added keeps every row, its new column to fill in"
+    );
     let tables = s.record_tables().expect("the registry");
     assert_eq!(
         (tables[0].version, tables[0].generation, tables[0].declared),
@@ -651,4 +657,260 @@ impl Enricher for Declaring {
             ..Enrichment::default()
         })
     }
+}
+
+/// The mock content type sending a shot row per probe: none at version 0, the first shot table at 1, the second at
+/// 2, and the second with an index on the width at 3.
+struct Tabled {
+    version: u32,
+}
+
+impl ContentType for Tabled {
+    fn describe(&self) -> Result<ContentTypeInfo, ProviderError> {
+        let mut info = index::TestType::new("mock").describe()?;
+        info.records = shot_decls(self.version);
+        Ok(info)
+    }
+
+    fn recognise(&self, probe: Probe) -> Result<Recognition, ProviderError> {
+        index::TestType::new("mock").recognise(probe)
+    }
+
+    fn icon(&self, item: &Map) -> Result<IconRef, ProviderError> {
+        index::TestType::new("mock").icon(item)
+    }
+
+    fn probe(&self, stream: &mut dyn ByteStream) -> Result<Probed, ProviderError> {
+        let mut probed = index::TestType::new("mock").probe(stream)?;
+        probed.own = shot_rows(self.version);
+        Ok(probed)
+    }
+}
+
+/// An enricher sending a shot row per run, versioned as [`Tabled`].
+struct Filling {
+    version: u32,
+}
+
+impl Enricher for Filling {
+    fn describe(&self) -> Result<EnricherInfo, ProviderError> {
+        let mut info = MockEnricher.describe()?;
+        info.id = "filling".to_string();
+        info.records = shot_decls(self.version);
+        Ok(info)
+    }
+
+    fn enrich(&self, job: Job, input: &mut dyn EnrichInput) -> Result<Enrichment, ProviderError> {
+        let _ = (job, input);
+        Ok(Enrichment {
+            own: shot_rows(self.version),
+            ..Enrichment::default()
+        })
+    }
+}
+
+const FILLING: &str = "enricher:filling";
+
+fn shot_decls(version: u32) -> Vec<RecordDecl> {
+    match version {
+        0 => Vec::new(),
+        1 => vec![decl::<ShotV1>(1)],
+        2 => vec![decl::<ShotV2>(2)],
+        _ => vec![decl::<ShotV2>(version).index(&["width"])],
+    }
+}
+
+fn shot_rows(version: u32) -> Vec<OwnRows> {
+    match version {
+        0 => Vec::new(),
+        1 => vec![OwnRows::of("shot", &[filled_v1()]).expect("rows")],
+        _ => vec![OwnRows::of("shot", &[filled_v2()]).expect("rows")],
+    }
+}
+
+fn filled_v1() -> ShotV1 {
+    ShotV1 {
+        camera: None,
+        width: Some(7),
+    }
+}
+
+fn filled_v2() -> ShotV2 {
+    ShotV2 {
+        camera: None,
+        width: Some(7),
+        height: Some(5),
+    }
+}
+
+/// The memory source, the shot-sending type at `type_version` and the enricher at `enricher_version`.
+fn tabled(src: &MemorySource, type_version: u32, enricher_version: u32) -> Providers {
+    let mut providers = Providers::default();
+    providers
+        .add_source(index::SOURCE, Arc::new(src.clone()))
+        .expect("the source");
+    providers
+        .add_content_type(
+            Arc::new(Tabled {
+                version: type_version,
+            }),
+            0,
+        )
+        .expect("the type");
+    providers
+        .add_enricher(Arc::new(Filling {
+            version: enricher_version,
+        }))
+        .expect("the enricher");
+    providers
+}
+
+/// `task`'s queued jobs: item and priority.
+fn queued(s: &SqlStore, task: &str) -> Vec<(String, i32)> {
+    s.jobs(Some(state::QUEUED))
+        .expect("jobs")
+        .into_iter()
+        .filter(|j| j.task == task)
+        .map(|j| (j.item, j.priority))
+        .collect()
+}
+
+/// Scans `src` with `providers` and runs every job, idle ones included; answers the scan.
+fn scan_and_run(s: &mut SqlStore, providers: &Providers) -> ScanReport {
+    let report = index::run_scan(s, providers, &index::library());
+    let scheduler = Scheduler::new(ComputeProfile::default());
+    scheduler
+        .queue_new(s, providers, &report.new)
+        .expect("queued");
+    scheduler.run(s, providers, true).expect("ran");
+    report
+}
+
+#[test]
+fn a_types_table_new_to_the_catalog_fills_in_for_the_items_scanned_before() {
+    let src = index::source(&[("a.mock", "red fox")]);
+    let db = TempDb::new("records-new-type-table");
+    let mut s = db.open();
+    let before = tabled(&src, 0, 0);
+    records::register(&mut s, &before).expect("registered");
+    scan_and_run(&mut s, &before);
+    let item = index::id_of(&s, "a.mock");
+    assert!(shots::<ShotV1>(&s, &item, TYPE).is_empty());
+
+    let after = tabled(&src, 1, 0);
+    records::register(&mut s, &after).expect("registered with the table");
+    let rescan = scan_and_run(&mut s, &after);
+    assert_eq!(
+        rescan.changed,
+        core::slice::from_ref(&item),
+        "its entry is read again"
+    );
+    assert_eq!(shots::<ShotV1>(&s, &item, TYPE), [filled_v1()]);
+    drop(s);
+
+    let mut s = db.open();
+    records::register(&mut s, &after).expect("opened again");
+    let again = index::run_scan(&mut s, &after, &index::library());
+    assert!(
+        again.changed.is_empty(),
+        "the same declaration reads nothing again"
+    );
+    assert_eq!(again.unchanged, 1);
+}
+
+#[test]
+fn an_enrichers_table_new_to_the_catalog_queues_its_done_jobs_again() {
+    let src = index::source(&[("a.mock", "red fox")]);
+    let db = TempDb::new("records-new-enricher-table");
+    let mut s = db.open();
+    let before = tabled(&src, 0, 0);
+    records::register(&mut s, &before).expect("registered");
+    scan_and_run(&mut s, &before);
+    let item = index::id_of(&s, "a.mock");
+    assert!(shots::<ShotV1>(&s, &item, FILLING).is_empty());
+
+    let after = tabled(&src, 0, 1);
+    records::register(&mut s, &after).expect("registered with the table");
+    assert_eq!(queued(&s, FILLING), [(item.clone(), priority::IDLE)]);
+    Scheduler::new(ComputeProfile::default())
+        .run(&mut s, &after, true)
+        .expect("ran");
+    assert_eq!(shots::<ShotV1>(&s, &item, FILLING), [filled_v1()]);
+    drop(s);
+
+    let mut s = db.open();
+    records::register(&mut s, &after).expect("opened again");
+    assert!(
+        queued(&s, FILLING).is_empty(),
+        "the same declaration queues nothing"
+    );
+}
+
+#[test]
+fn columns_added_fill_in_for_the_rows_kept_and_an_index_alone_recomputes_nothing() {
+    let src = index::source(&[("a.mock", "red fox")]);
+    let mut s = store();
+    let first = tabled(&src, 1, 1);
+    records::register(&mut s, &first).expect("registered");
+    scan_and_run(&mut s, &first);
+    let item = index::id_of(&s, "a.mock");
+    assert_eq!(shots::<ShotV1>(&s, &item, TYPE), [filled_v1()]);
+
+    let grown = tabled(&src, 2, 2);
+    records::register(&mut s, &grown).expect("registered with a column added");
+    assert_eq!(queued(&s, FILLING), [(item.clone(), priority::IDLE)]);
+    let rescan = scan_and_run(&mut s, &grown);
+    assert_eq!(
+        rescan.changed,
+        core::slice::from_ref(&item),
+        "its entry is read again"
+    );
+    assert_eq!(shots::<ShotV2>(&s, &item, TYPE), [filled_v2()]);
+    assert_eq!(shots::<ShotV2>(&s, &item, FILLING), [filled_v2()]);
+
+    let indexed = tabled(&src, 3, 3);
+    records::register(&mut s, &indexed).expect("registered with an index added");
+    assert!(queued(&s, FILLING).is_empty(), "an index changes no answer");
+    let again = index::run_scan(&mut s, &indexed, &index::library());
+    assert!(again.changed.is_empty(), "{:?}", again.changed);
+    assert!(
+        s.record_tables()
+            .expect("the registry")
+            .iter()
+            .all(|t| t.declared == 3),
+        "each table is the third declaration's"
+    );
+}
+
+#[test]
+fn only_the_node_declaring_the_higher_version_recomputes() {
+    let src = index::source(&[("a.mock", "red fox")]);
+    let db = TempDb::new("records-older-node");
+    let mut s = db.open();
+    let before = tabled(&src, 0, 0);
+    records::register(&mut s, &before).expect("registered");
+    scan_and_run(&mut s, &before);
+    let item = index::id_of(&s, "a.mock");
+
+    let newer = tabled(&src, 2, 2);
+    records::register(&mut s, &newer).expect("the newer node");
+    assert_eq!(queued(&s, FILLING), [(item.clone(), priority::IDLE)]);
+    let rescan = scan_and_run(&mut s, &newer);
+    assert_eq!(rescan.changed, core::slice::from_ref(&item));
+    assert_eq!(shots::<ShotV2>(&s, &item, TYPE), [filled_v2()]);
+    assert_eq!(shots::<ShotV2>(&s, &item, FILLING), [filled_v2()]);
+
+    let mut older_node = db.open();
+    let older = tabled(&src, 1, 1);
+    let notices = records::register(&mut older_node, &older).expect("the older node");
+    assert!(notices.is_empty(), "{notices:?}");
+    assert!(queued(&older_node, FILLING).is_empty());
+    assert!(older_node.stale(&item).expect("stale").is_empty());
+    let again = index::run_scan(&mut older_node, &older, &index::library());
+    assert!(again.changed.is_empty(), "{:?}", again.changed);
+    assert_eq!(
+        shots::<ShotV2>(&older_node, &item, TYPE),
+        [filled_v2()],
+        "the newer node's rows stand"
+    );
 }
