@@ -285,6 +285,10 @@ fn values_of_layer(item: &str, source: &str) -> Filter {
 }
 
 /// The items `q` answers, as a filter on a table's `item` column.
+#[expect(
+    deprecated,
+    reason = "a subquery written in SQL, which only in_select takes"
+)]
 fn answered(q: &Compiled) -> Filter {
     Filter::in_select("item", &numbered(&q.sql), q.params.iter().cloned())
 }
@@ -1661,6 +1665,10 @@ impl Store for SqlStore {
             .write(|tx| put_parts_in(tx, t, owns, parent, layer, parts).map(|(new, _)| new))
     }
 
+    #[expect(
+        deprecated,
+        reason = "a subquery written in SQL, which only in_select takes"
+    )]
     fn parts(&self, item: &str) -> Result<Vec<Item>> {
         let t = &self.tables;
         let mut parts: Vec<Item> = self.records.read(|tx| -> Result<Vec<Item>> {
@@ -1711,6 +1719,10 @@ impl Store for SqlStore {
         })
     }
 
+    #[expect(
+        deprecated,
+        reason = "a subquery written in SQL, which only in_select takes"
+    )]
     fn values(&self, item: &str) -> Result<Vec<FacetValue>> {
         let t = &self.tables;
         let standing = format!("SELECT {ROW_ID} FROM effective WHERE item = $1");
