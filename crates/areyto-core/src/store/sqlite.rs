@@ -13,11 +13,6 @@ pub type SqliteStore = crate::store::sql::SqlStore;
 
 pub(crate) const SCHEMA: &str = r"
 CREATE TABLE IF NOT EXISTS records (item TEXT NOT NULL, layer TEXT NOT NULL, record BLOB NOT NULL, PRIMARY KEY (item, layer));
-CREATE TABLE IF NOT EXISTS jobs (
-    id INTEGER PRIMARY KEY, item TEXT NOT NULL, task TEXT NOT NULL, state TEXT NOT NULL, priority INTEGER NOT NULL,
-    job BLOB NOT NULL, node TEXT, lease_until INTEGER);
-CREATE INDEX IF NOT EXISTS jobs_state ON jobs (state, priority);
-CREATE INDEX IF NOT EXISTS jobs_lease ON jobs (state, lease_until);
 CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY AUTOINCREMENT, audience TEXT NOT NULL, event BLOB NOT NULL, at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS events_at ON events (at);
@@ -55,6 +50,9 @@ CREATE TABLE IF NOT EXISTS facet_values (
 CREATE TABLE IF NOT EXISTS times (
     id INTEGER, item TEXT NOT NULL, source TEXT NOT NULL, reason TEXT NOT NULL, start INTEGER NOT NULL, stop INTEGER,
     value BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS jobs (
+    id INTEGER PRIMARY KEY, item TEXT NOT NULL, task TEXT NOT NULL, state TEXT NOT NULL, priority INTEGER NOT NULL,
+    job BLOB NOT NULL, node TEXT, lease_until INTEGER);
 ";
 
 /// Version 3's step: the events table made again with its event as bytes, its rows dropped. SQLite cannot change a
@@ -93,7 +91,7 @@ pub(crate) fn add_missing(location: &Location) -> Result<()> {
             tx.batch(TEXT_ROWS)?;
         }
         // An unversioned catalog runs no schema step, so its record tables' copies find their tables here instead.
-        if has_table(tx, "items")? && !has_table(tx, VERSION_TABLE)? {
+        if (has_table(tx, "items")? || has_table(tx, "jobs")?) && !has_table(tx, VERSION_TABLE)? {
             tx.batch(tables::SQLITE_BLOBS)?;
             tx.batch(MOVED)?;
         }

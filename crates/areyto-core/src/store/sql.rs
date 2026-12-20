@@ -2,13 +2,13 @@
 //! search for text, a spatial index for places.
 //!
 //! Items, entities, relations, places, links, people's state, stale marks, collections and their members, nodes,
-//! playlists, settings, facet definitions, people's records, entries, the audit, leases, facet values and times are
-//! kept through coqui-db's records, their models' fields as typed columns. Jobs, providers' records and events are
-//! kept in SQL, each model whole beside its indexed columns in Guatiao's wire encoding, so what is read back is what
-//! was written. A query compiles to one compound `SELECT` of item ids (`INTERSECT` for `all`, `UNION`
+//! playlists, settings, facet definitions, people's records, entries, the audit, leases, facet values, times and jobs
+//! are kept through coqui-db's records, their models' fields as typed columns. Providers' records and events are kept
+//! in SQL, each model whole beside its indexed columns in Guatiao's wire encoding, so what is read back is what was
+//! written. A query compiles to one compound `SELECT` of item ids (`INTERSECT` for `all`, `UNION`
 //! within `any`,
 //! `EXCEPT` for `not`), which the counts, views, clusters, histogram and graph reuse as a subquery. A statement is
-//! written once where both databases read it alike; text search, places, clusters and row locks differ by dialect.
+//! written once where both databases read it alike; text search, places and clusters differ by dialect.
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use core::any::Any;
@@ -39,8 +39,8 @@ use crate::playlists::Playlist;
 use crate::query::{Query, Term, field, op};
 use crate::state::UserState;
 use crate::store::tables::{
-    self, AUDIT_ID, AccessRevision, AccessRow, LeaseRow, Member, PlaceRow, ROW_ID, RelationRow,
-    Setting, StaleRow, Tables, TimeRow, ValueRow, column, rejected,
+    self, AUDIT_ID, AccessRevision, AccessRow, JOB_ID, LeaseRow, Member, PlaceRow, ROW_ID,
+    RelationRow, Setting, StaleRow, Tables, TimeRow, ValueRow, column, rejected,
 };
 use crate::store::{
     AccessChange, AccessRecord, AccessRecords, EVENTS_CHANNEL, EntryRow, EventRow, FacetCount,
@@ -97,21 +97,6 @@ fn decode_value(bytes: &[u8]) -> Result<Value> {
 /// The model kept whole in column `index`.
 fn decoded<T: FromValue>(row: &Row, index: usize) -> Result<T> {
     decode(&row.bytes(index)?)
-}
-
-/// The model the first row holds in its first column, if any row.
-fn one<T: FromValue>(tx: &mut Transaction<'_>, sql: &str, params: &[Sql]) -> Result<Option<T>> {
-    tx.query_opt(sql, params)?
-        .map(|row| decoded(&row, 0))
-        .transpose()
-}
-
-/// The models every row holds in its first column.
-fn all<T: FromValue>(tx: &mut Transaction<'_>, sql: &str, params: &[Sql]) -> Result<Vec<T>> {
-    tx.query(sql, params)?
-        .iter()
-        .map(|row| decoded(row, 0))
-        .collect()
 }
 
 /// The first column of every row, as text.
@@ -171,25 +156,6 @@ fn upsert(table: &str, keys: &[&str], columns: &[&str]) -> String {
     )
 }
 
-/// How a statement keeps the rows it read from other writers until it commits. SQLite's IMMEDIATE transaction holds
-/// the whole database's write lock already.
-fn row_lock(dialect: Dialect) -> &'static str {
-    if dialect == Dialect::Sqlite {
-        ""
-    } else {
-        " FOR UPDATE"
-    }
-}
-
-/// As [`row_lock`], passing over rows another transaction holds rather than waiting for them.
-fn skip_locked(dialect: Dialect) -> &'static str {
-    if dialect == Dialect::Sqlite {
-        ""
-    } else {
-        " FOR UPDATE SKIP LOCKED"
-    }
-}
-
 fn event_row(row: &Row) -> Result<EventRow> {
     Ok(EventRow {
         id: row.int(0)?,
@@ -233,8 +199,8 @@ fn schema() -> Result<Schema> {
                 .postgres(tables::POSTGRES_BLOBS),
         )
         // Version 6 keeps items, entities, relations, places, links, people's state, stale marks, collections'
-        // members, leases, facet values and times as records, copied into columns the same way; a catalog older than
-        // one of them gains it empty here, and facet values and times gain the number they are copied under.
+        // members, leases, facet values, times and jobs as records, copied into columns the same way; a catalog older
+        // than one of them gains it empty here, and facet values and times gain the number they are copied under.
         .step(
             6,
             Text::new().sqlite(sqlite::MOVED).postgres(postgres::MOVED),
@@ -360,64 +326,31 @@ impl<E> From<Error> for Stopped<E> {
     }
 }
 
-/// Writes `job` under its id, with its claim columns.
-fn write_job(tx: &mut Transaction<'_>, job: &Job) -> Result<()> {
-    tx.execute(
-        &upsert(
-            "jobs",
-            &["id"],
-            &[
-                "id",
-                "item",
-                "task",
-                "state",
-                "priority",
-                "job",
-                "node",
-                "lease_until",
-            ],
-        ),
-        &[
-            Sql::from(job.id),
-            Sql::from(job.item.as_str()),
-            Sql::from(job.task.as_str()),
-            Sql::from(job.state.as_str()),
-            Sql::from(job.priority),
-            encode(job)?,
-            Sql::from(job.node.as_deref()),
-            Sql::from(job.lease_until),
-        ],
-    )?;
-    Ok(())
+/// The queue's order: higher priority first, then the order jobs were added in.
+fn by_priority() -> Order {
+    Order::desc("priority").then_asc(JOB_ID)
 }
 
-/// Writes `job` over its row only while that row is still in state `was`; whether it was.
-fn update_job_if(tx: &mut Transaction<'_>, job: &Job, was: &str) -> Result<bool> {
-    let changed = tx.execute(
-        "UPDATE jobs SET item = $2, task = $3, state = $4, priority = $5, job = $6, node = $7, lease_until = $8 \
-         WHERE id = $1 AND state = $9",
-        &[
-            Sql::from(job.id),
-            Sql::from(job.item.as_str()),
-            Sql::from(job.task.as_str()),
-            Sql::from(job.state.as_str()),
-            Sql::from(job.priority),
-            encode(job)?,
-            Sql::from(job.node.as_deref()),
-            Sql::from(job.lease_until),
-            Sql::from(was),
-        ],
-    )?;
-    Ok(changed > 0)
+/// Writes `job` over its row as `stored` read it; whether it was written. A row another writer changed since is left
+/// to it.
+fn update_job_if(
+    tx: &mut RecordTx<'_>,
+    t: &Tables,
+    stored: &Stored<Job>,
+    job: &Job,
+) -> Result<bool> {
+    match tx.update_if(&t.jobs, &[Sql::from(job.id)], stored.revision, job) {
+        Ok(_) => Ok(true),
+        Err(e) if is_conflict(&e) => Ok(false),
+        Err(e) => Err(Error::from(e)),
+    }
 }
 
-/// The job `id` when `node` holds it running, its row kept from other writers until the transaction ends.
-fn held(tx: &mut Transaction<'_>, id: i64, node: &str) -> Result<Option<Job>> {
-    let sql = format!(
-        "SELECT job FROM jobs WHERE id = $1 AND state = $2 AND node = $3{}",
-        row_lock(tx.dialect())
-    );
-    one(tx, &sql, params![id, state::RUNNING, node])
+/// The job `id` as read, when `node` holds it running.
+fn held(tx: &mut RecordTx<'_>, t: &Tables, id: i64, node: &str) -> Result<Option<Stored<Job>>> {
+    Ok(tx.get(&t.jobs, &[Sql::from(id)])?.filter(|stored| {
+        stored.row.state == state::RUNNING && stored.row.node.as_deref() == Some(node)
+    }))
 }
 
 fn text(value: &str) -> Sql {
@@ -1001,9 +934,7 @@ fn remove_in(tx: &mut RecordTx<'_>, t: &Tables, id: &str) -> Result<()> {
         } else {
             sql.execute("DELETE FROM texts WHERE item = $1", params![id])?;
         }
-        for table in ["records", "jobs"] {
-            sql.execute(&format!("DELETE FROM {table} WHERE item = $1"), params![id])?;
-        }
+        sql.execute("DELETE FROM records WHERE item = $1", params![id])?;
         Ok(())
     })?;
     let of_item = Filter::eq("item", id);
@@ -1015,6 +946,7 @@ fn remove_in(tx: &mut RecordTx<'_>, t: &Tables, id: &str) -> Result<()> {
     tx.delete_where(&t.stale, &of_item)?;
     tx.delete_where(&t.members, &of_item)?;
     tx.delete_where(&t.user_state, &of_item)?;
+    tx.delete_where(&t.jobs, &of_item)?;
     tx.delete(&t.items, &[Sql::from(id)])?;
     Ok(())
 }
@@ -1696,51 +1628,35 @@ impl Store for SqlStore {
     }
 
     fn put_job(&mut self, job: &Job) -> Result<i64> {
-        self.db()?.write(|tx| {
-            let id = if job.id == 0 {
-                tx.query_opt(
-                    "INSERT INTO jobs (item, task, state, priority, job) VALUES ($1, $2, $3, $4, $5) RETURNING id",
-                    &[
-                        Sql::from(job.item.as_str()),
-                        Sql::from(job.task.as_str()),
-                        Sql::from(job.state.as_str()),
-                        Sql::from(job.priority),
-                        Sql::Bytes(Vec::new()),
-                    ],
-                )?
-                .ok_or_else(|| Error::Invalid("a job was stored without an id".to_string()))?
-                .int(0)?
+        let t = &self.tables;
+        // A job under an id of its own keeps it, and the ids the database gives later are past it.
+        self.records.write(|tx| {
+            if job.id == 0 {
+                Ok(tx.insert_assigned(&t.jobs, job)?.key)
             } else {
-                job.id
-            };
-            write_job(tx, &Job { id, ..job.clone() })?;
-            if job.id != 0 && tx.dialect() == Dialect::Postgres {
-                // An identity column's sequence never looks at the rows: moved past an id written by hand, so a new
-                // job is not given it. SQLite gives the largest id plus one.
-                tx.execute(
-                    "SELECT setval(pg_get_serial_sequence('jobs', 'id'), $1) WHERE $1 > \
-                     COALESCE(pg_sequence_last_value(pg_get_serial_sequence('jobs', 'id')::regclass), 0)",
-                    params![id],
-                )?;
+                tx.put(&t.jobs, job)?;
+                Ok(job.id)
             }
-            Ok(id)
         })
     }
 
     fn jobs(&self, state: Option<&str>) -> Result<Vec<Job>> {
-        self.db()?.read(|tx| {
-            all(
-                tx,
-                "SELECT job FROM jobs WHERE CAST($1 AS TEXT) IS NULL OR state = CAST($1 AS TEXT) \
-                 ORDER BY priority DESC, id",
-                params![state],
-            )
+        let t = &self.tables;
+        let filter = state.map_or_else(Filter::all, |state| Filter::eq("state", state));
+        self.records.read(|tx| {
+            Ok(rows(tx.find(
+                &t.jobs,
+                &filter,
+                &by_priority(),
+                usize::MAX,
+            )?))
         })
     }
 
     fn job(&self, id: i64) -> Result<Option<Job>> {
-        self.db()?
-            .read(|tx| one(tx, "SELECT job FROM jobs WHERE id = $1", params![id]))
+        let t = &self.tables;
+        self.records
+            .read(|tx| Ok(tx.get(&t.jobs, &[Sql::from(id)])?.map(|stored| stored.row)))
     }
 
     fn duplicates(&self) -> Result<Vec<Vec<String>>> {
@@ -1920,42 +1836,48 @@ impl Store for SqlStore {
         limit: usize,
         idle: bool,
     ) -> Result<Vec<Job>> {
-        self.db()?.write(|tx| {
-            let now = now_ms(tx)?;
-            // On PostgreSQL another claimer's rows are passed over, not waited for; each row this one locks stays
-            // its own until it commits, and every write below rechecks the state it read.
-            let lock = skip_locked(tx.dialect());
-            let lapsed: Vec<Job> = all(
-                tx,
-                &format!(
-                    "SELECT job FROM jobs WHERE state = $1 AND (lease_until IS NULL OR lease_until < $2){lock}"
-                ),
-                params![state::RUNNING, now],
+        let t = &self.tables;
+        self.records.write(|tx| {
+            let now = now_ms_in(tx)?;
+            // Every write is made over the row as read: a job another claimer took since is passed over. Writers of
+            // the jobs queue on the table from their first write, so none crosses another on a row.
+            let lapsed = tx.find(
+                &t.jobs,
+                &Filter::eq("state", state::RUNNING)
+                    .and(Filter::is_null("lease_until").or(Filter::lt("lease_until", now))),
+                &Order::by_key(),
+                usize::MAX,
             )?;
-            for mut job in lapsed {
-                job.state = state::QUEUED.to_string();
-                job.node = None;
-                job.lease_until = None;
-                update_job_if(tx, &job, state::RUNNING)?;
+            for stored in &lapsed {
+                let queued = Job {
+                    state: state::QUEUED.to_string(),
+                    node: None,
+                    lease_until: None,
+                    ..stored.row.clone()
+                };
+                update_job_if(tx, t, stored, &queued)?;
             }
-            let queued: Vec<Job> = all(
-                tx,
-                &format!("SELECT job FROM jobs WHERE state = $1 ORDER BY priority DESC, id{lock}"),
-                params![state::QUEUED],
+            let queued = tx.find(
+                &t.jobs,
+                &Filter::eq("state", state::QUEUED),
+                &by_priority(),
+                usize::MAX,
             )?;
-            let busy: BTreeSet<(String, String)> = tx
-                .query(
+            let busy: BTreeSet<(String, String)> = in_sql(tx, |sql| {
+                sql.query(
                     "SELECT item, task FROM jobs WHERE state IN ($1, $2)",
                     params![state::QUEUED, state::RUNNING],
                 )?
                 .iter()
                 .map(|row| Ok((row.text(0)?, row.text(1)?)))
-                .collect::<Result<_>>()?;
+                .collect()
+            })?;
             let mut claimed = Vec::new();
-            for mut job in queued {
+            for stored in &queued {
                 if claimed.len() >= limit {
                     break;
                 }
+                let job = &stored.row;
                 let waits = job
                     .requires
                     .iter()
@@ -1963,12 +1885,15 @@ impl Store for SqlStore {
                 if (job.priority <= priority::IDLE && !idle) || waits || !node.meets(&job.needs) {
                     continue;
                 }
-                job.state = state::RUNNING.to_string();
-                job.node = Some(node.id.clone());
-                job.lease_until = Some(now.saturating_add(millis(lease)));
-                job.attempts += 1;
-                if update_job_if(tx, &job, state::QUEUED)? {
-                    claimed.push(job);
+                let running = Job {
+                    state: state::RUNNING.to_string(),
+                    node: Some(node.id.clone()),
+                    lease_until: Some(now.saturating_add(millis(lease))),
+                    attempts: job.attempts + 1,
+                    ..job.clone()
+                };
+                if update_job_if(tx, t, stored, &running)? {
+                    claimed.push(running);
                 }
             }
             Ok(claimed)
@@ -1976,26 +1901,31 @@ impl Store for SqlStore {
     }
 
     fn renew(&mut self, id: i64, node: &str, lease: Duration) -> Result<bool> {
-        self.db()?.write(|tx| {
-            let Some(mut job) = held(tx, id, node)? else {
+        let t = &self.tables;
+        self.records.write(|tx| {
+            let Some(stored) = held(tx, t, id, node)? else {
                 return Ok(false);
             };
-            job.lease_until = Some(now_ms(tx)?.saturating_add(millis(lease)));
-            update_job_if(tx, &job, state::RUNNING)
+            let renewed = Job {
+                lease_until: Some(now_ms_in(tx)?.saturating_add(millis(lease))),
+                ..stored.row.clone()
+            };
+            update_job_if(tx, t, &stored, &renewed)
         })
     }
 
     fn finish(&mut self, job: &Job, node: &str) -> Result<bool> {
-        self.db()?.write(|tx| {
-            if held(tx, job.id, node)?.is_none() {
+        let t = &self.tables;
+        self.records.write(|tx| {
+            let Some(stored) = held(tx, t, job.id, node)? else {
                 return Ok(false);
-            }
+            };
             let ended = Job {
                 node: Some(node.to_string()),
                 lease_until: None,
                 ..job.clone()
             };
-            update_job_if(tx, &ended, state::RUNNING)
+            update_job_if(tx, t, &stored, &ended)
         })
     }
 

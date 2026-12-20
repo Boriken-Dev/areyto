@@ -651,6 +651,62 @@ fn jobs_keep_every_field_in_every_state() {
     assert_eq!(s.job(replaced.id).expect("read"), Some(replaced));
 }
 
+/// A job is a column per field, the claim's and the lease's among them; what nests (what it needs of a device, the
+/// tasks it waits on) is one column in Guatiao's wire encoding.
+#[test]
+fn a_job_is_kept_a_column_per_field() {
+    let db = TempDb::new("job-columns");
+    let mut s = db.open();
+    let job = full_job("a", state::RUNNING);
+    let id = s.put_job(&job).expect("a job");
+    let row = db
+        .raw()
+        .read_one(
+            "SELECT item, task, device, state, priority, attempts, model_version, reason, needs_devices, \
+             needs_source, needs_interface, needs_network, needs_converter, requires, node, lease_until \
+             FROM jobs WHERE id = $1",
+            &[coqui_db::Value::from(id)],
+        )
+        .expect("its columns")
+        .pop()
+        .expect("its row");
+    let needs = &job.needs;
+    assert_eq!(row.text(0).expect("item"), job.item);
+    assert_eq!(row.text(1).expect("task"), job.task);
+    assert_eq!(row.opt_text(2).expect("device"), job.device);
+    assert_eq!(row.text(3).expect("state"), job.state);
+    assert_eq!(row.int(4).expect("priority"), i64::from(job.priority));
+    assert_eq!(row.int(5).expect("attempts"), i64::from(job.attempts));
+    assert_eq!(row.opt_text(6).expect("model version"), job.model_version);
+    assert_eq!(row.opt_text(7).expect("reason"), job.reason);
+    let devices: Vec<String> =
+        areyto_core::wire::decode(&row.bytes(8).expect("devices")).expect("a list");
+    assert_eq!(devices, needs.devices);
+    assert_eq!(row.opt_text(9).expect("source"), needs.source);
+    assert_eq!(row.opt_text(10).expect("interface"), needs.interface);
+    assert_eq!(row.opt_text(11).expect("network"), needs.network);
+    assert_eq!(row.opt_text(12).expect("converter"), needs.converter);
+    let requires: Vec<String> =
+        areyto_core::wire::decode(&row.bytes(13).expect("requires")).expect("a list");
+    assert_eq!(requires, job.requires);
+    assert_eq!(row.opt_text(14).expect("node"), job.node);
+    assert_eq!(row.opt_int(15).expect("lease"), job.lease_until);
+    assert_eq!(s.job(id).expect("read"), Some(Job { id, ..job }));
+}
+
+/// The id of a job that is gone, the largest among them, is never given to another.
+#[test]
+fn a_removed_job_s_id_is_never_given_again() {
+    let mut s = store();
+    add(&mut s, &["a", "b"]);
+    s.put_job(&empty_job("a", state::QUEUED)).expect("a job");
+    let last = s.put_job(&empty_job("b", state::QUEUED)).expect("a job");
+    s.remove_item("b").expect("removed, with its job");
+    assert_eq!(s.job(last).expect("read"), None);
+    let next = s.put_job(&empty_job("a", state::QUEUED)).expect("a job");
+    assert!(next > last, "{next} follows the removed {last}");
+}
+
 #[test]
 fn a_claim_finish_and_renewal_keep_the_job_as_answered() {
     let mut s = store();

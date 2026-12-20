@@ -16,6 +16,7 @@ use coqui_db::records::{ColumnKind, Filter, RecordSchema, Step, Table};
 use coqui_db::{Dialect, Text};
 
 use crate::collections::Collection;
+use crate::jobs::Job;
 use crate::model::Item;
 use crate::nodes::Node;
 use crate::pair::MetaLink;
@@ -29,7 +30,7 @@ use crate::{Result, wire};
 const NAME: &str = "areyto-catalog";
 
 /// The record tables' version: 1 is the first layout in columns; 2 adds items, entities, relations, places, links,
-/// people's state, stale marks, collections' members, leases, facet values and times.
+/// people's state, stale marks, collections' members, leases, facet values, times and jobs.
 const VERSION: i64 = 2;
 
 /// The names the query's SQL reads that records make of a nested field: `<field>_<field of it>`.
@@ -225,10 +226,15 @@ pub(crate) struct Tables {
     pub leases: Table<LeaseRow>,
     pub facet_values: Table<ValueRow>,
     pub times: Table<TimeRow>,
+    /// Jobs by their own id, which the database assigns: what a job needs a column per field.
+    pub jobs: Table<Job>,
 }
 
 /// The audit's key column.
 pub(crate) const AUDIT_ID: &str = "id";
+
+/// The jobs' key: the job's own id.
+pub(crate) const JOB_ID: &str = "id";
 
 /// The key column of relations, places, facet values and times: a number the database assigns, in the order rows are
 /// written.
@@ -287,14 +293,22 @@ impl Tables {
                 .flatten("time")
                 .index(&["item", column::TIME_SOURCE])
                 .index(&[column::TIME_START]),
+            // The queue by priority and the claims by when they lapse, as a claim reads them; an item's jobs go
+            // with it.
+            jobs: Table::new::<Job>("jobs")
+                .assigned_key_field(JOB_ID)
+                .flatten("needs")
+                .index(&["state", "priority"])
+                .index(&["state", "lease_until"])
+                .index(&["item"]),
         }
     }
 
     /// The record tables' schema. A catalog that holds any of these tables but has never been opened
     /// with records starts at version 0, the layout of whole-model blobs: each blob table is copied into its columns,
     /// and `entries` and `access_revisions`, whose columns were already the model's, are taken as they are. Version 2
-    /// copies the tables version 1 left in SQL the same way; `stale`, `members` and `leases`, whose columns were
-    /// already their rows', are copied as they are.
+    /// copies the tables version 1 left in SQL the same way, jobs keeping their ids; `stale`, `members` and
+    /// `leases`, whose columns were already their rows', are copied as they are.
     pub(crate) fn schema(&self) -> Result<RecordSchema> {
         Ok(RecordSchema::builder(NAME, VERSION)
             .table(&self.nodes)
@@ -317,6 +331,7 @@ impl Tables {
             .table(&self.leases)
             .table(&self.facet_values)
             .table(&self.times)
+            .table(&self.jobs)
             .objects(
                 Text::new()
                     .sqlite(SQLITE_OBJECTS)
@@ -345,6 +360,7 @@ impl Tables {
                     "leases",
                     "facet_values",
                     "times",
+                    "jobs",
                 ],
             )
             .step(
@@ -479,6 +495,14 @@ impl Tables {
                     time,
                 )
                 .dropping(&["times_item", "times_start"]),
+            )
+            .step(
+                2,
+                Step::copy(
+                    &Table::new::<JobBlob>("jobs").key_column(JOB_ID, ColumnKind::Int),
+                    "jobs",
+                    job,
+                ),
             )
             .build()?)
     }
@@ -669,6 +693,16 @@ struct TimeBlob {
     value: Bytes,
 }
 
+#[expect(
+    dead_code,
+    reason = "declares the columns a copy reads; it reads each row as a map"
+)]
+#[derive(Schema)]
+#[map(crate = ::areyto_api::guatiao)]
+struct JobBlob {
+    job: Bytes,
+}
+
 /// Field `name` of an old row, as `T`.
 fn field<T: FromValue>(old: &Value, name: &str) -> core::result::Result<T, MapError> {
     let row: &Map = old.try_as_ref().ok_or_else(|| MapError::BadValue {
@@ -771,6 +805,16 @@ fn time(old: Value) -> core::result::Result<Value, MapError> {
         time: decoded(&old, "value")?,
     };
     as_row(&row, "value")
+}
+
+/// A job as its blob kept it, under the id its row was kept by: the copy carries that id across by position, so
+/// the record leaves it 0.
+fn job(old: Value) -> core::result::Result<Value, MapError> {
+    let row = Job {
+        id: 0,
+        ..decoded(&old, "job")?
+    };
+    as_row(&row, "job")
 }
 
 /// The indexes and the view of facet values made beside the record tables on SQLite: values by facet and text, and
@@ -904,6 +948,10 @@ mod tests {
                 times.contains(&name),
                 "times has no column {name}: {times:?}"
             );
+        }
+        let jobs = names(&t.jobs);
+        for name in [JOB_ID, "item", "task", "state"] {
+            assert!(jobs.contains(&name), "jobs has no column {name}: {jobs:?}");
         }
         let relations = names(&t.relations);
         for name in [ROW_ID, "item", "source", column::RELATION_KIND] {

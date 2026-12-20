@@ -725,8 +725,88 @@ fn a_version_5_item_that_does_not_convert_refuses_the_upgrade_and_keeps_every_ro
     assert_eq!(s.item(&c.whole.id).expect("read"), Some(c.whole.clone()));
 }
 
+/// Every job of a version 5 catalog keeps its id through the copy into columns, past a gap removing a job left, and
+/// the next job is numbered after the largest.
+#[test]
+fn a_version_5_catalog_keeps_every_job_id() {
+    let (db, c) = fixture5("v5-job-ids");
+    db.raw()
+        .write(|tx| tx.execute("UPDATE jobs SET id = 9 WHERE id = 2", &[]))
+        .expect("a gap below the largest id");
+    let mut s = db.open();
+    let ninth = Job {
+        id: 9,
+        ..c.jobs[1].clone()
+    };
+    assert_eq!(
+        s.jobs(None).expect("jobs"),
+        [c.jobs[0].clone(), ninth.clone()]
+    );
+    assert_eq!(s.job(9).expect("read"), Some(ninth));
+    assert_eq!(s.job(2).expect("read"), None);
+    let state_of_ninth = db
+        .raw()
+        .read_one("SELECT state FROM jobs WHERE id = 9", &[])
+        .expect("its state, a column of its own")[0]
+        .text(0)
+        .expect("text");
+    assert_eq!(state_of_ninth, state::QUEUED);
+    let next = Job {
+        item: c.twin.id.clone(),
+        task: "hash".to_string(),
+        state: state::QUEUED.to_string(),
+        priority: priority::INGEST,
+        ..Job::default()
+    };
+    assert_eq!(
+        s.put_job(&next).expect("a new job"),
+        10,
+        "after the largest"
+    );
+}
+
+/// A version 5 catalog whose job does not decode refuses the upgrade naming the table and the field; every row stays,
+/// and the catalog opens once the row is mended.
+#[test]
+fn a_version_5_job_that_does_not_convert_refuses_the_upgrade_and_keeps_every_row() {
+    let (db, c) = fixture5("v5-job-refused");
+    let raw = db.raw();
+    let good = raw
+        .read_one("SELECT job FROM jobs WHERE id = 1", &[])
+        .expect("the job")[0]
+        .bytes(0)
+        .expect("its blob");
+    raw.write(|tx| {
+        tx.execute(
+            "UPDATE jobs SET job = $1 WHERE id = 1",
+            &[Sql::Bytes(vec![0xff, 0, 7])],
+        )
+    })
+    .expect("a blob that is no job");
+    let refused = db
+        .try_open(areyto_core::Settings::default())
+        .expect_err("the upgrade is refused");
+    let message = refused.to_string();
+    assert!(
+        message.contains("jobs") && message.contains("job"),
+        "names the table and the field: {message}"
+    );
+    for (table, _, _) in v5::TABLES {
+        let kept = raw
+            .read_one(&format!("SELECT COUNT(*) FROM {table}"), &[])
+            .unwrap_or_else(|e| panic!("{table} is still there: {e}"))[0]
+            .int(0)
+            .expect("a count");
+        assert!(kept > 0, "{table} keeps its rows");
+    }
+    raw.write(|tx| tx.execute("UPDATE jobs SET job = $1 WHERE id = 1", &[Sql::Bytes(good)]))
+        .expect("the blob mended");
+    let s = db.open();
+    assert_eq!(s.jobs(None).expect("jobs"), c.jobs);
+}
+
 /// Every column of bytes a new catalog holds, by table: a nested field of a record, kept in the wire encoding, or one
-/// of the models still kept whole.
+/// of the two models still kept whole, an event and a provider's record.
 const BYTES_COLUMNS: &[(&str, &str)] = &[
     ("access_records", "record"),
     ("collections", "query"),
@@ -745,8 +825,8 @@ const BYTES_COLUMNS: &[(&str, &str)] = &[
     ("items", "shape_sequence"),
     ("items", "shape_stream"),
     ("items", "shape_toc"),
-    // Still kept whole: a job.
-    ("jobs", "job"),
+    ("jobs", "needs_devices"),
+    ("jobs", "requires"),
     ("nodes", "converters"),
     ("nodes", "devices"),
     ("nodes", "interfaces"),
@@ -786,8 +866,8 @@ fn bytes_columns(db: &Database) -> Vec<(String, String)> {
         .collect()
 }
 
-/// No column of a new catalog, nor of one upgraded from version 5, keeps a model whole but those named: each other
-/// model is a column per field.
+/// No column of a new catalog, nor of one upgraded from version 5, keeps a model whole but an event's and a provider's
+/// record's: each other model, a job's included, is a column per field.
 #[test]
 fn a_catalog_keeps_its_models_as_columns() {
     let new = TempDb::new("columns-new");
