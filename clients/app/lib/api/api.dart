@@ -1,0 +1,60 @@
+import 'models.dart';
+
+/// Why the node refused a request: its `Refusal` (`error`, `code`), or why it could not be reached.
+class ApiRefusal implements Exception {
+  const ApiRefusal(this.status, this.message, {this.code});
+
+  final int status;
+  final String message;
+  final String? code;
+
+  bool get unauthorized => status == 401;
+
+  @override
+  String toString() => message;
+}
+
+/// What the app asks of its node. The app talks to its own node only; items of other nodes reach it through that one.
+abstract interface class AreytoApi {
+  /// A page of the items [query] (the text form) matches, with the result's facet counts and the views it fills.
+  Future<ItemsPage> items({String query = '', int offset = 0, int limit = 100});
+
+  /// One item with its facet values and parts.
+  Future<ItemDetail> item(String ref);
+
+  /// The content types the node knows: card shapes, list columns, facet titles.
+  Future<Catalog> catalog();
+
+  /// The map's clusters and lines for [query] at [zoom], inside [box] (`west,south,east,north`) when given.
+  Future<MapAnswer> map({String query = '', required int zoom, String? box});
+
+  /// The tile sets the node serves.
+  Future<List<TileSet>> tileSets();
+
+  /// A tile set's address template, `{z}/{x}/{y}` left for the map to fill; [headers] open it.
+  String tileTemplate(String set);
+
+  /// The headers every request carries (the person's key).
+  Map<String, String> get headers;
+
+  /// The timeline's histogram for [query], counted per [unit] (`year`, `month`, `day`).
+  Future<Timeline> timeline({String query = '', String unit = 'year'});
+
+  /// The entities and relations of [query]'s items.
+  Future<Graph> graph({String query = ''});
+
+  /// The node's targets that can take an item.
+  Future<List<Offer>> targets(String ref);
+
+  /// An item's parts (a container's members, a whole's slices), each an item of its own.
+  Future<List<Item>> parts(String ref);
+
+  /// A ticket and URL to read an item's bytes.
+  Future<Ticket> ticket(String ref);
+
+  /// Starts a session of one of the node's targets for an item at a destination; answers the session's id.
+  Future<String> play(String ref, {required String target, String destination = ''});
+
+  /// The libraries: the sections the app shows. Refused with 401 when the key the app holds is not accepted.
+  Future<List<LibraryInfo>> libraries();
+}

@@ -1,0 +1,133 @@
+import 'package:areyto_app/api/api.dart';
+import 'package:areyto_app/api/models.dart';
+
+Shape still() => const Shape(temporality: 'static', structure: 'single');
+
+Item fakeItem(
+  String ref,
+  String kind, {
+  String type = 'kit',
+  String? title,
+  Shape? shape,
+  String? symbol,
+  String? format,
+}) => Item(
+  ref: ref,
+  id: 'lib:src:$ref',
+  contentType: type,
+  itemKind: kind,
+  shape: shape ?? still(),
+  title: title ?? ref,
+  format: format,
+  icon: IconRef(symbol: symbol),
+);
+
+/// Three item kinds, one per card shape, each with its own list columns.
+const Catalog fakeCatalog = Catalog([
+  ContentTypeInfo(
+    id: 'kit',
+    title: 'Kit',
+    itemKinds: [
+      ItemKindInfo(id: 'tall', title: 'Tall', card: 'poster', listColumns: ['year', 'maker']),
+      ItemKindInfo(id: 'even', title: 'Even', card: 'square', listColumns: ['size']),
+      ItemKindInfo(id: 'broad', title: 'Broad', card: 'wide', listColumns: ['year', 'length']),
+    ],
+    facets: [
+      FacetDef(id: 'year', title: 'Year'),
+      FacetDef(id: 'maker', title: 'Maker'),
+      FacetDef(id: 'size', title: 'Size'),
+      FacetDef(id: 'length', title: 'Length'),
+      FacetDef(id: 'layer', title: 'Layer', hierarchical: true),
+    ],
+  ),
+]);
+
+/// An [AreytoApi] answering from memory, recording what it was asked.
+class FakeApi implements AreytoApi {
+  FakeApi({
+    List<Item>? items,
+    this.views = const ['list', 'card', 'map', 'timeline', 'graph'],
+    this.counts = const [],
+    this.values = const {},
+    this.mapAnswer = const MapAnswer(zoom: 2),
+    this.timelineAnswer = const Timeline(unit: 'year'),
+    this.graphAnswer = const Graph(),
+    this.offers = const [],
+    this.catalogAnswer = fakeCatalog,
+    this.describesTypes = true,
+  }) : itemList = items ?? [fakeItem('a', 'tall'), fakeItem('b', 'even'), fakeItem('c', 'broad')];
+
+  final List<Item> itemList;
+  final List<String> views;
+  final List<FacetCount> counts;
+  final Map<String, List<FacetValue>> values;
+  final MapAnswer mapAnswer;
+  final Timeline timelineAnswer;
+  final Graph graphAnswer;
+  final List<Offer> offers;
+  final Catalog catalogAnswer;
+
+  /// Whether the node answers its content types; one that does not refuses with 404.
+  final bool describesTypes;
+  final List<String> asked = [];
+
+  @override
+  Map<String, String> get headers => const {'Authorization': 'Bearer test'};
+
+  @override
+  Future<ItemsPage> items({String query = '', int offset = 0, int limit = 100}) async {
+    asked.add('items $query');
+    return ItemsPage(total: itemList.length, items: itemList, counts: counts, views: views);
+  }
+
+  @override
+  Future<ItemDetail> item(String ref) async {
+    asked.add('item $ref');
+    return ItemDetail(item: itemList.firstWhere((i) => i.ref == ref), values: values[ref] ?? const []);
+  }
+
+  @override
+  Future<Catalog> catalog() async =>
+      describesTypes ? catalogAnswer : throw const ApiRefusal(404, 'no route', code: 'not_found');
+
+  @override
+  Future<List<LibraryInfo>> libraries() async => const [
+    LibraryInfo(id: 'one', name: 'One', contentTypes: ['kit']),
+  ];
+
+  @override
+  Future<MapAnswer> map({String query = '', required int zoom, String? box}) async {
+    asked.add('map $zoom');
+    return mapAnswer;
+  }
+
+  @override
+  Future<List<TileSet>> tileSets() async => const [];
+
+  @override
+  String tileTemplate(String set) => 'http://node.invalid/api/v1/tiles/$set/{z}/{x}/{y}';
+
+  @override
+  Future<Timeline> timeline({String query = '', String unit = 'year'}) async {
+    asked.add('timeline $unit $query');
+    return timelineAnswer;
+  }
+
+  @override
+  Future<Graph> graph({String query = ''}) async => graphAnswer;
+
+  @override
+  Future<List<Offer>> targets(String ref) async => offers;
+
+  @override
+  Future<List<Item>> parts(String ref) async => const [];
+
+  @override
+  Future<String> play(String ref, {required String target, String destination = ''}) async {
+    asked.add('play $ref $target');
+    return 's1';
+  }
+
+  @override
+  Future<Ticket> ticket(String ref) async => Ticket(ticket: 't', url: 'http://node.invalid/api/v1/items/$ref/stream');
+}

@@ -1,0 +1,600 @@
+// The models the node answers, read from the plain Dart tree Guatiao's wire decoding gives (maps keyed by the
+// server's field names, an absent `Option` left out). Each mirrors one server model; the words in them (shapes, card
+// shapes, outputs) are the server's vocabularies, compared as written.
+
+/// Reads one answer's map, tolerating an absent key as the server's `Option` does.
+extension type const Fields(Map<String, Object?> map) {
+  /// The map [value] is, or an empty one.
+  factory Fields.of(Object? value) => Fields(value is Map ? value.cast<String, Object?>() : const {});
+
+  String text(String key, [String fallback = '']) {
+    final v = map[key];
+    return v is String ? v : fallback;
+  }
+
+  String? maybeText(String key) {
+    final v = map[key];
+    return v is String ? v : null;
+  }
+
+  int integer(String key, [int fallback = 0]) {
+    final v = map[key];
+    return v is int ? v : (v is num ? v.toInt() : fallback);
+  }
+
+  int? maybeInteger(String key) {
+    final v = map[key];
+    return v is num ? v.toInt() : null;
+  }
+
+  double number(String key, [double fallback = 0]) {
+    final v = map[key];
+    return v is num ? v.toDouble() : fallback;
+  }
+
+  bool flag(String key) => map[key] == true;
+
+  List<T> list<T>(String key, T Function(Object? value) read) {
+    final v = map[key];
+    return v is List ? [for (final e in v) read(e)] : <T>[];
+  }
+
+  List<String> texts(String key) => list(key, (v) => v is String ? v : '$v');
+
+  Fields? maybe(String key) => map[key] is Map ? Fields.of(map[key]) : null;
+}
+
+/// Where an item's icon comes from: a named symbol, a picture of its own, or neither (the generic icon).
+class IconRef {
+  const IconRef({this.symbol, this.artUrl});
+
+  factory IconRef.of(Object? value) {
+    final f = Fields.of(value);
+    return IconRef(symbol: f.maybeText('symbol'), artUrl: f.maybe('art')?.maybeText('url'));
+  }
+
+  final String? symbol;
+  final String? artUrl;
+}
+
+/// One unit's flags in a sequence: a page drawn across a spread, a cover, a blank.
+class UnitFlags {
+  const UnitFlags({required this.index, this.double = false, this.cover = false, this.blank = false});
+
+  factory UnitFlags.of(Object? value) {
+    final f = Fields.of(value);
+    return UnitFlags(
+      index: f.integer('index'),
+      double: f.flag('double'),
+      cover: f.flag('cover'),
+      blank: f.flag('blank'),
+    );
+  }
+
+  final int index;
+  final bool double;
+  final bool cover;
+  final bool blank;
+}
+
+/// How a sequence reads: its units, direction and spreads.
+class SequenceShape {
+  const SequenceShape({
+    required this.count,
+    this.unit = 'page',
+    this.direction = 'ltr',
+    this.spreads = 'none',
+    this.units = const [],
+    this.start = 0,
+  });
+
+  factory SequenceShape.of(Object? value) {
+    final f = Fields.of(value);
+    return SequenceShape(
+      count: f.integer('count'),
+      unit: f.text('unit', 'page'),
+      direction: f.text('direction', 'ltr'),
+      spreads: f.text('spreads', 'none'),
+      units: f.list('units', UnitFlags.of),
+      start: f.integer('start'),
+    );
+  }
+
+  final int count;
+  final String unit;
+  final String direction;
+  final String spreads;
+  final List<UnitFlags> units;
+  final int start;
+
+  UnitFlags flags(int index) => units.firstWhere((u) => u.index == index, orElse: () => UnitFlags(index: index));
+}
+
+/// A stream's clock and length.
+class StreamShape {
+  const StreamShape({this.clock = 'media', this.durationMs});
+
+  factory StreamShape.of(Object? value) {
+    final f = Fields.of(value);
+    return StreamShape(clock: f.text('clock', 'media'), durationMs: f.maybeInteger('duration_ms'));
+  }
+
+  final String clock;
+  final int? durationMs;
+}
+
+/// The facets every item has that decide how it is presented.
+class Shape {
+  const Shape({required this.temporality, required this.structure, this.sequence, this.stream});
+
+  factory Shape.of(Object? value) {
+    final f = Fields.of(value);
+    return Shape(
+      temporality: f.text('temporality', 'static'),
+      structure: f.text('structure', 'single'),
+      sequence: f.maybe('sequence') == null ? null : SequenceShape.of(f.map['sequence']),
+      stream: f.maybe('stream') == null ? null : StreamShape.of(f.map['stream']),
+    );
+  }
+
+  final String temporality;
+  final String structure;
+  final SequenceShape? sequence;
+  final StreamShape? stream;
+
+  bool get live => temporality == 'live';
+}
+
+/// An item or a part as the node answers it, with the ref a path names it by.
+class Item {
+  const Item({
+    required this.ref,
+    required this.id,
+    required this.contentType,
+    required this.itemKind,
+    required this.shape,
+    this.title,
+    this.format,
+    this.parent,
+    this.icon = const IconRef(),
+  });
+
+  factory Item.of(Object? value) {
+    final f = Fields.of(value);
+    return Item(
+      ref: f.text('ref'),
+      id: f.text('id'),
+      contentType: f.text('content_type'),
+      itemKind: f.text('item_kind'),
+      shape: Shape.of(f.map['shape']),
+      title: f.maybeText('title'),
+      format: f.maybeText('format'),
+      parent: f.maybeText('parent'),
+      icon: IconRef.of(f.map['icon']),
+    );
+  }
+
+  final String ref;
+  final String id;
+  final String contentType;
+  final String itemKind;
+  final Shape shape;
+  final String? title;
+  final String? format;
+  final String? parent;
+  final IconRef icon;
+}
+
+/// How many items of a result hold one value of a facet.
+class FacetCount {
+  const FacetCount({required this.facet, required this.value, required this.count});
+
+  factory FacetCount.of(Object? value) {
+    final f = Fields.of(value);
+    return FacetCount(facet: f.text('facet'), value: f.text('value'), count: f.integer('count'));
+  }
+
+  final String facet;
+  final String value;
+  final int count;
+}
+
+/// A page of a query's items, the facet counts of the whole result and the views it fills.
+class ItemsPage {
+  const ItemsPage({required this.total, required this.items, this.counts = const [], this.views = const []});
+
+  factory ItemsPage.of(Object? value) {
+    final f = Fields.of(value);
+    return ItemsPage(
+      total: f.integer('total'),
+      items: f.list('items', Item.of),
+      counts: f.list('counts', FacetCount.of),
+      views: f.texts('views'),
+    );
+  }
+
+  final int total;
+  final List<Item> items;
+  final List<FacetCount> counts;
+  final List<String> views;
+}
+
+/// One facet value an item holds, with where it came from.
+class FacetValue {
+  const FacetValue({required this.facet, required this.value, this.source});
+
+  factory FacetValue.of(Object? value) {
+    final f = Fields.of(value);
+    return FacetValue(facet: f.text('facet'), value: f.map['value'], source: f.maybeText('source'));
+  }
+
+  final String facet;
+  final Object? value;
+  final String? source;
+
+  /// The value as one line of text.
+  String get shown => switch (value) {
+    null => '',
+    final List<Object?> l => l.join(', '),
+    final Object v => '$v',
+  };
+}
+
+/// An item with its facet values and parts.
+class ItemDetail {
+  const ItemDetail({required this.item, this.values = const [], this.parts = const []});
+
+  factory ItemDetail.of(Object? value) {
+    final f = Fields.of(value);
+    return ItemDetail(
+      item: Item.of(f.map['item']),
+      values: f.list('values', FacetValue.of),
+      parts: f.list('parts', (p) => Fields.of(p).text('ref')),
+    );
+  }
+
+  final Item item;
+  final List<FacetValue> values;
+  final List<String> parts;
+
+  String valueOf(String facet) =>
+      values.where((v) => v.facet == facet).map((v) => v.shown).where((s) => s.isNotEmpty).join(', ');
+}
+
+/// A facet a content type declares: its id and the words to show for it.
+class FacetDef {
+  const FacetDef({required this.id, required this.title, this.hierarchical = false});
+
+  factory FacetDef.of(Object? value) {
+    final f = Fields.of(value);
+    return FacetDef(id: f.text('id'), title: f.text('title', f.text('id')), hierarchical: f.flag('hierarchical'));
+  }
+
+  final String id;
+  final String title;
+  final bool hierarchical;
+}
+
+/// An item kind as its content type describes it: its card's shape and its list's columns.
+class ItemKindInfo {
+  const ItemKindInfo({required this.id, required this.title, this.card, this.listColumns = const []});
+
+  factory ItemKindInfo.of(Object? value) {
+    final f = Fields.of(value);
+    return ItemKindInfo(
+      id: f.text('id'),
+      title: f.text('title', f.text('id')),
+      card: f.maybeText('card'),
+      listColumns: f.texts('list_columns'),
+    );
+  }
+
+  final String id;
+  final String title;
+  final String? card;
+  final List<String> listColumns;
+}
+
+/// A content type's description.
+class ContentTypeInfo {
+  const ContentTypeInfo({required this.id, required this.title, this.itemKinds = const [], this.facets = const []});
+
+  factory ContentTypeInfo.of(Object? value) {
+    final f = Fields.of(value);
+    return ContentTypeInfo(
+      id: f.text('id'),
+      title: f.text('title', f.text('id')),
+      itemKinds: f.list('item_kinds', ItemKindInfo.of),
+      facets: f.list('facets', FacetDef.of),
+    );
+  }
+
+  final String id;
+  final String title;
+  final List<ItemKindInfo> itemKinds;
+  final List<FacetDef> facets;
+}
+
+/// Every content type the node knows, looked up by the ids an item carries.
+class Catalog {
+  const Catalog(this.types);
+
+  factory Catalog.of(Object? value) => Catalog(Fields.of(value).list('types', ContentTypeInfo.of));
+
+  final List<ContentTypeInfo> types;
+
+  ItemKindInfo? kindOf(Item item) {
+    for (final t in types) {
+      if (t.id != item.contentType) continue;
+      for (final k in t.itemKinds) {
+        if (k.id == item.itemKind) return k;
+      }
+    }
+    return null;
+  }
+
+  /// A facet's title, from whichever type declares it; its id when none does.
+  String facetTitle(String facet) {
+    for (final t in types) {
+      for (final d in t.facets) {
+        if (d.id == facet) return d.title;
+      }
+    }
+    return facet;
+  }
+
+  bool hierarchical(String facet) => types.any((t) => t.facets.any((d) => d.id == facet && d.hierarchical));
+}
+
+/// A cell of the map's grid with the places in it.
+class Cluster {
+  const Cluster({required this.count, required this.lat, required this.lon, this.x = 0, this.y = 0});
+
+  factory Cluster.of(Object? value) {
+    final f = Fields.of(value);
+    return Cluster(
+      count: f.integer('count'),
+      lat: f.number('lat'),
+      lon: f.number('lon'),
+      x: f.integer('x'),
+      y: f.integer('y'),
+    );
+  }
+
+  final int count;
+  final double lat;
+  final double lon;
+  final int x;
+  final int y;
+}
+
+/// Traffic from one placed host to another, weighted by bytes.
+class MapLine {
+  const MapLine({
+    required this.from,
+    required this.to,
+    required this.fromLat,
+    required this.fromLon,
+    required this.toLat,
+    required this.toLon,
+    this.bytes = 0,
+  });
+
+  factory MapLine.of(Object? value) {
+    final f = Fields.of(value);
+    final a = f.maybe('from_point') ?? const Fields({});
+    final b = f.maybe('to_point') ?? const Fields({});
+    return MapLine(
+      from: f.text('from'),
+      to: f.text('to'),
+      fromLat: a.number('lat'),
+      fromLon: a.number('lon'),
+      toLat: b.number('lat'),
+      toLon: b.number('lon'),
+      bytes: f.integer('bytes'),
+    );
+  }
+
+  final String from;
+  final String to;
+  final double fromLat;
+  final double fromLon;
+  final double toLat;
+  final double toLon;
+  final int bytes;
+}
+
+/// What the map draws for a query at one zoom.
+class MapAnswer {
+  const MapAnswer({required this.zoom, this.clusters = const [], this.lines = const []});
+
+  factory MapAnswer.of(Object? value) {
+    final f = Fields.of(value);
+    return MapAnswer(
+      zoom: f.integer('zoom'),
+      clusters: f.list('clusters', Cluster.of),
+      lines: f.list('lines', MapLine.of),
+    );
+  }
+
+  final int zoom;
+  final List<Cluster> clusters;
+  final List<MapLine> lines;
+}
+
+/// One bucket of the timeline's histogram: a date of its unit and how many items have a time in it.
+class Bucket {
+  const Bucket({required this.label, required this.count});
+
+  factory Bucket.of(Object? value) {
+    final f = Fields.of(value);
+    return Bucket(label: f.text('label'), count: f.integer('count'));
+  }
+
+  final String label;
+  final int count;
+}
+
+/// The timeline's histogram in one unit.
+class Timeline {
+  const Timeline({required this.unit, this.buckets = const []});
+
+  factory Timeline.of(Object? value) {
+    final f = Fields.of(value);
+    return Timeline(unit: f.text('unit'), buckets: f.list('buckets', Bucket.of));
+  }
+
+  final String unit;
+  final List<Bucket> buckets;
+}
+
+/// An entity the graph draws.
+class Entity {
+  const Entity({required this.id, required this.type, required this.label});
+
+  factory Entity.of(Object? value) {
+    final f = Fields.of(value);
+    return Entity(id: f.text('id'), type: f.text('type'), label: f.text('label', f.text('id')));
+  }
+
+  final String id;
+  final String type;
+  final String label;
+}
+
+/// A relation between two entities.
+class Relation {
+  const Relation({required this.from, required this.to, required this.kind, this.weight});
+
+  factory Relation.of(Object? value) {
+    final f = Fields.of(value);
+    return Relation(
+      from: f.text('from'),
+      to: f.text('to'),
+      kind: f.text('kind'),
+      weight: f.map['weight'] is num ? (f.map['weight']! as num).toDouble() : null,
+    );
+  }
+
+  final String from;
+  final String to;
+  final String kind;
+  final double? weight;
+}
+
+/// The entities and relations of a query's items.
+class Graph {
+  const Graph({this.nodes = const [], this.edges = const []});
+
+  factory Graph.of(Object? value) {
+    final f = Fields.of(value);
+    return Graph(nodes: f.list('nodes', Entity.of), edges: f.list('edges', Relation.of));
+  }
+
+  final List<Entity> nodes;
+  final List<Relation> edges;
+}
+
+/// Whether a target plays an item at a destination.
+class Fit {
+  const Fit({this.direct = false, this.needsFormat, this.reason});
+
+  factory Fit.of(Object? value) {
+    final f = Fields.of(value);
+    return Fit(direct: f.flag('direct'), needsFormat: f.maybeText('needs_format'), reason: f.maybeText('reason'));
+  }
+
+  final bool direct;
+  final String? needsFormat;
+  final String? reason;
+
+  bool get plays => direct || needsFormat != null;
+}
+
+/// A target of the node's that can take an item, at one destination.
+class Offer {
+  const Offer({
+    required this.target,
+    required this.title,
+    required this.mode,
+    this.destination = '',
+    this.destinationName = '',
+    this.fit = const Fit(),
+    this.needs = const [],
+  });
+
+  factory Offer.of(Object? value) {
+    final f = Fields.of(value);
+    final d = f.maybe('destination') ?? const Fields({});
+    return Offer(
+      target: f.text('target'),
+      title: f.text('title', f.text('target')),
+      mode: f.text('mode'),
+      destination: d.text('id'),
+      destinationName: d.text('name'),
+      fit: Fit.of(f.map['fit']),
+      needs: f.texts('needs'),
+    );
+  }
+
+  final String target;
+  final String title;
+  final String mode;
+  final String destination;
+  final String destinationName;
+  final Fit fit;
+  final List<String> needs;
+}
+
+/// A ticket to read one item's bytes, and the URL that carries it.
+class Ticket {
+  const Ticket({required this.ticket, required this.url, this.seconds = 0});
+
+  factory Ticket.of(Object? value) {
+    final f = Fields.of(value);
+    return Ticket(ticket: f.text('ticket'), url: f.text('url'), seconds: f.integer('seconds'));
+  }
+
+  final String ticket;
+  final String url;
+  final int seconds;
+}
+
+/// A tile set the node serves.
+class TileSet {
+  const TileSet({required this.set, required this.title, this.minZoom = 0, this.maxZoom = 18, this.attribution});
+
+  factory TileSet.of(Object? value) {
+    final f = Fields.of(value);
+    return TileSet(
+      set: f.text('set'),
+      title: f.text('title', f.text('set')),
+      minZoom: f.integer('min_zoom'),
+      maxZoom: f.integer('max_zoom', 18),
+      attribution: f.maybeText('attribution'),
+    );
+  }
+
+  final String set;
+  final String title;
+  final int minZoom;
+  final int maxZoom;
+  final String? attribution;
+}
+
+/// A library: a named set of sources and the content types read from them.
+class LibraryInfo {
+  const LibraryInfo({required this.id, required this.name, this.contentTypes = const []});
+
+  factory LibraryInfo.of(Object? value) {
+    final f = Fields.of(value);
+    return LibraryInfo(id: f.text('id'), name: f.text('name', f.text('id')), contentTypes: f.texts('content_types'));
+  }
+
+  final String id;
+  final String name;
+  final List<String> contentTypes;
+
+  /// The query that holds this library's items: its content types.
+  String get query => contentTypes.isEmpty ? '' : 'type:in:${contentTypes.join(',')}';
+}
