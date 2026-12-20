@@ -28,7 +28,7 @@ use coqui_db::{
 
 use crate::collections::Collection;
 use crate::entities::Graph;
-use crate::facets::{filed_as, indexed, under_pattern};
+use crate::facets::{UNDER_ESCAPE, filed_as, indexed, under_pattern};
 use crate::jobs::{Job, priority, state};
 use crate::model::Item;
 use crate::nodes::Node;
@@ -831,8 +831,9 @@ fn term(dialect: Dialect, t: &Term, params: &mut Vec<Sql>) -> Result<String> {
         }
         op::UNDER => {
             params.extend([facet, text(&t.value), Sql::Text(under_pattern(&t.value))]);
-            r"SELECT item FROM effective WHERE facet = ? AND (text = ? OR text LIKE ? ESCAPE '\')"
-                .to_string()
+            format!(
+                "SELECT item FROM effective WHERE facet = ? AND (text = ? OR text LIKE ? ESCAPE '{UNDER_ESCAPE}')"
+            )
         }
         op::TEXT => {
             // The words as one phrase, on either database: FTS5 escapes a quote by doubling it, while

@@ -231,6 +231,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- An `under` term narrows the map's lines and the graph again with a coqui-db that holds a filter's SQL to a plain
+  subset: `facets::under_pattern` escapes `LIKE`'s wildcards with `!` (`facets::UNDER_ESCAPE`), not a backslash.
 - On PostgreSQL, a job put under its own id moves the jobs' id sequence past it, so a new job is no longer given that
   id and refused as a duplicate.
 - On SQLite, a text search over a value most items share is linear again: each match asks only whether its value was

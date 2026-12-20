@@ -508,7 +508,7 @@ times, relations) -> Vec<String>`: list and card always.
 ## Helpers (`facets`, `places`, `times`)
 
 `facets::indexed(&Value) -> Result<(String, Option<f64>)>`, `facets::filed_as(type_id, &FacetDef, Option<&FacetDef>)
--> (String, Option<Notice>)`, `facets::under_pattern(&str) -> String`. `places::Bounds { west, south, east, north }`
+-> (String, Option<Notice>)`, `facets::under_pattern(&str) -> String`, escaping `%`, `_` and itself with `facets::UNDER_ESCAPE` (`!`). `places::Bounds { west, south, east, north }`
 with `Bounds::of(&Geometry)` and `Bounds::parse(&str)`; `places::cell(zoom) -> (f64, f64)`;
 `places::center(&Geometry) -> Option<Point>`; `places::Line { from, to, from_point, to_point, bytes: u64, items: u64 }`
 and `places::lines(&[PlaceValue], &[(String, Relation)]) -> Vec<Line>`: the first place naming an entity places it;

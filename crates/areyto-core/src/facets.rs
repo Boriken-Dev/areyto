@@ -49,12 +49,16 @@ pub fn filed_as(
     }
 }
 
-/// The pattern `LIKE` matches the values under `value` in a hierarchy with, escaped with `\`.
+/// The character [`under_pattern`] escapes `LIKE`'s wildcards with: a query's text that holds a backslash is refused
+/// inside a filter, as databases read it in strings differently.
+pub const UNDER_ESCAPE: char = '!';
+
+/// The pattern `LIKE` matches the values under `value` in a hierarchy with, escaped with [`UNDER_ESCAPE`].
 pub fn under_pattern(value: &str) -> String {
     let mut escaped = String::with_capacity(value.len() + 2);
     for c in value.chars() {
-        if matches!(c, '%' | '_' | '\\') {
-            escaped.push('\\');
+        if matches!(c, '%' | '_' | UNDER_ESCAPE) {
+            escaped.push(UNDER_ESCAPE);
         }
         escaped.push(c);
     }
@@ -69,6 +73,6 @@ mod tests {
     #[test]
     fn a_hierarchy_pattern_escapes_like_wildcards() {
         assert_eq!(under_pattern("eth/ipv4"), "eth/ipv4/%");
-        assert_eq!(under_pattern("a_b%c\\"), "a\\_b\\%c\\\\/%");
+        assert_eq!(under_pattern("a_b%c!\\"), "a!_b!%c!!\\/%");
     }
 }
