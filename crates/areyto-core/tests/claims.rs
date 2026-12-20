@@ -78,7 +78,8 @@ fn two_nodes_never_run_one_job_twice() {
 fn a_claim_that_lapses_returns_its_job_and_the_late_finish_is_refused() {
     let mut store = common::store();
     let id = store.put_job(&queued("a", "hash", &[])).expect("a job");
-    let short = Duration::from_millis(150);
+    // Long enough that the second claim, under a loaded test run, still meets the first one's claim held.
+    let short = Duration::from_secs(1);
     let gone = store
         .claim(&node("gone"), short, 1, false)
         .expect("a claim");
@@ -90,7 +91,7 @@ fn a_claim_that_lapses_returns_its_job_and_the_late_finish_is_refused() {
             .expect("a claim")
             .is_empty()
     );
-    std::thread::sleep(Duration::from_millis(300));
+    std::thread::sleep(Duration::from_millis(1_500));
     let back = store.jobs(Some(state::RUNNING)).expect("the jobs");
     assert_eq!(back.len(), 1, "a lapsed claim stays until someone claims");
     let again = store
