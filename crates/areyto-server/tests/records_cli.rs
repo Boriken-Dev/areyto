@@ -1,0 +1,95 @@
+//! `areyto records list|drop` on the configured catalog: the tables providers keep, one a line, and dropping one by
+//! either name.
+
+mod support;
+
+use std::io::Write as _;
+use std::process::{Command, Output, Stdio};
+
+use areyto_api::guatiao::{FromValue, Schema, ToValue};
+use areyto_api::models::RecordDecl;
+use areyto_core::{Settings, SqlStore, Store as _};
+
+#[derive(Debug, Clone, Default, PartialEq, ToValue, FromValue, Schema)]
+#[map(crate = ::areyto_api::guatiao)]
+struct Shot {
+    width: Option<u32>,
+}
+
+/// A configuration whose catalog is `state/catalog.db` beside it.
+fn config(state: &support::Folder) -> std::path::PathBuf {
+    state.file("areyto.cfg", b"[server]\nstate_dir = \"state\"\n")
+}
+
+fn areyto(config: &std::path::Path, args: &[&str], input: Option<&str>) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_areyto"));
+    command
+        .arg("--config")
+        .arg(config)
+        .args(args)
+        .env_remove("AREYTO_CONFIG")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command.spawn().expect("areyto ran");
+    let mut stdin = child.stdin.take().expect("its input");
+    if let Some(input) = input {
+        stdin.write_all(input.as_bytes()).expect("written");
+    }
+    drop(stdin);
+    child.wait_with_output().expect("areyto ended")
+}
+
+fn said(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr)
+}
+
+#[test]
+fn records_lists_the_tables_and_drops_one_by_either_name() {
+    let state = support::Folder::new("records-cli");
+    let config = config(&state);
+    let listed = areyto(&config, &["records", "list"], None);
+    assert!(listed.status.success(), "{}", said(&listed));
+    assert!(listed.stdout.is_empty(), "no tables yet: {}", said(&listed));
+    let file = state.0.join("state").join("catalog.db");
+    {
+        let mut store = SqlStore::open(&file, Settings::default()).expect("the catalog");
+        for layer in ["type:one", "type:two"] {
+            let decl = RecordDecl::of::<Shot>("shot").expect("a schema");
+            store.declare_records(layer, &[decl]).expect("declared");
+        }
+    }
+    let listed = areyto(&config, &["records", "list"], None);
+    assert!(listed.status.success(), "{}", said(&listed));
+    let text = String::from_utf8(listed.stdout).expect("UTF-8");
+    let lines: Vec<Vec<&str>> = text.lines().map(|l| l.split('\t').collect()).collect();
+    assert_eq!(lines.len(), 2, "{text}");
+    assert_eq!(
+        lines[0][..2],
+        ["r_type_one_shot", "areyto:type:one/shot"],
+        "{text}"
+    );
+    assert_eq!(
+        lines[1][..2],
+        ["r_type_two_shot", "areyto:type:two/shot"],
+        "{text}"
+    );
+    assert_eq!(
+        lines[0].len(),
+        4,
+        "table, name, version, generation: {text}"
+    );
+    let dropped = areyto(&config, &["records", "drop", "r_type_one_shot"], None);
+    assert!(dropped.status.success(), "{}", said(&dropped));
+    let dropped = areyto(&config, &["records", "drop", "areyto:type:two/shot"], None);
+    assert!(dropped.status.success(), "{}", said(&dropped));
+    let listed = areyto(&config, &["records", "list"], None);
+    assert!(listed.stdout.is_empty(), "{}", said(&listed));
+    let missing = areyto(&config, &["records", "drop", "r_type_one_shot"], None);
+    assert!(!missing.status.success());
+    assert!(
+        said(&missing).contains("r_type_one_shot"),
+        "{}",
+        said(&missing)
+    );
+}

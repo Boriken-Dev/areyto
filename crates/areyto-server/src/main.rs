@@ -71,6 +71,24 @@ enum Command {
         #[arg(required = true)]
         rights: Vec<String>,
     },
+    /// Providers' own tables in the catalog: list them, or drop one with its rows and facet values.
+    Records {
+        #[command(subcommand)]
+        command: RecordsCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum RecordsCommand {
+    /// Prints each table the catalog keeps, one a line: its name in the database, its record schema's name, its
+    /// version and its generation, separated by tabs.
+    List,
+    /// Drops a table, named as `list` prints either name: its rows and their facet values go at once, the table when
+    /// the catalog is next opened. A provider that declares it again starts it empty.
+    Drop {
+        /// The table's name in the database or its record schema's name.
+        table: String,
+    },
 }
 
 /// People and rights in the catalog, on a connection of their own.
@@ -323,6 +341,27 @@ fn key(
     Ok(())
 }
 
+/// `areyto records`: lists or drops providers' own tables.
+fn records(store: &mut SqlStore, command: RecordsCommand) -> Result<(), String> {
+    match command {
+        RecordsCommand::List => {
+            for table in areyto_server::records::kept(&*store).map_err(|e| e.to_string())? {
+                println!(
+                    "{}\t{}\t{}\t{}",
+                    table.table, table.name, table.version, table.generation
+                );
+            }
+            Ok(())
+        }
+        RecordsCommand::Drop { table } => {
+            match areyto_server::records::drop(store, &table).map_err(|e| e.to_string())? {
+                Some(_) => Ok(()),
+                None => Err(format!("there is no record table `{table}`")),
+            }
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let loaded = match config::load(cli.config.as_deref()) {
@@ -355,6 +394,9 @@ fn main() -> ExitCode {
         } => catalog(&loaded)
             .and_then(|opener| access(&loaded, &opener))
             .and_then(|access| key(&access, name, &groups, remove, rotate)),
+        Command::Records { command } => catalog(&loaded)
+            .and_then(|opener| opener.open())
+            .and_then(|mut store| records(&mut store, command)),
         Command::Grant { subject, rights } => catalog(&loaded)
             .and_then(|opener| access(&loaded, &opener))
             .and_then(|access| {

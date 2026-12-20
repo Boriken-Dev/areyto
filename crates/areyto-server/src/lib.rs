@@ -2,7 +2,8 @@
 //!
 //! [`config`] reads the launch configuration, `areyto.cfg`; [`plugins`] maps provider libraries;
 //! [`access`] says who a key or a password is and what rights they hold; [`node`] is a running node,
-//! [`api`] its HTTP API, [`negotiate`] the formats it speaks and [`health`] the routes a supervisor asks; [`roles`]
+//! [`api`] its HTTP API, [`negotiate`] the formats it speaks and [`health`] the routes a supervisor asks; [`records`]
+//! names providers' own tables as a person does; [`roles`]
 //! says what one process of a catalog does and [`events`] shares events between the processes of a PostgreSQL
 //! catalog; [`worker`] is a node with no catalog, working for a server over that API.
 
@@ -20,6 +21,7 @@ pub mod health;
 pub mod negotiate;
 pub mod node;
 pub mod plugins;
+pub mod records;
 pub mod roles;
 pub mod tickets;
 pub mod worker;

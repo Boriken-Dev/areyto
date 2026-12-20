@@ -45,6 +45,7 @@ extern crate alloc;
 
 mod nodes;
 mod personal;
+mod records;
 mod sessions;
 mod views;
 
@@ -96,6 +97,7 @@ pub fn router(node: Shared) -> Router {
         .merge(nodes::routes())
         .merge(views::routes())
         .merge(personal::routes())
+        .merge(records::routes())
         .merge(sessions::routes())
         .route_layer(axum::middleware::from_fn(crate::negotiate::acceptable))
         .route("/api/v1/items/{id}/stream", get(stream))
