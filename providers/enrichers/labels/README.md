@@ -63,6 +63,7 @@ the test.
 | --- | --- |
 | `Labels` | the enricher `labels` (a Guatiao provider) |
 | `facet::LABELS` | the facet it fills |
+| `LabelScore`, `SCORE_RECORD`, `labelled` | the enricher's own table, a score per label, and the answer it builds |
 | `model` | the pinned model: name, version, licence, addresses, digests, sizes |
 | `paths` | where the model and ONNX Runtime are looked for |
 | `edge`, `tensor`, `class_names`, `ranked`, `verify_model` | the steps around the model, each usable alone |

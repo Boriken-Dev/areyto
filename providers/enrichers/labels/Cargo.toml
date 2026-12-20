@@ -17,6 +17,7 @@ sha2 = { workspace = true, features = ["std"] }
 
 [dev-dependencies]
 areyto-api = { workspace = true, features = ["testing"] }
+areyto-core = { workspace = true }
 areyto-kit = { workspace = true, features = ["fetch"] }
 flate2 = { workspace = true }
 tar = { workspace = true }

@@ -1,14 +1,22 @@
 //! The labeller: its preparation of a frame and its ranking everywhere; the model itself where
 //! `$AREYTO_MODELS` holds it and ONNX Runtime (the `fetch` example puts both there).
 
+extern crate alloc;
+
+use alloc::sync::Arc;
+
 use areyto_api::Enricher;
 use areyto_api::guatiao::library::{Object, ProviderError};
 use areyto_api::guatiao::{FromValue, Map, Status};
 use areyto_api::kinds::enricher::{EnrichInput, FrameInfo, FrameList, FrameSpec, Job};
+use areyto_api::shape::{self, Shape};
 use areyto_api::testing::mocks::{MemoryInput, MemorySource};
 use areyto_api::{ByteStream, names};
+use areyto_core::registry::Providers;
+use areyto_core::{Item, LayerWrite, SqliteStore, Store};
 use areyto_enricher_labels::{
-    Labels, SIDE, TOP, class_names, edge, model, ranked, tensor, verify_model,
+    LabelScore, Labels, SCORE_RECORD, SIDE, TOP, class_names, edge, labelled, model, ranked,
+    tensor, verify_model,
 };
 
 /// A picture `width` by `height`, offered as frames scaled to the edge asked: a pattern of
@@ -270,4 +278,135 @@ fn labels_a_generated_picture_with_sorted_confidences_and_the_model() {
         assert_eq!(value.source, "enricher:labels");
         assert!(!String::from_value(&value.value).unwrap().is_empty());
     }
+}
+
+#[test]
+fn the_enricher_declares_the_score_table_keyed_by_label() {
+    let info = Labels.describe().unwrap();
+    let names: Vec<&str> = info.records.iter().map(|r| r.name.as_str()).collect();
+    assert_eq!(names, [SCORE_RECORD]);
+    let decl = &info.records[0];
+    assert_eq!(decl.key, ["label"], "one row a label of a picture");
+    assert_eq!(decl.version, 1);
+}
+
+#[test]
+fn each_label_is_a_value_and_a_score_row_a_name_held_twice_once() {
+    let found = labelled(vec![
+        ("crane".to_string(), 40),
+        ("seashore".to_string(), 30),
+        ("crane".to_string(), 20),
+    ])
+    .expect("labels");
+    let values: Vec<(String, Option<u8>)> = found
+        .facets
+        .iter()
+        .map(|v| (String::from_value(&v.value).unwrap(), v.confidence))
+        .collect();
+    assert_eq!(
+        values,
+        [
+            ("crane".to_string(), Some(40)),
+            ("seashore".to_string(), Some(30))
+        ]
+    );
+    assert!(
+        found.facets.iter().all(|v| v.source == "enricher:labels"
+            && v.model.as_deref() == Some("mobilenetv2-12@c0c3f76d"))
+    );
+    assert_eq!(found.own.len(), 1);
+    assert_eq!(found.own[0].record, SCORE_RECORD);
+    assert_eq!(
+        found.own[0].read::<LabelScore>().expect("rows"),
+        [
+            LabelScore {
+                label: "crane".to_string(),
+                score: 40
+            },
+            LabelScore {
+                label: "seashore".to_string(),
+                score: 30
+            }
+        ]
+    );
+}
+
+#[test]
+fn a_pictures_scores_read_back_from_the_table_each_label_a_value_once() {
+    let mut providers = Providers::default();
+    providers
+        .add_enricher(Arc::new(Labels))
+        .expect("the enricher");
+    let mut store = SqliteStore::in_memory(areyto_core::Settings::default()).expect("a store");
+    // As a server does once its providers are loaded.
+    areyto_core::records::register(&mut store, &providers).expect("the tables");
+    let table = store
+        .record_tables()
+        .expect("the registry")
+        .into_iter()
+        .find(|t| t.name == "areyto:enricher:labels/score")
+        .expect("the score table");
+    assert_eq!(
+        (table.layer.as_str(), table.key.as_slice()),
+        ("enricher:labels", ["label".to_string()].as_slice())
+    );
+    let photo = Item::new(
+        "photos:disk:fox.jpg",
+        "pictures",
+        "photo",
+        Shape::new(shape::temporality::STATIC, shape::structure::SINGLE),
+    );
+    store.put_item(&photo).expect("the photo");
+    let write = LayerWrite {
+        record: None,
+        layer: labelled(vec![
+            ("tabby".to_string(), 70),
+            ("seashore".to_string(), 12),
+        ])
+        .expect("labels"),
+        parts: None,
+    };
+    let (_, notices) = store
+        .write_record(&photo.id, "enricher:labels", &write)
+        .expect("written");
+    assert!(notices.is_empty(), "{notices:?}");
+    let record = store
+        .record(&photo.id, "enricher:labels")
+        .expect("a read")
+        .expect("the enricher's rows");
+    assert!(record.fields.is_empty());
+    let mut rows = record
+        .own
+        .iter()
+        .find(|o| o.record == SCORE_RECORD)
+        .expect("the score rows")
+        .read::<LabelScore>()
+        .expect("score rows");
+    rows.sort_by(|a, b| a.label.cmp(&b.label));
+    assert_eq!(
+        rows,
+        [
+            LabelScore {
+                label: "seashore".to_string(),
+                score: 12
+            },
+            LabelScore {
+                label: "tabby".to_string(),
+                score: 70
+            }
+        ]
+    );
+    let mut values: Vec<String> = store
+        .values(&photo.id)
+        .expect("values")
+        .into_iter()
+        .filter(|v| v.source == "enricher:labels")
+        .map(|v| format!("{}={}", v.facet, v.value).replace('"', ""))
+        .collect();
+    values.sort();
+    assert_eq!(
+        values,
+        ["labels=seashore", "labels=tabby"],
+        "each label one value; its score only in the table"
+    );
 }

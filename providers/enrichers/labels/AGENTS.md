@@ -37,6 +37,12 @@ pub fn class_names(text: &str) -> Vec<String>;
 pub fn ranked(logits: &[f32], classes: &[String]) -> Vec<(String, u8)>;
 pub fn verify_model(path: &Path) -> Result<(), ProviderError>;
 
+pub const SCORE_RECORD: &str = "score";
+#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+pub struct LabelScore { pub label: String, pub score: u8 }   // score: a percentage, 1 to 100
+impl LabelScore { pub fn declaration() -> Result<RecordDecl, ProviderError>; }  // table `score`, keyed by `label`, version 1
+pub fn labelled(ranked: Vec<(String, u8)>) -> Result<Enrichment, ProviderError>;
+
 #[derive(Debug, Clone, Default, Provider)]   // Guatiao provider id `areyto_enricher_labels`, kind Enricher
 pub struct Labels;
 ```
@@ -47,6 +53,9 @@ pub struct Labels;
   `(byte / 255 - mean) / std` with ImageNet's mean `[0.485, 0.456, 0.406]` and deviation `[0.229, 0.224, 0.225]`. A
   frame smaller than the square is centred on zeros (the mean).
 - `class_names`: one name a non-empty line, the first after the synset id and before a comma.
+- `labelled`: what `enrich` answers for `ranked`'s labels: each a `labels` value with its confidence, source
+  `enricher:labels` and model `mobilenetv2-12@c0c3f76d`, and a `score` row in `own`. A name `ranked` gives twice
+  (ImageNet names `crane` and `maillot` twice) is one label at its higher score.
 - `ranked`: softmax over `logits`; at most `TOP` classes by probability, ties in class order, each its percentage
   rounded, those under 1 dropped. Logits past the classes given are ignored.
 - `verify_model`: `refused` naming the digest found when the file's SHA-256 is not `model::SHA256`; an unreadable file
@@ -58,7 +67,9 @@ pub struct Labels;
 
 - `describe`: applies to content type `pictures`, item kind `photo`; produces `labels` (term, multi, applies to
   `photo`); input `frames`; compute `cpu`, `npu`, `gpu`; when `ingest`; sends no content; model `mobilenetv2-12`
-  version `c0c3f76d`, licence `Apache-2.0`.
+  version `c0c3f76d`, licence `Apache-2.0`; `records`: the `score` table (`LabelScore::declaration`), one row a
+  label of a picture, keyed by the label, which is also its `labels` value. The catalog keeps no confidence with a
+  facet value: a label's score is the row's.
 - `enrich`, in order:
   1. The job's `device` (`""` is `cpu`; `cpu`, `npu:N`, `gpu:N`, the index 0 when left out); anything else is
      `bad_value`.
@@ -73,8 +84,7 @@ pub struct Labels;
   4. Frames: one frame at edge `SIDE`, then, if its shape needs it, again at `edge(width, height)`. No frame answers
      no labels and a warning notice `frames`. A frame whose bytes are not `width × height × 4` is `bad_value`.
   5. `progress(0.5)`; `false` is `gone` (cancelled). Then the model runs, and `progress(1.0)`.
-  Answers `labels` values from `ranked`, each with its confidence, source `enricher:labels` and model
-  `mobilenetv2-12@c0c3f76d`.
+  Answers `labelled(ranked(..))`.
 
 ## Tests
 

@@ -18,13 +18,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use areyto_api::facets::FacetValue;
-use areyto_api::guatiao::Provider;
-use areyto_api::guatiao::Value;
 use areyto_api::guatiao::library::ProviderError;
+use areyto_api::guatiao::{FromValue, Provider, Schema, ToValue, Value};
 use areyto_api::kinds::enricher::{
     Applies, EnrichInput, Enricher, EnricherInfo, Enrichment, FrameSpec, Job, ModelInfo,
 };
-use areyto_api::models::Notice;
+use areyto_api::models::{Notice, OwnRows, RecordDecl};
 use areyto_api::{error, names};
 use ort::environment::Environment;
 use ort::ep::{self, ExecutionProvider, ExecutionProviderDispatch};
@@ -45,6 +44,65 @@ pub const TOP: usize = 5;
 pub mod facet {
     /// What the picture shows, by the model's classes: `tabby`, `seashore`.
     pub const LABELS: &str = "labels";
+}
+
+/// The name of the enricher's own table, one [`LabelScore`] row per label of a picture.
+pub const SCORE_RECORD: &str = "score";
+
+/// How sure the model is of one label of a picture: a row of the enricher's table, keyed by the picture
+/// and the label, which is also the picture's `labels` facet value.
+#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(crate = ::areyto_api::guatiao)]
+pub struct LabelScore {
+    /// The class name, as the `labels` facet holds it.
+    pub label: String,
+    /// The model's probability for it, a percentage from 1 to 100.
+    pub score: u8,
+}
+
+impl LabelScore {
+    /// The declaration of the table, as the enricher's `describe` gives it.
+    pub fn declaration() -> Result<RecordDecl, ProviderError> {
+        let decl = RecordDecl::of::<LabelScore>(SCORE_RECORD)
+            .map_err(|e| error::bad_value(&format!("the score table: {e:?}")))?;
+        Ok(decl.title("Label scores").key(&["label"]))
+    }
+}
+
+/// What a picture ranked as `ranked` (from [`ranked`]) is answered as: each label a `labels` value with its
+/// confidence, source `enricher:labels` and the model, and a [`LabelScore`] row. A name the class list
+/// holds twice (ImageNet's `crane`, the bird and the machine) is one label, at its higher score.
+///
+/// # Errors
+///
+/// `bad_value` when a row cannot be written, which does not happen for these rows.
+pub fn labelled(ranked: Vec<(String, u8)>) -> Result<Enrichment, ProviderError> {
+    let mut scores: Vec<LabelScore> = Vec::new();
+    for (label, score) in ranked {
+        match scores.iter_mut().find(|s| s.label == label) {
+            Some(seen) => seen.score = seen.score.max(score),
+            None => scores.push(LabelScore { label, score }),
+        }
+    }
+    let source = names::source::of(names::source::ENRICHER, ID);
+    let facets = scores
+        .iter()
+        .map(|s| FacetValue {
+            facet: facet::LABELS.to_string(),
+            value: Value::from(s.label.as_str()),
+            confidence: Some(s.score),
+            source: source.clone(),
+            model: Some(format!("{}@{}", model::NAME, model::VERSION)),
+            ..FacetValue::default()
+        })
+        .collect();
+    let own = OwnRows::of(SCORE_RECORD, &scores)
+        .map_err(|e| error::bad_value(&format!("score rows: {e:?}")))?;
+    Ok(Enrichment {
+        facets,
+        own: vec![own],
+        ..Enrichment::default()
+    })
 }
 
 /// The model, pinned: MobileNetV2 from the ONNX model zoo, and its ImageNet class names.
@@ -343,7 +401,7 @@ pub struct Labels;
 impl Enricher for Labels {
     fn describe(&self) -> Result<EnricherInfo, ProviderError> {
         Ok(EnricherInfo {
-            records: Vec::new(),
+            records: vec![LabelScore::declaration()?],
             id: ID.to_string(),
             title: "Picture labels".to_string(),
             applies_to: vec![Applies {
@@ -438,24 +496,9 @@ impl Enricher for Labels {
         let (_, logits) = outputs[0]
             .try_extract_tensor::<f32>()
             .map_err(|e| failed(text, e))?;
-        let labels = ranked(logits, classes);
-        let source = names::source::of(names::source::ENRICHER, ID);
-        let facets = labels
-            .into_iter()
-            .map(|(label, confidence)| FacetValue {
-                facet: facet::LABELS.to_string(),
-                value: Value::from(label.as_str()),
-                confidence: Some(confidence),
-                source: source.clone(),
-                model: Some(format!("{}@{}", model::NAME, model::VERSION)),
-                ..FacetValue::default()
-            })
-            .collect();
+        let labels = labelled(ranked(logits, classes))?;
         let _ = input.progress(1.0)?;
-        Ok(Enrichment {
-            facets,
-            ..Enrichment::default()
-        })
+        Ok(labels)
     }
 }
 
