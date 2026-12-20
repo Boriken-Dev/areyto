@@ -22,13 +22,21 @@ areyto [--config PATH] key NAME [--group G]  # makes a bearer key (`ck_…`) for
 areyto [--config PATH] key --rotate NAME     # a new key for the account NAME, its groups kept; prints it once
 areyto [--config PATH] key --remove NAME     # removes the account NAME's key (and the account); prints nothing
 areyto [--config PATH] grant SUBJECT RIGHT…  # in the catalog; SUBJECT: group:<g> | account:<name> | person:<id> | any
+areyto [--config PATH] password NAME [--group G]  # a password account; the password is one line of standard input
+areyto [--config PATH] password --remove NAME     # removes the account NAME (a key's or a password's) and its sign-ins
+areyto [--config PATH] records list          # providers' tables: `TABLE\tNAME\tVERSION\tGENERATION`, one a line
+areyto [--config PATH] records drop TABLE    # by its name in the database or its record schema's name
 ```
 
 Exit 0 on success, 1 with `areyto: <why>` on standard error. `key` and `grant` open the configured catalog (making
 the state directory and a catalog file's folder) and write there; a name taken already is refused (`... is taken`),
 `--rotate` and `--remove` of a name with no key (a password account's included) are refused ("there is no key named
 `NAME`"), `--group` with either is refused by the parser, and `grant` is refused while `[access] grants` sets the
-grants. A rotated or removed key is refused by every process on the catalog from its next request. A fresh catalog
+grants. `password` reads the password from standard input, never an argument (other users see those), ends it at
+the line's end (`\n` or `\r\n`), refuses an empty one and a taken name, and prints nothing; `--remove` of an unknown
+name is refused ("there is no account named `NAME`"). `records drop` of a table the catalog does not keep is refused
+("there is no record table `TABLE`"); its rows and facet values go at once, the table when the catalog is next
+opened. A rotated or removed key is refused by every process on the catalog from its next request. A fresh catalog
 grants `group:admin` → `full`. The server writes no file but the catalog (and `serve`'s lock beside a SQLite one).
 `serve` on a database that cannot be shared by several processes (one without `LISTEN`; SQLite) holds `<file>.lock`
 beside a catalog file, else `catalog.lock` in the state directory, while it runs; a second `serve` exits 1 with
@@ -49,7 +57,9 @@ pub struct Database { pub path: Option<String> /* in the state directory */, pub
                       pub password_file: Option<String> }
 pub struct Server { pub listen: String, pub state_dir: Option<String>, pub public_url: Option<String>,
                     pub roles: Vec<String> /* ["web", "worker"] */ }
-pub struct Access { pub grants: Option<Vec<access::Grant>> }   // `[access]`; `[[access.grants]]` subject, rights
+pub struct Access { pub grants: Option<Vec<access::Grant>>,     // `[access]`; `[[access.grants]]` subject, rights
+                    pub sign_in_s: Option<u64> }                 // how long a sign-in lasts; 12 h when absent
+impl Access { pub fn sign_in_lasts(&self) -> Duration; }          // sign_in_s, else node::SIGN_IN_LASTS
 pub enum Catalog { File(PathBuf), Location(String) }
 impl Catalog { pub fn location(&self) -> String; pub fn shown(&self) -> String /* password hidden */; }
 impl Config { pub fn check(&self) -> Result<(), String>; }   // parse runs it
@@ -89,6 +99,7 @@ pub fn default_state_dir() -> PathBuf;
 - `[access] grants`: absent, the grants are the catalog's; present (an empty list too), they are the grants, and
   `Access::grant` and `areyto grant` refuse. `Config::check` refuses an unknown right or alias, a bad subject or a
   grant naming no right, by name; an unknown key in a grant is refused like any other.
+- `[access] sign_in_s`: how long a token from `POST /api/v1/sign-in` lasts; 0 is refused ("at least 1").
 - Relative paths are taken from the file's folder. `plugin_path` with none configured: `exe`'s folder, and its
   `plugins` folder when it exists. Default state directory: `$XDG_DATA_HOME`/`~/.local/share` or `%LOCALAPPDATA%`,
   then `areyto`.
@@ -180,6 +191,8 @@ impl Access {
     pub fn rotate_key(&self, name: &str) -> Result<Option<String>, AccessError>;   // the new key, once; None: no key
     pub fn by_key(&self, key: &str) -> Result<Option<Who>, AccessError>;
     pub fn by_password(&self, name: &str, password: &str) -> Result<Option<Who>, AccessError>;
+    pub fn by_person(&self, person: &str) -> Result<Option<Who>, AccessError>;   // a password account by id; None
+                                                                                 // once removed or disabled
     pub fn grants_configured(&self) -> bool;
     pub fn grant(&self, subject: &str, rights: &[&str]) -> Result<(), AccessError>;   // merges per subject
     pub fn grants(&self) -> Vec<Grant>;   // the configured ones in order, else the catalog's by subject
@@ -252,8 +265,15 @@ impl Access {
   `tickets::LASTS`, an hour, unless `set_lasts`); `check(&dyn Store, ticket, item) -> Option<Ticket { item, person }>`
   answers only a ticket signed for that item, unexpired by this host's clock and not revoked; `revoke(&mut dyn Store,
   ticket) -> Result<(), String>` records its name and expiry in the family `tickets::REVOKED` (`ticket_revoked`),
-  which every process checks, and forgets revocations of expired tickets. `Node::issue_ticket`, `check_ticket` and
-  `revoke_ticket` (logs a failure) lock the node's catalog for them. `tickets::random_hex(n)`.
+  which every process checks, and forgets revocations of expired tickets. `issue_lasting(store, item, person,
+  lasts)` is `issue` for its own length. `Node::issue_ticket`, `check_ticket` and `revoke_ticket` (logs a failure)
+  lock the node's catalog for them. `tickets::random_hex(n)`.
+- Sign-ins are tickets signed for `tickets::SIGN_IN` (`sign-in`) in place of an item: no item id is without a `:`,
+  so a stream ticket never signs anyone in and a sign-in never reads an item. `Node::sign_in(person) -> Result<(token,
+  Duration), ApiError>` issues one lasting `set_sign_in_lasts` (default `node::SIGN_IN_LASTS`, 12 h; `serve` sets
+  `[access] sign_in_s`); `signed_in(token) -> Option<String>` is the account id of one unexpired and not revoked.
+- `Node::with_session(id, person, manages, |&mut dyn PlaySession| ..) -> Option<R>`: the session, its owner's or
+  any with `manage`, used under the sessions' lock; `None` when there is none the person may use.
 - `ApiError::{BadRequest, Unauthorized, Forbidden(right), NotFound, NotAcceptable, Conflict,
   UnsupportedMediaType(media), Provider, Internal}` → 400, 401, 403, 404, 406, 409, 415, 502, 500, answered as a
   `Refusal { error, code, right, supported }` (`ToValue`; `right` on 403, `supported` (the media types) on 406 and
@@ -262,12 +282,17 @@ impl Access {
   `Refusal::of(&ApiError)`, `Refusal::of_status(status, text)` (a refusal no route made). From
   `areyto_core::Error`: `Invalid` 400, `NotFound` 404, `Provider` 502.
 - `forms::Group { section, fields }` is `ToValue`.
+- `records::{kept(&dyn Store), find(&dyn Store, named), drop(&mut dyn Store, named)}`: providers' own tables as a
+  person names one, by `RecordTable::table` (`r_type_pcap_flows`) or `RecordTable::name`
+  (`areyto:type:pcap/flows`); `kept` leaves out dropped ones; `drop` answers the table dropped, `None` when none is
+  kept by that name. The API's `DELETE /api/v1/records/{table}` and `areyto records` use them.
 - `forms::provider(host, id)` and `forms::of_family(name)` answer a form and its schema; `forms::layout` the groups.
 
 ## HTTP (`api`)
 
 `api::router(Arc<Node>) -> Router`; `api::Running::start(node, listen) -> io::Result<Running>` serves on its own
 thread (`addr()`, `url()`, `wait()`; dropping it stops the server) and sets the node's base URL.
+`api::MOST_PIXELS` (4096 × 4096) bounds a rendered page and `api::PIXELS` (`bgrx`) names its pixels.
 `api::item_ref(id)` is an item's ref (base64url of its id, no padding), the only form a path names an item by;
 `item_id(ref)` reverses it; `Referenced { item (flattened), reference ("ref") }` (`ToValue`, `From<Item>`) is an
 item or part as answered. `escape(text)` escapes a query value; `scrub(text)` replaces every `ticket=` value with
@@ -303,7 +328,9 @@ Every answer is a model (a `ToValue` type or a Guatiao value) rendered once, and
 "unavailable", node, roles}` with the reason in the log. Neither needs a key or says anything of the catalog's contents
 (`health::{healthz, readyz, routes}`).
 
-Every other route needs `Authorization: Bearer <key>` (the scheme in any case), except a stream with `?ticket=`. The
+Every other route needs `Authorization: Bearer <token>` (the scheme in any case), except a stream with `?ticket=`
+and `POST /api/v1/sign-in`. The token is a key, or a sign-in's token; a sign-in's account is looked up again on each
+request, so one removed or disabled is refused at once and a change of its groups counts at once. The
 right each needs is in brackets. `{ref}` is an item's ref. Every refusal, axum's own included and an unknown route,
 is a `Refusal` `{"error", "code"}` in the negotiated format; every answer has `X-Content-Type-Options: nosniff`,
 `Referrer-Policy: no-referrer` and `Cache-Control: no-store` unless the route sets its own.
@@ -320,7 +347,7 @@ is a `Refusal` `{"error", "code"}` in the negotiated format; every answer has `X
 | `DELETE /api/v1/keys/{name}` [manage] | 204; 404 when the account has no key; the key is refused from the next request |
 | `POST /api/v1/libraries/{id}/scans` [manage] | 202 `{task}`, `Location: /api/v1/tasks/{task}`; scans run one at a time, with their enrichers when the process has `worker` |
 | `GET /api/v1/tasks/{task}` [manage] | `{task, kind, state: running\|done\|failed, report \| error, ...}`; a scan's report: `{new, changed, unchanged, gone, unrecognised, notices, jobs: {queued, done, failed, blocked}}`, items as refs; only on the process that runs the scan |
-| `GET /api/v1/items?q=&offset=&limit=` [list] | `{total, items, counts: [{facet, value, count}], views}`; each item with its `ref`; at most 100 a page |
+| `GET /api/v1/items?q=&offset=&limit=` [list] | `{total, items, counts: [{facet, value, count}], views}`; each item with its `ref`, `values` (its values of the facets its kind lists as columns, none for a kind with none) and `state` (the asking person's, null when none); at most 100 a page |
 | `GET /api/v1/items/{ref}` [view] | `{item, values, parts: [{id, ref}]}` |
 | `GET /api/v1/items/{ref}/parts` [list] | `{parts}`, each with its `ref` |
 | `POST /api/v1/items/{ref}/ticket` [play.stream] | `{ticket, seconds, url, path}`; `url` starts with the public URL |
@@ -328,7 +355,18 @@ is a `Refusal` `{"error", "code"}` in the negotiated format; every answer has `X
 | `GET /api/v1/items/{ref}/targets` [play] | `{targets: [Offer]}` |
 | `POST /api/v1/items/{ref}/play` [play and the target's right] | 201 `{session}`; body `{target, destination, options}` |
 | `GET /api/v1/sessions`, `DELETE /api/v1/sessions/{id}` [play] | the person's own (every one with manage): `{sessions: [{session, item, state}]}`; 204, else 404 |
-| `GET /api/v1/map?q=&zoom=&box=w,s,e,n` [list] | `{zoom, clusters: [{x, y, count, lat, lon}]}` |
+| `GET /api/v1/map?q=&zoom=&box=w,s,e,n` [list] | `{zoom, clusters: [{x, y, count, lat, lon}], lines: [{from, to, from_point: {lat, lon}, to_point, bytes, items}]}`; lines between placed hosts of the query's items, the same query as the clusters (a box keeps an item with any place in it) |
+| `GET /api/v1/types` [list] | `{types: [ContentTypeInfo]}` by id: item kinds (card, shape, list columns), facets (titles), formats |
+| `GET /api/v1/timeline?q=&unit=&reason=` [list] | `{unit, buckets: [{label, count}]}`; `unit` year (default), month or day; an item counts once in each bucket its times touch; 400 for another unit |
+| `GET /api/v1/graph?q=` [list] | `{nodes: [Entity], edges: [Relation]}`: the relations of the query's items and the entities they name |
+| `GET`/`PUT /api/v1/items/{ref}/state` [view] | the asking person's own `UserState` `{person, item, position_ms, unit, played, last_played, favourite, rating, hidden}` (`person` is `person:<id>`; empty when none); `PUT` body the same without `person` and `item`, unknown keys and a rating outside 1 to 5 refused with 400 |
+| `GET /api/v1/items/{ref}/records` [view] | `{records: [{layer, record: Record}]}`: the item's record as each layer wrote it, own rows included |
+| `GET /api/v1/records` [list] | `{tables: [RecordTable]}`: providers' tables the catalog keeps, loaded or not, not the dropped |
+| `DELETE /api/v1/records/{table}` [manage] | 204, else 404; `{table}` is its name in the database or its record schema's name (escaped); its rows and their facet values go at once |
+| `GET /api/v1/sessions/{id}/rows?offset=&count=` [play] | `{offset, rows: [map]}`: a `records` target's rows as it gives them, 100 at most (the default); fewer, or none, at the end so far; a live item's grow |
+| `GET /api/v1/sessions/{id}/pages/{unit}?width=&height=` [play] | `{unit, width, height, format: "bgrx", pixels: bytes}`: a `pages` target's unit rendered, rows from the top; 1 to `api::MOST_PIXELS` (4096 × 4096) pixels, else 400; a JSON answer carries the bytes as a data URI |
+| `POST /api/v1/sign-in` [none] | `{token, seconds, name, rights}`; body `{name, password}`, checked by coqui-access's password accounts; a wrong password, an unknown name and a disabled account alike are 401 |
+| `DELETE /api/v1/sign-in` [a sign-in] | 204: the bearer token is revoked for every process; a key is 400 (rotate or remove it instead) |
 | `GET /api/v1/tiles` [list] | `{sets: [{set, id, title, format, min_zoom, max_zoom, attribution, offline}]}` |
 | `GET /api/v1/tiles/{set}/{z}/{x}/{y}` [list] | that set's tile, `Cache-Control: private, max-age=3600` |
 | `GET /api/v1/events` [list] | a WebSocket of JSON text events (whatever `Accept` says), each with `seq`: `item.added`, `item.changed` (`item` a ref); to managers `task.done`; to a session's owner and managers `play.state`, `play.progress`, `play.ended`, `play.failed` (`session`, `item`); `lagged` `{missed}` to one that fell behind; pinged every 30 s |
@@ -377,3 +415,6 @@ pub enum WorkerError { Unreachable(String), Refused { status: u16, error: String
 - A play target's input is the node's own stream URL with a ticket, so `Running::start` (or `set_base`) must run
   before a session starts. A part's input is its slice; the request's selector is information.
 - A target's reasons are scrubbed of tickets before any client sees them.
+- A session's rows and pages answer its owner and `manage` holders only; anyone else gets 404, as for a session
+  that is not there.
+- Sign-in is not throttled here: a frontend before the node limits attempts per address and account name.

@@ -119,12 +119,13 @@ pub trait Store: Send {
   however many of its places are there (`Cluster { x, y, count, lat, lon }`, `ToValue`, `x` from the antimeridian, `y` from the
   south pole, `lat` and `lon` the mean of the places); `zoom` above `Settings::max_zoom` is `Error::Invalid`.
 - `lines` is the flow map: `places::lines` over the query's items' `host`, `source` and `destination` places and
-  their `talked_to` relations. Places from items outside the query place nothing.
+  their `talked_to` relations (`Line { from, to, from_point, to_point, bytes, items }`, `ToValue`). Places from
+  items outside the query place nothing.
 - `places` answers every layer's places of one item, in the order written.
 - `histogram` counts each item once per bucket its times touch (a span counts in every bucket it covers);
-  `Bucket { label, count }`, labels `2026`, `2026-12` or `2026-12-05` in UTC; more buckets than
+  `Bucket { label, count }` (`ToValue`), labels `2026`, `2026-12` or `2026-12-05` in UTC; more buckets than
   `Settings::max_buckets` is `Error::Invalid`.
-- `graph` answers `Graph { nodes: Vec<Entity>, edges: Vec<Relation> }`: every relation the items report, and each
+- `graph` answers `Graph { nodes: Vec<Entity>, edges: Vec<Relation> }` (`ToValue`): every relation the items report, and each
   entity they name once, by id.
 - `collection_items` answers a smart collection's query, or a manual one's members (in their order when
   `ordered`, else by id); an unknown id is `Error::NotFound`; `set_members` on a smart collection is
@@ -328,6 +329,12 @@ pub fn text::parse(source: &str) -> Result<Query>;
 - `field`: `TYPE` `type`, `KIND` `kind`, `TEMPORALITY`, `STRUCTURE` (the item's own); `ANY_TEXT` `*` (with `TEXT`);
   `ANY_TIME` `time` and `ANY_PLACE` `place`; `PART` `part`, the layer that made a part (`part exists` matches every
   part, in `not` every whole). Any other facet with `DURING` is a time's reason, with `WITHIN` a place's.
+- `field::RECORD` `@`: `@<table>.<column>` is a provider table's column (`RecordTable::table`, `r_<layer>_<record>`),
+  matching the items whose rows hold a value that compares: a text column with `EQ`, `NE`, `IN`, `UNDER`; a number
+  with `EQ`, `NE`, `IN` and the comparisons; a bool with `EQ`, `NE` (`true` or `false`); any with `EXISTS`. `NE`
+  is every item but those with an equal row. A table not kept (or dropped), a column it has not got, `item`, a list
+  or map column, a column kept as a facet's value (query the facet), another operator or a value of the wrong kind
+  is `Error::Invalid` naming it. The SQL is one `SELECT item FROM "<table>" WHERE "<column>" <op> ?` per term.
 - Text form: `facet:value`, `facet:op:value` (`under`, `within`, `during`, `in`, `text`, `exists`), `facet>=value`
   and the other comparisons, `-term` for `not`, a bare word for `* text word`, double quotes around spaces. An
   unterminated quote or a term with no facet is `Error::Invalid`.

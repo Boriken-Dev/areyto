@@ -185,8 +185,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   to days, a force-directed graph) and the result's facet filters, the view chosen kept per section; items played in
   the targets the app hosts (`system`, `picture`, `pages`, `records`) inside the chrome their shape calls for, or in
   the node's own targets; every answer read in Guatiao's wire encoding. The documentation site's "The app" page.
+- The routes the app draws from: `GET /api/v1/types` (each content type as it describes itself: card shapes, list
+  columns, facet titles), `GET /api/v1/timeline` (`{unit, buckets}`), `GET /api/v1/graph` (`{nodes, edges}`) and
+  `lines` in `/api/v1/map`'s answer; a page of `/api/v1/items` carries each item's values of its kind's list columns
+  and the asking person's `state`; `GET`/`PUT /api/v1/items/{ref}/state`, a person's own place, plays, favourite,
+  rating and hidden flag; `GET /api/v1/sessions/{id}/rows` (a `records` target's rows, a page at a time) and
+  `GET /api/v1/sessions/{id}/pages/{unit}` (a `pages` target's unit as `bgrx` pixels). `areyto-core`'s `Bucket`,
+  `Graph` and `Line` are `ToValue`.
+- Providers' records read back: `GET /api/v1/items/{ref}/records` (the item's record in each layer, own rows
+  included), `GET /api/v1/records` (the tables the catalog keeps) and `DELETE /api/v1/records/{table}` [manage];
+  `areyto records list|drop`; `areyto_server::records`. The query term `@<table>.<column> <op> <value>`
+  (`query::field::RECORD`) matches the items whose rows in a provider's table compare.
+- Signing in with a password: `POST /api/v1/sign-in` checks a name and password with coqui-access's password accounts
+  and answers a token every route takes as its bearer, lasting `[access] sign_in_s` (12 hours by default);
+  `DELETE /api/v1/sign-in` revokes it for every process. Each request looks the account up again
+  (`Access::by_person`), so a removed or disabled account is refused at once. `areyto password NAME [--group G]`
+  makes an account from a password on standard input, `--remove NAME` removes one. `Node::sign_in`, `signed_in`,
+  `set_sign_in_lasts`, `with_session`; `Tickets::issue_lasting`, `tickets::SIGN_IN`.
 
 ### Changed
+
+- A query term on a facet whose name starts with `@` is a provider column: one naming a table or column there is not
+  is refused, where it matched nothing before.
 
 - **Breaking:** the catalog keeps nodes, playlists, settings, facet definitions, people's records, entries, the audit
   and collections as typed columns, one per field of each model (coqui-db's records, which `coqui-db` is now pinned

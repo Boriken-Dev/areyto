@@ -43,12 +43,14 @@ is another view of the one app. No desktop runner is committed: generate one wit
 
 The app reads `GET /api/v1/items` (a page, its facet counts and the views that apply), `/api/v1/items/{ref}`,
 `/parts`, `/targets`, `POST /ticket` and `/play`, `/api/v1/map`, `/api/v1/tiles` and a tile set's tiles, and
-`/api/v1/libraries` (its sections, and the check that a key is accepted). It also asks for `/api/v1/types` (the
-content types' card shapes, list columns and facet titles), `/api/v1/timeline` and `/api/v1/graph`, and for `lines`
-in the map's answer, which the node does not serve yet: without types the cards are square and the list shows titles
-alone, and the timeline and graph views show the node's refusal.
+`/api/v1/libraries` (its sections, and the check that a key is accepted), `/api/v1/types` (the content types' card
+shapes, list columns and facet titles), `/api/v1/timeline`, `/api/v1/graph` and the map's `lines`.
 
-The node signs people in by bearer key only, so the sign-in screen's password is the account's key.
+The node also serves what the app does not read yet: each listed item's column values and the person's `state` in
+`/api/v1/items` (the list still asks for each row's item), `GET`/`PUT /api/v1/items/{ref}/state`, a session's rows
+(`/api/v1/sessions/{id}/rows`, maps a page at a time) and pages (`/api/v1/sessions/{id}/pages/{unit}`, `bgrx` pixels),
+and password sign-in (`POST /api/v1/sign-in` answers a token to send as the bearer). The sign-in screen's password is
+still sent as a bearer key.
 
 ## Targets
 

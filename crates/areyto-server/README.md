@@ -53,6 +53,8 @@ catalog behind a load balancer, each in the roles its `[server] roles` names (`w
 
 Keys, password accounts and grants are kept in the catalog. A fresh catalog grants the `admin` group every right;
 `areyto grant group:staff read` gives others theirs, unless `[access] grants` in `areyto.cfg` sets the grants.
+`areyto password NAME --group staff` makes a password account from a line of standard input; `POST /api/v1/sign-in`
+with its name and password answers a token that every route takes as its bearer until it expires or is signed out.
 
 ## What it serves
 
@@ -60,14 +62,18 @@ Keys, password accounts and grants are kept in the catalog. A fresh catalog gran
   `GET /api/v1/plugins` says what loaded, what was skipped and why.
 - **Libraries and sources** as records, each source's settings checked against its provider's schema (an unknown key
   is a `400` naming it), and every settings form made from a schema.
-- **Items**: queries with facet counts, parts, map clusters and tiles.
+- **Items**: queries with facet counts, parts, map clusters, lines and tiles, the timeline and the graph; each
+  person's own state of an item; the content types as they describe themselves.
+- **Providers' records**: an item's record in each layer, the tables providers keep, and dropping one
+  (`areyto records list|drop` too); a query can compare a provider table's column (`@r_type_pcap_flows.bytes>1000`).
 - **Workers**: `areyto worker` is a node with no catalog. It checks in with a server, claims the jobs it can run
   (a GPU box beside a NAS), reads their bytes from a mount it shares or through the stream API, and sends back what
   they found, with a key holding `node.work`.
 - **Scans** as tasks: `POST /api/v1/libraries/{id}/scans` answers at once, and the task's report follows.
 - **Bytes, proxied**: `GET /api/v1/items/{ref}/stream` with a short-lived ticket or a key holding `play.stream`, with
   ranges; a part streams as its own slice.
-- **Play**: an item's targets for the person asking, their sessions, and an audit of what left.
+- **Play**: an item's targets for the person asking, their sessions (a `records` target's rows, a `pages` target's
+  pages), and an audit of what left.
 - **Events** on a WebSocket, each numbered, a session's only to its owner; on PostgreSQL every frontend's clients hear
   every frontend's events.
 - **Several frontends** on one PostgreSQL catalog: signed stream tickets any of them checks, events shared through the

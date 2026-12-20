@@ -46,8 +46,10 @@ records in its catalog.
   provider that cannot be built is a notice and the others load.
 - **People.** Bearer keys and password accounts come from coqui-access and are kept in the catalog; rights
   (`list`, `view`, `play`, `play.replay`, `export`, `manage`, ...) are granted to groups and accounts, in the catalog
-  or by `[access] grants` in `areyto.cfg`. Every route needs a key, except `/healthz` and `/readyz`, which say nothing
-  of the catalog's contents. The server writes no file but the catalog.
+  or by `[access] grants` in `areyto.cfg`. Every route needs a key or a sign-in's token, except `/healthz` and
+  `/readyz`, which say nothing of the catalog's contents, and `POST /api/v1/sign-in`, which checks a name and
+  password with coqui-access's password accounts and answers a token signed with the catalog's key, lasting
+  `[access] sign_in_s`; the account is looked up again on each request. The server writes no file but the catalog.
 - **Nodes and claims.** A node is what one process has: its devices, sources, interfaces, networks and converters
   (`[node]` in `areyto.cfg`). A job records what it needs and the jobs it waits for; a node claims only jobs it can
   run, for a lease it renews while they run, so nodes sharing a catalog never run one job twice and a job whose node
