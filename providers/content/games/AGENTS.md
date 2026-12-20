@@ -98,8 +98,8 @@ pub fn zip_entries(head: &[u8]) -> Vec<String>;
   Nintendo 64 magic in big-endian, byte-swapped or word-swapped order; `SEGA` at `0x100` (Mega Drive, overseas
   title first); `TMR SEGA` at `0x7FF0`, `0x3FF0` or `0x1FF0` (Game Gear when the region nibble is 5 to 7, else
   Master System). Text is printable ASCII with runs of space collapsed.
-- `zip_entries` walks local file headers from the start: at most 64 names, stopping at an entry that uses a data
-  descriptor (its size is not in the header).
+- `zip_entries` walks local file headers from the start, past a split archive's `PK\x07\x08` marker: at most 64
+  names, stopping at an entry that uses a data descriptor (its size is not in the header).
 
 ## The content type (`Games`)
 
@@ -127,8 +127,8 @@ pub struct Games;
   its stem, case ignored), and for disc 1 the siblings with the same extension, the same title and a later disc.
   Hints: `title` (the stem when the name gives none), `platform`, `generation`, `launched`, and when known
   `region`, `language`, `flags` (lists), `release`, `revision`, `disc`.
-- `probe`: the first `HEAD` bytes. A ZIP archive (`PK\x03\x04`) is opened: the entry with a platform's own
-  extension, else the largest, is read (refused over 1 GiB). The answer is one `file` row in `own`: `archive`
+- `probe`: the first `HEAD` bytes. A ZIP archive (`PK\x03\x04`, or `PK\x07\x08` then `PK\x03\x04`) is opened: the
+  entry with a platform's own extension, else the largest, is read (refused over 1 GiB). The answer is one `file` row in `own`: `archive`
   (`zip`), `entry` and `size`, then from a header found `format`, `maker`, `mapper`, and the `platform`,
   `internal_title` and `code` facets. No facts and no facets of its own. An image with no known header is probed
   with the archive's fields only, and a bare one with no row, never an error.

@@ -346,6 +346,28 @@ fn probing_reads_the_header_inside_a_zip() {
     assert_eq!((file.format, file.platform), (None, None));
 }
 
+#[test]
+fn a_zip_after_the_split_archive_marker_is_read_inside() {
+    // An archive written as one segment of a split set opens with the data descriptor signature as a
+    // marker (APPNOTE 8.5.4); its offsets count the marker's four bytes.
+    let mut marked = Cursor::new(b"PK\x07\x08".to_vec());
+    marked.set_position(4);
+    let mut w = ZipWriter::new(marked);
+    w.start_file("Wario Land 3 (J).gbc", SimpleFileOptions::default())
+        .expect("an entry");
+    w.write_all(&game_boy("WARIO", true)).expect("its bytes");
+    let archive = w.finish().expect("an archive").into_inner();
+    assert!(archive.starts_with(b"PK\x07\x08PK\x03\x04"));
+
+    assert_eq!(zip_entries(&archive), ["Wario Land 3 (J).gbc"]);
+    let r = recognise("anything/Wario Land 3 (J).zip", Some(&archive), &[]);
+    assert_eq!(r.confidence, 75);
+    let file = file_row(&Games.probe(&mut MockStream::new(archive)).expect("probed"));
+    assert_eq!(file.archive.as_deref(), Some("zip"));
+    assert_eq!(file.entry.as_deref(), Some("Wario Land 3 (J).gbc"));
+    assert_eq!(file.internal_title.as_deref(), Some("WARIO"));
+}
+
 /// The probe's one row of the file table.
 fn file_row(probed: &Probed) -> GameFile {
     assert_eq!(probed.own.len(), 1);

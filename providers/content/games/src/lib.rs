@@ -122,10 +122,24 @@ fn split(name: &str) -> (&str, String) {
     }
 }
 
+/// Where the first local header of the ZIP archive `head` starts, when it is one. An archive written as the
+/// one segment of a split set opens with the data descriptor signature as a marker (APPNOTE 8.5.4).
+fn zip_start(head: &[u8]) -> Option<usize> {
+    if head.starts_with(b"PK\x03\x04") {
+        Some(0)
+    } else if head.starts_with(b"PK\x07\x08PK\x03\x04") {
+        Some(4)
+    } else {
+        None
+    }
+}
+
 /// The names of the entries a ZIP archive's first bytes hold, from their local headers.
 pub fn zip_entries(head: &[u8]) -> Vec<String> {
     let mut names = Vec::new();
-    let mut at = 0usize;
+    let Some(mut at) = zip_start(head) else {
+        return names;
+    };
     while names.len() < 64 {
         let Some(sig) = head.get(at..at + 4) else {
             break;
@@ -460,7 +474,7 @@ impl ContentType for Games {
             .read_to_end(&mut head)
             .map_err(|e| from_io(&e))?;
         let mut file = GameFile::default();
-        let head = if head.starts_with(b"PK\x03\x04") {
+        let head = if zip_start(&head).is_some() {
             std::io::Seek::rewind(&mut reader).map_err(|e| from_io(&e))?;
             let (entry, size, inner) = entry_head(reader)?;
             file.archive = Some("zip".to_string());

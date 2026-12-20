@@ -330,3 +330,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - The audio type reads an MP3 whose first frame sits more than 1 KiB past its ID3 tag, or behind a stray sync in
   the padding there: lofty's guess gave up or took it for AAC ("unreadable audio: failed to parse file"). A file
   whose first bytes said MPEG is read again as MPEG.
+- The games type reads a ZIP that opens with a split archive's `PK\x07\x08` marker: it listed no entries for
+  recognition and did not open the archive in the probe, so the game kept no row.
