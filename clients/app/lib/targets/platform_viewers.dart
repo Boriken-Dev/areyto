@@ -11,9 +11,13 @@ abstract interface class PlatformViewers {
   /// Whether this platform has a player for [format] (a MIME type; `null` when the item names none).
   bool plays(String? format);
 
-  /// The platform's player over [url], a ticketed stream of the node's.
-  Widget player(String url, {String? format});
+  /// The platform's player over [url], a ticketed stream of the node's, starting at [start]; it tells [onPosition]
+  /// where it is as it plays, and when it pauses or ends (`playing` false).
+  Widget player(String url, {String? format, Duration? start, PositionCallback? onPosition});
 }
+
+/// Where a player is on its item's clock, and whether it is playing.
+typedef PositionCallback = void Function(Duration position, bool playing);
 
 /// No player of the platform's own.
 class NoPlatformViewers implements PlatformViewers {
@@ -23,5 +27,5 @@ class NoPlatformViewers implements PlatformViewers {
   bool plays(String? format) => false;
 
   @override
-  Widget player(String url, {String? format}) => const SizedBox();
+  Widget player(String url, {String? format, Duration? start, PositionCallback? onPosition}) => const SizedBox();
 }

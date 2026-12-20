@@ -314,6 +314,31 @@ void main() {
     expect(page.pixels, [1, 2, 3, 0, 4, 5, 6, 0]);
   });
 
+  test('a person\'s state is written whole, without the person or the item, absent fields left out', () async {
+    late http.Request seen;
+    final api = HttpAreytoApi(
+      base: Uri.parse('http://node.test'),
+      token: 'k',
+      client: MockClient((request) async {
+        seen = request;
+        return wire({
+          'person': 'person:1',
+          'item': 'lib:src:a',
+          'position_ms': 61000,
+          'played': 1,
+          'favourite': true,
+          'hidden': false,
+        });
+      }),
+    );
+    final kept = await api.putState('a', const UserState(positionMs: 61000, played: 1, favourite: true));
+    expect((seen.method, seen.url.path), ('PUT', '/api/v1/items/a/state'));
+    expect(seen.headers['Content-Type'], wireMediaType);
+    expect(wireToDart(seen.bodyBytes), {'position_ms': 61000, 'played': 1, 'favourite': true, 'hidden': false});
+    expect(kept.positionMs, 61000);
+    expect(kept.favourite, isTrue);
+  });
+
   test('stopping a session deletes it', () async {
     late http.Request seen;
     final api = HttpAreytoApi(

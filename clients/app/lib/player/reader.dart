@@ -39,13 +39,16 @@ List<List<int>> spreadsOf(SequenceShape shape) {
 /// A reader for a sequence: a page or a spread at a time, in the item's direction. Reading right to left, the next
 /// page is on the left and so is the button that turns to it; the arrow keys follow the page.
 class PageReader extends StatefulWidget {
-  const PageReader({super.key, required this.shape, required this.pages, this.initial = 0});
+  const PageReader({super.key, required this.shape, required this.pages, this.initial = 0, this.onTurn});
 
   final SequenceShape shape;
   final PageSource pages;
 
   /// The unit to open at.
   final int initial;
+
+  /// Told the first unit of the spread turned to.
+  final ValueChanged<int>? onTurn;
 
   @override
   State<PageReader> createState() => _PageReaderState();
@@ -73,7 +76,12 @@ class _PageReaderState extends State<PageReader> {
 
   bool get _rtl => widget.shape.direction == 'rtl';
 
-  void _turn(int by) => setState(() => _at = (_at + by).clamp(0, _spreads.length - 1));
+  void _turn(int by) {
+    final at = (_at + by).clamp(0, _spreads.length - 1);
+    if (at == _at) return;
+    setState(() => _at = at);
+    widget.onTurn?.call(_spreads[at].first);
+  }
 
   KeyEventResult _key(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;

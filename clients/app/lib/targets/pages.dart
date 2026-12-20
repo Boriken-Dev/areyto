@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api/api.dart';
 import '../api/models.dart';
+import '../player/progress.dart';
 import '../player/reader.dart';
 import '../strings.dart';
 import 'target.dart';
@@ -35,10 +36,10 @@ class PagesTarget implements RenderTarget {
       item.shape.sequence != null && _source(item) != null ? const Fit(direct: true) : Fit(reason: strings.noTarget);
 
   @override
-  Widget open(BuildContext context, Item item, AreytoApi api) {
+  Widget open(BuildContext context, Item item, AreytoApi api, {ProgressKeeper? progress}) {
     final source = _source(item);
     final shape = item.shape.sequence;
     if (source == null || shape == null) return Center(child: Text(strings.noTarget));
-    return PageReader(shape: shape, pages: source, initial: shape.start);
+    return PageReader(shape: shape, pages: source, initial: item.state?.unit ?? shape.start, onTurn: progress?.unit);
   }
 }

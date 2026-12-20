@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api/api.dart';
 import '../api/models.dart';
+import '../player/progress.dart';
 import '../strings.dart';
 import 'target.dart';
 
@@ -191,7 +192,7 @@ class RecordsTarget implements RenderTarget {
   Fit fit(Item item) => _source(item) != null ? const Fit(direct: true) : Fit(reason: strings.noTarget);
 
   @override
-  Widget open(BuildContext context, Item item, AreytoApi api) {
+  Widget open(BuildContext context, Item item, AreytoApi api, {ProgressKeeper? progress}) {
     final source = _source(item);
     if (source == null) return Center(child: Text(strings.noTarget));
     return RecordsView(source: source, live: item.shape.live);

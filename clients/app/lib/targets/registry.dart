@@ -4,6 +4,7 @@ import '../api/api.dart';
 import '../api/models.dart';
 import '../player/browser.dart';
 import '../player/chrome.dart';
+import '../player/progress.dart';
 import '../strings.dart';
 import 'pages.dart';
 import 'picture.dart';
@@ -57,6 +58,15 @@ class _ItemPlayerState extends State<ItemPlayer> {
   RenderTarget? _chosen;
   String? _started;
 
+  /// The person's place in the item, written to the node as the target moves it and when the player closes.
+  late final ProgressKeeper _progress = ProgressKeeper(api: widget.api, item: widget.item);
+
+  @override
+  void dispose() {
+    _progress.close();
+    super.dispose();
+  }
+
   @override
   void initState() {
     super.initState();
@@ -98,7 +108,10 @@ class _ItemPlayerState extends State<ItemPlayer> {
     if (here.isEmpty && offers.isEmpty && !container) return Center(child: Text(strings.noTarget));
     final chosen = _chosen != null && here.contains(_chosen) ? _chosen! : (here.isEmpty ? null : here.first);
     final Widget body = switch (chosen) {
-      final RenderTarget t => PlayerChrome(shape: item.shape, child: t.open(context, item, widget.api)),
+      final RenderTarget t => PlayerChrome(
+        shape: item.shape,
+        child: t.open(context, item, widget.api, progress: _progress),
+      ),
       null when container => PartsBrowser(item: item, api: widget.api, onOpen: widget.onOpen),
       null => Center(child: Text(_started == null ? '' : strings.play)),
     };

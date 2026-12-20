@@ -58,6 +58,9 @@ abstract interface class AreytoApi {
   /// The libraries: the sections the app shows. Refused with 401 when the key the app holds is not accepted.
   Future<List<LibraryInfo>> libraries();
 
+  /// Writes the asking person's own state of an item, whole (`PUT /api/v1/items/{ref}/state`); answers it as kept.
+  Future<UserState> putState(String ref, UserState state);
+
   /// A `records` session's rows from [offset], at most [count] (the node keeps it to 100), each a map of column to
   /// value; fewer, or none, at the end so far. A live item's grow.
   Future<List<Map<String, Object?>>> rows(String session, {int offset = 0, int count = 100});

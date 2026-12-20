@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api/api.dart';
 import '../api/models.dart';
+import '../player/progress.dart';
 import '../player/still.dart';
 import '../strings.dart';
 import 'target.dart';
@@ -22,7 +23,7 @@ class PictureTarget implements RenderTarget {
       : Fit(reason: strings.noTarget);
 
   @override
-  Widget open(BuildContext context, Item item, AreytoApi api) => FutureBuilder<Ticket>(
+  Widget open(BuildContext context, Item item, AreytoApi api, {ProgressKeeper? progress}) => FutureBuilder<Ticket>(
     future: api.ticket(item.ref),
     builder: (context, ticket) => switch (ticket) {
       AsyncSnapshot(hasData: true, :final data?) => StillView(

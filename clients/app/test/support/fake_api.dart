@@ -146,6 +146,17 @@ class FakeApi implements AreytoApi {
   @override
   Future<Ticket> ticket(String ref) async => Ticket(ticket: 't', url: 'http://node.invalid/api/v1/items/$ref/stream');
 
+  /// Every state written, in order.
+  final List<(String, UserState)> written = [];
+
+  @override
+  Future<UserState> putState(String ref, UserState state) async {
+    asked.add('state $ref');
+    written.add((ref, state));
+    states[ref] = state;
+    return state;
+  }
+
   /// The rows every session of the fake's gives; a test adds to it as a live item's clock would.
   final List<Map<String, Object?>> rowTable = [];
 

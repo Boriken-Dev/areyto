@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api/api.dart';
 import '../api/models.dart';
+import '../player/progress.dart';
 import '../player/reader.dart';
 import '../strings.dart';
 import 'records.dart';
@@ -245,17 +246,25 @@ class SessionTarget implements RenderTarget {
   int get hashCode => Object.hash(offer.target, offer.destination, output);
 
   @override
-  Widget open(BuildContext context, Item item, AreytoApi api) =>
-      SessionView(key: ValueKey('session:${offer.target}:${offer.destination}'), target: this, item: item, api: api);
+  Widget open(BuildContext context, Item item, AreytoApi api, {ProgressKeeper? progress}) => SessionView(
+    key: ValueKey('session:${offer.target}:${offer.destination}'),
+    target: this,
+    item: item,
+    api: api,
+    progress: progress,
+  );
 }
 
 /// A session of a [SessionTarget]'s, started when shown and stopped when closed.
 class SessionView extends StatefulWidget {
-  const SessionView({super.key, required this.target, required this.item, required this.api});
+  const SessionView({super.key, required this.target, required this.item, required this.api, this.progress});
 
   final SessionTarget target;
   final Item item;
   final AreytoApi api;
+
+  /// Told the unit a reader shows.
+  final ProgressKeeper? progress;
 
   @override
   State<SessionView> createState() => _SessionViewState();
@@ -316,7 +325,8 @@ class _SessionViewState extends State<SessionView> {
     return PageReader(
       shape: shape,
       pages: SessionPages(api: widget.api, session: session),
-      initial: shape.start,
+      initial: widget.item.state?.unit ?? shape.start,
+      onTurn: widget.progress?.unit,
     );
   }
 }

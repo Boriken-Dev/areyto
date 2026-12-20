@@ -146,6 +146,10 @@ class HttpAreytoApi implements AreytoApi {
       Fields.of(await _send('GET', '/api/v1/libraries')).list('libraries', LibraryInfo.of);
 
   @override
+  Future<UserState> putState(String ref, UserState state) async =>
+      UserState.of(await _send('PUT', '/api/v1/items/$ref/state', body: state.body));
+
+  @override
   Future<List<Map<String, Object?>>> rows(String session, {int offset = 0, int count = 100}) async => Fields.of(
     await _send(
       'GET',

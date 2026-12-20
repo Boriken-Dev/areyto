@@ -1,3 +1,4 @@
+import 'dart:js_interop';
 import 'dart:ui_web' as ui_web;
 
 import 'package:flutter/widgets.dart';
@@ -20,11 +21,26 @@ class _BrowserViewers implements PlatformViewers {
   }
 
   @override
-  Widget player(String url, {String? format}) {
+  Widget player(String url, {String? format, Duration? start, PositionCallback? onPosition}) {
     final type = 'areyto-media-${_made++}';
     final sound = (format ?? '').toLowerCase().startsWith('audio/');
     ui_web.platformViewRegistry.registerViewFactory(type, (int _) {
       final web.HTMLMediaElement element = sound ? web.HTMLAudioElement() : web.HTMLVideoElement();
+      Duration at() => Duration(milliseconds: (element.currentTime * 1000).round());
+      if (start != null && start > Duration.zero) {
+        element.addEventListener(
+          'loadedmetadata',
+          (web.Event _) {
+            element.currentTime = start.inMilliseconds / 1000;
+          }.toJS,
+        );
+      }
+      if (onPosition != null) {
+        element
+          ..addEventListener('timeupdate', ((web.Event _) => onPosition(at(), !element.paused)).toJS)
+          ..addEventListener('pause', ((web.Event _) => onPosition(at(), false)).toJS)
+          ..addEventListener('ended', ((web.Event _) => onPosition(at(), false)).toJS);
+      }
       element
         ..src = url
         ..controls = true
