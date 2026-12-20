@@ -388,6 +388,41 @@ fn file_row(probed: &Probed) -> AudioFile {
     rows[0].clone()
 }
 
+/// An MP3 as some taggers leave it: an ID3v2.3 tag naming its title, then `gap` (bytes past the tag's
+/// declared end, before the audio), then MPEG-1 Layer III frames at 128 kbit/s and 44.1 kHz, 417 bytes each.
+fn mp3_after(gap: &[u8]) -> Vec<u8> {
+    let title = b"\x00Ya no hay";
+    let mut frame = b"TIT2".to_vec();
+    frame.extend_from_slice(&u32::try_from(title.len()).unwrap().to_be_bytes());
+    frame.extend_from_slice(&[0, 0]);
+    frame.extend_from_slice(title);
+    let mut out = b"ID3\x03\x00\x00\x00\x00\x00".to_vec();
+    out.push(u8::try_from(frame.len()).unwrap());
+    out.extend_from_slice(&frame);
+    out.extend_from_slice(gap);
+    for _ in 0..40 {
+        let mut audio = vec![0u8; 417];
+        audio[..4].copy_from_slice(&[0xFF, 0xFB, 0x90, 0x64]);
+        out.extend_from_slice(&audio);
+    }
+    out
+}
+
+#[test]
+fn an_mp3_is_read_past_padding_left_after_its_tag() {
+    // More than 1 KiB of zeros between the tag and the first frame.
+    let zeros = vec![0u8; 2000];
+    // A stray sync in the padding whose layer bits are those of ADTS AAC.
+    let mut stray = vec![0u8; 700];
+    stray[100..102].copy_from_slice(&[0xFF, 0xF0]);
+    for gap in [zeros, stray] {
+        let file = file_row(&probed(&mp3_after(&gap)));
+        assert_eq!(file.format, "audio/mpeg");
+        assert_eq!(file.title.as_deref(), Some("Ya no hay"));
+        assert_eq!(file.bitrate_kbps, Some(128));
+    }
+}
+
 #[test]
 fn the_content_type_declares_the_file_table() {
     let info = Audio.describe().unwrap();

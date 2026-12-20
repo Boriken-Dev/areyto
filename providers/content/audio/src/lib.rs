@@ -24,7 +24,7 @@ use areyto_api::models::{IconRef, ItemRecord, OwnRows, RecordDecl};
 use areyto_api::shape::{self, Shape, StreamShape, Track};
 use areyto_api::{ByteStream, ContentType, error, names, selector};
 use areyto_kit::{Reader, chapters, cue, from_io};
-use lofty::file::{AudioFile as _, TaggedFileExt};
+use lofty::file::{AudioFile as _, FileType, TaggedFile, TaggedFileExt};
 use lofty::tag::Accessor;
 
 /// The content type's id.
@@ -335,12 +335,16 @@ impl ContentType for Audio {
             _ => Vec::new(),
         };
         reader.seek(SeekFrom::Start(0)).map_err(|e| from_io(&e))?;
-        let tagged = lofty::probe::Probe::new(BufReader::new(reader))
-            .options(lofty::config::ParseOptions::new().read_cover_art(false))
-            .guess_file_type()
-            .map_err(|e| from_io(&e))?
-            .read()
-            .map_err(|e| error::bad_value(&format!("unreadable audio: {e}")))?;
+        let mut reader = BufReader::new(reader);
+        let tagged = match read_tagged(&mut reader, None) {
+            // lofty's guess looks for a frame only 1 KiB past an ID3 tag, and takes a stray sync in
+            // padding there for AAC; read as MPEG, it searches on and checks each frame by the next.
+            Err(_) if found == Container::Mpeg => {
+                reader.seek(SeekFrom::Start(0)).map_err(|e| from_io(&e))?;
+                read_tagged(&mut reader, Some(FileType::Mpeg))
+            }
+            read => read,
+        }?;
         let properties = tagged.properties();
         let duration_ms = u64::try_from(properties.duration().as_millis())
             .ok()
@@ -395,6 +399,24 @@ impl ContentType for Audio {
         }
         selector::normalise(&selector)
     }
+}
+
+/// The tags and properties lofty reads from `reader`, as `file_type` or as it guesses.
+fn read_tagged(
+    reader: impl Read + Seek,
+    file_type: Option<FileType>,
+) -> Result<TaggedFile, ProviderError> {
+    let options = lofty::config::ParseOptions::new().read_cover_art(false);
+    let probe = match file_type {
+        Some(t) => lofty::probe::Probe::with_file_type(reader, t).options(options),
+        None => lofty::probe::Probe::new(reader)
+            .options(options)
+            .guess_file_type()
+            .map_err(|e| from_io(&e))?,
+    };
+    probe
+        .read()
+        .map_err(|e| error::bad_value(&format!("unreadable audio: {e}")))
 }
 
 fn read_head(reader: &mut impl Read, head: &mut [u8]) -> Result<usize, ProviderError> {

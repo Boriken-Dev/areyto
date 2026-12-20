@@ -327,3 +327,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   5,000 items: 10.4 ms to about what it costs among 500). The schema is version 4, which an older build refuses.
 - The books type probes a CBR: the probe has no file name, and a RAR was told only by a `.cbr` name, so every
   CBR was refused ("not an EPUB, a comic archive or a PDF") and kept no row in the books table.
+- The audio type reads an MP3 whose first frame sits more than 1 KiB past its ID3 tag, or behind a stray sync in
+  the padding there: lofty's guess gave up or took it for AAC ("unreadable audio: failed to parse file"). A file
+  whose first bytes said MPEG is read again as MPEG.

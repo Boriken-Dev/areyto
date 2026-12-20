@@ -48,7 +48,8 @@ impl AudioFile { pub fn declaration() -> Result<RecordDecl, ProviderError>; }   
   cue sheet, else `audiobook` for an M4B (brand or extension), else `track`. No group, positions or hints.
 - `probe`: FLAC: its blocks (`flac::read`), the comment's sheet's tracks when it reads, else the block's, as
   `areyto_kit::cue::parts` of kind `track`. MP4: its chapter list (`mp4::chapters`) as `areyto_kit::chapters::parts`
-  of kind `chapter`. Then `lofty` (cover art not read): one audio track with `sample_rate` and `channels`, and the
+  of kind `chapter`. Then `lofty` (cover art not read; a file whose first bytes said MPEG that lofty's guess
+  cannot read is read again as MPEG): one audio track with `sample_rate` and `channels`, and the
   length; and one `file` row in `own`: `format`, `bitrate_kbps`, and from the primary tag, else the first, `track`,
   `title`, `artist` (the `people` facet), `album`, `genre` and `year`. No facts and no facets of its own: the
   length, sample rate and channels are the shape's. Parts by `type:audio`. What lofty cannot read is `bad_value`.
