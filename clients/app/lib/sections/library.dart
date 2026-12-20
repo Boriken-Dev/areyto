@@ -1,0 +1,178 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../api/api.dart';
+import '../api/models.dart';
+import '../layout_store.dart';
+import '../strings.dart';
+import '../views/card.dart';
+import '../views/facets.dart';
+import '../views/list.dart';
+
+/// A section of the catalog: its items in whichever of the views the node says apply, the result's facet filters
+/// beside them, and a search box. The view chosen is kept in the [LayoutStore] under `view:<section>`.
+class LibrarySection extends StatefulWidget {
+  const LibrarySection({
+    super.key,
+    required this.api,
+    required this.layout,
+    required this.section,
+    this.query = '',
+    this.catalog,
+    this.onOpen,
+  });
+
+  final AreytoApi api;
+  final LayoutStore layout;
+
+  /// The section's id, naming its layout choices.
+  final String section;
+
+  /// The section's own query, in the text form; filters and the search add to it.
+  final String query;
+
+  /// The node's content types, when the caller has them already.
+  final Catalog? catalog;
+  final ValueChanged<Item>? onOpen;
+
+  @override
+  State<LibrarySection> createState() => _LibrarySectionState();
+}
+
+class _LibrarySectionState extends State<LibrarySection> {
+  Catalog? _catalog;
+  ItemsPage? _page;
+  Object? _error;
+  final List<String> _picked = [];
+  String _search = '';
+
+  String get _layoutKey => 'view:${widget.section}';
+
+  String get _query => [widget.query, _search, ..._picked].where((t) => t.trim().isNotEmpty).join(' ');
+
+  @override
+  void initState() {
+    super.initState();
+    _catalog = widget.catalog;
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(LibrarySection old) {
+    super.didUpdateWidget(old);
+    if (old.query != widget.query || old.api != widget.api) _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final catalog = _catalog ?? await _catalogOrNone();
+      final page = await widget.api.items(query: _query);
+      if (!mounted) return;
+      setState(() {
+        _catalog = catalog;
+        _page = page;
+        _error = null;
+      });
+    } on ApiRefusal catch (e) {
+      if (mounted) setState(() => _error = e);
+    }
+  }
+
+  /// The node's content types; none when it does not describe them, so cards are square and lists show titles.
+  Future<Catalog> _catalogOrNone() async {
+    try {
+      return await widget.api.catalog();
+    } on ApiRefusal catch (e) {
+      if (e.unauthorized) rethrow;
+      return const Catalog([]);
+    }
+  }
+
+  String _view(List<String> views) {
+    final kept = widget.layout.read(_layoutKey);
+    if (kept != null && views.contains(kept)) return kept;
+    if (views.contains('card')) return 'card';
+    return views.isEmpty ? 'list' : views.first;
+  }
+
+  void _choose(String view) => setState(() => widget.layout.write(_layoutKey, view));
+
+  void _pick(String term) {
+    setState(() => _picked.contains(term) ? _picked.remove(term) : _picked.add(term));
+    _load();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final page = _page;
+    final catalog = _catalog;
+    if (_error != null) return Center(child: Text('$_error'));
+    if (page == null || catalog == null) return Center(child: Text(strings.loading));
+    final views = page.views;
+    final view = _view(views);
+    final body = Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+          child: Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  decoration: InputDecoration(
+                    isDense: true,
+                    prefixIcon: const Icon(Icons.search),
+                    hintText: strings.search,
+                  ),
+                  onSubmitted: (text) {
+                    _search = text;
+                    _load();
+                  },
+                ),
+              ),
+              const SizedBox(width: 12),
+              Text(strings.itemsShown(page.items.length, page.total)),
+              const SizedBox(width: 12),
+              Wrap(
+                spacing: 4,
+                children: [
+                  for (final v in views)
+                    ChoiceChip(
+                      key: ValueKey('view-tab:$v'),
+                      label: Text(strings.viewName(v)),
+                      selected: v == view,
+                      onSelected: (_) => _choose(v),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        Expanded(child: _viewOf(view, page, catalog)),
+      ],
+    );
+    if (page.counts.isEmpty && _picked.isEmpty) return body;
+    return Row(
+      children: [
+        SizedBox(
+          width: 220,
+          child: FacetFilters(
+            counts: page.counts,
+            catalog: catalog,
+            onPick: _pick,
+            picked: _picked.toSet(),
+            onClear: () {
+              setState(_picked.clear);
+              _load();
+            },
+          ),
+        ),
+        const VerticalDivider(width: 1),
+        Expanded(child: body),
+      ],
+    );
+  }
+
+  Widget _viewOf(String view, ItemsPage page, Catalog catalog) => switch (view) {
+    'list' => ItemListView(items: page.items, catalog: catalog, api: widget.api, onOpen: widget.onOpen),
+    _ => CardView(items: page.items, catalog: catalog, onOpen: widget.onOpen, headers: widget.api.headers),
+  };
+}
