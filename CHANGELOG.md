@@ -308,6 +308,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - `areyto-core`'s query, its facet counts and the map, timeline and graph views are built with coqui-db's typed
   queries rather than SQL text, still one statement each; only full-text search and the spatial index are read in
   each database's SQL. An `under` term compares bytes on both databases: on SQLite it matched ignoring ASCII case.
+  A whole real number (`width=1200.0`) compared for equality with a provider's integer column matches on
+  PostgreSQL too, where it matched nothing.
 
 ### Fixed
 

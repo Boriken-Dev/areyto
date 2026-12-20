@@ -3,8 +3,8 @@
 //! these models whole, as wire blobs, has each such table copied into its columns once, when it is opened; a row
 //! that does not decode refuses the upgrade, naming the table and the field, and leaves the catalog as it was.
 //!
-//! The query's SQL reads some of these tables by name: [`column`] names each column it reads whose name records
-//! make, and a test checks every name against the tables' descriptions.
+//! The query and the SQL left beside it read some of these tables by name: [`column`] names each column read whose
+//! name records make, and a test checks every name against the tables' descriptions.
 
 use areyto_api::facets::{Entity, FacetDef, FacetValue, Relation};
 use areyto_api::guatiao::{

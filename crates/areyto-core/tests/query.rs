@@ -101,6 +101,34 @@ fn under_matches_a_hierarchy_and_nothing_that_only_shares_a_prefix() {
     assert_eq!(s.query(&q).expect("answers").ids, ["a", "c"]);
 }
 
+/// `under` compares bytes on every backend: letter case counts, and `LIKE`'s wildcards are only characters.
+#[test]
+fn under_compares_bytes() {
+    let mut s = store();
+    add(&mut s, &["a", "b", "c", "d"]);
+    for (id, value) in [
+        ("a", "Rock/indie"),
+        ("b", "rock/indie"),
+        ("c", "r_ck/indie"),
+        ("d", "r%/indie"),
+    ] {
+        s.write_layer(id, ENRICHER, &facets(vec![text("genre", value)]))
+            .expect("a genre");
+    }
+    let under = |value: &str| {
+        s.query(&Query {
+            all: vec![term("genre", op::UNDER, value)],
+            ..Query::default()
+        })
+        .expect("answers")
+        .ids
+    };
+    assert_eq!(under("rock"), ["b"]);
+    assert_eq!(under("Rock"), ["a"]);
+    assert_eq!(under("r_ck"), ["c"]);
+    assert_eq!(under("r%"), ["d"]);
+}
+
 #[test]
 fn the_comparisons_and_in() {
     let s = catalog();

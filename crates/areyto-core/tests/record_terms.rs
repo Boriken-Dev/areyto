@@ -114,6 +114,25 @@ fn numbers_compare_with_every_comparison() {
     assert_eq!(ids(&s, "@r_type_mock_shot.ratio=1.5"), ["a"]);
 }
 
+/// A real number against an integer column compares as a real one, on every backend; one no integer equals equals
+/// none.
+#[test]
+fn a_real_number_compares_with_an_integer_column() {
+    let s = shots();
+    assert_eq!(ids(&s, "@r_type_mock_shot.width=1200.0"), ["c"]);
+    assert_eq!(
+        ids(&s, "@r_type_mock_shot.width=1200.5"),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        ids(&s, "@r_type_mock_shot.width!=1200.5"),
+        ["a", "b", "c", "d"]
+    );
+    assert_eq!(ids(&s, "@r_type_mock_shot.width<3000.5"), ["b", "c"]);
+    assert_eq!(ids(&s, "@r_type_mock_shot.width>=2999.5"), ["a", "b"]);
+    assert_eq!(ids(&s, "@r_type_mock_shot.width:in:1200.0,3000.5"), ["c"]);
+}
+
 #[test]
 fn text_and_bools_compare_and_a_column_exists() {
     let s = shots();
