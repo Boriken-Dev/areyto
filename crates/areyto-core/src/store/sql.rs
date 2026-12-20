@@ -2,10 +2,10 @@
 //! search for text, a spatial index for places.
 //!
 //! Items, entities, relations, places, links, people's state, stale marks, collections and their members, nodes,
-//! playlists, settings, facet definitions, people's records, entries, the audit and leases are kept through
-//! coqui-db's records, their models' fields as typed columns. Facet values, times, jobs, providers' records and
-//! events are kept in SQL, each model whole beside its indexed columns in Guatiao's wire encoding, so what is read
-//! back is what was written. A query compiles to one compound `SELECT` of item ids (`INTERSECT` for `all`, `UNION`
+//! playlists, settings, facet definitions, people's records, entries, the audit, leases, facet values and times are
+//! kept through coqui-db's records, their models' fields as typed columns. Jobs, providers' records and events are
+//! kept in SQL, each model whole beside its indexed columns in Guatiao's wire encoding, so what is read back is what
+//! was written. A query compiles to one compound `SELECT` of item ids (`INTERSECT` for `all`, `UNION`
 //! within `any`,
 //! `EXCEPT` for `not`), which the counts, views, clusters, histogram and graph reuse as a subquery. A statement is
 //! written once where both databases read it alike; text search, places, clusters and row locks differ by dialect.
@@ -39,8 +39,8 @@ use crate::playlists::Playlist;
 use crate::query::{Query, Term, field, op};
 use crate::state::UserState;
 use crate::store::tables::{
-    self, AUDIT_ID, AccessRevision, AccessRow, LeaseRow, Member, PlaceRow, RelationRow, Setting,
-    StaleRow, Tables, column,
+    self, AUDIT_ID, AccessRevision, AccessRow, LeaseRow, Member, PlaceRow, ROW_ID, RelationRow,
+    Setting, StaleRow, Tables, TimeRow, ValueRow, column, rejected,
 };
 use crate::store::{
     AccessChange, AccessRecord, AccessRecords, EVENTS_CHANNEL, EntryRow, EventRow, FacetCount,
@@ -233,8 +233,8 @@ fn schema() -> Result<Schema> {
                 .postgres(tables::POSTGRES_BLOBS),
         )
         // Version 6 keeps items, entities, relations, places, links, people's state, stale marks, collections'
-        // members and leases as records, copied into columns the same way; a catalog older than one of them gains it
-        // empty here.
+        // members, leases, facet values and times as records, copied into columns the same way; a catalog older than
+        // one of them gains it empty here, and facet values and times gain the number they are copied under.
         .step(
             6,
             Text::new().sqlite(sqlite::MOVED).postgres(postgres::MOVED),
@@ -320,6 +320,13 @@ fn now_ms_in(tx: &mut RecordTx<'_>) -> Result<i64> {
 /// The rows of `item` and `source`.
 fn of_layer(item: &str, source: &str) -> Filter {
     Filter::eq("item", item).and(Filter::eq("source", source))
+}
+
+/// The facet values `source` wrote of `item`; its rejections are not among them.
+fn values_of_layer(item: &str, source: &str) -> Filter {
+    Filter::eq("item", item)
+        .and(Filter::eq(column::VALUE_SOURCE, source))
+        .and(Filter::eq("rejected", false))
 }
 
 /// The items `q` answers, as a filter on a table's `item` column.
@@ -798,15 +805,17 @@ fn term(dialect: Dialect, t: &Term, params: &mut Vec<Sql>) -> Result<String> {
     }
     let sqlite = dialect == Dialect::Sqlite;
     let facet = text(&t.facet);
+    let f = column::FACET;
     let sql = match t.op.as_str() {
         op::EQ => {
             params.extend([facet, text(&t.value)]);
-            "SELECT item FROM effective WHERE facet = ? AND text = ?".to_string()
+            format!("SELECT item FROM effective WHERE {f} = ? AND text = ?")
         }
         op::NE => {
             params.extend([facet, text(&t.value)]);
-            "SELECT id FROM items EXCEPT SELECT item FROM effective WHERE facet = ? AND text = ?"
-                .to_string()
+            format!(
+                "SELECT id FROM items EXCEPT SELECT item FROM effective WHERE {f} = ? AND text = ?"
+            )
         }
         op::LT | op::LE | op::GT | op::GE => {
             let number: f64 = t
@@ -816,7 +825,7 @@ fn term(dialect: Dialect, t: &Term, params: &mut Vec<Sql>) -> Result<String> {
                 .map_err(|_| Error::Invalid(format!("'{}' is not a number", t.value)))?;
             params.extend([facet, Sql::Real(number)]);
             format!(
-                "SELECT item FROM effective WHERE facet = ? AND num {} ?",
+                "SELECT item FROM effective WHERE {f} = ? AND num {} ?",
                 t.op
             )
         }
@@ -825,14 +834,14 @@ fn term(dialect: Dialect, t: &Term, params: &mut Vec<Sql>) -> Result<String> {
             params.push(facet);
             params.extend(values.iter().map(|v| text(v)));
             format!(
-                "SELECT item FROM effective WHERE facet = ? AND text IN ({})",
+                "SELECT item FROM effective WHERE {f} = ? AND text IN ({})",
                 vec!["?"; values.len()].join(", ")
             )
         }
         op::UNDER => {
             params.extend([facet, text(&t.value), Sql::Text(under_pattern(&t.value))]);
             format!(
-                "SELECT item FROM effective WHERE facet = ? AND (text = ? OR text LIKE ? ESCAPE '{UNDER_ESCAPE}')"
+                "SELECT item FROM effective WHERE {f} = ? AND (text = ? OR text LIKE ? ESCAPE '{UNDER_ESCAPE}')"
             )
         }
         op::TEXT => {
@@ -848,10 +857,11 @@ fn term(dialect: Dialect, t: &Term, params: &mut Vec<Sql>) -> Result<String> {
             .to_string();
             // A text row is written and removed with its layer's value, so it stands unless the value was rejected.
             // Asked of `effective` instead, the planner reads every value sharing the facet and text per match.
-            sql.push_str(
-                " AND NOT EXISTS (SELECT 1 FROM facet_values r WHERE r.rejected = 1 \
-                 AND r.item = texts.item AND r.facet = texts.facet AND r.text = texts.body)",
-            );
+            sql.push_str(&format!(
+                " AND NOT EXISTS (SELECT 1 FROM facet_values r WHERE {} \
+                 AND r.item = texts.item AND r.{f} = texts.facet AND r.text = texts.body)",
+                rejected(dialect, "r", true)
+            ));
             if t.facet != field::ANY_TEXT {
                 params.push(facet);
                 sql.push_str(" AND texts.facet = ?");
@@ -859,13 +869,16 @@ fn term(dialect: Dialect, t: &Term, params: &mut Vec<Sql>) -> Result<String> {
             sql
         }
         op::DURING => {
+            // Whole seconds, compared with instants kept to the microsecond: the same spans as whole seconds of them.
             let (from, to) = span(&t.value)?;
-            params.extend([Sql::Int(to), Sql::Int(from)]);
-            let mut sql =
-                "SELECT item FROM times WHERE start < ? AND COALESCE(stop, start) >= ?".to_string();
+            params.extend([Sql::Real(to as f64), Sql::Real(from as f64)]);
+            let (start, end) = (column::TIME_START, column::TIME_END);
+            let mut sql = format!(
+                "SELECT item FROM times WHERE {start} < ? AND COALESCE({end}, {start}) >= ?"
+            );
             if t.facet != field::ANY_TIME {
                 params.push(facet);
-                sql.push_str(" AND reason = ?");
+                sql.push_str(&format!(" AND {} = ?", column::TIME_REASON));
             }
             sql
         }
@@ -897,8 +910,9 @@ fn term(dialect: Dialect, t: &Term, params: &mut Vec<Sql>) -> Result<String> {
             _ => {
                 params.extend([facet.clone(), facet.clone(), facet]);
                 format!(
-                    "SELECT item FROM effective WHERE facet = ? UNION SELECT item FROM times WHERE reason = ? \
+                    "SELECT item FROM effective WHERE {f} = ? UNION SELECT item FROM times WHERE {} = ? \
                      UNION SELECT item FROM places WHERE {} = ?",
+                    column::TIME_REASON,
                     column::PLACE_REASON
                 )
             }
@@ -987,12 +1001,14 @@ fn remove_in(tx: &mut RecordTx<'_>, t: &Tables, id: &str) -> Result<()> {
         } else {
             sql.execute("DELETE FROM texts WHERE item = $1", params![id])?;
         }
-        for table in ["facet_values", "times", "records", "jobs"] {
+        for table in ["records", "jobs"] {
             sql.execute(&format!("DELETE FROM {table} WHERE item = $1"), params![id])?;
         }
         Ok(())
     })?;
     let of_item = Filter::eq("item", id);
+    tx.delete_where(&t.facet_values, &of_item)?;
+    tx.delete_where(&t.times, &of_item)?;
     tx.delete_where(&t.relations, &of_item)?;
     tx.delete_where(&t.places, &of_item)?;
     tx.delete_where(&t.links, &of_item)?;
@@ -1011,7 +1027,7 @@ fn write_layer_in(
     source: &str,
     layer: &Enrichment,
 ) -> Result<()> {
-    in_sql(tx, |sql| write_values_in(sql, item, source, layer))?;
+    write_values_in(tx, t, item, source, layer)?;
     for entity in &layer.entities {
         tx.put(&t.entities, entity)?;
     }
@@ -1026,7 +1042,22 @@ fn write_layer_in(
             },
         )?;
     }
-    in_sql(tx, |sql| write_times_in(sql, item, source, layer))?;
+    tx.delete_where(
+        &t.times,
+        &Filter::eq("item", item).and(Filter::eq(column::TIME_SOURCE, source)),
+    )?;
+    for time in &layer.times {
+        tx.insert_assigned(
+            &t.times,
+            &TimeRow {
+                item: item.to_string(),
+                time: areyto_api::time::TimeValue {
+                    source: source.to_string(),
+                    ..time.clone()
+                },
+            },
+        )?;
+    }
     let sqlite = tx.sql(|sql| Ok(sql.dialect() == Dialect::Sqlite))?;
     if sqlite {
         in_sql(tx, |sql| {
@@ -1068,107 +1099,73 @@ fn write_layer_in(
     Ok(())
 }
 
-/// Replaces `source`'s facet values of `item` and their texts, kept in SQL.
+/// Replaces `source`'s facet values of `item`, and their texts, kept in SQL beside them.
 fn write_values_in(
-    tx: &mut Transaction<'_>,
+    tx: &mut RecordTx<'_>,
+    t: &Tables,
     item: &str,
     source: &str,
     layer: &Enrichment,
 ) -> Result<()> {
-    let sqlite = tx.dialect() == Dialect::Sqlite;
-    tx.execute(
-        "DELETE FROM facet_values WHERE item = $1 AND source = $2 AND rejected = 0",
-        params![item, source],
-    )?;
-    if sqlite {
-        // FTS5 finds a row only by its rowid: `text_rows` names each text's item and source.
-        tx.execute(
-            "DELETE FROM texts WHERE rowid IN (SELECT id FROM text_rows WHERE item = $1 AND source = $2)",
-            params![item, source],
-        )?;
-        tx.execute(
-            "DELETE FROM text_rows WHERE item = $1 AND source = $2",
-            params![item, source],
-        )?;
-    } else {
-        tx.execute(
-            "DELETE FROM texts WHERE item = $1 AND source = $2",
-            params![item, source],
-        )?;
-    }
-    for value in &layer.facets {
-        let (indexed_text, number) = indexed(&value.value)?;
-        let stored = FacetValue {
-            source: source.to_string(),
-            ..value.clone()
-        };
-        tx.execute(
-            "INSERT INTO facet_values (item, facet, source, text, num, rejected, value) \
-             VALUES ($1, $2, $3, $4, $5, 0, $6)",
-            &[
-                Sql::from(item),
-                Sql::from(value.facet.as_str()),
-                Sql::from(source),
-                Sql::from(indexed_text.as_str()),
-                Sql::from(number),
-                encode(&stored)?,
-            ],
-        )?;
-        if number.is_none() && sqlite {
-            let row = tx
-                .query_opt(
-                    "INSERT INTO text_rows (item, source) VALUES ($1, $2) RETURNING id",
-                    params![item, source],
-                )?
-                .ok_or_else(|| Error::Invalid("a text was stored without an id".to_string()))?
-                .int(0)?;
-            tx.execute(
-                "INSERT INTO texts (rowid, item, facet, source, body) VALUES ($1, $2, $3, $4, $5)",
-                params![
-                    row,
-                    item,
-                    value.facet.as_str(),
-                    source,
-                    indexed_text.as_str()
-                ],
+    tx.delete_where(&t.facet_values, &values_of_layer(item, source))?;
+    in_sql(tx, |sql| {
+        if sql.dialect() == Dialect::Sqlite {
+            // FTS5 finds a row only by its rowid: `text_rows` names each text's item and source.
+            sql.execute(
+                "DELETE FROM texts WHERE rowid IN (SELECT id FROM text_rows WHERE item = $1 AND source = $2)",
+                params![item, source],
             )?;
-        } else if number.is_none() {
-            tx.execute(
-                "INSERT INTO texts (item, facet, source, body) VALUES ($1, $2, $3, $4)",
-                params![item, value.facet.as_str(), source, indexed_text.as_str()],
+            sql.execute(
+                "DELETE FROM text_rows WHERE item = $1 AND source = $2",
+                params![item, source],
+            )?;
+        } else {
+            sql.execute(
+                "DELETE FROM texts WHERE item = $1 AND source = $2",
+                params![item, source],
             )?;
         }
-    }
-    Ok(())
-}
-
-/// Replaces `source`'s times of `item`, kept in SQL.
-fn write_times_in(
-    tx: &mut Transaction<'_>,
-    item: &str,
-    source: &str,
-    layer: &Enrichment,
-) -> Result<()> {
-    tx.execute(
-        "DELETE FROM times WHERE item = $1 AND source = $2",
-        params![item, source],
-    )?;
-    for time in &layer.times {
-        let stored = areyto_api::time::TimeValue {
-            source: source.to_string(),
-            ..time.clone()
-        };
-        tx.execute(
-            "INSERT INTO times (item, source, reason, start, stop, value) VALUES ($1, $2, $3, $4, $5, $6)",
-            &[
-                Sql::from(item),
-                Sql::from(source),
-                Sql::from(time.reason.as_str()),
-                Sql::from(time.start.seconds()),
-                Sql::from(time.end.map(|e| e.seconds())),
-                encode(&stored)?,
-            ],
+        Ok(())
+    })?;
+    for value in &layer.facets {
+        let (indexed_text, number) = indexed(&value.value)?;
+        tx.insert_assigned(
+            &t.facet_values,
+            &ValueRow {
+                item: item.to_string(),
+                text: indexed_text.clone(),
+                num: number,
+                rejected: false,
+                value: FacetValue {
+                    source: source.to_string(),
+                    ..value.clone()
+                },
+            },
         )?;
+        if number.is_some() {
+            continue;
+        }
+        in_sql(tx, |sql| {
+            if sql.dialect() == Dialect::Sqlite {
+                let row = sql
+                    .query_opt(
+                        "INSERT INTO text_rows (item, source) VALUES ($1, $2) RETURNING id",
+                        params![item, source],
+                    )?
+                    .ok_or_else(|| Error::Invalid("a text was stored without an id".to_string()))?
+                    .int(0)?;
+                sql.execute(
+                    "INSERT INTO texts (rowid, item, facet, source, body) VALUES ($1, $2, $3, $4, $5)",
+                    params![row, item, value.facet.as_str(), source, indexed_text.as_str()],
+                )?;
+            } else {
+                sql.execute(
+                    "INSERT INTO texts (item, facet, source, body) VALUES ($1, $2, $3, $4)",
+                    params![item, value.facet.as_str(), source, indexed_text.as_str()],
+                )?;
+            }
+            Ok(())
+        })?;
     }
     Ok(())
 }
@@ -1296,34 +1293,45 @@ impl Store for SqlStore {
             source: source.to_string(),
             ..FacetValue::default()
         };
-        self.db()?.write(|tx| {
-            tx.execute(
-                "DELETE FROM facet_values \
-                 WHERE item = $1 AND facet = $2 AND text = $3 AND source = $4 AND rejected = 1",
-                params![item, facet, value, source],
+        let row = ValueRow {
+            item: item.to_string(),
+            text: value.to_string(),
+            num: None,
+            rejected: true,
+            value: rejection,
+        };
+        let t = &self.tables;
+        self.records.write(|tx| {
+            tx.delete_where(
+                &t.facet_values,
+                &Filter::eq("item", item)
+                    .and(Filter::eq(column::FACET, facet))
+                    .and(Filter::eq("text", value))
+                    .and(Filter::eq(column::VALUE_SOURCE, source))
+                    .and(Filter::eq("rejected", true)),
             )?;
-            tx.execute(
-                "INSERT INTO facet_values (item, facet, source, text, num, rejected, value) \
-                 VALUES ($1, $2, $3, $4, NULL, 1, $5)",
-                &[
-                    Sql::from(item),
-                    Sql::from(facet),
-                    Sql::from(source),
-                    Sql::from(value),
-                    encode(&rejection)?,
-                ],
-            )?;
+            tx.insert_assigned(&t.facet_values, &row)?;
             Ok(())
         })
     }
 
     fn values(&self, item: &str) -> Result<Vec<FacetValue>> {
-        self.db()?.read(|tx| {
-            all(
-                tx,
-                "SELECT value FROM effective WHERE item = $1 ORDER BY facet, text, source",
-                params![item],
+        let t = &self.tables;
+        let standing = format!("SELECT {ROW_ID} FROM effective WHERE item = $1");
+        self.records.read(|tx| {
+            Ok(rows(
+                tx.find(
+                    &t.facet_values,
+                    &Filter::eq("item", item).and(Filter::in_select(ROW_ID, &standing, [item])),
+                    &Order::asc(column::FACET)
+                        .then_asc("text")
+                        .then_asc(column::VALUE_SOURCE),
+                    usize::MAX,
+                )?,
             )
+            .into_iter()
+            .map(|row| row.value)
+            .collect())
         })
     }
 
@@ -1341,9 +1349,10 @@ impl Store for SqlStore {
             let counts = run(
                 tx,
                 &format!(
-                    "SELECT facet, text, COUNT(DISTINCT item) FROM effective WHERE item IN ({}) \
-                     GROUP BY facet, text ORDER BY facet, text",
-                    q.sql
+                    "SELECT {f}, text, COUNT(DISTINCT item) FROM effective WHERE item IN ({}) \
+                     GROUP BY {f}, text ORDER BY {f}, text",
+                    q.sql,
+                    f = column::FACET
                 ),
                 &q.params,
             )?
@@ -1472,20 +1481,23 @@ impl Store for SqlStore {
     }
 
     fn histogram(&self, query: &Query, unit: &str, reason: Option<&str>) -> Result<Vec<Bucket>> {
-        let mut q = compile(self.dialect(), query)?;
-        let mut sql = format!(
-            "SELECT item, start, COALESCE(stop, start) FROM times WHERE item IN ({})",
-            q.sql
-        );
+        let q = compile(self.dialect(), query)?;
+        let mut filter = answered(&q);
         if let Some(reason) = reason {
-            sql.push_str(" AND reason = ?");
-            q.params.push(text(reason));
+            filter = filter.and(Filter::eq(column::TIME_REASON, reason));
         }
-        let spans: Vec<(String, i64, i64)> = self.db()?.read(|tx| {
-            run(tx, &sql, &q.params)?
-                .iter()
-                .map(|row| Ok((row.text(0)?, row.int(1)?, row.int(2)?)))
-                .collect::<Result<_>>()
+        let t = &self.tables;
+        let spans: Vec<(String, i64, i64)> = self.records.read(|tx| -> Result<_> {
+            Ok(
+                rows(tx.find(&t.times, &filter, &Order::by_key(), usize::MAX)?)
+                    .into_iter()
+                    .map(|row| {
+                        let start = row.time.start.seconds();
+                        let stop = row.time.end.map_or(start, |end| end.seconds());
+                        (row.item, start, stop)
+                    })
+                    .collect(),
+            )
         })?;
         histogram(&spans, unit, self.settings.max_buckets)
     }

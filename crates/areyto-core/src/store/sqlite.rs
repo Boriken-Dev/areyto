@@ -21,29 +21,11 @@ CREATE INDEX IF NOT EXISTS jobs_lease ON jobs (state, lease_until);
 CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY AUTOINCREMENT, audience TEXT NOT NULL, event BLOB NOT NULL, at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS events_at ON events (at);
-CREATE TABLE IF NOT EXISTS facet_values (
-    item TEXT NOT NULL, facet TEXT NOT NULL, source TEXT NOT NULL, text TEXT NOT NULL, num REAL,
-    rejected INTEGER NOT NULL DEFAULT 0, value BLOB NOT NULL);
-CREATE INDEX IF NOT EXISTS facet_values_item ON facet_values (item, source);
-CREATE INDEX IF NOT EXISTS facet_values_text ON facet_values (facet, text);
-CREATE INDEX IF NOT EXISTS facet_values_num ON facet_values (facet, num);
--- The rejections `effective` looks up for each value: without it, counting facets over every item reads all values sharing
--- a facet and text once per value.
-CREATE INDEX IF NOT EXISTS facet_values_rejected ON facet_values (item, facet, text) WHERE rejected = 1;
-CREATE VIEW IF NOT EXISTS effective AS
-    SELECT v.* FROM facet_values v WHERE v.rejected = 0 AND NOT EXISTS (
-        SELECT 1 FROM facet_values r
-        WHERE r.rejected = 1 AND r.item = v.item AND r.facet = v.facet AND r.text = v.text);
 CREATE VIRTUAL TABLE IF NOT EXISTS texts USING fts5 (item UNINDEXED, facet UNINDEXED, source UNINDEXED, body);
 -- Each row of `texts` by its item and source, which FTS5 finds only by reading every row: a layer's texts are
 -- removed by rowid.
 CREATE TABLE IF NOT EXISTS text_rows (id INTEGER PRIMARY KEY, item TEXT NOT NULL, source TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS text_rows_item ON text_rows (item, source);
-CREATE TABLE IF NOT EXISTS times (
-    item TEXT NOT NULL, source TEXT NOT NULL, reason TEXT NOT NULL, start INTEGER NOT NULL, stop INTEGER,
-    value BLOB NOT NULL);
-CREATE INDEX IF NOT EXISTS times_item ON times (item, source);
-CREATE INDEX IF NOT EXISTS times_start ON times (start);
 CREATE VIRTUAL TABLE IF NOT EXISTS place_index USING rtree (id, min_lon, max_lon, min_lat, max_lat);
 ";
 
@@ -67,6 +49,12 @@ CREATE TABLE IF NOT EXISTS places (
     min_lat REAL NOT NULL, max_lat REAL NOT NULL, min_lon REAL NOT NULL, max_lon REAL NOT NULL, value BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS members (
     collection TEXT NOT NULL, position INTEGER NOT NULL, item TEXT NOT NULL, PRIMARY KEY (collection, position));
+CREATE TABLE IF NOT EXISTS facet_values (
+    id INTEGER, item TEXT NOT NULL, facet TEXT NOT NULL, source TEXT NOT NULL, text TEXT NOT NULL, num REAL,
+    rejected INTEGER NOT NULL DEFAULT 0, value BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS times (
+    id INTEGER, item TEXT NOT NULL, source TEXT NOT NULL, reason TEXT NOT NULL, start INTEGER NOT NULL, stop INTEGER,
+    value BLOB NOT NULL);
 ";
 
 /// Version 3's step: the events table made again with its event as bytes, its rows dropped. SQLite cannot change a
@@ -109,11 +97,15 @@ pub(crate) fn add_missing(location: &Location) -> Result<()> {
             tx.batch(tables::SQLITE_BLOBS)?;
             tx.batch(MOVED)?;
         }
-        // Relations kept in SQL are in the order of their rowid, which the copy into columns carries over as their
-        // key: named as a column first.
-        let relations = columns(tx, "relations")?;
-        if !relations.is_empty() && !relations.iter().any(|c| c == "id") {
-            tx.batch("ALTER TABLE relations ADD COLUMN id INTEGER; UPDATE relations SET id = rowid;")?;
+        // Relations, facet values and times kept in SQL are in the order of their rowid, which the copy into columns
+        // carries over as their key: named as a column first.
+        for table in ["relations", "facet_values", "times"] {
+            let kept = columns(tx, table)?;
+            if !kept.is_empty() && !kept.iter().any(|c| c == "id") {
+                tx.batch(&format!(
+                    "ALTER TABLE {table} ADD COLUMN id INTEGER; UPDATE {table} SET id = rowid;"
+                ))?;
+            }
         }
         Ok(())
     })

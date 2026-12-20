@@ -6,13 +6,14 @@
 //! The query's SQL reads some of these tables by name: [`column`] names each column it reads whose name records
 //! make, and a test checks every name against the tables' descriptions.
 
-use areyto_api::facets::{Entity, FacetDef, Relation};
+use areyto_api::facets::{Entity, FacetDef, FacetValue, Relation};
 use areyto_api::guatiao::{
     Bytes, FromValue, FromWalk, Map, MapError, Schema, ToValue, TryAsRef, Value,
 };
 use areyto_api::place::PlaceValue;
-use coqui_db::Text;
-use coqui_db::records::{ColumnKind, RecordSchema, Step, Table};
+use areyto_api::time::TimeValue;
+use coqui_db::records::{ColumnKind, Filter, RecordSchema, Step, Table};
+use coqui_db::{Dialect, Text};
 
 use crate::collections::Collection;
 use crate::model::Item;
@@ -28,7 +29,7 @@ use crate::{Result, wire};
 const NAME: &str = "areyto-catalog";
 
 /// The record tables' version: 1 is the first layout in columns; 2 adds items, entities, relations, places, links,
-/// people's state, stale marks, collections' members and leases.
+/// people's state, stale marks, collections' members, leases, facet values and times.
 const VERSION: i64 = 2;
 
 /// The names the query's SQL reads that records make of a nested field: `<field>_<field of it>`.
@@ -43,6 +44,57 @@ pub(crate) mod column {
     pub(crate) const PLACE_REASON: &str = "place_reason";
     /// What a relation is.
     pub(crate) const RELATION_KIND: &str = "relation_kind";
+    /// A facet value's facet.
+    pub(crate) const FACET: &str = "value_facet";
+    /// The layer that wrote a facet value, or the person who rejected it.
+    pub(crate) const VALUE_SOURCE: &str = "value_source";
+    /// When a time starts, or the instant.
+    pub(crate) const TIME_START: &str = "time_start";
+    /// When a span ends; empty for an instant.
+    pub(crate) const TIME_END: &str = "time_end";
+    /// Why a time is said of an item.
+    pub(crate) const TIME_REASON: &str = "time_reason";
+    /// The layer that wrote a time.
+    pub(crate) const TIME_SOURCE: &str = "time_source";
+}
+
+/// The term that holds for a facet value a person rejected (`yes`) or for one a layer wrote, as each database writes
+/// it: SQLite uses the rejections' partial index only for the very term the index was made with.
+pub(crate) fn rejected(dialect: Dialect, alias: &str, yes: bool) -> String {
+    let value = match (dialect, yes) {
+        (Dialect::Postgres, true) => "TRUE",
+        (Dialect::Postgres, false) => "FALSE",
+        (_, true) => "1",
+        (_, false) => "0",
+    };
+    format!("{alias}.rejected = {value}")
+}
+
+/// A facet value one layer of an item states, or a person's rejection of a value, with what the query finds it by:
+/// keyed by a number the database assigns, in the order written.
+#[derive(Debug, Clone, PartialEq, ToValue, FromValue, Schema)]
+#[map(crate = ::areyto_api::guatiao)]
+pub(crate) struct ValueRow {
+    /// The item the value is about.
+    pub item: String,
+    /// The value as text: what `=`, `in`, `under`, the full-text rows and the counts compare.
+    pub text: String,
+    /// The value as a number, when it is one.
+    pub num: Option<f64>,
+    /// Whether this row rejects every value of the item with its facet and text, rather than stating one.
+    pub rejected: bool,
+    /// The value, a column per field; its source is the layer's, or the rejecting person's.
+    pub value: FacetValue,
+}
+
+/// A time one layer of an item states: keyed by a number the database assigns, in the order written.
+#[derive(Debug, Clone, PartialEq, ToValue, FromValue, Schema)]
+#[map(crate = ::areyto_api::guatiao)]
+pub(crate) struct TimeRow {
+    /// The item the layer is about.
+    pub item: String,
+    /// The time, a column per field; its source is the layer's.
+    pub time: TimeValue,
 }
 
 /// A relation one layer of an item states, in the order written: keyed by a number the database assigns.
@@ -171,13 +223,16 @@ pub(crate) struct Tables {
     pub stale: Table<StaleRow>,
     pub members: Table<Member>,
     pub leases: Table<LeaseRow>,
+    pub facet_values: Table<ValueRow>,
+    pub times: Table<TimeRow>,
 }
 
 /// The audit's key column.
 pub(crate) const AUDIT_ID: &str = "id";
 
-/// The key column of relations and places: a number the database assigns, in the order rows are written.
-const ROW_ID: &str = "id";
+/// The key column of relations, places, facet values and times: a number the database assigns, in the order rows are
+/// written.
+pub(crate) const ROW_ID: &str = "id";
 
 impl Tables {
     pub(crate) fn new() -> Tables {
@@ -215,6 +270,23 @@ impl Tables {
             stale: Table::new::<StaleRow>("stale").key(&["item", "source"]),
             members: Table::new::<Member>("members").key(&["collection", "position"]),
             leases: Table::new::<LeaseRow>("leases").key(&["name"]),
+            // The values by text are indexed beside the tables, as the databases index long text differently.
+            facet_values: Table::new::<ValueRow>("facet_values")
+                .assigned_key(ROW_ID)
+                .flatten("value")
+                .index(&["item", column::VALUE_SOURCE])
+                .index(&[column::FACET, "num"])
+                // The rejections `effective` looks up for each value: without it, counting facets over every item
+                // reads all values sharing a facet and text once per value.
+                .index_where(
+                    &["item", column::FACET, "text"],
+                    &Filter::eq("rejected", true),
+                ),
+            times: Table::new::<TimeRow>("times")
+                .assigned_key(ROW_ID)
+                .flatten("time")
+                .index(&["item", column::TIME_SOURCE])
+                .index(&[column::TIME_START]),
         }
     }
 
@@ -243,11 +315,13 @@ impl Tables {
             .table(&self.stale)
             .table(&self.members)
             .table(&self.leases)
-            // PostgreSQL finds a place by its box through an index of the box made of its columns.
-            .objects(Text::new().postgres(
-                "CREATE INDEX IF NOT EXISTS places_bounds ON places \
-                 USING gist (box(point(min_lon, min_lat), point(max_lon, max_lat)))",
-            ))
+            .table(&self.facet_values)
+            .table(&self.times)
+            .objects(
+                Text::new()
+                    .sqlite(SQLITE_OBJECTS)
+                    .postgres(POSTGRES_OBJECTS),
+            )
             .existing(
                 0,
                 &[
@@ -269,6 +343,8 @@ impl Tables {
                     "stale",
                     "members",
                     "leases",
+                    "facet_values",
+                    "times",
                 ],
             )
             .step(
@@ -381,6 +457,29 @@ impl Tables {
             .step(2, Step::copy(&self.stale, "stale", Ok))
             .step(2, Step::copy(&self.members, "members", Ok))
             .step(2, Step::copy(&self.leases, "leases", Ok))
+            .step(
+                2,
+                Step::copy(
+                    &Table::new::<ValueBlob>("facet_values").key_column(ROW_ID, ColumnKind::Int),
+                    "facet_values",
+                    facet_value,
+                )
+                .dropping(&[
+                    "facet_values_item",
+                    "facet_values_text",
+                    "facet_values_num",
+                    "facet_values_rejected",
+                ]),
+            )
+            .step(
+                2,
+                Step::copy(
+                    &Table::new::<TimeBlob>("times").key_column(ROW_ID, ColumnKind::Int),
+                    "times",
+                    time,
+                )
+                .dropping(&["times_item", "times_start"]),
+            )
             .build()?)
     }
 }
@@ -545,6 +644,31 @@ struct UserStateBlob {
     state: Bytes,
 }
 
+#[expect(
+    dead_code,
+    reason = "declares the columns a copy reads; it reads each row as a map"
+)]
+#[derive(Schema)]
+#[map(crate = ::areyto_api::guatiao)]
+struct ValueBlob {
+    item: String,
+    text: String,
+    num: Option<f64>,
+    rejected: i64,
+    value: Bytes,
+}
+
+#[expect(
+    dead_code,
+    reason = "declares the columns a copy reads; it reads each row as a map"
+)]
+#[derive(Schema)]
+#[map(crate = ::areyto_api::guatiao)]
+struct TimeBlob {
+    item: String,
+    value: Bytes,
+}
+
 /// Field `name` of an old row, as `T`.
 fn field<T: FromValue>(old: &Value, name: &str) -> core::result::Result<T, MapError> {
     let row: &Map = old.try_as_ref().ok_or_else(|| MapError::BadValue {
@@ -555,6 +679,15 @@ fn field<T: FromValue>(old: &Value, name: &str) -> core::result::Result<T, MapEr
         key: name.to_string(),
     })?;
     T::from_value(value)
+}
+
+/// Field `name` of an old row, as `T`; `None` when the row holds no value there, as a copy reads an empty column.
+fn optional<T: FromValue>(old: &Value, name: &str) -> core::result::Result<Option<T>, MapError> {
+    match field::<Value>(old, name) {
+        Ok(value) => Option::<T>::from_value(&value),
+        Err(MapError::MissingKey { .. }) => Ok(None),
+        Err(e) => Err(e),
+    }
 }
 
 /// The model `T` the blob in field `name` holds, checked by reading it as `T`.
@@ -619,6 +752,48 @@ fn place(old: Value) -> core::result::Result<Value, MapError> {
     };
     as_row(&row, "value")
 }
+
+fn facet_value(old: Value) -> core::result::Result<Value, MapError> {
+    let rejected: i64 = field(&old, "rejected")?;
+    let row = ValueRow {
+        item: field(&old, "item")?,
+        text: field(&old, "text")?,
+        num: optional(&old, "num")?,
+        rejected: rejected != 0,
+        value: decoded(&old, "value")?,
+    };
+    as_row(&row, "value")
+}
+
+fn time(old: Value) -> core::result::Result<Value, MapError> {
+    let row = TimeRow {
+        item: field(&old, "item")?,
+        time: decoded(&old, "value")?,
+    };
+    as_row(&row, "value")
+}
+
+/// The indexes and the view of facet values made beside the record tables on SQLite: values by facet and text, and
+/// `effective`, the values no rejection hides.
+const SQLITE_OBJECTS: &str = r"
+CREATE INDEX IF NOT EXISTS facet_values_text ON facet_values (value_facet, text);
+CREATE VIEW IF NOT EXISTS effective AS
+    SELECT v.* FROM facet_values v WHERE v.rejected = 0 AND NOT EXISTS (
+        SELECT 1 FROM facet_values r
+        WHERE r.rejected = 1 AND r.item = v.item AND r.value_facet = v.value_facet AND r.text = v.text);
+";
+
+/// As [`SQLITE_OBJECTS`], on PostgreSQL: values hashed by text, as a long text value would not fit a B-tree entry, and
+/// places found by their box through an index of the box made of their columns.
+const POSTGRES_OBJECTS: &str = r"
+CREATE INDEX IF NOT EXISTS facet_values_text ON facet_values USING hash (text);
+CREATE OR REPLACE VIEW effective AS
+    SELECT v.* FROM facet_values v WHERE v.rejected = FALSE AND NOT EXISTS (
+        SELECT 1 FROM facet_values r
+        WHERE r.rejected = TRUE AND r.item = v.item AND r.value_facet = v.value_facet AND r.text = v.text);
+CREATE INDEX IF NOT EXISTS places_bounds ON places
+    USING gist (box(point(min_lon, min_lat), point(max_lon, max_lat)));
+";
 
 /// The version 0 tables a copy reads, made empty where a catalog lacks one (made before nodes or people's records),
 /// so every copy finds its table.
@@ -699,6 +874,35 @@ mod tests {
             assert!(
                 places.contains(&name),
                 "places has no column {name}: {places:?}"
+            );
+        }
+        let values = names(&t.facet_values);
+        for name in [
+            ROW_ID,
+            "item",
+            "text",
+            "num",
+            "rejected",
+            column::FACET,
+            column::VALUE_SOURCE,
+        ] {
+            assert!(
+                values.contains(&name),
+                "facet_values has no column {name}: {values:?}"
+            );
+        }
+        let times = names(&t.times);
+        for name in [
+            ROW_ID,
+            "item",
+            column::TIME_START,
+            column::TIME_END,
+            column::TIME_REASON,
+            column::TIME_SOURCE,
+        ] {
+            assert!(
+                times.contains(&name),
+                "times has no column {name}: {times:?}"
             );
         }
         let relations = names(&t.relations);

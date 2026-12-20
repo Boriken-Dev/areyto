@@ -736,14 +736,16 @@ const BYTES_COLUMNS: &[(&str, &str)] = &[
     ("events", "event"),
     ("facet_defs", "applies_to"),
     ("facet_defs", "use_for"),
-    // Still kept whole: a facet value, a time and a job.
-    ("facet_values", "value"),
+    ("facet_values", "value_anchor"),
+    // The value itself, of the kind its facet declares.
+    ("facet_values", "value_value"),
     ("items", "icon"),
     ("items", "positions"),
     ("items", "shape_live"),
     ("items", "shape_sequence"),
     ("items", "shape_stream"),
     ("items", "shape_toc"),
+    // Still kept whole: a job.
     ("jobs", "job"),
     ("nodes", "converters"),
     ("nodes", "devices"),
@@ -758,7 +760,6 @@ const BYTES_COLUMNS: &[(&str, &str)] = &[
     ("relations", "relation_anchor"),
     ("relations", "relation_facets"),
     ("settings", "value"),
-    ("times", "value"),
 ];
 
 /// Every column of bytes in `db`'s tables, past those SQLite's full-text and spatial indexes keep for themselves.
