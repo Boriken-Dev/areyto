@@ -893,18 +893,26 @@ mod tests {
         table.columns().iter().map(|c| c.name()).collect()
     }
 
-    /// `table.column` of each column of `table` that keeps an instant.
+    /// `table.column` of each column of `table` that keeps an instant, of either kind; each must be a `TimeSpec`.
     fn instants<T>(table: &Table<T>) -> Vec<String> {
         table
             .columns()
             .iter()
-            .filter(|c| c.kind() == ColumnKind::Timestamp)
-            .map(|c| format!("{}.{}", table.name(), c.name()))
+            .filter(|c| matches!(c.kind(), ColumnKind::TimeSpec | ColumnKind::Timestamp))
+            .map(|c| {
+                let name = format!("{}.{}", table.name(), c.name());
+                assert_eq!(
+                    c.kind(),
+                    ColumnKind::TimeSpec,
+                    "{name} keeps its instant to the nanosecond"
+                );
+                name
+            })
             .collect()
     }
 
-    /// The columns that keep an instant. Of version 1's tables only the audit has one, which version 2 copies to
-    /// convert it; the others are made at version 2.
+    /// The columns that keep an instant, each a `TimeSpec`. Of version 1's tables only the audit has one, which
+    /// version 2 copies to convert it; the others are made at version 2.
     #[test]
     fn the_instants_are_these_columns() {
         let t = Tables::new();

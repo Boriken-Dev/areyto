@@ -1346,37 +1346,68 @@ fn times_are_kept_for_the_histogram_and_during() {
     }
 }
 
-/// An instant outside those nanoseconds hold (1677-09-21 to 2262-04-11) is refused, and the write leaves nothing.
+/// The first and last years a catalog keeps read back to the nanosecond, before 1970 as after it: a time's start and
+/// end, a value's `at`, a person's last play and an audit line's `at`.
 #[test]
-fn an_instant_outside_the_years_kept_is_refused_and_writes_nothing() {
-    let mut s = store();
+fn instants_of_the_first_and_last_years_kept_read_back_exactly() {
+    let db = TempDb::new("time-years");
+    let mut s = db.open();
     add(&mut s, &["a"]);
+    let (old, late) = (
+        at("1600-01-01T00:00:00.000000001Z"),
+        at("9999-12-31T23:59:59.999999999Z"),
+    );
+    let value = FacetValue {
+        at: Some(old),
+        ..text("labels", "fox")
+    };
     let layer = Enrichment {
-        facets: vec![text("labels", "fox")],
+        facets: vec![value.clone()],
         times: vec![TimeValue {
-            start: at("1600-01-01T00:00:00Z"),
+            start: old,
+            end: Some(late),
             ..full_time()
         }],
         ..Enrichment::default()
     };
-    assert!(matches!(
-        s.write_layer("a", ENRICHER, &layer),
-        Err(Error::Database(_))
-    ));
-    assert!(s.values("a").expect("values").is_empty());
-    let line = AuditLine {
-        at: at("2300-01-01T00:00:00Z"),
+    s.write_layer("a", ENRICHER, &layer).expect("a layer");
+    assert_eq!(
+        s.values("a").expect("values"),
+        [FacetValue {
+            source: ENRICHER.to_string(),
+            ..value
+        }]
+    );
+    let raw = db.raw();
+    assert_eq!(kept(&raw, "times", "time_start", "id > 0"), spec(old));
+    assert_eq!(kept(&raw, "times", "time_end", "id > 0"), spec(late));
+    let state = UserState {
         person: PERSON.to_string(),
         item: "a".to_string(),
-        target: "replay".to_string(),
-        mode: names::mode::REPLAY.to_string(),
-        destination: "eth0".to_string(),
+        last_played: Some(late),
+        ..UserState::default()
     };
-    assert!(matches!(s.put_audit(&line), Err(Error::Database(_))));
-    assert!(s.audit(None).expect("the audit").is_empty());
+    s.put_user_state(&state).expect("a state");
+    assert_eq!(s.user_state(PERSON, "a").expect("read"), Some(state));
+    let lines: Vec<AuditLine> = [old, late]
+        .into_iter()
+        .map(|at| AuditLine {
+            at,
+            person: PERSON.to_string(),
+            item: "a".to_string(),
+            target: "replay".to_string(),
+            mode: names::mode::REPLAY.to_string(),
+            destination: "eth0".to_string(),
+        })
+        .collect();
+    for line in &lines {
+        s.put_audit(line).expect("a line");
+    }
+    assert_eq!(s.audit(None).expect("the audit"), lines);
 }
 
-/// A time's start and end are kept to the nanosecond, as nanoseconds since 1970 in their columns.
+/// A time's start and end are kept to the nanosecond: whole Unix seconds in their columns, the nanoseconds after them
+/// beside each.
 #[test]
 fn a_time_is_kept_to_the_nanosecond() {
     let db = TempDb::new("time-nanos");
@@ -1388,14 +1419,14 @@ fn a_time_is_kept_to_the_nanosecond() {
         ..Enrichment::default()
     };
     s.write_layer("a", ENRICHER, &layer).expect("a layer");
-    let row = db
-        .raw()
-        .read_one("SELECT time_start, time_end FROM times", &[])
-        .expect("the time's row")
-        .remove(0);
+    let raw = db.raw();
     assert_eq!(
-        (row.int(0).expect("a start"), row.int(1).expect("an end")),
-        (nanos(time.start), nanos(time.end.expect("an end")))
+        kept(&raw, "times", "time_start", "id > 0"),
+        spec(time.start)
+    );
+    assert_eq!(
+        kept(&raw, "times", "time_end", "id > 0"),
+        spec(time.end.expect("an end"))
     );
 }
 

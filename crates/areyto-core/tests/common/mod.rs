@@ -91,9 +91,26 @@ pub fn at(text: &str) -> Timestamp {
     text.parse().expect("an RFC 3339 time")
 }
 
-/// `at` as a catalog keeps it in a column: nanoseconds since 1970.
-pub fn nanos(at: Timestamp) -> i64 {
-    at.seconds() * 1_000_000_000 + i64::from(at.nanoseconds())
+/// `at` as a catalog keeps it in its two columns, `<name>` and `<name>_nsec`: whole Unix seconds, floored, and the
+/// nanoseconds after them.
+pub fn spec(at: Timestamp) -> (i64, i64) {
+    (at.seconds(), i64::from(at.nanoseconds()))
+}
+
+/// The instant `table` keeps in `column` and `column_nsec` of the row `filter` (SQL after `WHERE`) picks, as
+/// [`spec`] gives it.
+pub fn kept(db: &coqui_db::Database, table: &str, column: &str, filter: &str) -> (i64, i64) {
+    let row = db
+        .read_one(
+            &format!("SELECT {column}, {column}_nsec FROM {table} WHERE {filter}"),
+            &[],
+        )
+        .unwrap_or_else(|e| panic!("{table}.{column}: {e}"))
+        .remove(0);
+    (
+        row.int(0).expect("whole seconds"),
+        row.int(1).expect("nanoseconds"),
+    )
 }
 
 pub fn time(reason: &str, start: &str, end: Option<&str>) -> TimeValue {

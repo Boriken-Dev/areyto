@@ -44,21 +44,32 @@ fn fixture5(name: &str) -> (TempDb, Catalog) {
     (db, catalog)
 }
 
-/// The whole's time as its columns keep it once the catalog is upgraded: the nanoseconds its blob held.
-fn time_is_exact(db: &TempDb, c: &Catalog) {
+/// Each instant the upgraded catalog keeps in columns, as whole seconds and the nanoseconds its blob held: the whole's
+/// time, its value's `at`, a person's last play and the audit line's `at`.
+fn instants_are_exact(db: &TempDb, c: &Catalog) {
+    let raw = db.raw();
     let time = &c.layer.times[0];
-    let row = db
-        .raw()
-        .read_one(
-            "SELECT time_start, time_end FROM times WHERE item = $1",
-            &[Sql::from(c.whole.id.as_str())],
-        )
-        .expect("the whole's time")
-        .remove(0);
+    let whole = format!("item = '{}'", c.whole.id);
+    assert_eq!(kept(&raw, "times", "time_start", &whole), spec(time.start));
     assert_eq!(
-        (row.int(0).expect("a start"), row.int(1).expect("an end")),
-        (nanos(time.start), nanos(time.end.expect("an end")))
+        kept(&raw, "times", "time_end", &whole),
+        spec(time.end.expect("an end"))
     );
+    let value_at = c.layer.facets[0].at.expect("a value's at");
+    assert_eq!(
+        kept(
+            &raw,
+            "facet_values",
+            "value_at",
+            &format!("{whole} AND value_at IS NOT NULL")
+        ),
+        spec(value_at)
+    );
+    assert_eq!(
+        kept(&raw, "user_state", "last_played", &whole),
+        spec(c.user_state.last_played.expect("a last play"))
+    );
+    assert_eq!(kept(&raw, "audit", "at", "id > 0"), spec(c.audit.at));
 }
 
 fn ids(store: &SqlStore, query: Query) -> Vec<String> {
@@ -92,7 +103,7 @@ fn standing(c: &Catalog) -> Vec<FacetValue> {
 fn a_version_3_catalog_opens_and_reads_back_whole() {
     let (db, c) = fixture("v3-reads");
     reads_back_whole(&db.open(), &c);
-    time_is_exact(&db, &c);
+    instants_are_exact(&db, &c);
 }
 
 /// Version 4 is version 3 with SQLite's texts found by `text_rows`; the catalog as a version 4 build left it.
@@ -112,66 +123,85 @@ fn a_version_4_catalog_opens_and_reads_back_whole() {
         })
         .expect("the catalog as version 4 left it");
     reads_back_whole(&db.open(), &c);
-    time_is_exact(&db, &c);
+    instants_are_exact(&db, &c);
 }
 
 #[test]
 fn a_version_5_catalog_opens_and_reads_back_whole() {
     let (db, c) = fixture5("v5-reads");
     reads_back_whole(&db.open(), &c);
-    time_is_exact(&db, &c);
+    instants_are_exact(&db, &c);
 }
 
-/// A version 5 audit line's time, kept as Unix seconds in a double, is copied into nanoseconds since 1970, to the
-/// nearest microsecond.
+/// A version 5 audit line's time, kept as Unix seconds in a double, is copied into whole seconds and nanoseconds, to
+/// the nearest microsecond.
 #[test]
-fn a_version_5_audit_time_is_copied_into_nanoseconds() {
+fn a_version_5_audit_time_is_copied_into_seconds_and_nanoseconds() {
     let (db, c) = fixture5("v5-audit-at");
     drop(db.open());
-    let kept = db
-        .raw()
-        .read_one("SELECT at FROM audit", &[])
-        .expect("the line")[0]
-        .int(0)
-        .expect("nanoseconds");
-    assert_eq!(kept, nanos(c.audit.at));
+    assert_eq!(kept(&db.raw(), "audit", "at", "id > 0"), spec(c.audit.at));
 }
 
-/// A version 5 audit time past the instants a catalog keeps (to 2262) refuses the upgrade naming the table and the
-/// field; every row stays, and the catalog opens once the row is mended.
+/// The first and last years a catalog keeps copy from a version 5 audit's double: 1600, before 1970, and the last
+/// half second of 9999.
+#[test]
+fn a_version_5_audit_time_of_any_year_kept_is_copied() {
+    for (name, seconds, time) in [
+        ("v5-at-1600", -11_676_096_000.0, "1600-01-01T00:00:00Z"),
+        ("v5-at-9999", 253_402_300_799.5, "9999-12-31T23:59:59.5Z"),
+    ] {
+        let (db, mut c) = fixture5(name);
+        db.raw()
+            .write(|tx| tx.execute("UPDATE audit SET at = $1", &[Sql::Real(seconds)]))
+            .expect("the time");
+        let s = db.open();
+        c.audit.at = at(time);
+        assert_eq!(
+            s.audit(None).expect("the audit"),
+            core::slice::from_ref(&c.audit),
+            "{time}"
+        );
+        assert_eq!(kept(&db.raw(), "audit", "at", "id > 0"), spec(c.audit.at));
+    }
+}
+
+/// A version 5 audit time outside the years a catalog keeps (0000 to 9999) refuses the upgrade naming the table and
+/// the field; every row stays, and the catalog opens once the row is mended.
 #[test]
 fn a_version_5_time_out_of_range_refuses_the_upgrade_and_keeps_every_row() {
-    let (db, c) = fixture5("v5-at-refused");
-    let raw = db.raw();
-    let good = raw.read_one("SELECT at FROM audit", &[]).expect("the line")[0]
-        .real(0)
-        .expect("Unix seconds");
-    // The year 5138.
-    raw.write(|tx| tx.execute("UPDATE audit SET at = $1", &[Sql::Real(1e11)]))
-        .expect("a time no catalog keeps");
-    let refused = db
-        .try_open(areyto_core::Settings::default())
-        .expect_err("the upgrade is refused");
-    let message = refused.to_string();
-    assert!(
-        message.contains("audit") && message.contains(" at "),
-        "names the table and the field: {message}"
-    );
-    for (table, _, _) in v5::TABLES {
-        let kept = raw
-            .read_one(&format!("SELECT COUNT(*) FROM {table}"), &[])
-            .unwrap_or_else(|e| panic!("{table} is still there: {e}"))[0]
-            .int(0)
-            .expect("a count");
-        assert!(kept > 0, "{table} keeps its rows");
+    // The years 33658 and -1199.
+    for (name, seconds) in [("v5-at-late", 1e12), ("v5-at-early", -1e11)] {
+        let (db, c) = fixture5(name);
+        let raw = db.raw();
+        let good = raw.read_one("SELECT at FROM audit", &[]).expect("the line")[0]
+            .real(0)
+            .expect("Unix seconds");
+        raw.write(|tx| tx.execute("UPDATE audit SET at = $1", &[Sql::Real(seconds)]))
+            .expect("a time no catalog keeps");
+        let refused = db
+            .try_open(areyto_core::Settings::default())
+            .expect_err("the upgrade is refused");
+        let message = refused.to_string();
+        assert!(
+            message.contains("audit") && message.contains(" at "),
+            "names the table and the field: {message}"
+        );
+        for (table, _, _) in v5::TABLES {
+            let kept = raw
+                .read_one(&format!("SELECT COUNT(*) FROM {table}"), &[])
+                .unwrap_or_else(|e| panic!("{table} is still there: {e}"))[0]
+                .int(0)
+                .expect("a count");
+            assert!(kept > 0, "{table} keeps its rows");
+        }
+        raw.write(|tx| tx.execute("UPDATE audit SET at = $1", &[Sql::Real(good)]))
+            .expect("the time mended");
+        let s = db.open();
+        assert_eq!(
+            s.audit(None).expect("the audit"),
+            core::slice::from_ref(&c.audit)
+        );
     }
-    raw.write(|tx| tx.execute("UPDATE audit SET at = $1", &[Sql::Real(good)]))
-        .expect("the time mended");
-    let s = db.open();
-    assert_eq!(
-        s.audit(None).expect("the audit"),
-        core::slice::from_ref(&c.audit)
-    );
 }
 
 fn reads_back_whole(s: &SqlStore, c: &Catalog) {
