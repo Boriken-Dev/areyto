@@ -133,6 +133,7 @@ name = "areyto-content-games"
 version = "0.0.0"
 dependencies = [
  "areyto-api",
+ "areyto-core",
  "areyto-kit",
  "zip",
 ]

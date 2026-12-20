@@ -18,6 +18,15 @@ pub mod kind { GAME = "game", PLATFORM = "platform" }
 pub mod facet { PLATFORM = "platform", GENERATION = "generation", LAUNCHED = "launched", REGION = "region",
                 FLAGS = "flags", RELEASE = "release", REVISION = "revision", DISC = "disc",
                 INTERNAL_TITLE = "internal_title", CODE = "code" }
+pub const FILE_RECORD: &str = "file";
+#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+pub struct GameFile {
+    pub archive: Option<String>, pub entry: Option<String>, pub size: Option<u64>,   // the ZIP entry read
+    pub format: Option<String>, pub maker: Option<String>, pub mapper: Option<u16>,  // from the header
+    pub platform: Option<String>,                       // x-facet platform
+    pub internal_title: Option<String>, pub code: Option<String>,   // x-facet internal_title, code
+}
+impl GameFile { pub fn declaration() -> Result<RecordDecl, ProviderError>; }   // table `file`, one row an image, version 1
 ```
 
 ## Platforms
@@ -103,7 +112,8 @@ pub struct Games;
   `static` `container`); list columns `platform`, `region`, `generation`. Facets, each for `game`: `platform` (a
   hierarchical term), `generation` and `launched` (numbers; filter, group, sort), `region` and `flags` (multi
   terms), `release`, `disc` (numbers), `revision`, `internal_title`, `code` (text). Name hints `*.<ext>` for every
-  platform extension, shared extension and archive.
+  platform extension, shared extension and archive. `records`: the `file` table (`GameFile::declaration`); the
+  catalog keeps its `x-facet` fields as those facets' values of the game and the rest as columns.
 - `recognise`: not mine with no extension, or a stem naming a collection (`romset`, `rom set`, `complete set`,
   `full set`). Otherwise the platform comes from:
   - a platform's own extension (confidence 80);
@@ -118,10 +128,10 @@ pub struct Games;
   Hints: `title` (the stem when the name gives none), `platform`, `generation`, `launched`, and when known
   `region`, `language`, `flags` (lists), `release`, `revision`, `disc`.
 - `probe`: the first `HEAD` bytes. A ZIP archive (`PK\x03\x04`) is opened: the entry with a platform's own
-  extension, else the largest, is read (refused over 1 GiB). Facts are `archive` (`zip`), `entry` and `size`, then
-  from a header found `format`, `internal_title`, `code`, `maker` and `mapper`. Facets at confidence 95 from
-  `type:games`: `platform`, `internal_title`, `code`. An image with no known header is probed with the archive's
-  facts only, never an error.
+  extension, else the largest, is read (refused over 1 GiB). The answer is one `file` row in `own`: `archive`
+  (`zip`), `entry` and `size`, then from a header found `format`, `maker`, `mapper`, and the `platform`,
+  `internal_title` and `code` facets. No facts and no facets of its own. An image with no known header is probed
+  with the archive's fields only, and a bare one with no row, never an error.
 - `icon`: the symbol of the record's item kind.
 - Errors: an archive that does not open or has no files is `bad_value`; the stream's own errors as
   `areyto_kit::from_io` maps them.

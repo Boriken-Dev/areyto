@@ -15,6 +15,7 @@ zip = { workspace = true }
 
 [dev-dependencies]
 areyto-api = { workspace = true, features = ["testing"] }
+areyto-core = { workspace = true }
 
 [lints]
 workspace = true

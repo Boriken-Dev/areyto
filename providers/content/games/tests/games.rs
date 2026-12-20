@@ -1,13 +1,21 @@
 //! The games content type: names, platforms from extensions, archives and folders, headers, and the suite.
 
+extern crate alloc;
+
+use alloc::sync::Arc;
 use std::io::{Cursor, Write};
 
 use areyto_api::ContentType;
 use areyto_api::guatiao::{Bytes, FromValue, List, Map};
-use areyto_api::kinds::content_type::{Probe, Recognition};
-use areyto_api::testing::mocks::MockStream;
+use areyto_api::kinds::content_type::{Probe, Probed, Recognition};
+use areyto_api::testing::mocks::{MemorySource, MockStream};
 use areyto_api::testing::suites;
-use areyto_content_games::{Games, facet, kind, parse, read_header, zip_entries};
+use areyto_content_games::{
+    FILE_RECORD, GameFile, Games, facet, kind, parse, read_header, zip_entries,
+};
+use areyto_core::library::Library;
+use areyto_core::registry::Providers;
+use areyto_core::{SqliteStore, Store};
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
 
@@ -302,39 +310,132 @@ fn probing_reads_the_header_inside_a_zip() {
         ("Pokemon (U).gba", &advance("POKEMON FIRE", "BPRE")),
     ]);
     let probed = Games.probe(&mut MockStream::new(archive)).expect("probed");
-    assert_eq!(
-        text(&probed.facts, "entry").as_deref(),
-        Some("Pokemon (U).gba")
+    assert!(
+        probed.facts.is_empty() && probed.facets.is_empty(),
+        "the archive and the header are the file row's"
     );
-    assert_eq!(text(&probed.facts, "format").as_deref(), Some("gba"));
-    assert_eq!(text(&probed.facts, facet::CODE).as_deref(), Some("BPRE"));
-    let platform = probed
-        .facets
-        .iter()
-        .find(|f| f.facet == facet::PLATFORM)
-        .expect("a platform");
     assert_eq!(
-        String::from_value(&platform.value).ok().as_deref(),
-        Some("nintendo/gba")
+        file_row(&probed),
+        GameFile {
+            archive: Some("zip".to_string()),
+            entry: Some("Pokemon (U).gba".to_string()),
+            size: Some(0x200),
+            format: Some("gba".to_string()),
+            maker: Some("01".to_string()),
+            mapper: None,
+            platform: Some("nintendo/gba".to_string()),
+            internal_title: Some("POKEMON FIRE".to_string()),
+            code: Some("BPRE".to_string()),
+        }
     );
 
     let probed = Games
         .probe(&mut MockStream::new(game_boy("TETRIS", false)))
         .expect("probed");
-    assert_eq!(
-        text(&probed.facts, facet::INTERNAL_TITLE).as_deref(),
-        Some("TETRIS")
-    );
-    // An image with no header this knows is still probed, with no facts.
+    let file = file_row(&probed);
+    assert_eq!(file.internal_title.as_deref(), Some("TETRIS"));
+    assert_eq!((file.archive, file.entry), (None, None));
+    // An image with no header this knows is still probed, with no row.
     let bare = Games
         .probe(&mut MockStream::new(b"homebrew".to_vec()))
         .expect("probed");
-    assert!(bare.facts.is_empty() && bare.facets.is_empty());
+    assert!(bare.facts.is_empty() && bare.facets.is_empty() && bare.own.is_empty());
     let zipped = zip(&[("Frogs (PD).gg", b"homebrew")]);
-    let probed = Games.probe(&mut MockStream::new(zipped)).expect("probed");
-    assert_eq!(
-        text(&probed.facts, "entry").as_deref(),
-        Some("Frogs (PD).gg")
+    let file = file_row(&Games.probe(&mut MockStream::new(zipped)).expect("probed"));
+    assert_eq!(file.entry.as_deref(), Some("Frogs (PD).gg"));
+    assert_eq!((file.format, file.platform), (None, None));
+}
+
+/// The probe's one row of the file table.
+fn file_row(probed: &Probed) -> GameFile {
+    assert_eq!(probed.own.len(), 1);
+    assert_eq!(probed.own[0].record, FILE_RECORD);
+    let rows = probed.own[0].read::<GameFile>().expect("a file row");
+    assert_eq!(rows.len(), 1);
+    rows[0].clone()
+}
+
+#[test]
+fn the_content_type_declares_the_file_table() {
+    let info = Games.describe().unwrap();
+    let names: Vec<&str> = info.records.iter().map(|r| r.name.as_str()).collect();
+    assert_eq!(names, [FILE_RECORD]);
+    let decl = &info.records[0];
+    assert!(decl.key.is_empty(), "one row an image");
+    assert_eq!(decl.version, 1);
+    let schema = decl.schema.to_string();
+    for facet in [facet::PLATFORM, facet::INTERNAL_TITLE, facet::CODE] {
+        assert!(
+            schema.contains(&format!("\"{facet}\"")),
+            "{facet} in {schema}"
+        );
+    }
+}
+
+#[test]
+fn a_scanned_game_s_row_reads_back_from_its_table_each_value_kept_once() {
+    let archive = zip(&[("Pokemon (U).gba", &advance("POKEMON FIRE", "BPRE"))]);
+    let source = MemorySource::with_files([("gba/Pokemon (U).zip", archive.as_slice())]);
+    let mut providers = Providers::default();
+    providers
+        .add_source("disk", Arc::new(source))
+        .expect("the source");
+    providers
+        .add_content_type(Arc::new(Games), 0)
+        .expect("the type");
+    let mut store = SqliteStore::in_memory(areyto_core::Settings::default()).expect("a store");
+    // As a server does once its providers are loaded.
+    areyto_core::records::register(&mut store, &providers).expect("the tables");
+    areyto_core::scan::scan(&mut store, &providers, &Library::new("games", &["disk"]))
+        .expect("a scan");
+    let item = store
+        .query(&areyto_core::query::Query::default())
+        .expect("a query")
+        .ids
+        .into_iter()
+        .find(|i| i.ends_with("Pokemon (U).zip"))
+        .expect("the game");
+    let table = store
+        .record_tables()
+        .expect("the registry")
+        .into_iter()
+        .find(|t| t.name == "areyto:type:games/file")
+        .expect("the file table");
+    assert_eq!((table.layer.as_str(), table.key.len()), ("type:games", 0));
+    let record = store
+        .record(&item, "type:games")
+        .expect("a read")
+        .expect("the type's record");
+    assert!(
+        record.fields.is_empty(),
+        "nothing of the probe's is a field of the layer"
     );
-    assert!(probed.facts.get("format").is_none());
+    let rows = record
+        .own
+        .iter()
+        .find(|o| o.record == FILE_RECORD)
+        .expect("the file rows")
+        .read::<GameFile>()
+        .expect("file rows");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].entry.as_deref(), Some("Pokemon (U).gba"));
+    assert_eq!(rows[0].code.as_deref(), Some("BPRE"));
+    let mut values: Vec<(String, String)> = store
+        .values(&item)
+        .expect("values")
+        .into_iter()
+        .filter(|v| v.source == "type:games")
+        .map(|v| (v.facet, v.value.to_string().replace('"', "")))
+        .collect();
+    values.sort();
+    assert_eq!(
+        values,
+        [
+            ("code", "BPRE"),
+            ("internal_title", "POKEMON FIRE"),
+            ("platform", "nintendo/gba"),
+        ]
+        .map(|(f, v)| (f.to_string(), v.to_string())),
+        "the header's facets once each, its other fields columns"
+    );
 }

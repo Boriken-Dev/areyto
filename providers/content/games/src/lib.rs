@@ -15,11 +15,11 @@ mod platforms;
 
 use std::io::Read;
 
-use areyto_api::facets::{FacetDef, FacetValue, id};
+use areyto_api::facets::{FacetDef, id};
 use areyto_api::guatiao::library::ProviderError;
-use areyto_api::guatiao::{List, Map, Provider, Value};
+use areyto_api::guatiao::{FromValue, List, Map, Provider, Schema, ToValue, Value};
 use areyto_api::kinds::content_type::{ContentTypeInfo, ItemKindInfo, Probe, Probed, Recognition};
-use areyto_api::models::{GroupKey, IconRef, ItemRecord};
+use areyto_api::models::{GroupKey, IconRef, ItemRecord, OwnRows, RecordDecl};
 use areyto_api::shape::{self, Shape};
 use areyto_api::{ByteStream, ContentType, error, names as vocab};
 use areyto_kit::{Reader, from_io};
@@ -65,6 +65,47 @@ pub mod facet {
     pub const INTERNAL_TITLE: &str = "internal_title";
     /// The product code in the cartridge's header.
     pub const CODE: &str = "code";
+}
+
+/// The name of the content type's own table, one [`GameFile`] row per probed image.
+pub const FILE_RECORD: &str = "file";
+
+/// A probed image's row in the content type's table: the archive entry it was read from, and what its
+/// cartridge header says. The platform, internal title and product code are facet values of the item, each
+/// kept once.
+#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(crate = ::areyto_api::guatiao)]
+pub struct GameFile {
+    /// The archive the image is in: `zip`; none for a bare image.
+    pub archive: Option<String>,
+    /// The archive entry read as the game.
+    pub entry: Option<String>,
+    /// The entry's size, in bytes.
+    pub size: Option<u64>,
+    /// The header's format: `ines`, `gb`, `gba`, `nds`, `n64`, `sms`, `md`.
+    pub format: Option<String>,
+    /// The maker's code in the header.
+    pub maker: Option<String>,
+    /// The iNES mapper number.
+    pub mapper: Option<u16>,
+    /// The header's platform, `<maker>/<platform>`: the `platform` facet.
+    #[schema(annotate("x-facet", "platform"))]
+    pub platform: Option<String>,
+    /// The title in the header: the `internal_title` facet.
+    #[schema(annotate("x-facet", "internal_title"))]
+    pub internal_title: Option<String>,
+    /// The product code in the header: the `code` facet.
+    #[schema(annotate("x-facet", "code"))]
+    pub code: Option<String>,
+}
+
+impl GameFile {
+    /// The declaration of the table, as the content type's `describe` gives it.
+    pub fn declaration() -> Result<RecordDecl, ProviderError> {
+        let decl = RecordDecl::of::<GameFile>(FILE_RECORD)
+            .map_err(|e| error::bad_value(&format!("the file table: {e:?}")))?;
+        Ok(decl.title("Game file"))
+    }
 }
 
 /// Stems that name a whole collection rather than one game.
@@ -344,6 +385,7 @@ impl ContentType for Games {
             facets: facet_defs(),
             formats: Vec::new(),
             name_hints: hints,
+            records: vec![GameFile::declaration()?],
             ..ContentTypeInfo::default()
         })
     }
@@ -417,62 +459,38 @@ impl ContentType for Games {
             .take(HEAD as u64)
             .read_to_end(&mut head)
             .map_err(|e| from_io(&e))?;
-        let mut facts = Map::new();
+        let mut file = GameFile::default();
         let head = if head.starts_with(b"PK\x03\x04") {
             std::io::Seek::rewind(&mut reader).map_err(|e| from_io(&e))?;
             let (entry, size, inner) = entry_head(reader)?;
-            facts.set("archive", "zip");
-            facts.set("entry", entry.as_str());
-            facts.set("size", size);
+            file.archive = Some("zip".to_string());
+            file.entry = Some(entry);
+            file.size = Some(size);
             inner
         } else {
             head
         };
         // Many images carry no header a console checks (most Japanese Game Gear carts, homebrew, BIOS dumps):
         // the probe then says only what the archive did.
-        let Some(found) = read_header(&head) else {
-            return Ok(Probed {
-                facts,
-                ..Probed::default()
-            });
+        if let Some(found) = read_header(&head) {
+            file.format = Some(found.format.to_string());
+            file.platform = by_id(found.platform).map(|p| p.term());
+            file.internal_title = found.title;
+            file.code = found.code;
+            file.maker = found.maker;
+            file.mapper = found.mapper;
+        }
+        let own = if file == GameFile::default() {
+            Vec::new()
+        } else {
+            vec![
+                OwnRows::of(FILE_RECORD, &[file])
+                    .map_err(|e| error::bad_value(&format!("a file row: {e:?}")))?,
+            ]
         };
-        facts.set("format", found.format);
-        let source = vocab::source::of(vocab::source::TYPE, ID);
-        let value = |facet: &str, value: Value| FacetValue {
-            facet: facet.to_string(),
-            value,
-            confidence: Some(95),
-            source: source.clone(),
-            ..FacetValue::default()
-        };
-        let mut facets = Vec::new();
-        if let Some(platform) = by_id(found.platform) {
-            facets.push(value(
-                facet::PLATFORM,
-                Value::from(platform.term().as_str()),
-            ));
-        }
-        if let Some(title) = &found.title {
-            facts.set(facet::INTERNAL_TITLE, title.as_str());
-            facets.push(value(facet::INTERNAL_TITLE, Value::from(title.as_str())));
-        }
-        if let Some(code) = &found.code {
-            facts.set(facet::CODE, code.as_str());
-            facets.push(value(facet::CODE, Value::from(code.as_str())));
-        }
-        if let Some(maker) = &found.maker {
-            facts.set("maker", maker.as_str());
-        }
-        if let Some(mapper) = found.mapper {
-            facts.set("mapper", i64::from(mapper));
-        }
         Ok(Probed {
-            own: Vec::new(),
-            facts,
-            shape: None,
-            times: Vec::new(),
-            facets,
-            parts: Vec::new(),
+            own,
+            ..Probed::default()
         })
     }
 }

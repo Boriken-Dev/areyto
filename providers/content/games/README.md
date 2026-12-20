@@ -57,6 +57,7 @@ assert_eq!((platform.generation, platform.year), (5, 1998));
 | `PLATFORMS`, `Platform`, `by_id`, `by_extension`, `by_folder`, `by_path` | the platforms and how a file finds its own |
 | `zip_entries` | the entry names a ZIP archive's first bytes hold |
 | `kind`, `facet`, `SHARED_EXTENSIONS`, `ARCHIVE_EXTENSIONS` | the item kinds, facets and extensions it knows |
+| `GameFile`, `FILE_RECORD` | the type's own table: a row per image, the archive entry read and its header |
 
 The full surface is in `AGENTS.md` beside this file.
 
