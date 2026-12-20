@@ -2111,14 +2111,23 @@ impl Store for SqlStore {
     }
 
     fn duplicates(&self) -> Result<Vec<Vec<String>>> {
-        let rows = self.db()?.read_one(
-            "SELECT hash, id FROM items WHERE hash IN \
-             (SELECT hash FROM items WHERE hash IS NOT NULL GROUP BY hash HAVING COUNT(*) > 1) ORDER BY hash, id",
-            &[],
-        )?;
+        let t = &self.tables;
+        // The hashes more than one item has.
+        let repeated = records::Query::table(&t.items)
+            .columns(&["hash"])
+            .filter(Filter::not_null("hash"))
+            .group_by(&["hash"])
+            .having(Expr::count().gt(Expr::value(1)));
+        let rows: Vec<(String, String)> = self.records.read(|tx| {
+            tx.select(
+                &records::Query::table(&t.items)
+                    .columns(&["hash", "id"])
+                    .filter(Filter::in_query("hash", repeated))
+                    .order(Order::asc("hash").then_asc("id")),
+            )
+        })?;
         let mut groups: Vec<(String, Vec<String>)> = Vec::new();
-        for row in rows {
-            let (hash, id) = (row.text(0)?, row.text(1)?);
+        for (hash, id) in rows {
             match groups.last_mut() {
                 Some((last, ids)) if *last == hash => ids.push(id),
                 _ => groups.push((hash, vec![id])),
