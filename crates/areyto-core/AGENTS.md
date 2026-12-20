@@ -136,25 +136,33 @@ pub trait Store: Send {
   version 2 catalog's events table keeps its event as bytes from then on, its rows (JSON text) dropped (PostgreSQL
   keeps the id sequence), and a SQLite catalog older than version 4 gains `text_rows`, the full-text rows by item and
   source, filled from its texts. A newer build's catalog is `Error::Database` (`SchemaNewer`).
-- Layout: `items`, `entities`, `relations`, `places`, `links`, `user_state`, `stale`, `members`, `leases`, `nodes`,
-  `playlists`, `settings`, `facet_defs`, `access_records`, `access_revisions`, `entries`, `audit` and `collections`
-  are coqui-db records (their version, 2, under `areyto-catalog` in `coqui_db_schema`): each model's fields are typed
+- Layout: `items`, `entities`, `relations`, `places`, `facet_values`, `times`, `links`, `user_state`, `stale`,
+  `members`, `leases`, `nodes`, `playlists`, `settings`, `facet_defs`, `access_records`, `access_revisions`, `entries`,
+  `audit` and `collections` are coqui-db records (their version, 2, under `areyto-catalog` in `coqui_db_schema`): each model's fields are typed
   columns, a nested field (a list, a struct, a map, a setting's or a person's record's open value) one column in the
   wire encoding, beside a `coqui_db_revision` column. An item's `shape`, `part_of` (with its `selector`) and `source`
   are a column per field (`shape_temporality`, `part_of_layer`, `source_key`, ...); a relation is
   `relations(id, item, source, relation_<field>...)` and a place `places(id, item, source, min_lat, max_lat, min_lon,
   max_lon, place_<field>...)`, `id` a number the database assigns in the order written, with an index on
-  `(item, source)`; items are indexed by `hash` and by `parent`. The audit is keyed by an `id` outside the line, the
+  `(item, source)`; a facet value is `facet_values(id, item, text, num, rejected, value_<field>...)` (`text` and `num`
+  what the query compares, `rejected` a person's rejection, `value_source` the layer or the person), indexed by
+  `(item, value_source)`, `(value_facet, num)`, the rejections by `(item, value_facet, text)` and the text by
+  `facet_values_text` (`(value_facet, text)` on SQLite, a hash of `text` on PostgreSQL), and the view `effective`
+  holds the values no rejection hides; a time is `times(id, item, time_<field>...)`, indexed by `(item, time_source)`
+  and `time_start`. Items are indexed by `hash` and by `parent`. The audit is keyed by an `id` outside the line, the
   largest kept plus one. SQLite finds places through the R*Tree `place_index` (keyed by `places.id`), PostgreSQL
-  through the GiST index `places_bounds` of `box(point(min_lon, min_lat), point(max_lon, max_lat))`. `facet_values`,
-  `texts`, `times`, `jobs`, `records` and `events` are SQL, their models kept whole in the wire encoding beside the
-  columns the query reads. Opening a catalog older than version 6 copies each table it kept in SQL that is now a
+  through the GiST index `places_bounds` of `box(point(min_lon, min_lat), point(max_lon, max_lat))`. `texts` (the
+  full-text rows: FTS5 with `text_rows` on SQLite, a `tsvector` with a GIN index on PostgreSQL), `jobs`, `records`
+  and `events` are SQL, a job, a provider's record and an event kept whole in the wire encoding beside the columns
+  the query reads. Opening a catalog older than version 6 copies each table it kept in SQL that is now a
   record table into its columns in one transaction (`entries`, `access_revisions`, `stale`, `members` and `leases`,
-  already columns, are copied as they are; relations and places keep their ids): every row is decoded as its model,
+  already columns, are copied as they are; relations, places, facet values and times keep their order by an id,
+  SQLite's rowid or a number PostgreSQL gives the rows as the table holds them): every row is decoded as its model,
   and one that does not decode refuses the upgrade (`Error::Database`, naming the table and the field) with every
   row kept; the SQL schema's step has already run then, so an older build refuses the catalog. A facet definition's
   declaring type (`type_id`) is not kept. A whole number kept as a column holds at most `i64::MAX`: a person's
-  `position_ms` past it is refused (`Error::Database`), while a nested one (an anchor's, a shape's) keeps any `u64`.
+  `position_ms` past it is refused (`Error::Database`), while a nested one (an anchor's, a shape's) keeps any `u64`. An instant kept as a column or nested (a time's
+  `start` and `end`, a value's `at`) reads back truncated to its microsecond.
 - Events, for the processes sharing a catalog (inherent on `SqlStore`): `put_event<T: Walk + ?Sized>(audience: &str,
   event: &T) -> Result<i64>` keeps a row, the event in the wire encoding (`EventRow { id, audience, event: Value,
   at }`, `Debug, Clone, PartialEq`, `at` the database's clock in ms) and answers its

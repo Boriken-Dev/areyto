@@ -192,6 +192,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   are kept as typed columns too, an item's shape, the part it is and its source a column per field; relations and
   places keep the order they were written in by a number of their own. The schema is version 6: opening an older
   catalog copies those tables into their columns the same way. A person's position past `i64::MAX` ms is refused.
+- **Breaking:** facet values and times are kept as typed columns too (`facet_values(id, item, text, num, rejected,
+  value_<field>...)`, `times(id, item, time_<field>...)`), the view `effective` and the indexes by facet and text made
+  beside them; opening a catalog of schema version 5 or older copies them into their columns with the rest, in the
+  order they were kept. A time's `start` and `end` and a value's `at` read back truncated to the microsecond.
 - **Breaking:** each answer is its model written once, straight into the body, and each body read once into the
   route's model: no JSON text parsed again. A JSON answer's keys come in the model's order rather than sorted; an
   integral float (a cluster's `lat`/`lon`) is written `12`, not `12.0`. `api::item_json` is gone (`Referenced`);
