@@ -128,7 +128,7 @@ fn full_shape() -> Shape {
                 detail: map(vec![("link", Value::from(1_i64))]),
             }],
             clock: clock::WALL.to_string(),
-            start_wall: Some(at("2026-12-05T10:00:00.25Z")),
+            start_wall: Some(at("2026-12-05T10:00:00.250000001Z")),
             duration_ms: Some(u64::MAX),
         }),
         live: Some(LiveShape {
@@ -218,15 +218,15 @@ fn full_value(facet: &str, value: Value) -> FacetValue {
         source: "ignored".to_string(),
         node: Some("node-a".to_string()),
         anchor: Some(full_anchor()),
-        at: Some(at("2026-12-05T10:11:12.5Z")),
+        at: Some(at("2026-12-05T10:11:12.500000001Z")),
         model: Some("mock@1.2.3".to_string()),
     }
 }
 
 fn full_time() -> TimeValue {
     TimeValue {
-        start: at("2026-12-05T10:00:00.5Z"),
-        end: Some(at("2026-12-06T10:00:00Z")),
+        start: at("2026-12-05T10:00:00.500000001Z"),
+        end: Some(at("2026-12-06T10:00:00.999999999Z")),
         reason: names::time_reason::CAPTURED.to_string(),
         precision: names::precision::DAY.to_string(),
         tz: Some("America/Puerto_Rico".to_string()),
@@ -957,7 +957,7 @@ fn a_persons_state_keeps_every_field() {
         position_ms: Some(i64::MAX.unsigned_abs()),
         unit: Some(u32::MAX),
         played: u32::MAX,
-        last_played: Some(at("2026-12-05T10:11:12.5Z")),
+        last_played: Some(at("2026-12-05T10:11:12.500000001Z")),
         favourite: true,
         rating: Some(u8::MAX),
         hidden: true,
@@ -1005,7 +1005,7 @@ fn audit_lines_keep_every_field_oldest_first() {
         destination: AWKWARD.to_string(),
     };
     let lines = [
-        line("b", "2026-12-05T10:00:00.5Z"),
+        line("b", "2026-12-05T10:00:00.500000001Z"),
         line("a", "2026-12-04T10:00:00Z"),
         line("b", "2026-12-06T10:00:00Z"),
     ];
@@ -1240,7 +1240,7 @@ fn places_keep_every_field_in_the_order_written() {
                 TrackPoint {
                     lat: 18.5,
                     lon: -66.0,
-                    t: at("2026-12-05T10:00:01.5Z"),
+                    t: at("2026-12-05T10:00:01.500000001Z"),
                 },
             ],
             ..Geometry::default()
@@ -1344,6 +1344,59 @@ fn times_are_kept_for_the_histogram_and_during() {
         let ids = s.query(&every(term.clone())).expect("a query").ids;
         assert_eq!(!ids.is_empty(), found, "{term:?}");
     }
+}
+
+/// An instant outside those nanoseconds hold (1677-09-21 to 2262-04-11) is refused, and the write leaves nothing.
+#[test]
+fn an_instant_outside_the_years_kept_is_refused_and_writes_nothing() {
+    let mut s = store();
+    add(&mut s, &["a"]);
+    let layer = Enrichment {
+        facets: vec![text("labels", "fox")],
+        times: vec![TimeValue {
+            start: at("1600-01-01T00:00:00Z"),
+            ..full_time()
+        }],
+        ..Enrichment::default()
+    };
+    assert!(matches!(
+        s.write_layer("a", ENRICHER, &layer),
+        Err(Error::Database(_))
+    ));
+    assert!(s.values("a").expect("values").is_empty());
+    let line = AuditLine {
+        at: at("2300-01-01T00:00:00Z"),
+        person: PERSON.to_string(),
+        item: "a".to_string(),
+        target: "replay".to_string(),
+        mode: names::mode::REPLAY.to_string(),
+        destination: "eth0".to_string(),
+    };
+    assert!(matches!(s.put_audit(&line), Err(Error::Database(_))));
+    assert!(s.audit(None).expect("the audit").is_empty());
+}
+
+/// A time's start and end are kept to the nanosecond, as nanoseconds since 1970 in their columns.
+#[test]
+fn a_time_is_kept_to_the_nanosecond() {
+    let db = TempDb::new("time-nanos");
+    let mut s = db.open();
+    add(&mut s, &["a"]);
+    let time = full_time();
+    let layer = Enrichment {
+        times: vec![time.clone()],
+        ..Enrichment::default()
+    };
+    s.write_layer("a", ENRICHER, &layer).expect("a layer");
+    let row = db
+        .raw()
+        .read_one("SELECT time_start, time_end FROM times", &[])
+        .expect("the time's row")
+        .remove(0);
+    assert_eq!(
+        (row.int(0).expect("a start"), row.int(1).expect("an end")),
+        (nanos(time.start), nanos(time.end.expect("an end")))
+    );
 }
 
 /// Entities are read through the relations that name them.
