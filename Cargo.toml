@@ -26,7 +26,7 @@ areyto-vocabulary-basic = { path = "providers/vocabularies/basic" }
 # The catalog over SQLite (built from source, with FTS5 and R*Tree compiled in) or PostgreSQL, its models kept as
 # typed columns through `records`; pinned by commit.
 # This revision uses rusqlite 0.41 and the Guatiao below.
-coqui-db = { git = "https://github.com/Boriken-Dev/coqui-db", rev = "90379937c515cfcb56cd33c0a279d0d3557a24eb", default-features = false, features = ["records"] }
+coqui-db = { git = "https://github.com/Boriken-Dev/coqui-db", rev = "ef9e4e58d1e20ff3ef5f6162f48b35474540f7e3", default-features = false, features = ["records"] }
 # Packet captures: pcap and pcapng read block by block into a buffer of a fixed size.
 pcap-parser = { version = "0.17", default-features = false }
 pktbaffle = { version = "0.2", default-features = false, features = ["vm"] }

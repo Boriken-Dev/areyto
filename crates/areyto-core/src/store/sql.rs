@@ -16,7 +16,7 @@ use core::time::Duration;
 use std::path::Path;
 
 use areyto_api::facets::{FacetDef, FacetValue, Relation, Selector};
-use areyto_api::guatiao::{FromValue, ToValue, Value, Walk};
+use areyto_api::guatiao::{FromValue, Timestamp, ToValue, Value, Walk};
 use areyto_api::kinds::enricher::Enrichment;
 use areyto_api::models::{Notice, Record};
 use areyto_api::names::{place_reason, relation};
@@ -110,6 +110,13 @@ fn texts(tx: &mut Transaction<'_>, sql: &str, params: &[Sql]) -> Result<Vec<Stri
 /// `lease` in milliseconds.
 fn millis(lease: Duration) -> i64 {
     i64::try_from(lease.as_millis()).unwrap_or(i64::MAX)
+}
+
+/// `at` in whole milliseconds since the Unix epoch, as `lease_until`, `until` and a node's `seen` are kept.
+fn epoch_ms(at: Timestamp) -> i64 {
+    at.seconds()
+        .saturating_mul(1000)
+        .saturating_add(i64::from(at.nanoseconds() / 1_000_000))
 }
 
 /// The database's clock in milliseconds since the Unix epoch: claims and leases are judged on one clock however many
@@ -280,7 +287,7 @@ fn in_sql<T>(
 
 /// The database's clock in milliseconds since the Unix epoch, as [`now_ms`], read in a records transaction.
 fn now_ms_in(tx: &mut RecordTx<'_>) -> Result<i64> {
-    Ok((tx.now()? * 1000.0) as i64)
+    Ok(epoch_ms(tx.now()?))
 }
 
 /// The rows of `item` and `source`.
@@ -1804,8 +1811,7 @@ impl Store for SqlStore {
     fn put_node(&mut self, node: &Node) -> Result<()> {
         let t = &self.tables;
         self.records.write(|tx| {
-            // Truncated to the millisecond, as `lease_until` and `until` are kept.
-            let seen = (tx.now()? * 1000.0) as i64;
+            let seen = now_ms_in(tx)?;
             tx.put(
                 &t.nodes,
                 &Node {
@@ -1982,7 +1988,7 @@ impl Store for SqlStore {
     fn lease_holder(&self, name: &str) -> Result<Option<String>> {
         let t = &self.tables;
         self.records.read(|tx| {
-            let now = (tx.now()? * 1000.0) as i64;
+            let now = now_ms_in(tx)?;
             Ok(tx
                 .get(&t.leases, &[Sql::from(name)])?
                 .map(|stored| stored.row)
