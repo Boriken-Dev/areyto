@@ -6,7 +6,10 @@ import '../layout_store.dart';
 import '../strings.dart';
 import '../views/card.dart';
 import '../views/facets.dart';
+import '../views/graph.dart';
 import '../views/list.dart';
+import '../views/map.dart';
+import '../views/timeline.dart';
 
 /// A section of the catalog: its items in whichever of the views the node says apply, the result's facet filters
 /// beside them, and a search box. The view chosen is kept in the [LayoutStore] under `view:<section>`.
@@ -173,6 +176,9 @@ class _LibrarySectionState extends State<LibrarySection> {
 
   Widget _viewOf(String view, ItemsPage page, Catalog catalog) => switch (view) {
     'list' => ItemListView(items: page.items, catalog: catalog, api: widget.api, onOpen: widget.onOpen),
+    'map' => MapView(api: widget.api, query: _query),
+    'timeline' => TimelineView(api: widget.api, query: _query),
+    'graph' => GraphView(api: widget.api, query: _query),
     _ => CardView(items: page.items, catalog: catalog, onOpen: widget.onOpen, headers: widget.api.headers),
   };
 }
