@@ -1,0 +1,48 @@
+name: areyto_app
+description: "The areyto catalog: browse, search and play what one node holds."
+publish_to: none
+version: 0.0.0-alpha.0+1
+
+# Flutter main, at the commit caney's tool/flutter.lock names (tools/sdk.lock, group app): caney's windows need its
+# windowing API, which stable Flutter lacks.
+environment:
+  sdk: ">=3.15.0-173.0.dev <4.0.0"
+  flutter: ">=3.51.0-1.0.pre-291"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  # The app's windows and its sign-in screen.
+  caney:
+    git:
+      url: https://github.com/Boriken-Dev/caney.git
+      ref: 6b8f0cc01ab9629c89e02fe2653a129262654ce1
+  # Values and the wire encoding the node answers in; the commit the server's Cargo.toml pins.
+  guatiao:
+    git:
+      url: https://github.com/Boriken-Dev/guatiao.git
+      path: bindings/dart/guatiao
+      ref: 087bb76f425398939936736ceb89f56945b88793
+  http: ^1.6.0
+  # Material widgets, which the pinned Flutter ships as a package of its own.
+  material_ui: ^1.11.1
+  # The map view; its tiles come from the node.
+  flutter_map: ^8.2.2
+  latlong2: ^0.9.1
+  # The browser's own media element, for the system target on the web.
+  web: ^1.1.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+# The app calls nothing of guatiao's native library yet (the wire encoding is read in Dart), so no build compiles it.
+# Render targets loaded from native libraries turn this off.
+hooks:
+  user_defines:
+    guatiao:
+      build: false
+
+flutter:
+  uses-material-design: true

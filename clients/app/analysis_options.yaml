@@ -1,0 +1,10 @@
+include: package:flutter_lints/flutter.yaml
+
+analyzer:
+  exclude:
+    - build/**
+    - web/**
+
+# The repository's Rust and Markdown wrap at 120 columns; the Dart does too.
+formatter:
+  page_width: 120

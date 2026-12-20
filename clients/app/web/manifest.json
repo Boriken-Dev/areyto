@@ -1,0 +1,11 @@
+{
+    "name": "areyto",
+    "short_name": "areyto",
+    "start_url": ".",
+    "display": "standalone",
+    "background_color": "#004d40",
+    "theme_color": "#004d40",
+    "description": "The areyto catalog: browse, search and play what one node holds.",
+    "prefer_related_applications": false,
+    "icons": []
+}
