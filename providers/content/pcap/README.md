@@ -55,6 +55,7 @@ assert_eq!(recognition.item_kind, kind::CAPTURE);
 | item | what |
 | --- | --- |
 | `Pcap` | the content type `pcap` (a Guatiao provider) |
+| `CaptureFile`, `FILE_RECORD` | the type's own table: a row per capture, its format and facets |
 | `kind`, `facet` | its item kinds (`capture`, `capture_session`, `flow`) and facets (`link_type`, `packets`, `interfaces`) |
 | `walk` | the block walk, `areyto_kit::capture` re-exported: `walk`, `frames` (each `Frame`), `magic`, `link_name`, `time`, `BUFFER` |
 | `flow` | flows: `FlowKey`, `key`, `select`, `orient` for which end opened one, and `slice` for a frame's layers |

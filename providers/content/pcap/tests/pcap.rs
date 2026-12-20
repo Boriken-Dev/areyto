@@ -6,14 +6,17 @@ use alloc::sync::Arc;
 use core::net::SocketAddr;
 use core::sync::atomic::{AtomicU64, Ordering};
 
+use areyto_api::guatiao::Timestamp;
 use areyto_api::guatiao::library::ProviderError;
-use areyto_api::guatiao::{Timestamp, Value};
-use areyto_api::kinds::content_type::Probe;
+use areyto_api::kinds::content_type::{Probe, Probed};
 use areyto_api::testing::mocks::MockStream;
 use areyto_api::testing::suites;
 use areyto_api::{ByteStream, ContentType, error, names, shape};
 use areyto_content_pcap::flow::{self, FlowKey, NotAKey};
-use areyto_content_pcap::{Pcap, facet, kind, walk};
+use areyto_content_pcap::{CaptureFile, FILE_RECORD, Pcap, facet, kind, walk};
+use areyto_core::library::Library;
+use areyto_core::registry::Providers;
+use areyto_core::{SqliteStore, Store};
 
 /// A vector's bytes: hex pairs, with `#` starting a comment.
 fn vector(name: &str) -> Vec<u8> {
@@ -43,13 +46,17 @@ fn at(seconds: i64, nanos: u32) -> Timestamp {
     Timestamp::from_unix(seconds, nanos).expect("a time")
 }
 
-fn facet_values(probed: &areyto_api::kinds::content_type::Probed, facet: &str) -> Vec<Value> {
-    probed
-        .facets
-        .iter()
-        .filter(|f| f.facet == facet)
-        .map(|f| f.value.clone())
-        .collect()
+/// The probe's one row of the file table; the probe states no facet or fact of its own.
+fn file_row(probed: &Probed) -> CaptureFile {
+    assert!(
+        probed.facets.is_empty() && probed.facts.is_empty(),
+        "the capture's facets are the file row's"
+    );
+    assert_eq!(probed.own.len(), 1);
+    assert_eq!(probed.own[0].record, FILE_RECORD);
+    let rows = probed.own[0].read::<CaptureFile>().expect("a file row");
+    assert_eq!(rows.len(), 1);
+    rows[0].clone()
 }
 
 #[test]
@@ -112,10 +119,14 @@ fn probes_a_three_frame_ethernet_capture() {
     assert_eq!(stream_shape.start_wall, Some(at(1_800_000_000, 0)));
     assert_eq!(stream_shape.duration_ms, Some(3000));
     assert_eq!(
-        facet_values(&probed, facet::LINK_TYPE),
-        [Value::from("ethernet")]
+        file_row(&probed),
+        CaptureFile {
+            format: "pcap".to_string(),
+            link_type: vec!["ethernet".to_string()],
+            packets: Some(3),
+            interfaces: Some(1),
+        }
     );
-    assert_eq!(facet_values(&probed, facet::PACKETS), [Value::from(3u64)]);
     assert_eq!(probed.times.len(), 1);
     let time = &probed.times[0];
     assert_eq!(time.reason, names::time_reason::CAPTURED);
@@ -144,11 +155,12 @@ fn a_pcapng_with_two_link_types_has_two_packet_tracks() {
             ("packets", Some("linux_sll"))
         ]
     );
-    assert_eq!(facet_values(&probed, facet::PACKETS), [Value::from(2u64)]);
+    let file = file_row(&probed);
     assert_eq!(
-        facet_values(&probed, facet::INTERFACES),
-        [Value::from(2u64)]
+        (file.format.as_str(), file.packets, file.interfaces),
+        ("pcapng", Some(2), Some(2))
     );
+    assert_eq!(file.link_type, ["ethernet", "linux_sll"]);
     assert_eq!(probed.times[0].end, Some(at(1_800_000_002, 250_000_000)));
 }
 
@@ -331,5 +343,100 @@ fn a_flow_s_client_is_the_end_that_opened_it() {
         orient(b, a, None),
         (b, a),
         "no clue: the first frame's source"
+    );
+}
+
+#[test]
+fn the_content_type_declares_the_file_table() {
+    let info = Pcap.describe().unwrap();
+    let names: Vec<&str> = info.records.iter().map(|r| r.name.as_str()).collect();
+    assert_eq!(names, [FILE_RECORD]);
+    let decl = &info.records[0];
+    assert!(decl.key.is_empty(), "one row a capture");
+    assert_eq!(decl.version, 1);
+    let schema = decl.schema.to_string();
+    for facet in [facet::LINK_TYPE, facet::PACKETS, facet::INTERFACES] {
+        assert!(
+            schema.contains(&format!("\"{facet}\"")),
+            "{facet} in {schema}"
+        );
+    }
+}
+
+#[test]
+fn a_scanned_capture_s_row_reads_back_from_its_table_each_value_kept_once() {
+    let bytes = vector("two-interfaces.hex");
+    let source = areyto_api::testing::mocks::MemorySource::with_files([(
+        "caps/two.pcapng",
+        bytes.as_slice(),
+    )]);
+    let mut providers = Providers::default();
+    providers
+        .add_source("lab", Arc::new(source))
+        .expect("the source");
+    providers
+        .add_content_type(Arc::new(Pcap), 0)
+        .expect("the type");
+    let mut store = SqliteStore::in_memory(areyto_core::Settings::default()).expect("a store");
+    // As a server does once its providers are loaded.
+    areyto_core::records::register(&mut store, &providers).expect("the tables");
+    areyto_core::scan::scan(&mut store, &providers, &Library::new("captures", &["lab"]))
+        .expect("a scan");
+    let item = store
+        .query(&areyto_core::query::Query::default())
+        .expect("a query")
+        .ids
+        .into_iter()
+        .find(|i| i.ends_with("two.pcapng"))
+        .expect("the capture");
+    let table = store
+        .record_tables()
+        .expect("the registry")
+        .into_iter()
+        .find(|t| t.name == "areyto:type:pcap/file")
+        .expect("the file table");
+    assert_eq!((table.layer.as_str(), table.key.len()), ("type:pcap", 0));
+    let record = store
+        .record(&item, "type:pcap")
+        .expect("a read")
+        .expect("the type's record");
+    assert!(
+        record.fields.is_empty(),
+        "nothing of the probe's is a field of the layer"
+    );
+    let rows = record
+        .own
+        .iter()
+        .find(|o| o.record == FILE_RECORD)
+        .expect("the file rows")
+        .read::<CaptureFile>()
+        .expect("file rows");
+    assert_eq!(
+        rows,
+        [CaptureFile {
+            format: "pcapng".to_string(),
+            link_type: vec!["ethernet".to_string(), "linux_sll".to_string()],
+            packets: Some(2),
+            interfaces: Some(2),
+        }]
+    );
+    let mut values: Vec<(String, String)> = store
+        .values(&item)
+        .expect("values")
+        .into_iter()
+        .filter(|v| v.source == "type:pcap")
+        .map(|v| (v.facet, v.value.to_string().replace('"', "")))
+        .collect();
+    values.sort();
+    assert_eq!(
+        values,
+        [
+            ("interfaces", "2"),
+            ("link_type", "ethernet"),
+            ("link_type", "linux_sll"),
+            ("packets", "2"),
+        ]
+        .map(|(f, v)| (f.to_string(), v.to_string())),
+        "each facet value once, the packet count no fact beside it"
     );
 }

@@ -16,20 +16,31 @@ pub struct Pcap;
 pub const ID: &str = "pcap";
 pub mod kind  { CAPTURE = "capture", CAPTURE_SESSION = "capture_session", FLOW = "flow" }
 pub mod facet { LINK_TYPE = "link_type", PACKETS = "packets", INTERFACES = "interfaces" }
+pub const FILE_RECORD: &str = "file";
+#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+pub struct CaptureFile {
+    pub format: String,                  // `pcapng`, or `pcap` for the legacy format
+    pub link_type: Vec<String>,          // x-facet link_type, each distinct type
+    pub packets: Option<u64>,            // x-facet packets
+    pub interfaces: Option<u64>,         // x-facet interfaces
+}
+impl CaptureFile { pub fn declaration() -> Result<RecordDecl, ProviderError>; }   // table `file`, one row a capture, version 1
 ```
 
 - `describe`: item kinds `capture` (parent `capture_session`), `capture_session` (a container) and `flow` (parent
   `capture`, for a capture's parts); `capture` declares the selectors `time`, `flow` and `filter`; `capture` and `flow` are `recorded` `stream` with the `wall` clock. Facets
   `link_type` (term, multi), `packets` and `interfaces` (numbers). Formats `application/vnd.tcpdump.pcap` and
   `application/x-pcapng` (`formats::PCAP`, `PCAPNG`). Name hints `*.pcap`, `*.pcapng`, `*.cap`, `*.ntar`.
+  `records`: the `file` table (`CaptureFile::declaration`): `format` a column, each `x-facet` field that facet's
+  value of the capture.
 - `recognise`: confidence 95 for a head starting with a capture's magic, 0 otherwise (no head included). A name
   `<prefix>_<5 digits>_<14 digits>.<ext>` adds the group `capture_session` keyed `<folder>/<prefix>` and a position on
   the `part` axis with the file's number.
 - `icon`: the item kind's symbol.
 - `probe`: walks every block header. Answers the shape with one `packets` track per interface (its `format` the link
   type's name), `start_wall` the first packet and `duration_ms` to the last; one time, reason `captured`, from the
-  first packet to the last; facets `link_type` (each distinct type), `packets`, `interfaces`; facts `format` and
-  `packets`. All values name the source `type:pcap`.
+  first packet to the last, source `type:pcap`; and one `file` row in `own`: `format`, `link_type` (each distinct
+  type), `packets`, `interfaces`. No facts and no facets of its own.
 - `probe` errors: not a capture → `bad_value`; a block larger than `walk::BUFFER` or past the end of the file →
   `refused`; a malformed block → `bad_value`; a failed read → `internal`. The core reports each as a notice.
 - `check_selector("capture", selector)`: `time` (`START_MS-END_MS` after the earliest frame), `flow` (a `FlowKey`'s

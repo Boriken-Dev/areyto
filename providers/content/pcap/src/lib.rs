@@ -18,14 +18,14 @@ extern crate alloc;
 
 use alloc::collections::BTreeSet;
 
+use areyto_api::facets::FacetDef;
 use areyto_api::facets::Selector;
-use areyto_api::facets::{FacetDef, FacetValue};
 use areyto_api::guatiao::library::{Object, ProviderError};
-use areyto_api::guatiao::{Map, Provider, Timestamp, Value};
+use areyto_api::guatiao::{FromValue, Map, Provider, Schema, Timestamp, ToValue};
 use areyto_api::kinds::content_type::{
     ContentTypeInfo, ItemKindInfo, Probe, Probed, Recognition, SelectorDef,
 };
-use areyto_api::models::{GroupKey, IconRef, ItemRecord};
+use areyto_api::models::{GroupKey, IconRef, ItemRecord, OwnRows, RecordDecl};
 use areyto_api::shape::{self, Position, SetRef, Shape, StreamShape, Track};
 use areyto_api::time::TimeValue;
 use areyto_api::{ByteStream, ContentType, error, formats, names};
@@ -52,6 +52,38 @@ pub mod facet {
     pub const PACKETS: &str = "packets";
     /// Interfaces the capture declares.
     pub const INTERFACES: &str = "interfaces";
+}
+
+/// The name of the content type's own table, one [`CaptureFile`] row per probed capture.
+pub const FILE_RECORD: &str = "file";
+
+/// A probed capture's row in the content type's table: its file format, and its link types, packet count
+/// and interface count as facet values of the item, each kept once. Each interface's link is also a track
+/// of the item's stream shape, and its first and last packet times the item's time.
+#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(crate = ::areyto_api::guatiao)]
+pub struct CaptureFile {
+    /// `pcapng`, or `pcap` for the legacy format.
+    pub format: String,
+    /// The link types of its interfaces, each once: the `link_type` facet.
+    #[map(default)]
+    #[schema(annotate("x-facet", "link_type"))]
+    pub link_type: Vec<String>,
+    /// Packets over every interface: the `packets` facet.
+    #[schema(annotate("x-facet", "packets"))]
+    pub packets: Option<u64>,
+    /// Interfaces it declares: the `interfaces` facet.
+    #[schema(annotate("x-facet", "interfaces"))]
+    pub interfaces: Option<u64>,
+}
+
+impl CaptureFile {
+    /// The declaration of the table, as the content type's `describe` gives it.
+    pub fn declaration() -> Result<RecordDecl, ProviderError> {
+        let decl = RecordDecl::of::<CaptureFile>(FILE_RECORD)
+            .map_err(|e| error::bad_value(&format!("the file table: {e:?}")))?;
+        Ok(decl.title("Capture file"))
+    }
 }
 
 /// Packet captures, as a content type.
@@ -199,6 +231,7 @@ impl ContentType for Pcap {
             name_hints: ["*.pcap", "*.pcapng", "*.cap", "*.ntar"]
                 .map(String::from)
                 .to_vec(),
+            records: vec![CaptureFile::declaration()?],
             ..ContentTypeInfo::default()
         })
     }
@@ -309,21 +342,14 @@ impl ContentType for Pcap {
             }
             _ => None,
         };
-        let value = |facet: &str, value: Value| FacetValue {
-            facet: facet.to_string(),
-            value,
-            source: source.clone(),
-            ..FacetValue::default()
+        let file = CaptureFile {
+            format: found.format.to_string(),
+            link_type: links.into_iter().collect(),
+            packets: Some(found.packets),
+            interfaces: Some(found.interfaces.len() as u64),
         };
-        let mut facets: Vec<FacetValue> = links
-            .iter()
-            .map(|link| value(facet::LINK_TYPE, Value::from(link.as_str())))
-            .collect();
-        facets.push(value(facet::PACKETS, Value::from(found.packets)));
-        facets.push(value(
-            facet::INTERFACES,
-            Value::from(found.interfaces.len() as u64),
-        ));
+        let own = OwnRows::of(FILE_RECORD, &[file])
+            .map_err(|e| error::bad_value(&format!("a file row: {e:?}")))?;
         let times = match start {
             Some(start) => vec![TimeValue {
                 start,
@@ -335,14 +361,10 @@ impl ContentType for Pcap {
             }],
             None => Vec::new(),
         };
-        let mut facts = Map::new();
-        facts.set("format", found.format);
-        facts.set(facet::PACKETS, found.packets);
         Ok(Probed {
-            facts,
             shape: Some(capture_shape(tracks, start, duration_ms)),
             times,
-            facets,
+            own: vec![own],
             ..Probed::default()
         })
     }
