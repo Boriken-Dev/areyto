@@ -17,6 +17,10 @@ pub const SUBTITLE_EXTENSIONS: &[&str];  // srt ass ssa vtt sub idx sup
 pub const MAX_MOOV: u64 = 64 * 1024 * 1024;
 pub mod kind { MOVIE = "movie", EPISODE = "episode", SEASON = "season", SERIES = "series", VIDEO = "video",
                CHAPTER = "chapter" }
+pub const FILE_RECORD: &str = "file";
+#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+pub struct VideoFile { pub format: String, pub width: Option<u64>, pub height: Option<u64>, pub duration_ms: Option<u64> }
+impl VideoFile { pub fn declaration() -> Result<RecordDecl, ProviderError>; }   // table `file`, one row a video
 ```
 
 ## Names
@@ -60,7 +64,8 @@ pub struct Video;
 - `describe`: kinds `movie` (card `poster`), `episode` (card `wide`, parent `season`), `season` (parent `series`),
   `series`, `video` (card `wide`), `chapter` (card `wide`, a part of a video); the video kinds and `chapter` are
   `recorded`, `stream`, clock `media`; seasons and series are `static` containers. `movie`, `episode` and `video`
-  declare a `time` selector (examples `0-60000`, `60000-`). Formats MKV and MP4; name hints `*.<ext>` for `EXTENSIONS`.
+  declare a `time` selector (examples `0-60000`, `60000-`). Formats MKV and MP4; name hints `*.<ext>` for `EXTENSIONS`;
+  `records`: the `file` table (`VideoFile::declaration`).
 - `recognise`: not mine unless the head is a known container or the extension is in `EXTENSIONS`, and never for
   `m4a`, `m4b`, `m4r`, `mka`, `weba`. Kind from `parse(key)` (the name when the key is empty). Confidence 90 by
   the head, 70 by the name alone, 50 for disc 2 or later (the first disc claims it). An episode with a season is
@@ -78,8 +83,8 @@ pub struct Video;
   track); tracks by handler `vide`, `soun`, `subt`/`text`/`sbtl`/`clcp`, codec from the first sample entry
   (`h264`, `hevc`, `vp8`, `vp9`, `av1`, `mjpeg`, `aac`, `mp3`, `opus`, `flac`, `ac3`, `eac3`, `tx3g`, `webvtt`, else
   none), detail `language` from `mdhd`, `default` from the track being enabled, `width`/`height` or `channels`. AVI
-  and MPEG-TS: a stream with no tracks. Facts `format` (`matroska`, `webm`, `mp4`, `quicktime`, `avi`,
-  `mpegts`), `duration_ms`, the first video track's `width` and `height`, and Matroska's `title`. Parts: the
+  and MPEG-TS: a stream with no tracks. One `file` row in `own`: `format` (`matroska`, `webm`, `mp4`, `quicktime`,
+  `avi`, `mpegts`), `duration_ms`, the first video track's `width` and `height`. Fact: Matroska's `title`. Parts: the
   chapters of a Matroska file's first edition that has any (start and end in ns, the first display's string) or
   of an MP4's `moov/udta/chpl` (start in 100 ns units), as `areyto_kit::chapters::parts` makes them, kind
   `chapter`, values by `type:video`.

@@ -4,7 +4,8 @@
 //! (`Film Title (2010)`, `Show S01E02`, `Show.1x02`), with a few rules guarding what it gets wrong,
 //! and the result is a kind, a title and year, and positions in a season and series. Subtitles
 //! and further discs beside a video are its parts. Its probe reads the container (Matroska and
-//! WebM, MP4 and QuickTime) for its tracks, codecs, languages and length.
+//! WebM, MP4 and QuickTime) for its tracks, codecs, languages and length, and keeps the file's
+//! format, size and length as a row of its own table ([`VideoFile`]).
 
 #![forbid(unsafe_code)]
 
@@ -15,11 +16,11 @@ use std::io::{Read, Seek, SeekFrom};
 
 use areyto_api::facets::{Selector, id};
 use areyto_api::guatiao::library::ProviderError;
-use areyto_api::guatiao::{Map, Provider};
+use areyto_api::guatiao::{FromValue, Map, Provider, Schema, ToValue};
 use areyto_api::kinds::content_type::{
     ContentTypeInfo, ItemKindInfo, Probe, Probed, Recognition, SelectorDef,
 };
-use areyto_api::models::{GroupKey, IconRef, ItemRecord};
+use areyto_api::models::{GroupKey, IconRef, ItemRecord, OwnRows, RecordDecl};
 use areyto_api::shape::{self, Position, SetRef, Shape, StreamShape};
 use areyto_api::{ByteStream, ContentType, error, formats, names as vocab};
 use areyto_kit::{Reader, chapters, from_io};
@@ -35,6 +36,32 @@ pub const EXTENSIONS: &[&str] = &[
     "mkv", "webm", "mp4", "m4v", "mov", "avi", "ts", "m2ts", "mts", "wmv", "mpg", "mpeg", "flv",
     "ogv", "3gp",
 ];
+
+/// The name of the content type's own table, one [`VideoFile`] row per probed video.
+pub const FILE_RECORD: &str = "file";
+
+/// A probed video's row in the content type's table.
+#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(crate = ::areyto_api::guatiao)]
+pub struct VideoFile {
+    /// The container, as [`Container::name`] gives it.
+    pub format: String,
+    /// The first video track's width, in pixels.
+    pub width: Option<u64>,
+    /// The first video track's height, in pixels.
+    pub height: Option<u64>,
+    /// How long it plays, in milliseconds.
+    pub duration_ms: Option<u64>,
+}
+
+impl VideoFile {
+    /// The declaration of the table, as the content type's `describe` gives it.
+    pub fn declaration() -> Result<RecordDecl, ProviderError> {
+        let decl = RecordDecl::of::<VideoFile>(FILE_RECORD)
+            .map_err(|e| error::bad_value(&format!("the file table: {e:?}")))?;
+        Ok(decl.title("Video file"))
+    }
+}
 
 /// Containers of sound alone, which are not videos.
 const AUDIO_EXTENSIONS: &[&str] = &["m4a", "m4b", "m4r", "mka", "weba"];
@@ -252,6 +279,7 @@ impl ContentType for Video {
             ],
             formats: [formats::MKV, formats::MP4].map(String::from).to_vec(),
             name_hints: EXTENSIONS.iter().map(|e| format!("*.{e}")).collect(),
+            records: vec![VideoFile::declaration()?],
             ..ContentTypeInfo::default()
         })
     }
@@ -298,17 +326,17 @@ impl ContentType for Video {
     fn probe(&self, stream: &mut dyn ByteStream) -> Result<Probed, ProviderError> {
         let (found, streams) = read(Reader::new(stream))?;
         let mut facts = Map::new();
-        facts.set("format", found.name());
-        if let Some(ms) = streams.duration_ms {
-            facts.set("duration_ms", ms);
-        }
-        if let Some((width, height)) = streams.size {
-            facts.set("width", width);
-            facts.set("height", height);
-        }
         if let Some(title) = &streams.title {
             facts.set("title", title.as_str());
         }
+        let file = VideoFile {
+            format: found.name().to_string(),
+            width: streams.size.map(|(w, _)| w),
+            height: streams.size.map(|(_, h)| h),
+            duration_ms: streams.duration_ms,
+        };
+        let own = OwnRows::of(FILE_RECORD, &[file])
+            .map_err(|e| error::bad_value(&format!("a file row: {e:?}")))?;
         let source = vocab::source::of(vocab::source::TYPE, ID);
         let parts = chapters::parts(&streams.chapters, kind::CHAPTER, &source);
         Ok(Probed {
@@ -317,7 +345,7 @@ impl ContentType for Video {
             times: Vec::new(),
             facets: Vec::new(),
             parts,
-            own: Vec::new(),
+            own: vec![own],
         })
     }
 

@@ -7,7 +7,9 @@ use areyto_api::shape::Shape;
 use areyto_api::testing::mocks::MockStream;
 use areyto_api::testing::suites;
 use areyto_api::{ContentType, names};
-use areyto_content_video::{Container, MAX_MOOV, Video, kind, parse, sniff};
+use areyto_content_video::{
+    Container, FILE_RECORD, MAX_MOOV, Video, VideoFile, kind, parse, sniff,
+};
 use mp4_atom::{
     Audio, Chpl, ChplEntry, Codec, Encode, Esds, FixedPoint, Ftyp, Hdlr, Hvc1, Mdat, Mdhd, Mdia,
     Minf, Moov, Mp4a, Mvhd, Smhd, Stbl, Stsd, Tkhd, Trak, Udta, Visual, Vmhd,
@@ -490,7 +492,7 @@ fn an_episode_sits_in_its_season_and_series() {
 #[test]
 fn a_matroska_file_is_a_recorded_stream_of_its_tracks() {
     let probed = Video.probe(&mut MockStream::new(mkv("matroska"))).unwrap();
-    let shape = probed.shape.expect("a shape");
+    let shape = probed.shape.clone().expect("a shape");
     assert_eq!(
         (shape.temporality.as_str(), shape.structure.as_str()),
         ("recorded", "stream")
@@ -522,24 +524,38 @@ fn a_matroska_file_is_a_recorded_stream_of_its_tracks() {
             .and_then(|v| u64::from_value(v).ok()),
         Some(6)
     );
-    let fact = |k: &str| probed.facts.get(k).and_then(|v| u64::from_value(v).ok());
-    assert_eq!((fact("width"), fact("height")), (Some(1920), Some(1080)));
     assert_eq!(
-        probed
-            .facts
-            .get("format")
-            .and_then(|v| String::from_value(v).ok())
-            .as_deref(),
-        Some("matroska")
+        file(&probed),
+        VideoFile {
+            format: "matroska".to_string(),
+            width: Some(1920),
+            height: Some(1080),
+            duration_ms: Some(5_400_000),
+        }
+    );
+    assert!(
+        probed.facts.get("width").is_none(),
+        "the size is the file row's"
     );
     let webm = Video.probe(&mut MockStream::new(mkv("webm"))).unwrap();
-    assert_eq!(
-        webm.facts
-            .get("format")
-            .and_then(|v| String::from_value(v).ok())
-            .as_deref(),
-        Some("webm")
-    );
+    assert_eq!(file(&webm).format, "webm");
+}
+
+/// The probe's one row of the file table.
+fn file(probed: &areyto_api::kinds::content_type::Probed) -> VideoFile {
+    assert_eq!(probed.own.len(), 1);
+    assert_eq!(probed.own[0].record, FILE_RECORD);
+    let rows = probed.own[0].read::<VideoFile>().expect("a file row");
+    assert_eq!(rows.len(), 1);
+    rows[0].clone()
+}
+
+#[test]
+fn the_content_type_declares_the_file_table() {
+    let info = Video.describe().unwrap();
+    let names: Vec<&str> = info.records.iter().map(|r| r.name.as_str()).collect();
+    assert_eq!(names, [FILE_RECORD]);
+    assert!(info.records[0].key.is_empty(), "one row a video");
 }
 
 #[test]
@@ -547,7 +563,7 @@ fn an_mp4_is_read_from_its_movie_box_past_its_media() {
     let probed = Video
         .probe(&mut MockStream::new(mp4(2 * 1024 * 1024)))
         .unwrap();
-    let shape = probed.shape.expect("a shape");
+    let shape = probed.shape.clone().expect("a shape");
     assert_eq!(shape.stream.as_ref().unwrap().duration_ms, Some(5_400_000));
     assert_eq!(
         tracks(&shape),
@@ -561,13 +577,7 @@ fn an_mp4_is_read_from_its_movie_box_past_its_media() {
         audio.get("channels").and_then(|v| u64::from_value(v).ok()),
         Some(2)
     );
-    assert_eq!(
-        probed
-            .facts
-            .get("width")
-            .and_then(|v| u64::from_value(v).ok()),
-        Some(1920)
-    );
+    assert_eq!(file(&probed).width, Some(1920));
 }
 
 #[test]
