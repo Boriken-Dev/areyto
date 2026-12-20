@@ -20,6 +20,10 @@ use sha2::{Digest, Sha256};
 /// How long a ticket lasts unless the node says otherwise.
 pub const LASTS: Duration = Duration::from_secs(60 * 60);
 
+/// What a sign-in's ticket is signed for in place of an item: no item's id is without a `:`, so a stream ticket
+/// never signs a person in and a sign-in never reads an item.
+pub const SIGN_IN: &str = "sign-in";
+
 /// The settings family holding the signing key, under [`KEY`]. No route answers it.
 pub const SECRET: &str = "secret";
 /// The signing key's id in [`SECRET`]: 32 random bytes in hex, made by the first process that issues a ticket.
@@ -181,8 +185,23 @@ impl Tickets {
         item: &str,
         person: &str,
     ) -> Result<(String, Duration), String> {
-        let key = self.key(store)?;
         let lasts = *self.lasts.lock().unwrap_or_else(PoisonError::into_inner);
+        self.issue_lasting(store, item, person, lasts)
+    }
+
+    /// A new ticket for `person` to read `item` that lasts `lasts`, whatever [`Tickets::set_lasts`] said.
+    ///
+    /// # Errors
+    ///
+    /// As [`Tickets::issue`].
+    pub fn issue_lasting(
+        &self,
+        store: &mut dyn Store,
+        item: &str,
+        person: &str,
+        lasts: Duration,
+    ) -> Result<(String, Duration), String> {
+        let key = self.key(store)?;
         let mut name = [0_u8; NAME];
         getrandom::fill(&mut name).map_err(|e| format!("no random bytes: {e}"))?;
         let expires = now_ms().saturating_add(u64::try_from(lasts.as_millis()).unwrap_or(u64::MAX));

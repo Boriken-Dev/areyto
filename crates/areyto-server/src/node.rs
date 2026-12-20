@@ -214,6 +214,9 @@ type Settings = (Vec<(String, Value)>, Vec<(String, Value)>);
 /// The finished tasks a node remembers, beside those running.
 pub const TASKS_KEPT: usize = 256;
 
+/// How long a sign-in lasts unless `[access] sign_in_s` says otherwise: twelve hours.
+pub const SIGN_IN_LASTS: Duration = Duration::from_secs(12 * 60 * 60);
+
 /// A running node.
 #[derive(Debug)]
 pub struct Node {
@@ -238,6 +241,7 @@ pub struct Node {
     leader: Mutex<Option<std::time::Instant>>,
     roles: Mutex<Vec<String>>,
     feed: OnceLock<Feed>,
+    sign_in_lasts: Mutex<Duration>,
 }
 
 fn unpoisoned<T>(r: Result<T, PoisonError<T>>) -> T {
@@ -274,6 +278,7 @@ impl Node {
             leader: Mutex::new(None),
             roles: Mutex::new(crate::roles::ALL.iter().map(ToString::to_string).collect()),
             feed: OnceLock::new(),
+            sign_in_lasts: Mutex::new(SIGN_IN_LASTS),
         };
         // A catalog whose records cannot be read builds nothing; every route then says why.
         let _ = node.rebuild();
@@ -569,6 +574,31 @@ impl Node {
     /// The ticket's grant when it reads `item`, unexpired and unrevoked ([`Tickets::check`]).
     pub fn check_ticket(&self, ticket: &str, item: &str) -> Option<Ticket> {
         self.tickets.check(&*self.store(), ticket, item)
+    }
+
+    /// How long sign-ins made from now on last ([`SIGN_IN_LASTS`] unless set).
+    pub fn set_sign_in_lasts(&self, lasts: Duration) {
+        *unpoisoned(self.sign_in_lasts.lock()) = lasts;
+    }
+
+    /// A sign-in for `person` (an account's id): a ticket signed for [`crate::tickets::SIGN_IN`], which a request
+    /// carries as its bearer token, and how long it lasts.
+    ///
+    /// # Errors
+    ///
+    /// [`ApiError::Internal`] when the key cannot be read or made, or no random bytes come.
+    pub fn sign_in(&self, person: &str) -> Result<(String, Duration), ApiError> {
+        let lasts = *unpoisoned(self.sign_in_lasts.lock());
+        self.tickets
+            .issue_lasting(&mut *self.store(), crate::tickets::SIGN_IN, person, lasts)
+            .map_err(ApiError::Internal)
+    }
+
+    /// The account id a sign-in's token names, when it is one, unexpired and not signed out.
+    pub fn signed_in(&self, token: &str) -> Option<String> {
+        self.tickets
+            .check(&*self.store(), token, crate::tickets::SIGN_IN)
+            .map(|ticket| ticket.person)
     }
 
     /// Revokes `ticket` for every process on the catalog; a failure is logged.

@@ -12,6 +12,7 @@
 //! position and never quotes the document, which may hold a secret.
 
 use core::fmt;
+use core::time::Duration;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -58,6 +59,16 @@ pub struct Access {
     /// The catalog-wide grants (`[[access.grants]]`, each `subject` and `rights`). When given, they are the grants
     /// and nothing changes them but this file; absent, the grants are the catalog's.
     pub grants: Option<Vec<Grant>>,
+    /// How long a sign-in by name and password lasts, in seconds; twelve hours when absent.
+    pub sign_in_s: Option<u64>,
+}
+
+impl Access {
+    /// How long a sign-in lasts: `sign_in_s`, else [`crate::node::SIGN_IN_LASTS`].
+    pub fn sign_in_lasts(&self) -> Duration {
+        self.sign_in_s
+            .map_or(crate::node::SIGN_IN_LASTS, Duration::from_secs)
+    }
 }
 
 /// `[database]`: a SQLite file (`path`), or any location (`location`); not both.
@@ -433,6 +444,9 @@ impl Config {
             );
         }
         crate::roles::check(&self.server.roles)?;
+        if self.access.sign_in_s == Some(0) {
+            return Err("`[access] sign_in_s` is at least 1".to_string());
+        }
         match &self.access.grants {
             Some(grants) => crate::access::check_grants(grants)
                 .map_err(|why| format!("`[access] grants`: {why}")),

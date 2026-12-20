@@ -47,6 +47,7 @@ mod nodes;
 mod personal;
 mod records;
 mod sessions;
+mod sign_in;
 mod views;
 
 pub use sessions::{MOST_PIXELS, PIXELS};
@@ -99,6 +100,7 @@ pub fn router(node: Shared) -> Router {
         .merge(personal::routes())
         .merge(records::routes())
         .merge(sessions::routes())
+        .merge(sign_in::routes())
         .route_layer(axum::middleware::from_fn(crate::negotiate::acceptable))
         .route("/api/v1/items/{id}/stream", get(stream))
         .route("/api/v1/tiles/{set}/{z}/{x}/{y}", get(tile))
@@ -256,13 +258,21 @@ fn bearer(headers: &HeaderMap) -> Option<&str> {
         .map(str::trim)
 }
 
+/// The person a bearer token names: a key, or a sign-in's token, whose account is looked up again so a removed or
+/// disabled account, or one in other groups, counts at once.
 fn person_of(node: &Node, headers: &HeaderMap) -> Result<Person, ApiError> {
-    let key = bearer(headers).ok_or(ApiError::Unauthorized)?;
-    let who = node
-        .access
-        .by_key(key)
-        .map_err(|e| ApiError::Internal(e.to_string()))?
-        .ok_or(ApiError::Unauthorized)?;
+    let token = bearer(headers).ok_or(ApiError::Unauthorized)?;
+    let internal = |e: crate::access::AccessError| ApiError::Internal(e.to_string());
+    let who = match node.access.by_key(token).map_err(internal)? {
+        Some(who) => who,
+        None => {
+            let person = node.signed_in(token).ok_or(ApiError::Unauthorized)?;
+            node.access
+                .by_person(&person)
+                .map_err(internal)?
+                .ok_or(ApiError::Unauthorized)?
+        }
+    };
     let rights = node.access.rights(&who);
     Ok(Person { who, rights })
 }

@@ -20,7 +20,7 @@ use areyto_core::{Settings, SqlStore};
 use coqui_access::guatiao::Status;
 use coqui_access::guatiao::library::ProviderError;
 use coqui_access::{
-    AccountPut, Accounts, Attempt, Authenticator, Directory, Person, Subject, Verdict,
+    AccountPut, Accounts, Attempt, Authenticator, Directory, Lookup, Person, Subject, Verdict,
 };
 use coqui_access_acl::{Acl, Context, Entry, Mode, Options, Principal};
 use coqui_access_key::{KeyRecord, Keys};
@@ -378,6 +378,28 @@ impl Access {
         };
         signed_in(&self.passwords, attempt)
             .map_err(|error| provider_error("password accounts", &error))
+    }
+
+    /// Who the password account with id `person` is now: `Ok(None)` once it is removed or disabled. A sign-in is
+    /// judged as its account stands at each request, its groups included.
+    ///
+    /// # Errors
+    ///
+    /// When the accounts cannot be read: "could not find out", never a refusal.
+    pub fn by_person(&self, person: &str) -> Result<Option<Who>, AccessError> {
+        let found = self
+            .passwords
+            .lookup(Lookup {
+                by: "id".to_owned(),
+                value: person.to_owned(),
+                ..Lookup::default()
+            })
+            .map_err(|error| provider_error("password accounts", &error))?;
+        Ok(found.map(|person| Who {
+            person: person.id,
+            name: person.name,
+            groups: person.groups,
+        }))
     }
 
     /// Whether the grants are areyto.cfg's `[access] grants`, which [`Access::grant`] does not change.

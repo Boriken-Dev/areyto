@@ -417,3 +417,15 @@ fn grants_in_the_file_are_read_and_checked() {
         assert!(words.contains(named), "{words}");
     }
 }
+
+#[test]
+fn a_sign_in_lasts_the_seconds_given_and_never_none() {
+    config::parse(Path::new("areyto.cfg"), "[access]\nsign_in_s = 3600\n").expect("an hour");
+    let words = config::parse(Path::new("areyto.cfg"), "[access]\nsign_in_s = 0\n")
+        .expect_err("refused")
+        .to_string();
+    assert!(
+        words.contains("sign_in_s") && words.contains("at least 1"),
+        "{words}"
+    );
+}

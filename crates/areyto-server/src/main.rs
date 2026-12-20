@@ -71,6 +71,19 @@ enum Command {
         #[arg(required = true)]
         rights: Vec<String>,
     },
+    /// Makes a password account in the catalog, its password read as one line from standard input (never an
+    /// argument, which other users can see); with `--remove`, removes an account and every sign-in it holds.
+    Password {
+        /// The new account's name.
+        #[arg(required_unless_present = "remove", conflicts_with = "remove")]
+        name: Option<String>,
+        /// A group the new account belongs to; repeat for more.
+        #[arg(long = "group", conflicts_with = "remove")]
+        groups: Vec<String>,
+        /// Removes the account NAME.
+        #[arg(long, value_name = "NAME")]
+        remove: Option<String>,
+    },
     /// Providers' own tables in the catalog: list them, or drop one with its rows and facet values.
     Records {
         #[command(subcommand)]
@@ -204,6 +217,7 @@ fn serve(loaded: &Loaded) -> Result<(), String> {
     if let Some(url) = &loaded.config.server.public_url {
         node.set_public_url(url);
     }
+    node.set_sign_in_lasts(loaded.config.access.sign_in_lasts());
     let node = Arc::new(node);
     let web = roles::has(served, roles::WEB);
     if shared {
@@ -341,6 +355,36 @@ fn key(
     Ok(())
 }
 
+/// `areyto password`: makes or removes; clap allows exactly one of `name` and `remove`.
+fn password(
+    access: &Access,
+    name: Option<String>,
+    groups: &[String],
+    remove: Option<String>,
+) -> Result<(), String> {
+    if let Some(name) = remove {
+        return if access.remove(&name).map_err(|e| e.to_string())? {
+            Ok(())
+        } else {
+            Err(format!("there is no account named `{name}`"))
+        };
+    }
+    let name = name.ok_or("name an account")?;
+    let mut line = String::new();
+    std::io::stdin()
+        .read_line(&mut line)
+        .map_err(|e| format!("standard input: {e}"))?;
+    let password = line.strip_suffix('\n').unwrap_or(&line);
+    let password = password.strip_suffix('\r').unwrap_or(password);
+    if password.is_empty() {
+        return Err("no password on standard input".to_owned());
+    }
+    let groups: Vec<&str> = groups.iter().map(String::as_str).collect();
+    access
+        .add_password(&name, password, &groups)
+        .map_err(|e| e.to_string())
+}
+
 /// `areyto records`: lists or drops providers' own tables.
 fn records(store: &mut SqlStore, command: RecordsCommand) -> Result<(), String> {
     match command {
@@ -394,6 +438,13 @@ fn main() -> ExitCode {
         } => catalog(&loaded)
             .and_then(|opener| access(&loaded, &opener))
             .and_then(|access| key(&access, name, &groups, remove, rotate)),
+        Command::Password {
+            name,
+            groups,
+            remove,
+        } => catalog(&loaded)
+            .and_then(|opener| access(&loaded, &opener))
+            .and_then(|access| password(&access, name, &groups, remove)),
         Command::Records { command } => catalog(&loaded)
             .and_then(|opener| opener.open())
             .and_then(|mut store| records(&mut store, command)),

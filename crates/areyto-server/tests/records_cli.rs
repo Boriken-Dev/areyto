@@ -1,5 +1,5 @@
 //! `areyto records list|drop` on the configured catalog: the tables providers keep, one a line, and dropping one by
-//! either name.
+//! either name; and `areyto password`, which makes an account from a password on standard input, never an argument.
 
 mod support;
 
@@ -9,6 +9,7 @@ use std::process::{Command, Output, Stdio};
 use areyto_api::guatiao::{FromValue, Schema, ToValue};
 use areyto_api::models::RecordDecl;
 use areyto_core::{Settings, SqlStore, Store as _};
+use areyto_server::access::Access;
 
 #[derive(Debug, Clone, Default, PartialEq, ToValue, FromValue, Schema)]
 #[map(crate = ::areyto_api::guatiao)]
@@ -92,4 +93,51 @@ fn records_lists_the_tables_and_drops_one_by_either_name() {
         "{}",
         said(&missing)
     );
+}
+
+#[test]
+fn password_makes_an_account_from_standard_input_and_removes_it() {
+    let state = support::Folder::new("password-cli");
+    let config = config(&state);
+    let made = areyto(
+        &config,
+        &["password", "ana", "--group", "admin"],
+        Some("a long secret phrase\n"),
+    );
+    assert!(made.status.success(), "{}", said(&made));
+    assert!(
+        !said(&made).contains("a long secret phrase"),
+        "the password is never shown"
+    );
+    let file = state.0.join("state").join("catalog.db");
+    let open = || {
+        let store = SqlStore::open(&file, Settings::default()).expect("the catalog");
+        Access::open(store, None).expect("the accounts")
+    };
+    let who = open()
+        .by_password("ana", "a long secret phrase")
+        .expect("checked")
+        .expect("signed in");
+    assert_eq!(who.groups, ["admin"]);
+    assert!(
+        open()
+            .by_password("ana", "a long secret phrase\n")
+            .expect("checked")
+            .is_none(),
+        "the line's end is not the password's"
+    );
+    let empty = areyto(&config, &["password", "ben"], Some(""));
+    assert!(!empty.status.success(), "{}", said(&empty));
+    let taken = areyto(&config, &["password", "ana"], Some("another one\n"));
+    assert!(!taken.status.success(), "{}", said(&taken));
+    let removed = areyto(&config, &["password", "--remove", "ana"], None);
+    assert!(removed.status.success(), "{}", said(&removed));
+    assert!(
+        open()
+            .by_password("ana", "a long secret phrase")
+            .expect("checked")
+            .is_none()
+    );
+    let again = areyto(&config, &["password", "--remove", "ana"], None);
+    assert!(!again.status.success(), "{}", said(&again));
 }
