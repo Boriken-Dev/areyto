@@ -62,7 +62,7 @@ pub struct Books;
 - `check_selector`: a `units` selector of a `book` or `comic`, normalised; anything else `bad_value`. `select` is the
   default (`unsupported`): a reader opens the whole at the part's first unit.
 - `probe`: a ZIP holding `META-INF/container.xml` is read as an EPUB, any other ZIP as a comic, whatever it is
-  named. The shape is `static`, `sequence`:
+  named, and a RAR (`Rar!\x1a\x07`) as a CBR. The shape is `static`, `sequence`:
   - EPUB: unit `section`, count the spine items the archive holds (paths resolved, `%XX` decoded), layout
     `reflowable` (`fixed` when `rendition:layout` is `pre-paginated`), direction `rtl` when the spine's `page-progression-direction` says so or, when it says
     nothing, the language is Arabic, Hebrew, Persian, Urdu, Yiddish, Pashto, Sindhi, Uyghur, Dhivehi or Kurdish;

@@ -315,8 +315,14 @@ fn load<R: Read + Seek>(mut reader: R, name: &str) -> Result<Book, ProviderError
         got += n;
     }
     reader.seek(SeekFrom::Start(0)).map_err(|e| from_io(&e))?;
+    // The probe passes no name, and `sniff` wants a `.cbz` or `.cbr` name for a ZIP or a RAR: a file
+    // the type already recognised is told by its first bytes alone.
     let (format, _) = sniff(&head[..got], name)
         .or_else(|| head.starts_with(b"PK\x03\x04").then_some((Format::Cbz, 0)))
+        .or_else(|| {
+            head.starts_with(b"Rar!\x1a\x07")
+                .then_some((Format::Cbr, 0))
+        })
         .ok_or_else(|| error::bad_value("not an EPUB, a comic archive or a PDF"))?;
     match format {
         Format::Epub | Format::Cbz => {

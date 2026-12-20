@@ -493,6 +493,29 @@ fn what_is_not_a_book_or_too_big_is_said_so() {
     );
 }
 
+#[test]
+fn a_rar_comic_is_probed_without_its_name() {
+    // The probe's stream carries no name, so a RAR is told by its marker block alone: RAR 1.5 to 4
+    // (`Rar!\x1a\x07\x00`, then the main header's CRC, type 0x73, flags and size) and RAR 5.
+    let rar4 = b"Rar!\x1a\x07\x00\xcf\x90\x73\x00\x00\x0d\x00\x00\x00\x00\x00\x00\x00".to_vec();
+    let rar5 = b"Rar!\x1a\x07\x01\x00\x33\x92\xb5\xe5\x0a\x01\x05\x06\x00\x05\x01\x01\x80\x80\x00"
+        .to_vec();
+    for bytes in [rar4, rar5] {
+        let probed = Books.probe(&mut MockStream::new(bytes)).expect("a CBR");
+        assert_eq!(
+            file_row(&probed),
+            BookFile {
+                format: "application/vnd.comicbook-rar".to_string(),
+                ..BookFile::default()
+            }
+        );
+        assert_eq!(
+            sequence(&probed.shape.expect("a shape")),
+            ("page", None, "fixed", "ltr", "pairs_after_cover")
+        );
+    }
+}
+
 /// An EPUB of `sections` documents whose table of contents opens each `(label, href)`.
 fn epub_with_contents(sections: usize, contents: &[(&str, &str)]) -> Vec<u8> {
     let manifest: String = (0..sections)

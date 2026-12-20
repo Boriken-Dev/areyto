@@ -325,3 +325,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - On SQLite, writing a layer no longer reads every full-text row of the catalog to remove its old texts: they are
   found by rowid through `text_rows`, which opening makes and fills for an older catalog file (a layer written among
   5,000 items: 10.4 ms to about what it costs among 500). The schema is version 4, which an older build refuses.
+- The books type probes a CBR: the probe has no file name, and a RAR was told only by a `.cbr` name, so every
+  CBR was refused ("not an EPUB, a comic archive or a PDF") and kept no row in the books table.
