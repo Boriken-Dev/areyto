@@ -5,10 +5,10 @@
 //! playlists, settings, facet definitions, people's records, entries, the audit, leases, facet values, times and jobs
 //! are kept through coqui-db's records, their models' fields as typed columns, and so are providers' records, each part
 //! of a record in a table of its own, and providers' own tables, each a record schema of its own. Events are kept in
-//! SQL, each whole in Guatiao's wire encoding. A query compiles to one compound `SELECT` of item ids (`INTERSECT` for
-//! `all`, `UNION` within `any`, `EXCEPT` for `not`), which the counts, views, clusters, histogram and graph reuse as a
-//! subquery. A statement is written once where both databases read it alike; text search, places and clusters differ
-//! by dialect.
+//! SQL, each whole in Guatiao's wire encoding. A query compiles to one typed set operation of item ids (an
+//! intersection for `all`, a union within `any`, a difference for `not`), which the counts, views, clusters,
+//! histogram and graph read through as a subquery, in the same statement. Text search and the spatial index are read
+//! in each dialect's SQL, inside that query.
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use core::any::Any;
@@ -21,14 +21,14 @@ use areyto_api::kinds::enricher::Enrichment;
 use areyto_api::models::{Notice, OwnRows, Record, RecordDecl};
 use areyto_api::names::{self, place_reason, relation};
 use areyto_api::place::PlaceValue;
-use coqui_db::records::{self, Filter, Order, RecordTx, Retire, Step, Stored};
+use coqui_db::records::{self, Expr, Filter, Order, RecordTx, Retire, Step, Stored};
 use coqui_db::{
     Database, Dialect, ErrorKind, Location, Row, Schema, Text, Transaction, Value as Sql,
 };
 
 use crate::collections::Collection;
 use crate::entities::Graph;
-use crate::facets::{UNDER_ESCAPE, filed_as, indexed, under_pattern};
+use crate::facets::{filed_as, indexed};
 use crate::jobs::{Job, priority, state};
 use crate::model::Item;
 use crate::nodes::Node;
@@ -124,22 +124,6 @@ fn epoch_ms(at: Timestamp) -> i64 {
 fn now_ms(tx: &mut Transaction<'_>) -> Result<i64> {
     // Truncated to the millisecond, as `lease_until` and `until` are kept.
     Ok((tx.now()? * 1000.0) as i64)
-}
-
-/// `sql` with each `?` numbered `$1`, `$2`, ... in order: a compiled query's statement is put together from pieces,
-/// each pushing its parameters in the order its text names them.
-fn numbered(sql: &str) -> String {
-    let mut out = String::with_capacity(sql.len() + 16);
-    let mut n = 0;
-    for c in sql.chars() {
-        if c == '?' {
-            n += 1;
-            out.push_str(&format!("${n}"));
-        } else {
-            out.push(c);
-        }
-    }
-    out
 }
 
 fn event_row(row: &Row) -> Result<EventRow> {
@@ -284,15 +268,6 @@ fn values_of_layer(item: &str, source: &str) -> Filter {
         .and(Filter::eq("rejected", false))
 }
 
-/// The items `q` answers, as a filter on a table's `item` column.
-#[expect(
-    deprecated,
-    reason = "a subquery written in SQL, which only in_select takes"
-)]
-fn answered(q: &Compiled) -> Filter {
-    Filter::in_select("item", &numbered(&q.sql), q.params.iter().cloned())
-}
-
 /// The `SELECT` of the ids of `parent`'s parts.
 fn parts_of() -> String {
     format!(
@@ -344,21 +319,6 @@ fn held(tx: &mut RecordTx<'_>, t: &Tables, id: i64, node: &str) -> Result<Option
     Ok(tx.get(&t.jobs, &[Sql::from(id)])?.filter(|stored| {
         stored.row.state == state::RUNNING && stored.row.node.as_deref() == Some(node)
     }))
-}
-
-fn text(value: &str) -> Sql {
-    Sql::Text(value.to_string())
-}
-
-/// A compiled query: a `SELECT` of item ids with `?` placeholders, and its parameters in order.
-struct Compiled {
-    sql: String,
-    params: Vec<Sql>,
-}
-
-/// Runs `sql`, written with `?` placeholders, with `params` in order.
-fn run(tx: &mut Transaction<'_>, sql: &str, params: &[Sql]) -> Result<Vec<Row>> {
-    Ok(tx.query(&numbered(sql), params)?)
 }
 
 impl SqlStore {
@@ -1059,12 +1019,17 @@ impl SqlStore {
     }
 }
 
-/// The `SELECT` of item ids one term matches.
-fn term(dialect: Dialect, owns: &Owns, t: &Term, params: &mut Vec<Sql>) -> Result<String> {
-    if let Some(sql) = joined::term(dialect, owns, t, params)? {
-        return Ok(sql);
+/// Every item's id.
+fn all_items(t: &Tables) -> records::Query {
+    records::Query::table(&t.items)
+}
+
+/// The item ids one term matches.
+fn term_ids(dialect: Dialect, t: &Tables, owns: &Owns, term: &Term) -> Result<records::Query> {
+    if let Some(query) = joined::term(owns, term, all_items(t))? {
+        return Ok(query);
     }
-    let column = match t.facet.as_str() {
+    let column = match term.facet.as_str() {
         field::TYPE => Some("content_type"),
         field::KIND => Some("item_kind"),
         field::TEMPORALITY => Some(column::TEMPORALITY),
@@ -1073,182 +1038,187 @@ fn term(dialect: Dialect, owns: &Owns, t: &Term, params: &mut Vec<Sql>) -> Resul
         _ => None,
     };
     if let Some(column) = column {
-        return item_term(column, t, params);
+        return item_term(t, column, term);
     }
-    let sqlite = dialect == Dialect::Sqlite;
-    let facet = text(&t.facet);
-    let f = column::FACET;
-    let sql = match t.op.as_str() {
-        op::EQ => {
-            params.extend([facet, text(&t.value)]);
-            format!("SELECT item FROM effective WHERE {f} = ? AND text = ?")
-        }
-        op::NE => {
-            params.extend([facet, text(&t.value)]);
-            format!(
-                "SELECT id FROM items EXCEPT SELECT item FROM effective WHERE {f} = ? AND text = ?"
-            )
-        }
+    let facet = term.facet.as_str();
+    let value = term.value.as_str();
+    let values = records::Query::table(&t.facet_values)
+        .columns(&["item"])
+        .filter(t.effective().and(Filter::eq(column::FACET, facet)));
+    Ok(match term.op.as_str() {
+        op::EQ => values.filter(Filter::eq("text", value)),
+        op::NE => all_items(t).except(values.filter(Filter::eq("text", value))),
         op::LT | op::LE | op::GT | op::GE => {
-            let number: f64 = t
-                .value
+            let number: f64 = value
                 .trim()
                 .parse()
-                .map_err(|_| Error::Invalid(format!("'{}' is not a number", t.value)))?;
-            params.extend([facet, Sql::Real(number)]);
-            format!(
-                "SELECT item FROM effective WHERE {f} = ? AND num {} ?",
-                t.op
-            )
+                .map_err(|_| Error::Invalid(format!("'{value}' is not a number")))?;
+            values.filter(match term.op.as_str() {
+                op::LT => Filter::lt("num", number),
+                op::LE => Filter::le("num", number),
+                op::GT => Filter::gt("num", number),
+                _ => Filter::ge("num", number),
+            })
         }
-        op::IN => {
-            let values: Vec<&str> = t.value.split(',').map(str::trim).collect();
-            params.push(facet);
-            params.extend(values.iter().map(|v| text(v)));
-            format!(
-                "SELECT item FROM effective WHERE {f} = ? AND text IN ({})",
-                vec!["?"; values.len()].join(", ")
-            )
+        op::IN => values.filter(Filter::in_list("text", value.split(',').map(str::trim))),
+        op::UNDER => values
+            .filter(Filter::eq("text", value).or(Filter::prefix("text", &format!("{value}/")))),
+        op::TEXT => text_term(dialect, t, term),
+        op::DURING => during(t, term)?,
+        op::WITHIN => within(dialect, t, term)?,
+        op::EXISTS => {
+            let times = records::Query::table(&t.times).columns(&["item"]);
+            let places = records::Query::table(&t.places).columns(&["item"]);
+            match facet {
+                field::ANY_TIME => times,
+                field::ANY_PLACE => places,
+                _ => values
+                    .union(times.filter(Filter::eq(column::TIME_REASON, facet)))
+                    .union(places.filter(Filter::eq(column::PLACE_REASON, facet))),
+            }
         }
-        op::UNDER => {
-            params.extend([facet, text(&t.value), Sql::Text(under_pattern(&t.value))]);
-            format!(
-                "SELECT item FROM effective WHERE {f} = ? AND (text = ? OR text LIKE ? ESCAPE '{UNDER_ESCAPE}')"
-            )
-        }
-        op::TEXT => {
-            // The words as one phrase, on either database: FTS5 escapes a quote by doubling it, while
-            // `websearch_to_tsquery` has no escape and a quote only ends the phrase.
-            let mut sql = if sqlite {
-                params.push(Sql::Text(format!("\"{}\"", t.value.replace('"', "\"\""))));
-                "SELECT item FROM texts WHERE texts MATCH ?"
-            } else {
-                params.push(Sql::Text(format!("\"{}\"", t.value.replace('"', " "))));
-                "SELECT item FROM texts WHERE words @@ websearch_to_tsquery('simple', ?)"
-            }
-            .to_string();
-            // A text row is written and removed with its layer's value, so it stands unless the value was rejected.
-            // Asked of `effective` instead, the planner reads every value sharing the facet and text per match.
-            sql.push_str(&format!(
-                " AND NOT EXISTS (SELECT 1 FROM facet_values r WHERE {} \
-                 AND r.item = texts.item AND r.{f} = texts.facet AND r.text = texts.body)",
-                rejected(dialect, "r", true)
-            ));
-            if t.facet != field::ANY_TEXT {
-                params.push(facet);
-                sql.push_str(" AND texts.facet = ?");
-            }
-            sql
-        }
-        op::DURING => {
-            // An instant is the row (whole seconds, nanoseconds), compared as one with the span's bounds, which are
-            // whole seconds; an instant's end is its start (both columns of a time's end are empty together).
-            let (from, to) = span(&t.value)?;
-            params.extend([Sql::Int(to), Sql::Int(from)]);
-            let (start, start_ns) = (column::TIME_START, column::TIME_START_NSEC);
-            let (end, end_ns) = (column::TIME_END, column::TIME_END_NSEC);
-            let mut sql = format!(
-                "SELECT item FROM times WHERE ({start}, {start_ns}) < (?, 0) \
-                 AND (COALESCE({end}, {start}), COALESCE({end_ns}, {start_ns})) >= (?, 0)"
-            );
-            if t.facet != field::ANY_TIME {
-                params.push(facet);
-                sql.push_str(&format!(" AND {} = ?", column::TIME_REASON));
-            }
-            sql
-        }
-        op::WITHIN => {
-            let b = Bounds::parse(&t.value)?;
-            // The index narrows (the R*Tree keeps 32-bit bounds rounded outwards), the columns decide.
-            let mut sql = if sqlite {
-                params.extend([b.west, b.east, b.south, b.north].map(Sql::Real));
-                "SELECT item FROM places WHERE id IN (SELECT id FROM place_index \
-                 WHERE max_lon >= ? AND min_lon <= ? AND max_lat >= ? AND min_lat <= ?)"
-            } else {
-                params.extend([b.west, b.south, b.east, b.north].map(Sql::Real));
-                // The expression the GiST index is made of.
-                "SELECT item FROM places WHERE box(point(min_lon, min_lat), point(max_lon, max_lat)) \
-                 && box(point(?, ?), point(?, ?))"
-            }
-            .to_string();
-            params.extend([b.west, b.east, b.south, b.north].map(Sql::Real));
-            sql.push_str(" AND min_lon >= ? AND max_lon <= ? AND min_lat >= ? AND max_lat <= ?");
-            if t.facet != field::ANY_PLACE {
-                params.push(facet);
-                sql.push_str(&format!(" AND {} = ?", column::PLACE_REASON));
-            }
-            sql
-        }
-        op::EXISTS => match t.facet.as_str() {
-            field::ANY_TIME => "SELECT item FROM times".to_string(),
-            field::ANY_PLACE => "SELECT item FROM places".to_string(),
-            _ => {
-                params.extend([facet.clone(), facet.clone(), facet]);
-                format!(
-                    "SELECT item FROM effective WHERE {f} = ? UNION SELECT item FROM times WHERE {} = ? \
-                     UNION SELECT item FROM places WHERE {} = ?",
-                    column::TIME_REASON,
-                    column::PLACE_REASON
-                )
-            }
-        },
         other => return Err(Error::Invalid(format!("'{other}' is not an operator"))),
-    };
-    Ok(sql)
-}
-
-/// A term on one of the item's own columns.
-fn item_term(column: &str, t: &Term, params: &mut Vec<Sql>) -> Result<String> {
-    Ok(match t.op.as_str() {
-        op::EQ | op::NE => {
-            params.push(text(&t.value));
-            format!("SELECT id FROM items WHERE {column} {} ?", t.op)
-        }
-        op::IN => {
-            let values: Vec<&str> = t.value.split(',').map(str::trim).collect();
-            params.extend(values.iter().map(|v| text(v)));
-            format!(
-                "SELECT id FROM items WHERE {column} IN ({})",
-                vec!["?"; values.len()].join(", ")
-            )
-        }
-        op::EXISTS => format!("SELECT id FROM items WHERE {column} IS NOT NULL"),
-        other => {
-            return Err(Error::Invalid(format!(
-                "'{other}' does not apply to '{}'",
-                t.facet
-            )));
-        }
     })
 }
 
-/// The query as one compound `SELECT`. Its `INTERSECT`s all come before its `EXCEPT`s, so PostgreSQL, where
-/// `INTERSECT` binds tighter, reads it as SQLite does, left to right.
-fn compile(dialect: Dialect, owns: &Owns, q: &Query) -> Result<Compiled> {
-    let mut params = Vec::new();
-    let mut sql = String::from("SELECT id FROM items");
-    for t in &q.all {
-        let sub = term(dialect, owns, t, &mut params)?;
-        sql.push_str(&format!(" INTERSECT SELECT * FROM ({sub}) AS t"));
+/// The items whose text values hold `term`'s words as one phrase, on either database: FTS5 escapes a quote by
+/// doubling it, while `websearch_to_tsquery` has no escape and a quote only ends the phrase.
+#[expect(
+    deprecated,
+    reason = "full-text search reads FTS5 on SQLite and a tsvector on PostgreSQL, which no typed filter reads"
+)]
+fn text_term(dialect: Dialect, t: &Tables, term: &Term) -> records::Query {
+    let (mut sql, mut params) = if dialect == Dialect::Sqlite {
+        (
+            "SELECT item FROM texts WHERE texts MATCH $1".to_string(),
+            vec![Sql::Text(format!(
+                "\"{}\"",
+                term.value.replace('"', "\"\"")
+            ))],
+        )
+    } else {
+        (
+            "SELECT item FROM texts WHERE words @@ websearch_to_tsquery('simple', $1)".to_string(),
+            vec![Sql::Text(format!("\"{}\"", term.value.replace('"', " ")))],
+        )
+    };
+    // A text row is written and removed with its layer's value, so it stands unless the value was rejected. Asked of
+    // the values that stand instead, the planner reads every value sharing the facet and text per match.
+    sql.push_str(&format!(
+        " AND NOT EXISTS (SELECT 1 FROM facet_values r WHERE {} \
+         AND r.item = texts.item AND r.{f} = texts.facet AND r.text = texts.body)",
+        rejected(dialect, "r", true),
+        f = column::FACET
+    ));
+    if term.facet != field::ANY_TEXT {
+        params.push(Sql::from(term.facet.as_str()));
+        sql.push_str(" AND texts.facet = $2");
     }
-    if !q.any.is_empty() {
-        let mut subs = Vec::new();
-        for t in &q.any {
-            subs.push(format!(
-                "SELECT * FROM ({}) AS t",
-                term(dialect, owns, t, &mut params)?
-            ));
+    all_items(t).filter(Filter::in_select("id", &sql, params))
+}
+
+/// The items with a time that overlaps `term`'s span, of its reason unless it is any time. An instant is compared
+/// whole (seconds, nanoseconds) with the span's bounds, which are whole seconds; a time with no end ends at its start.
+fn during(t: &Tables, term: &Term) -> Result<records::Query> {
+    let (from, to) = span(&term.value)?;
+    let times = records::Query::table(&t.times).columns(&["item"]);
+    let Ok(from) = Timestamp::from_unix(from, 0) else {
+        // A span from past the year 9999 holds no time a catalog keeps.
+        return Ok(times.filter(Filter::in_list(ROW_ID, Vec::<Sql>::new())));
+    };
+    let mut filter = Expr::column(column::TIME_END)
+        .coalesce(Expr::column(column::TIME_START))
+        .ge(Expr::value(from));
+    // A span to past the year 9999 ends after every time a catalog keeps.
+    if let Ok(to) = Timestamp::from_unix(to, 0) {
+        filter = Filter::lt(column::TIME_START, to).and(filter);
+    }
+    if term.facet != field::ANY_TIME {
+        filter = filter.and(Filter::eq(column::TIME_REASON, term.facet.as_str()));
+    }
+    Ok(times.filter(filter))
+}
+
+/// The items with a place wholly inside `term`'s box, of its reason unless it is any place. The spatial index narrows
+/// (SQLite's R*Tree keeps 32-bit bounds rounded outwards), the columns decide.
+fn within(dialect: Dialect, t: &Tables, term: &Term) -> Result<records::Query> {
+    let b = Bounds::parse(&term.value)?;
+    let mut filter = overlapping(dialect, &b)
+        .and(Filter::ge("min_lon", b.west))
+        .and(Filter::le("max_lon", b.east))
+        .and(Filter::ge("min_lat", b.south))
+        .and(Filter::le("max_lat", b.north));
+    if term.facet != field::ANY_PLACE {
+        filter = filter.and(Filter::eq(column::PLACE_REASON, term.facet.as_str()));
+    }
+    Ok(records::Query::table(&t.places)
+        .columns(&["item"])
+        .filter(filter))
+}
+
+/// The places whose box overlaps `b`, as the spatial index finds them: SQLite's R*Tree, PostgreSQL's GiST index of
+/// the box made of the columns.
+#[expect(
+    deprecated,
+    reason = "the spatial index is SQLite's R*Tree or a PostgreSQL GiST expression, which no typed filter reads"
+)]
+fn overlapping(dialect: Dialect, b: &Bounds) -> Filter {
+    if dialect == Dialect::Sqlite {
+        Filter::in_select(
+            ROW_ID,
+            "SELECT id FROM place_index WHERE max_lon >= $1 AND min_lon <= $2 AND max_lat >= $3 AND min_lat <= $4",
+            [b.west, b.east, b.south, b.north],
+        )
+    } else {
+        Filter::in_select(
+            ROW_ID,
+            "SELECT id FROM places WHERE box(point(min_lon, min_lat), point(max_lon, max_lat)) \
+             && box(point($1, $2), point($3, $4))",
+            [b.west, b.south, b.east, b.north],
+        )
+    }
+}
+
+/// A term on one of the item's own columns.
+fn item_term(t: &Tables, column: &str, term: &Term) -> Result<records::Query> {
+    let value = term.value.as_str();
+    let filter = match term.op.as_str() {
+        op::EQ => Filter::eq(column, value),
+        op::NE => Filter::ne(column, value),
+        op::IN => Filter::in_list(column, value.split(',').map(str::trim)),
+        op::EXISTS => Filter::not_null(column),
+        other => {
+            return Err(Error::Invalid(format!(
+                "'{other}' does not apply to '{}'",
+                term.facet
+            )));
         }
-        sql.push_str(&format!(
-            " INTERSECT SELECT * FROM ({}) AS t",
-            subs.join(" UNION ")
-        ));
+    };
+    Ok(all_items(t).filter(filter))
+}
+
+/// The query as one set operation of item ids: the items, intersected with each `all` term's and with the union of
+/// the `any` terms', less each `not` term's.
+fn compile(dialect: Dialect, t: &Tables, owns: &Owns, q: &Query) -> Result<records::Query> {
+    let mut ids = all_items(t);
+    for term in &q.all {
+        ids = ids.intersect(term_ids(dialect, t, owns, term)?);
     }
-    for t in &q.not {
-        let sub = term(dialect, owns, t, &mut params)?;
-        sql.push_str(&format!(" EXCEPT SELECT * FROM ({sub}) AS t"));
+    let mut any: Option<records::Query> = None;
+    for term in &q.any {
+        let next = term_ids(dialect, t, owns, term)?;
+        any = Some(match any {
+            None => next,
+            Some(earlier) => earlier.union(next),
+        });
     }
-    Ok(Compiled { sql, params })
+    if let Some(any) = any {
+        ids = ids.intersect(any);
+    }
+    for term in &q.not {
+        ids = ids.except(term_ids(dialect, t, owns, term)?);
+    }
+    Ok(ids)
 }
 
 fn put_item_in(tx: &mut RecordTx<'_>, t: &Tables, item: &Item) -> Result<()> {
@@ -1744,50 +1714,36 @@ impl Store for SqlStore {
     }
 
     fn query(&self, query: &Query) -> Result<QueryResult> {
-        let q = compile(self.dialect(), &self.owns, query)?;
-        self.db()?.read(|tx| {
-            let ids = run(
-                tx,
-                &format!("SELECT id FROM ({}) AS q ORDER BY id", q.sql),
-                &q.params,
-            )?
-            .iter()
-            .map(|row| Ok(row.text(0)?))
-            .collect::<Result<Vec<String>>>()?;
-            let counts = run(
-                tx,
-                &format!(
-                    "SELECT {f}, text, COUNT(DISTINCT item) FROM effective WHERE item IN ({}) \
-                     GROUP BY {f}, text ORDER BY {f}, text",
-                    q.sql,
-                    f = column::FACET
-                ),
-                &q.params,
-            )?
-            .iter()
-            .map(|row| {
-                Ok(FacetCount {
-                    facet: row.text(0)?,
-                    value: row.text(1)?,
-                    count: row.int(2)?.unsigned_abs(),
-                })
-            })
-            .collect::<Result<Vec<FacetCount>>>()?;
-            let mut has = |table: &str| -> Result<bool> {
-                let rows = run(
-                    tx,
-                    &format!(
-                        "SELECT EXISTS (SELECT 1 FROM {table} WHERE item IN ({}))",
-                        q.sql
-                    ),
-                    &q.params,
-                )?;
-                Ok(rows.first().map(|row| row.int(0)).transpose()? == Some(1))
-            };
-            let (places, times, relations) = (has("places")?, has("times")?, has("relations")?);
+        let t = &self.tables;
+        let ids = compile(self.dialect(), t, &self.owns, query)?;
+        let answered = || Filter::in_query("item", ids.clone());
+        self.records.read(|tx| {
+            let found: Vec<(String,)> = tx.select(&ids.clone().order(Order::asc("id")))?;
+            let col = Expr::column;
+            let counts: Vec<(String, String, i64)> = tx.select(
+                &records::Query::table(&t.facet_values)
+                    .filter(t.effective().and(answered()))
+                    .select([
+                        col(column::FACET),
+                        col("text"),
+                        Expr::count_distinct(col("item")),
+                    ])
+                    .group_by(&[column::FACET, "text"])
+                    .order(Order::asc(column::FACET).then_asc("text")),
+            )?;
+            let places = tx.exists(&records::Query::table(&t.places).filter(answered()))?;
+            let times = tx.exists(&records::Query::table(&t.times).filter(answered()))?;
+            let relations = tx.exists(&records::Query::table(&t.relations).filter(answered()))?;
             Ok(QueryResult {
-                ids,
-                counts,
+                ids: found.into_iter().map(|(id,)| id).collect(),
+                counts: counts
+                    .into_iter()
+                    .map(|(facet, value, count)| FacetCount {
+                        facet,
+                        value,
+                        count: count.unsigned_abs(),
+                    })
+                    .collect(),
                 views: views::applicable(places, times, relations),
             })
         })
@@ -1800,46 +1756,58 @@ impl Store for SqlStore {
                 self.settings.max_zoom
             )));
         }
-        let q = compile(self.dialect(), &self.owns, query)?;
+        let t = &self.tables;
+        let ids = compile(self.dialect(), t, &self.owns, query)?;
         let (width, height) = cell(zoom);
         let last = i64::from((1u32 << zoom) - 1);
-        let mut params = vec![
-            Sql::Real(width),
-            Sql::Int(last),
-            Sql::Real(height),
-            Sql::Int(last),
-        ];
-        params.extend(q.params);
+        let col = Expr::column;
+        let middle = |low: &str, high: &str| col(low).add(col(high)).div(Expr::value(2.0));
+        let (lat, lon) = (middle("min_lat", "max_lat"), middle("min_lon", "max_lon"));
         // The column and row of each place's cell; the last cell takes the east and north edges.
-        let grid = if self.dialect() == Dialect::Sqlite {
-            "MIN(CAST((lon + 180.0) / ? AS INTEGER), ?) AS x, MIN(CAST((lat + 90.0) / ? AS INTEGER), ?) AS y"
-        } else {
-            "LEAST(floor((lon + 180.0) / ?)::bigint, ?) AS x, LEAST(floor((lat + 90.0) / ?)::bigint, ?) AS y"
-        };
-        let sql = format!(
-            "SELECT {grid}, COUNT(DISTINCT item), AVG(lat), AVG(lon) FROM (SELECT item, (min_lat + max_lat) / 2 AS lat, \
-             (min_lon + max_lon) / 2 AS lon FROM places WHERE item IN ({})) AS p GROUP BY x, y ORDER BY x, y",
-            q.sql
-        );
-        self.db()?.read(|tx| {
-            run(tx, &sql, &params)?
-                .iter()
-                .map(|row| {
-                    Ok(Cluster {
-                        x: u32::try_from(row.int(0)?).unwrap_or_default(),
-                        y: u32::try_from(row.int(1)?).unwrap_or_default(),
-                        count: row.int(2)?.unsigned_abs(),
-                        lat: row.real(3)?,
-                        lon: row.real(4)?,
-                    })
-                })
-                .collect()
-        })
+        let x = lon
+            .clone()
+            .add(Expr::value(180.0))
+            .div(Expr::value(width))
+            .floor()
+            .least(Expr::value(last))
+            .named("x");
+        let y = lat
+            .clone()
+            .add(Expr::value(90.0))
+            .div(Expr::value(height))
+            .floor()
+            .least(Expr::value(last))
+            .named("y");
+        let cells: Vec<(i64, i64, i64, f64, f64)> = self.records.read(|tx| {
+            tx.select(
+                &records::Query::table(&t.places)
+                    .filter(Filter::in_query("item", ids))
+                    .select([
+                        x,
+                        y,
+                        Expr::count_distinct(col("item")),
+                        Expr::avg(lat),
+                        Expr::avg(lon),
+                    ])
+                    .group_by(&["x", "y"])
+                    .order(Order::asc("x").then_asc("y")),
+            )
+        })?;
+        Ok(cells
+            .into_iter()
+            .map(|(x, y, count, lat, lon)| Cluster {
+                x: u32::try_from(x).unwrap_or_default(),
+                y: u32::try_from(y).unwrap_or_default(),
+                count: count.unsigned_abs(),
+                lat,
+                lon,
+            })
+            .collect())
     }
 
     fn lines(&self, query: &Query) -> Result<Vec<Line>> {
-        let q = compile(self.dialect(), &self.owns, query)?;
         let t = &self.tables;
+        let ids = compile(self.dialect(), t, &self.owns, query)?;
         self.records.read(|tx| {
             let places: Vec<PlaceValue> = rows(
                 tx.find(
@@ -1852,7 +1820,7 @@ impl Store for SqlStore {
                             place_reason::DESTINATION,
                         ],
                     )
-                    .and(answered(&q)),
+                    .and(Filter::in_query("item", ids.clone())),
                     &Order::by_key(),
                     usize::MAX,
                 )?,
@@ -1860,12 +1828,15 @@ impl Store for SqlStore {
             .into_iter()
             .map(|row| row.place)
             .collect();
-            let relations: Vec<(String, Relation)> = rows(tx.find(
-                &t.relations,
-                &Filter::eq(column::RELATION_KIND, relation::TALKED_TO).and(answered(&q)),
-                &Order::asc("item").then_asc("source"),
-                usize::MAX,
-            )?)
+            let relations: Vec<(String, Relation)> = rows(
+                tx.find(
+                    &t.relations,
+                    &Filter::eq(column::RELATION_KIND, relation::TALKED_TO)
+                        .and(Filter::in_query("item", ids.clone())),
+                    &Order::asc("item").then_asc("source"),
+                    usize::MAX,
+                )?,
+            )
             .into_iter()
             .map(|row| (row.item, row.relation))
             .collect();
@@ -1889,12 +1860,11 @@ impl Store for SqlStore {
     }
 
     fn histogram(&self, query: &Query, unit: &str, reason: Option<&str>) -> Result<Vec<Bucket>> {
-        let q = compile(self.dialect(), &self.owns, query)?;
-        let mut filter = answered(&q);
+        let t = &self.tables;
+        let mut filter = Filter::in_query("item", compile(self.dialect(), t, &self.owns, query)?);
         if let Some(reason) = reason {
             filter = filter.and(Filter::eq(column::TIME_REASON, reason));
         }
-        let t = &self.tables;
         let spans: Vec<(String, i64, i64)> = self.records.read(|tx| -> Result<_> {
             Ok(
                 rows(tx.find(&t.times, &filter, &Order::by_key(), usize::MAX)?)
@@ -1911,12 +1881,12 @@ impl Store for SqlStore {
     }
 
     fn graph(&self, query: &Query) -> Result<Graph> {
-        let q = compile(self.dialect(), &self.owns, query)?;
         let t = &self.tables;
+        let answered = Filter::in_query("item", compile(self.dialect(), t, &self.owns, query)?);
         self.records.read(|tx| {
             let edges: Vec<Relation> = rows(tx.find(
                 &t.relations,
-                &answered(&q),
+                &answered,
                 &Order::asc("item").then_asc("source"),
                 usize::MAX,
             )?)

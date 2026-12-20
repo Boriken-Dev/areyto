@@ -305,6 +305,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   there) or PostgreSQL (feature `postgres`, `SqlStore::connect("postgres://...")`): text by FTS5 or a `tsvector`,
   places by an R*Tree or a `box`, claims and leases on the database's clock, the schema versioned. Catalog files open
   unchanged. `Error::Database` holds a `coqui_db::Error`.
+- `areyto-core`'s query, its facet counts and the map, timeline and graph views are built with coqui-db's typed
+  queries rather than SQL text, still one statement each; only full-text search and the spatial index are read in
+  each database's SQL. An `under` term compares bytes on both databases: on SQLite it matched ignoring ASCII case.
 
 ### Fixed
 

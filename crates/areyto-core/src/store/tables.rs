@@ -14,7 +14,7 @@ use areyto_api::models::{ArtRef, Person};
 use areyto_api::place::PlaceValue;
 use areyto_api::shape::Position;
 use areyto_api::time::TimeValue;
-use coqui_db::records::{ColumnKind, Filter, RecordSchema, Step, Table};
+use coqui_db::records::{ColumnKind, Filter, Query, RecordSchema, Step, Table};
 use coqui_db::{Dialect, Text};
 
 use crate::collections::Collection;
@@ -56,12 +56,8 @@ pub(crate) mod column {
     pub(crate) const VALUE_SOURCE: &str = "value_source";
     /// When a time starts, or the instant: whole Unix seconds, floored.
     pub(crate) const TIME_START: &str = "time_start";
-    /// The nanoseconds after [`TIME_START`]'s second, 0 to 999 999 999.
-    pub(crate) const TIME_START_NSEC: &str = "time_start_nsec";
     /// When a span ends, as [`TIME_START`]; empty for an instant.
     pub(crate) const TIME_END: &str = "time_end";
-    /// The nanoseconds after [`TIME_END`]'s second; empty with it.
-    pub(crate) const TIME_END_NSEC: &str = "time_end_nsec";
     /// Why a time is said of an item.
     pub(crate) const TIME_REASON: &str = "time_reason";
     /// The layer that wrote a time.
@@ -450,6 +446,21 @@ impl Tables {
                 .index(&["state", "lease_until"])
                 .index(&["item"]),
         }
+    }
+
+    /// The facet values that stand, as a filter of `facet_values`: written by a layer, and not rejected by a person
+    /// (no rejection of the same item, facet and text).
+    pub(crate) fn effective(&self) -> Filter {
+        let shared = ["item", column::FACET, "text"];
+        Filter::eq("rejected", false).and(
+            Filter::tuple_in_query(
+                &shared,
+                Query::table(&self.facet_values)
+                    .columns(&shared)
+                    .filter(Filter::eq("rejected", true)),
+            )
+            .not(),
+        )
     }
 
     /// The record tables' schema. A catalog that holds any of these tables but has never been opened
@@ -1218,12 +1229,6 @@ mod tests {
                 "times has no column {name}: {times:?}"
             );
         }
-        // A `TimeSpec`'s nanoseconds are the column `<name>_nsec` beside it, which records do not list.
-        assert_eq!(
-            column::TIME_START_NSEC,
-            format!("{}_nsec", column::TIME_START)
-        );
-        assert_eq!(column::TIME_END_NSEC, format!("{}_nsec", column::TIME_END));
         let jobs = names(&t.jobs);
         for name in [JOB_ID, "item", "task", "state"] {
             assert!(jobs.contains(&name), "jobs has no column {name}: {jobs:?}");

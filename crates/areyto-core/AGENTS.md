@@ -259,7 +259,7 @@ pub trait Store: Send {
 - On PostgreSQL every text column is `COLLATE "C"` (orders by byte, as SQLite), text search is a `tsvector` with the
   `simple` configuration (no stemming; a phrase is the words in order, but its words split where PostgreSQL's parser
   splits them, which keeps a path or an address whole, and accents count), and places a `box` with a GiST index.
-  `UNDER` is `LIKE`, which SQLite matches ignoring ASCII case and PostgreSQL does not.
+  `UNDER` compares bytes on both: the value itself, or text starting with it and `/`.
 
 ## Items and settings (`model`, root)
 
@@ -339,7 +339,8 @@ pub fn text::parse(source: &str) -> Result<Query>;
   with `EQ`, `NE`, `IN` and the comparisons; a bool with `EQ`, `NE` (`true` or `false`); any with `EXISTS`. `NE`
   is every item but those with an equal row. A table not kept (or dropped), a column it has not got, `item`, a list
   or map column, a column kept as a facet's value (query the facet), another operator or a value of the wrong kind
-  is `Error::Invalid` naming it. The SQL is one `SELECT item FROM "<table>" WHERE "<column>" <op> ?` per term.
+  is `Error::Invalid` naming it. Each term reads the table's `item` column where the column compares, inside the query's one statement; a real
+  number compared with an integer column compares as a real one, and one no integer equals equals none.
 - Text form: `facet:value`, `facet:op:value` (`under`, `within`, `during`, `in`, `text`, `exists`), `facet>=value`
   and the other comparisons, `-term` for `not`, a bare word for `* text word`, double quotes around spaces. An
   unterminated quote or a term with no facet is `Error::Invalid`.
