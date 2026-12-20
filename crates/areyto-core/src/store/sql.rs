@@ -809,9 +809,11 @@ fn term(dialect: Dialect, t: &Term, params: &mut Vec<Sql>) -> Result<String> {
             sql
         }
         op::DURING => {
-            // Whole seconds, compared with instants kept to the microsecond: the same spans as whole seconds of them.
+            // The span's whole seconds as the nanoseconds since 1970 the instants are kept in: a bound past the
+            // instants they hold (1677 to 2262) stands at the end of that range, so a span beyond it matches nothing.
             let (from, to) = span(&t.value)?;
-            params.extend([Sql::Real(to as f64), Sql::Real(from as f64)]);
+            let nanos = |seconds: i64| seconds.saturating_mul(1_000_000_000);
+            params.extend([Sql::Int(nanos(to)), Sql::Int(nanos(from))]);
             let (start, end) = (column::TIME_START, column::TIME_END);
             let mut sql = format!(
                 "SELECT item FROM times WHERE {start} < ? AND COALESCE({end}, {start}) >= ?"

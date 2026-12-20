@@ -110,6 +110,37 @@ fn during_matches_a_span_that_overlaps() {
     assert!(ids("taken", "2025").is_empty());
 }
 
+/// Instants are compared whole: a nanosecond either side of a month's end falls in the month it is in, and a span
+/// outside the instants a catalog keeps (1677 to 2262) matches nothing.
+#[test]
+fn during_compares_instants_to_the_nanosecond() {
+    let mut s = store();
+    add(&mut s, &["last", "first"]);
+    for (id, start) in [
+        ("last", "2026-12-31T23:59:59.999999999Z"),
+        ("first", "2027-01-01T00:00:00.000000001Z"),
+    ] {
+        let layer = Enrichment {
+            times: vec![time(names::time_reason::TAKEN, start, None)],
+            ..Enrichment::default()
+        };
+        s.write_layer(id, ENRICHER, &layer).expect("its time");
+    }
+    let ids = |value: &str| {
+        s.query(&Query {
+            all: vec![Term::new("taken", op::DURING, value)],
+            ..Query::default()
+        })
+        .expect("answers")
+        .ids
+    };
+    assert_eq!(ids("2026-12"), ["last"]);
+    assert_eq!(ids("2027-01"), ["first"]);
+    assert_eq!(ids("2026-12-31..2027-01-01"), ["first", "last"]);
+    assert!(ids("1600").is_empty());
+    assert!(ids("2300").is_empty());
+}
+
 #[test]
 fn more_buckets_than_the_setting_are_refused() {
     let mut s = store_with(areyto_core::Settings {
