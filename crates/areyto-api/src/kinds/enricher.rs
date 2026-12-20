@@ -8,7 +8,7 @@ use guatiao::{FromValue, Map, Schema, ToValue};
 
 use crate::facets::{Entity, FacetDef, FacetValue, Part, Relation, Selector, Sensitivity};
 use crate::kinds::source::ByteStream;
-use crate::models::{ItemRef, Notice};
+use crate::models::{ItemRef, Notice, OwnRows, RecordDecl};
 use crate::place::PlaceValue;
 use crate::time::TimeValue;
 
@@ -77,6 +77,9 @@ pub struct EnricherInfo {
     pub model: Option<ModelInfo>,
     /// When it runs: [`names::when`](crate::names::when).
     pub when: String,
+    /// Its own tables, which `Enrichment::own` fills.
+    #[map(default)]
+    pub records: Vec<RecordDecl>,
 }
 
 /// Which items something applies to: an item matches when every non-empty list names it.
@@ -157,6 +160,9 @@ pub struct Enrichment {
     /// What went wrong without failing the job.
     #[map(default)]
     pub notices: Vec<Notice>,
+    /// Rows of its own tables, each declared in `EnricherInfo::records`.
+    #[map(default)]
+    pub own: Vec<OwnRows>,
 }
 
 /// Which frames or pages an enricher wants.

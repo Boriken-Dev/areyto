@@ -56,7 +56,8 @@ pub trait ContentType: Send + Sync {
 ```
 
 - `describe`: `ContentTypeInfo { id, title, icon: Option<IconRef>, item_kinds: Vec<ItemKindInfo>, facets:
-  Vec<FacetDef>, vocabularies: Vec<String>, formats: Vec<String>, name_hints: Vec<String> }`. `ItemKindInfo { id, title,
+  Vec<FacetDef>, vocabularies: Vec<String>, formats: Vec<String>, name_hints: Vec<String>, records:
+  Vec<RecordDecl> }` (the type's own tables, below). `ItemKindInfo { id, title,
   icon, card: Option<String> (names::card), parent: Option<String>, shape: Shape, list_columns: Vec<String>, detail:
   Vec<String>, selectors: Vec<SelectorDef> }`. Every item kind has a shape the core presents (`Shape::check` empty); a
   container's structure is `container`.
@@ -67,7 +68,8 @@ pub trait ContentType: Send + Sync {
   names.
 - `icon` reads the item as an `ItemRecord` map (`ItemRecord::from_map`).
 - `probe` reads technical facts: `Probed { facts: Map, shape: Option<Shape>, times: Vec<TimeValue>, facets:
-  Vec<FacetValue>, parts: Vec<Part> }` (a video's chapters, a book's table of contents). `thumbnail` answers an `Image`
+  Vec<FacetValue>, parts: Vec<Part>, own: Vec<OwnRows> }` (parts: a video's chapters, a book's table of contents;
+  `own`: rows of the type's declared tables). `facts` are the type's record fields, each a value of its layer. `thumbnail` answers an `Image`
   no larger than `edge` on its longer side.
 - Parts a person makes: an item kind lists the slices its type can make of it, `SelectorDef { kind (names::selector),
   title, syntax, examples }`; the core offers a person only those kinds. `check_selector(item_kind, selector)` checks a
@@ -92,7 +94,7 @@ pub trait Metadata: Send + Sync {
 ```
 
 - `MetadataInfo { id, title, content_types: Vec<String> ("*" for any), location (names::location), facets, writes,
-  artwork, sends_content }`. `Candidate { key, title, year: Option<i32>, confidence: u8, detail: Map }`. `Written {
+  artwork, sends_content, records: Vec<RecordDecl> }`; a record `read` answers carries its rows in `Record::own`. `Candidate { key, title, year: Option<i32>, confidence: u8, detail: Map }`. `Written {
   keys, notices }`.
 - **A metadata provider never opens a path**: it reads and writes through `at`, which the core lends for the call and
   which answers `refused` when the library does not allow writing.
@@ -175,13 +177,13 @@ pub trait EnrichInput: Send {
 
 - `EnricherInfo { id, title, applies_to: Vec<Applies>, produces: Vec<FacetDef>, requires: Vec<String>, input
   (names::input), compute: Vec<String> (names::compute), sends_content, model: Option<ModelInfo { name, version,
-  licence }>, when (names::when) }`. `Applies { content_types, item_kinds, structures, temporalities, formats,
+  licence }>, when (names::when), records: Vec<RecordDecl> }`. `Applies { content_types, item_kinds, structures, temporalities, formats,
   selectors }` matches a whole when every non-empty list names it, and a part only when `selectors` also names the
   kind of its slice (an enricher reads a part's slice itself; empty `selectors`: wholes only).
 - `Job { id, item: ItemRef, device, options: Map, selector: Option<Selector> }`: `selector` is set when the item is a
   part, of a kind its `Applies::selectors` names; `input` serves the whole's bytes and the enricher reads only the
   slice. `Enrichment { facets, entities,
-  relations, places, times, parts: Vec<Part>, sensitivity: Option<Sensitivity>, notices }`; a part an enricher reports
+  relations, places, times, parts: Vec<Part>, sensitivity: Option<Sensitivity>, notices, own: Vec<OwnRows> }`; a part an enricher reports
   is kept until its next run stops reporting it. Every value is of a facet in `produces` and names
   `enricher:<id>` as its source (`names::source::of`). `FrameSpec { edge, count, every_ms, units }`; `FrameList {
   frames: Vec<FrameInfo { index, width, height, at_ms, unit }> }`.
@@ -264,9 +266,24 @@ pub trait PlayEvents: Send {
 
 - `ItemRef { id, source, key, content_type, item_kind }` (all but `id` optional); `ItemRef::for_key(key)`.
 - `ItemRecord { id, content_type, item_kind, format, shape, facts: Map, record: Record }`: the map `icon`, `fit` and
-  `EnrichInput::record` carry. `to_map() -> Result<Map, ValueError>`, `from_map(&Map) -> Result<ItemRecord, MapError>`.
+  `EnrichInput::record` carry. `facts` are the type's record fields (what its probe found) and `record` the item's
+  metadata merged in its library's order, with the ids; `EnrichInput::record` fills both. `to_map() -> Result<Map,
+  ValueError>`, `from_map(&Map) -> Result<ItemRecord, MapError>`.
 - `Record { fields: Map (keyed by facet id), ids: Map, people: Vec<Person>, positions, times, places, parts: Vec<Part>
-  (a cue sheet's tracks), artwork: Vec<ArtRef>, children: Vec<Map> }`; `Person { name, role, character, ids }`.
+  (a cue sheet's tracks), artwork: Vec<ArtRef>, children: Vec<Map>, own: Vec<OwnRows> }`; `Person { name, role,
+  character, ids }`. The catalog keeps each part once: a scalar field, or a list of scalars, as facet values of the
+  layer in order; any other field whole; ids, people, positions, artwork and children a row each.
+- A provider's own tables: `RecordDecl { name, title, schema: Value, key: Vec<String>, indexes: Vec<Vec<String>>,
+  version: u32 (default 1) }`, `RecordDecl::of::<T: Schema>(name) -> Result<RecordDecl, ValueError>` with the builders
+  `title(&str)`, `key(&[&str])`, `index(&[&str])`, `version(u32)`. `name` is ASCII letters, digits and `_`; the
+  catalog keys each row by item and `key` (fields of text or integers; empty: one row an item) and refuses a field
+  named `item`. A field annotated `x-facet` (`FACET_ANNOTATION`; `#[schema(annotate("x-facet", "<facet id>"))]`) is
+  that facet's value of the item, not a column, and only in a table with no key. Raise `version` with each change: a
+  field that may be absent or an index added keeps the rows; any other change empties the table, and the items whose
+  rows went are scanned (a type's) or enriched (an enricher's) again. An older version than the catalog's writes into
+  the newer table when its rows fit it, and is read-only otherwise. `OwnRows { record, rows: Vec<Value> }`,
+  `OwnRows::of<T: ToValue>(record, &[T]) -> Result<OwnRows, ValueError>`, `read<T: FromValue>() -> Result<Vec<T>,
+  MapError>`: a layer's rows of its table, replaced whole by its next write.
 - `GroupKey { kind, key, title, index }`, `Image { mime, bytes: Bytes }`, `IconRef { symbol, art: Option<ArtRef>, svg }`
   (one set; none: the generic icon; `IconRef::symbol(name)`), `ArtRef { kind (names::art), key, url, provider }`,
   `Notice { level (names::level), subject, text }` (`Notice::warning(subject, text)`).

@@ -8,7 +8,7 @@ use guatiao::library::ProviderError;
 use guatiao::{FromValue, Map, Schema, ToValue};
 
 use crate::kinds::source::SourceAccess;
-use crate::models::{ArtRef, IconRef, Image, ItemRef, Notice, Record};
+use crate::models::{ArtRef, IconRef, Image, ItemRef, Notice, Record, RecordDecl};
 
 /// Metadata at one location.
 #[guatiao::kind(name = "areyto_metadata")]
@@ -89,6 +89,9 @@ pub struct MetadataInfo {
     /// Whether it sends names, hashes or bytes off this node: an online lookup.
     #[map(default)]
     pub sends_content: bool,
+    /// Its own tables, which `Record::own` fills.
+    #[map(default)]
+    pub records: Vec<RecordDecl>,
 }
 
 /// Metadata that exists for an item.

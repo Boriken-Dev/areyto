@@ -313,6 +313,7 @@ impl Metadata for Exif {
             writes: false,
             artwork: false,
             sends_content: false,
+            records: Vec::new(),
         })
     }
 

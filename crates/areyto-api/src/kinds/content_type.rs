@@ -8,7 +8,7 @@ use guatiao::{Bytes, FromValue, Map, Schema, ToValue};
 
 use crate::facets::{FacetDef, FacetValue, Part, Selector};
 use crate::kinds::source::ByteStream;
-use crate::models::{GroupKey, IconRef, Image};
+use crate::models::{GroupKey, IconRef, Image, OwnRows, RecordDecl};
 use crate::shape::{Position, Shape};
 use crate::time::TimeValue;
 
@@ -94,6 +94,9 @@ pub struct ContentTypeInfo {
     /// File name patterns that make an entry worth a probe with its first bytes: `*.pcap`, `*.cb?`.
     #[map(default)]
     pub name_hints: Vec<String>,
+    /// Its own tables, which `Probed::own` fills.
+    #[map(default)]
+    pub records: Vec<RecordDecl>,
 }
 
 /// One kind of item of a content type.
@@ -202,4 +205,7 @@ pub struct Probed {
     /// Parts the bytes hold: a video's chapters, a cue sheet's tracks, a book's table of contents.
     #[map(default)]
     pub parts: Vec<Part>,
+    /// Rows of its own tables, each declared in `ContentTypeInfo::records`.
+    #[map(default)]
+    pub own: Vec<OwnRows>,
 }

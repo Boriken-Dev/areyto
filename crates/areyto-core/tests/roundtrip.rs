@@ -303,6 +303,7 @@ fn full_record() -> Record {
             ArtRef::default(),
         ],
         children: vec![map(vec![("title", Value::from("one"))]), Map::new()],
+        own: Vec::new(),
     }
 }
 

@@ -343,6 +343,7 @@ pub struct Labels;
 impl Enricher for Labels {
     fn describe(&self) -> Result<EnricherInfo, ProviderError> {
         Ok(EnricherInfo {
+            records: Vec::new(),
             id: ID.to_string(),
             title: "Picture labels".to_string(),
             applies_to: vec![Applies {

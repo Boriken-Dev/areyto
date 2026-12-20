@@ -317,6 +317,7 @@ impl ContentType for Video {
             times: Vec::new(),
             facets: Vec::new(),
             parts,
+            own: Vec::new(),
         })
     }
 

@@ -31,7 +31,8 @@ use areyto_api::kinds::source::{Change, ChangePage, ClientInfo, Entry, EntryPage
 use areyto_api::kinds::tiles::TilesInfo;
 use areyto_api::kinds::vocabulary::{Term, TermPage, VocabularyInfo};
 use areyto_api::models::{
-    ArtRef, GroupKey, IconRef, Image, ItemRecord, ItemRef, Notice, Person, Record,
+    ArtRef, GroupKey, IconRef, Image, ItemRecord, ItemRef, Notice, OwnRows, Person, Record,
+    RecordDecl,
 };
 use areyto_api::place::{BBox, Geometry, PlaceName, PlaceValue, Point, TrackPoint};
 use areyto_api::shape::{
@@ -139,6 +140,8 @@ fn every_model_requires_the_keys_built_extensions_send() {
         Notice => ["level", "text"],
         Person => ["name"],
         Record => [],
+        RecordDecl => ["name", "schema"],
+        OwnRows => ["record"],
         // shape
         Shape => ["temporality", "structure"],
         SequenceShape => ["unit"],

@@ -163,6 +163,143 @@ pub struct Record {
     /// Records of its parts: a series' episodes, an album's tracks.
     #[map(default)]
     pub children: Vec<Map>,
+    /// Rows of the provider's own tables, each declared in its `MetadataInfo::records`.
+    #[map(default)]
+    pub own: Vec<OwnRows>,
+}
+
+/// The schema annotation that makes a field of a provider's own row a facet's value: `x-facet = "<facet id>"`.
+///
+/// Such a field is kept with the item's other facet values, where queries and counts find it, and not in the
+/// provider's table: a field of text, a number or a bool, or a list of them, in a table of one row per item (no
+/// [`RecordDecl::key`]).
+pub const FACET_ANNOTATION: &str = "x-facet";
+
+/// A table of a provider's own, declared in its `describe` (`ContentTypeInfo`, `MetadataInfo` and `EnricherInfo`
+/// carry a list of them): rows it states about an item, which the catalog keeps as typed columns, keyed by the item
+/// and the [`key`](RecordDecl::key) fields, beside the item.
+///
+/// The catalog judges a changed declaration by the columns it makes: the same columns open the table as it is;
+/// columns that may be empty and indexes added are added; any other change makes the table again, and the provider's
+/// rows are recomputed. Only a provider declaring a higher [`version`](RecordDecl::version) than the catalog holds
+/// changes a table: one declaring a lower one writes into the table as it is, or reads it only when its columns no
+/// longer fit.
+#[derive(Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema)]
+pub struct RecordDecl {
+    /// Its name among the provider's records: `photo`, `container`. Letters, digits and `_`.
+    pub name: String,
+    /// What to show.
+    #[map(default)]
+    pub title: String,
+    /// The schema of one row: an object of properties, as Guatiao's `Schema` writes it for a struct. A property
+    /// annotated [`FACET_ANNOTATION`] is that facet's value. No property is named `item`, which keys every row.
+    pub schema: Value,
+    /// The fields of the row that, with the item, make its key; empty for one row per item.
+    #[map(default)]
+    pub key: Vec<String>,
+    /// Sets of fields indexed together, each in order.
+    #[map(default)]
+    pub indexes: Vec<Vec<String>>,
+    /// Its version, from 1: raised when the table should change in a catalog that other nodes share.
+    #[map(default = 1)]
+    pub version: u32,
+}
+
+impl Default for RecordDecl {
+    fn default() -> RecordDecl {
+        RecordDecl {
+            name: String::new(),
+            title: String::new(),
+            schema: Value::default(),
+            key: Vec::new(),
+            indexes: Vec::new(),
+            version: 1,
+        }
+    }
+}
+
+impl RecordDecl {
+    /// The table `name` of rows of `T`, at version 1, one row per item.
+    ///
+    /// # Errors
+    ///
+    /// When `T`'s schema cannot be written.
+    pub fn of<T: Schema>(name: &str) -> Result<RecordDecl, guatiao::ValueError> {
+        Ok(RecordDecl {
+            name: name.to_string(),
+            schema: T::schema()?,
+            ..RecordDecl::default()
+        })
+    }
+
+    /// This declaration, shown as `title`.
+    #[must_use]
+    pub fn title(self, title: &str) -> RecordDecl {
+        RecordDecl {
+            title: title.to_string(),
+            ..self
+        }
+    }
+
+    /// This declaration, its rows keyed by the item and `fields`, in order.
+    #[must_use]
+    pub fn key(self, fields: &[&str]) -> RecordDecl {
+        RecordDecl {
+            key: fields.iter().map(|f| (*f).to_string()).collect(),
+            ..self
+        }
+    }
+
+    /// This declaration with `fields` indexed together, after the indexes it has.
+    #[must_use]
+    pub fn index(mut self, fields: &[&str]) -> RecordDecl {
+        self.indexes
+            .push(fields.iter().map(|f| (*f).to_string()).collect());
+        self
+    }
+
+    /// This declaration at `version`.
+    #[must_use]
+    pub fn version(self, version: u32) -> RecordDecl {
+        RecordDecl { version, ..self }
+    }
+}
+
+/// Rows of one of a provider's own tables ([`RecordDecl`]) about one item: what `Probed`, a [`Record`] and an
+/// `Enrichment` carry in `own`. Writing a layer replaces every row it held of the item.
+#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+pub struct OwnRows {
+    /// The table's [`RecordDecl::name`].
+    pub record: String,
+    /// The rows, each a map of the declared schema's fields.
+    #[map(default)]
+    pub rows: Vec<Value>,
+}
+
+impl OwnRows {
+    /// `rows` of the table `record`.
+    ///
+    /// # Errors
+    ///
+    /// When a row cannot be written as a value.
+    pub fn of<T: ToValue>(record: &str, rows: &[T]) -> Result<OwnRows, guatiao::ValueError> {
+        Ok(OwnRows {
+            record: record.to_string(),
+            rows: rows
+                .iter()
+                .map(ToValue::to_value)
+                .collect::<Result<_, _>>()?,
+        })
+    }
+
+    /// The rows, read as `T`.
+    ///
+    /// # Errors
+    ///
+    /// When a row is not a `T`.
+    pub fn read<T: FromValue>(&self) -> Result<Vec<T>, guatiao::MapError> {
+        self.rows.iter().map(T::from_value).collect()
+    }
 }
 
 /// An item as `icon`, `fit` and an enricher's `record` see it: the `&Map` those slots take is this, as a value.
@@ -178,10 +315,10 @@ pub struct ItemRecord {
     pub format: Option<String>,
     /// Its shape.
     pub shape: Option<Shape>,
-    /// Technical facts, keyed by facet id.
+    /// Technical facts, keyed by facet id: what its content type's probe read.
     #[map(default)]
     pub facts: Map,
-    /// What metadata says about it, merged.
+    /// What metadata and people say about it, merged: each field from the most preferred layer that has it.
     #[map(default)]
     pub record: Record,
 }

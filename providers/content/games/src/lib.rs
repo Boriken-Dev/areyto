@@ -467,6 +467,7 @@ impl ContentType for Games {
             facts.set("mapper", i64::from(mapper));
         }
         Ok(Probed {
+            own: Vec::new(),
             facts,
             shape: None,
             times: Vec::new(),

@@ -125,6 +125,7 @@ fn attribute_text(value: &Value) -> Option<String> {
 impl Metadata for Xattr {
     fn describe(&self) -> Result<MetadataInfo, ProviderError> {
         Ok(MetadataInfo {
+            records: Vec::new(),
             id: ID.to_string(),
             title: "Extended attributes".to_string(),
             content_types: vec!["*".to_string()],

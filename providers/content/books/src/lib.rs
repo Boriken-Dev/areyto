@@ -699,6 +699,7 @@ impl ContentType for Books {
             _ => Vec::new(),
         };
         Ok(Probed {
+            own: Vec::new(),
             facts,
             parts,
             shape: Some(shape_of(&book)),
@@ -758,6 +759,7 @@ fn title_of(book: &Book) -> Option<String> {
 impl Metadata for BookInfo {
     fn describe(&self) -> Result<MetadataInfo, ProviderError> {
         Ok(MetadataInfo {
+            records: Vec::new(),
             id: INFO_ID.to_string(),
             title: "Book and comic metadata".to_string(),
             content_types: vec![ID.to_string()],

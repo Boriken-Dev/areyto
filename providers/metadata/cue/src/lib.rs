@@ -94,6 +94,7 @@ fn name_of(key: &str) -> &str {
 impl Metadata for Cue {
     fn describe(&self) -> Result<MetadataInfo, ProviderError> {
         Ok(MetadataInfo {
+            records: Vec::new(),
             id: ID.to_string(),
             title: "Cue sheets".to_string(),
             content_types: vec![CONTENT_TYPE.to_string()],
