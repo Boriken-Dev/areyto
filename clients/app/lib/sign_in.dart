@@ -57,7 +57,7 @@ class NodeSignIn extends StatefulWidget {
   final ApiFactory makeApi;
   final PasswordSignIn signIn;
 
-  /// The node's address; the screen starts at the sign-in when given. On the web the page's own origin is offered.
+  /// The node's address; the screen starts at the sign-in when given. On the web the page's own origin is taken.
   final Uri? node;
 
   /// Why sign-in is asked again (a sign-in that lapsed), shown above the button.
@@ -68,10 +68,10 @@ class NodeSignIn extends StatefulWidget {
 }
 
 class _NodeSignInState extends State<NodeSignIn> {
-  late final TextEditingController _address = TextEditingController(
-    text: (widget.node ?? (kIsWeb ? Uri.base.replace(path: '', query: '', fragment: '') : null))?.toString() ?? '',
-  );
-  late Uri? _base = widget.node;
+  // A web build is served by its node, so the page's origin is that node.
+  late final Uri? _given = widget.node ?? (kIsWeb ? Uri.parse(Uri.base.origin) : null);
+  late final TextEditingController _address = TextEditingController(text: _given?.toString() ?? '');
+  late Uri? _base = _given;
   NodeSession? _signedIn;
 
   @override
