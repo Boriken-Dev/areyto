@@ -2,6 +2,7 @@
 
 [![Version](https://img.shields.io/badge/version-planned-lightgrey.svg)](https://github.com/Boriken-Dev/areyto/blob/main/CHANGELOG.md#unreleased)
 [![Rust version](https://img.shields.io/badge/rust-1.100%2B-blue.svg)](https://github.com/Boriken-Dev/areyto/blob/main/Cargo.toml)
+[![License: MPL-2.0](https://img.shields.io/badge/license-MPL--2.0-blue.svg)](https://github.com/Boriken-Dev/areyto/blob/main/LICENSE)
 [![Docs](https://img.shields.io/badge/docs-site-blue.svg)](https://boriken-dev.github.io/areyto/rust/areyto_metadata_cue/)
 [![CI](https://img.shields.io/github/actions/workflow/status/Boriken-Dev/areyto/test.yml)](https://github.com/Boriken-Dev/areyto/actions/workflows/test.yml)
 Cue sheets beside audio files as areyto metadata: the sheet beside an album found, and each of the file's tracks read
@@ -68,8 +69,8 @@ cargo test -p areyto-metadata-cue
 
 ### Releasing
 
-Not released: no licence has been chosen, and the crate is `publish = false`.
+Not released yet: the crate is `publish = false` until a release is chosen.
 
 ## License
 
-No licence has been chosen; all rights are reserved.
+[MPL-2.0](https://github.com/Boriken-Dev/areyto/blob/main/LICENSE).

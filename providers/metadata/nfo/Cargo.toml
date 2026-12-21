@@ -4,6 +4,7 @@ description = "areyto metadata from Kodi-style NFO files beside films, episodes 
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 readme = "README.md"
 exclude = [".*", "*.local.*"]

@@ -11,7 +11,8 @@ members = ["crates/*", "providers/*/*", "providers/*/*/plugin", "providers/*/*/h
 version = "0.0.0"
 edition = "2024"
 rust-version = "1.100"
-# No licence has been chosen, so nothing here may reach a registry.
+license = "MPL-2.0"
+# Nothing is published until a release is chosen.
 publish = false
 
 [workspace.dependencies]

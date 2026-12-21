@@ -4,6 +4,7 @@ description = "Videos as areyto items: movies, episodes in their seasons and ser
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 readme = "README.md"
 exclude = [".*", "*.local.*"]

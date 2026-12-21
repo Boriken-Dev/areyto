@@ -4,6 +4,7 @@ description = "Audio as areyto items: tracks, albums with their cue sheets and a
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 readme = "README.md"
 exclude = [".*", "*.local.*"]

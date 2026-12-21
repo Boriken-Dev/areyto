@@ -2,6 +2,7 @@
 
 [![Version](https://img.shields.io/badge/version-planned-lightgrey.svg)](https://github.com/Boriken-Dev/areyto/blob/main/CHANGELOG.md#unreleased)
 [![Rust version](https://img.shields.io/badge/rust-1.100%2B-blue.svg)](https://github.com/Boriken-Dev/areyto/blob/main/Cargo.toml)
+[![License: MPL-2.0](https://img.shields.io/badge/license-MPL--2.0-blue.svg)](https://github.com/Boriken-Dev/areyto/blob/main/LICENSE)
 [![Docs](https://img.shields.io/badge/docs-site-blue.svg)](https://boriken-dev.github.io/areyto/)
 [![CI](https://img.shields.io/github/actions/workflow/status/Boriken-Dev/areyto/test.yml)](https://github.com/Boriken-Dev/areyto/actions/workflows/test.yml)
 
@@ -90,3 +91,8 @@ dart format --output=none --set-exit-if-changed .
 
 This project follows [Semantic Versioning](https://semver.org/) and keeps a
 [`CHANGELOG.md`](https://github.com/Boriken-Dev/areyto/blob/main/CHANGELOG.md). There is no release workflow yet.
+
+## License
+
+[MPL-2.0](https://github.com/Boriken-Dev/areyto/blob/main/LICENSE). Contributions:
+[`CONTRIBUTING.md`](https://github.com/Boriken-Dev/areyto/blob/main/CONTRIBUTING.md).

@@ -4,6 +4,7 @@ description = "areyto's local file system as a source: a paged walk, ranged read
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 readme = "README.md"
 exclude = [".*", "*.local.*"]

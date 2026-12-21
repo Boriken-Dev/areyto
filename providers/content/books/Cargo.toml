@@ -4,6 +4,7 @@ description = "Books and comics as areyto items: EPUB, CBZ, CBR and PDF recognis
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 readme = "README.md"
 exclude = [".*", "*.local.*"]

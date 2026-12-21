@@ -4,6 +4,7 @@ description = "Map tiles from a PMTiles v3 archive on this machine, for areyto's
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 readme = "README.md"
 exclude = [".*", "*.local.*"]
