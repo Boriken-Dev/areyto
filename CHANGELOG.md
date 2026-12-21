@@ -83,7 +83,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   told apart by their release names; subtitles and further discs as parts; tracks, codecs, languages and length
   from Matroska, WebM, MP4 and QuickTime, passing over the media data.
 - `areyto-vocabulary-basic`, the first vocabularies: film genres with the spellings they come in, IANA's service
-  names found by name or port, and the tree of network protocols as paths (`eth/ipv4/tcp/tls`).
+  names as the system's services file lists them (or a file its settings name), found by name, alias or port, and
+  the tree of network protocols as paths (`eth/ipv4/tcp/tls`).
 - `areyto-enricher-pcap-dissect`, the first enricher: a capture's frames classified as protocol paths, DNS, TLS,
   HTTP and FTP told by their content, server names, flows as parts selected by their key, hosts and who talked to
   whom by bytes, and credentials in the clear marking the capture secret.
