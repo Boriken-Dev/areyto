@@ -91,7 +91,8 @@ site = "site"                               # relative to the folder areyto.cfg 
 ```
 
 Every path outside `/api/` is then the app: a file of the build when one has that name, else its `index.html`. The
-app signs in to the node that served it.
+app signs in to the node that served it. Its pages carry a `Content-Security-Policy` allowing only the node's own
+files and API: a build that fetches CanvasKit or fonts from a CDN is refused them.
 
 ## Health checks
 

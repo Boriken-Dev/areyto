@@ -90,7 +90,9 @@ pub fn default_state_dir() -> PathBuf;
 - `public_url`: what the stream URLs handed to clients start with (behind a proxy, the proxy's); default the
   address it listens on.
 - `site`: a folder of static files (a web build of the app) served at every path outside `/api/`, its `index.html`
-  answering a path it lacks; relative to the file's folder (`Loaded::site()`). Without it only the API answers.
+  answering a path it lacks; relative to the file's folder (`Loaded::site()`). Its answers carry a
+  `Content-Security-Policy` that lets a page load only the node's own files and API (WebAssembly and inline styles
+  allowed, for Flutter's engine); the API's carry none. Without it only the API answers.
 - `[database]`: `path` (SQLite, in the state directory; `database()`) or `location` (`sqlite:PATH`, a relative path
   from the state directory, or `postgres://...`), never both (refused naming both); `catalog()` is
   `File(database())` without a location. `password_file` (relative to the file's folder) is read and trimmed by
