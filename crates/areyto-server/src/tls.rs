@@ -1,7 +1,8 @@
 //! TLS on the server's own listener: the certificate chain and key `[server] tls` names, under coqui-peer-tls's
 //! default policy (TLS 1.2 and 1.3, no resumption).
 //!
-//! The listener asks for no client certificate.
+//! The listener asks for no client certificate: a certificate sign-in is the one a trusted proxy forwards
+//! ([`crate::caller`]).
 
 extern crate alloc;
 

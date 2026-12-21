@@ -13,6 +13,7 @@ use areyto_core::{Settings, SqlStore, Store as _, lease};
 use areyto_server::access::Access;
 use areyto_server::api::Running;
 use areyto_server::config::{self, Catalog, Loaded};
+use areyto_server::gate::Gate;
 use areyto_server::node::Node;
 use areyto_server::plugins::PluginHost;
 use areyto_server::worker::{self, Worker};
@@ -219,6 +220,7 @@ fn serve(loaded: &Loaded) -> Result<(), String> {
         node.set_public_url(url);
     }
     node.set_sign_in_lasts(loaded.config.access.sign_in_lasts());
+    node.set_gate(Gate::new(&loaded.config.access)?);
     let node = Arc::new(node);
     let web = roles::has(served, roles::WEB);
     if shared {

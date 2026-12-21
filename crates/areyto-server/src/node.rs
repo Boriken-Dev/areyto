@@ -25,6 +25,7 @@ use tokio::sync::broadcast;
 use crate::access::{Access, Who, rights};
 use crate::error::ApiError;
 use crate::events::Feed;
+use crate::gate::Gate;
 use crate::plugins::{Assembled, PluginHost};
 use crate::tickets::{Ticket, Tickets, random_hex};
 
@@ -243,6 +244,7 @@ pub struct Node {
     roles: Mutex<Vec<String>>,
     feed: OnceLock<Feed>,
     sign_in_lasts: Mutex<Duration>,
+    gate: RwLock<Arc<Gate>>,
 }
 
 fn unpoisoned<T>(r: Result<T, PoisonError<T>>) -> T {
@@ -281,6 +283,7 @@ impl Node {
             roles: Mutex::new(crate::roles::ALL.iter().map(ToString::to_string).collect()),
             feed: OnceLock::new(),
             sign_in_lasts: Mutex::new(SIGN_IN_LASTS),
+            gate: RwLock::new(Arc::new(Gate::default())),
         };
         // A catalog whose records cannot be read builds nothing; every route then says why.
         let _ = node.rebuild();
@@ -581,6 +584,16 @@ impl Node {
     /// How long sign-ins made from now on last ([`SIGN_IN_LASTS`] unless set).
     pub fn set_sign_in_lasts(&self, lasts: Duration) {
         *unpoisoned(self.sign_in_lasts.lock()) = lasts;
+    }
+
+    /// Who requests come from and how they may sign in ([`Gate::default`] unless set).
+    pub fn gate(&self) -> Arc<Gate> {
+        Arc::clone(&*unpoisoned(self.gate.read()))
+    }
+
+    /// Sets [`Node::gate`].
+    pub fn set_gate(&self, gate: Gate) {
+        *unpoisoned(self.gate.write()) = Arc::new(gate);
     }
 
     /// A sign-in for `person` (an account's id): a ticket signed for [`crate::tickets::SIGN_IN`], which a request

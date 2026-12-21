@@ -61,6 +61,13 @@ pub struct Access {
     pub grants: Option<Vec<Grant>>,
     /// How long a sign-in by name and password lasts, in seconds; twelve hours when absent.
     pub sign_in_s: Option<u64>,
+    /// The addresses and networks of the proxies whose headers are believed; none when absent.
+    pub trusted_proxies: Vec<String>,
+    /// The header those proxies report the client's address in; `x-forwarded-for` when absent.
+    pub client_address_header: Option<String>,
+    /// The header those proxies forward the client's certificate in (base64 DER, comma separated, the client's
+    /// first), which they must remove from what clients send. Absent, nobody signs in with a certificate.
+    pub certificate_header: Option<String>,
 }
 
 impl Access {
@@ -491,6 +498,7 @@ impl Config {
         if self.access.sign_in_s == Some(0) {
             return Err("`[access] sign_in_s` is at least 1".to_string());
         }
+        crate::gate::Gate::new(&self.access).map_err(|why| format!("`[access]` {why}"))?;
         match &self.access.grants {
             Some(grants) => crate::access::check_grants(grants)
                 .map_err(|why| format!("`[access] grants`: {why}")),

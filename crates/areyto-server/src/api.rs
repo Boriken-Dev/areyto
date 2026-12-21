@@ -36,6 +36,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use guatiao_serde::{Presentation, Walked};
 
 use crate::access::{Who, rights};
+use crate::caller::Peer;
 use crate::error::ApiError;
 use crate::forms::Group;
 use crate::negotiate::{Format, Model, answer, answer_with};
@@ -1557,12 +1558,12 @@ impl Running {
                 let _ = stopped.wait_for(|stop| *stop).await;
             }
         };
-        let app = router_with_site(Arc::clone(&node), site).into_make_service();
+        let app = router_with_site(Arc::clone(&node), site).into_make_service_with_connect_info::<Peer>();
         let thread = if let Some(tls) = tls {
             let own = runtime.block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))?;
             node.set_base(&format!("http://{}", own.local_addr()?));
             node.set_served(&format!("https://{reach}"));
-            let streams = stream_router(node).into_make_service();
+            let streams = stream_router(node).into_make_service_with_connect_info::<Peer>();
             let listener = {
                 let _inside = runtime.enter();
                 TlsListener::new(listener, tls)?
