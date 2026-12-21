@@ -39,7 +39,7 @@ impl AudioFile { pub fn declaration() -> Result<RecordDecl, ProviderError>; }   
   `recorded`, `stream`, clock `media`; the first three declare a `time` selector (examples `0-180000`, `180000-`).
   Facet `album` (text). The six formats; name hints `*.<ext>` for `EXTENSIONS`. `records`: the `file` table
   (`AudioFile::declaration`); the catalog keeps `format`, `bitrate_kbps` and `track` as columns and each `x-facet`
-  field as that facet's value of the item.
+  field as that facet's value of the item. `reader_version` 1: an MP3 is found past padding after its tag.
 - `sniff`: `fLaC`; `ID3`, or a frame sync `0xFF 0xE?` whose layer bits are not 0 (ADTS AAC is not claimed); `ftyp`
   at 4 with brand `M4A `/`M4P ` (`book: false`) or `M4B ` (`book: true`), any other brand is a video's; `OggS`
   whose first packet is `OpusHead` or `\x01vorbis` (other Ogg streams are not claimed); `RIFF` … `WAVE`.

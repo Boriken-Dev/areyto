@@ -133,3 +133,20 @@ fn a_source_builds_from_its_settings_and_the_wrong_kind_is_refused() {
         Err(PluginError::NotFound(_))
     ));
 }
+
+#[test]
+fn a_types_reader_version_crosses_the_loader() {
+    let lab = support::Lab::empty("readers");
+    let built = lab.node.built();
+    for id in ["books", "audio", "games"] {
+        let declared = built
+            .providers()
+            .content_types
+            .iter()
+            .find(|t| t.info.id == id)
+            .unwrap_or_else(|| panic!("the type {id}"))
+            .info
+            .reader_version;
+        assert!(declared >= Some(1), "{id}: {declared:?}");
+    }
+}

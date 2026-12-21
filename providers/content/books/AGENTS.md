@@ -57,7 +57,7 @@ pub struct Books;
   `comic_series`) and `story_arc`, and `chapter` (shaped as a book: a part of one); card `portrait`; the sixteen
   facets; formats EPUB, CBZ, CBR, PDF. `book` and `comic` declare a `units` selector (examples `0-0`, `2-5`).
   `records`: the `file` table (`BookFile::declaration`): `format` a column, every other field that facet's value of
-  the item.
+  the item. `reader_version` 1: a CBR is read by its marker block.
 - `recognise`: `sniff` on the head and name; its kind and confidence, or `not_mine`.
 - `check_selector`: a `units` selector of a `book` or `comic`, normalised; anything else `bad_value`. `select` is the
   default (`unsupported`): a reader opens the whole at the part's first unit.

@@ -350,3 +350,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   whose first bytes said MPEG is read again as MPEG.
 - The games type reads a ZIP that opens with a split archive's `PK\x07\x08` marker: it listed no entries for
   recognition and did not open the archive in the probe, so the game kept no row.
+- The books, audio and games types declare `reader_version` 1, so the next scan reads their files again and the
+  CBRs, padded MP3s and split-marker ZIPs that an earlier build failed on get their rows.

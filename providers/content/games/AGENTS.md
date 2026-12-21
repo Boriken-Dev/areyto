@@ -114,6 +114,7 @@ pub struct Games;
   terms), `release`, `disc` (numbers), `revision`, `internal_title`, `code` (text). Name hints `*.<ext>` for every
   platform extension, shared extension and archive. `records`: the `file` table (`GameFile::declaration`); the
   catalog keeps its `x-facet` fields as those facets' values of the game and the rest as columns.
+  `reader_version` 1: a ZIP opening with the split marker is read.
 - `recognise`: not mine with no extension, or a stem naming a collection (`romset`, `rom set`, `complete set`,
   `full set`). Otherwise the platform comes from:
   - a platform's own extension (confidence 80);

@@ -788,6 +788,8 @@ impl ContentType for Books {
                 .map(String::from)
                 .to_vec(),
             records: vec![BookFile::declaration()?],
+            // Raised whenever recognising or probing reads a file differently, so the next scan reads its files again.
+            reader_version: Some(1),
             ..ContentTypeInfo::default()
         })
     }
