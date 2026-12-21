@@ -58,12 +58,12 @@ records in its catalog.
   stops runs again elsewhere. One node at a time holds the `leader` lease for work that must run once. A worker (`areyto worker`) is a node with
   no catalog: it claims through the server's API with a key holding `node.work`, reads bytes from a mount it shares
   or through the stream API, and sends results back; a GPU box beside a NAS needs no shared database.
-- **The catalog.** One schema on SQLite (a file, in WAL) or PostgreSQL, through coqui-db; claims and leases are judged
-  on the database's clock, so nodes on several hosts sharing a PostgreSQL catalog agree on when a claim lapsed. Items,
-  entities, relations, places, links, people's state, collections and their members, nodes, playlists, settings, facet
-  definitions, people's records, entries, the audit, leases, facet values, times and jobs are coqui-db records: each
-  model's fields are typed columns, a nested field one column in Guatiao's wire encoding. Only an event, kept an hour
-  at most, is kept whole. A provider's record is kept field by field, each value once: a scalar field as a facet
+- **The catalog.** In the database a coqui-db location names (a file, memory, a server), through coqui-db's records
+  alone: areyto writes no SQL and knows no database. Claims and leases are judged on the database's clock, so nodes on
+  several hosts sharing a catalog agree on when a claim lapsed. Items, entities, relations, places, links, people's
+  state, collections and their members, nodes, playlists, settings, facet definitions, people's records, entries, the
+  audit, leases, facet values, times, jobs and events (kept an hour at most) are coqui-db records: each model's fields
+  are typed columns, a nested field one column in Guatiao's wire encoding. A provider's record is kept field by field, each value once: a scalar field as a facet
   value of its layer, ids, people, positions, artwork and children as rows of their own, and any other field whole in
   a row. A provider may declare tables of its own in `describe` (`RecordDecl`, from a Guatiao schema): the catalog
   makes one per declaration, adds a column a later version adds, and for any other change makes it again and has the
@@ -75,9 +75,10 @@ records in its catalog.
   instant is kept exactly, to the nanosecond, from the year 0000 to 9999: in a column as whole Unix seconds and the
   nanoseconds after them, side by side, nested in a field whole. A catalog of an older layout is converted
   when a newer build opens it, and an older build then refuses it: back it up first.
-- **Several frontends.** One process serves a catalog its database cannot share (SQLite; it holds a lock beside the
-  file); on PostgreSQL several `areyto serve` processes share one, each in its roles (`web`, `worker`): tickets are
-  signed with a key in the catalog, events go through an `events` table announced with `NOTIFY`, and every process
+- **Several frontends.** One process serves a catalog its database cannot share (a file; it holds a lock beside it);
+  where the database announces changes to its listeners, several `areyto serve` processes share one, each in its roles
+  (`web`, `worker`): tickets are signed with a key in the catalog, events go through an `events` table whose ids the
+  database announces as they commit, and every process
   tries for the `leader` lease; keys, accounts and grants are catalog records. Play sessions and scan tasks stay per
   process ([Deploying](deploying.md)).
 - **Content fingerprints.** Duplicates are found by a fingerprint of three 1 MiB samples of each file (its start,

@@ -1,9 +1,9 @@
 # Deploying
 
-An areyto catalog is served by one process on SQLite, or by several processes on one PostgreSQL database behind a
-load balancer. Every process is `areyto serve` with its own `areyto.cfg`; what each does is its `[server] roles`.
+An areyto catalog is served by one process, or, where its database announces changes to its listeners (a database
+server), by several processes behind a load balancer. Every process is `areyto serve` with its own `areyto.cfg`; what each does is its `[server] roles`.
 
-## One process on SQLite
+## One process
 
 The default: the catalog is a file in the state directory (`[database] path`, default `catalog.db`), and one process
 serves it in both roles.
@@ -16,12 +16,11 @@ state_dir = "/var/lib/areyto"
 
 `areyto serve` holds `<catalog>.lock` beside the file while it runs. A second `areyto serve` on the same file is
 refused ("its database does not support several processes at once"): its play sessions and events would not reach the
-first one's clients. Several processes need a database that announces changes to every connection; PostgreSQL does. `areyto worker` processes on other hosts may still help it (below).
+first one's clients. Several processes need a database that announces changes to every connection, as a server does. `areyto worker` processes on other hosts may still help it (below).
 
-## Several frontends on PostgreSQL
+## Several frontends on one database server
 
-Build the server with the `postgres` feature (`cargo build --release -p areyto-server --features postgres`) and give
-every process the same catalog:
+Give every process the same catalog, a coqui-db location of a database server:
 
 ```toml
 [database]
@@ -38,7 +37,8 @@ id = "web-1"                                # unique per process
 lease_s = 60
 ```
 
-`[database] path` and `location` are exclusive. A location is printed with its password hidden.
+`[database] path` and `location` are exclusive. A location's relative file is taken from the configuration file's
+folder, and a location is printed with its password hidden.
 
 ### Roles
 
@@ -57,8 +57,8 @@ lease within one `lease_s` of its lapsing.
 
 ### What the processes share
 
-- **Events.** An event one process sends is kept in the catalog's `events` table and announced with PostgreSQL's
-  `NOTIFY`; every `web` process listens, and delivers it to its own WebSocket clients, so a client hears a scan run
+- **Events.** An event one process sends is kept in the catalog's `events` table and its id announced to the
+  database's listeners as it commits; every `web` process listens, and delivers it to its own WebSocket clients, so a client hears a scan run
   by any frontend. An event's `seq` is its id in the catalog: it grows, but skips the ids of events a client does not
   hear. After a lost connection a process reads what it missed from the table, which keeps an hour of events.
 - **Tickets.** A stream ticket is signed with a key kept in the catalog, so any frontend streams with a ticket another

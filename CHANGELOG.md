@@ -365,11 +365,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - A place whose box runs west past the antimeridian (its west above its east) is kept on SQLite, where the R*Tree
   refused it and with it the whole layer, and lies in no `within` box on either database (PostgreSQL found it in
   the boxes holding the box between its two longitudes). A `within` side of `inf` or `-inf` lies past every place.
+- **Breaking:** `areyto-core`'s store is `DbStore` (`store::db`), on coqui-db's records alone: areyto writes no SQL and
+  the database is the location's to choose. `DbStore::open(Location, settings)`, `open_with_password` and
+  `in_memory` replace `SqlStore`'s `connect`, `connect_with_password`, `open(path)` and `in_memory`; `dialect()`,
+  `compile_options()`, `SqliteStore` and the `sqlite` and `postgres` features of `areyto-core` and `areyto-server` are
+  gone, both drivers always built (coqui-db at 176b23c, features `records` and `databases`). `DbStore::listens()` says
+  whether the database announces to listeners, and `store::Location` is coqui-db's.
+- **Breaking:** the events are a record table (`events`, keyed by its `id`, indexed by `at`) at records version 8, which
+  an older build refuses: opening an older catalog copies the events kept in its own table, each keeping its id and
+  the next id following the largest the old table assigned, even when it was emptied. The catalog's `catalog_version`
+  table is no longer read, and an older catalog keeps it.
+- `areyto-server`: `[database] location` is read as a coqui-db location, a relative file taken from the configuration
+  file's folder rather than the state directory (`path` stays in the state directory); `Loaded::catalog()` answers a
+  `Location` or a `ConfigError`, `Catalog` is gone, and `serve` shares a catalog by `DbStore::listens()`.
 
 ### Removed
 
-- Upgrades of catalogs older than 7: the oldest catalog `areyto-core` opens is catalog version 7 with its records at
-  version 4. An older one, or one recording no version, is refused (`Error::Invalid`) and left as it was; an areyto
+- Upgrades of catalogs older than 7: the oldest catalog `areyto-core` opens has its records at version 4 (a catalog
+  of version 7). An older one, or one recording no version, is refused (`Error::Invalid`) and left as it was; an areyto
   build of main at commit 03c5d7e upgrades it.
 
 ### Fixed
