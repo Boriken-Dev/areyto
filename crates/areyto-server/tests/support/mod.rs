@@ -255,12 +255,20 @@ impl Lab {
 
     /// A node with no library yet whose plugin host also has what `link` registers.
     pub fn linking(name: &str, link: fn(&mut PluginHost)) -> Lab {
+        Lab::built(name, Access::in_memory(), link)
+    }
+
+    /// A node with no library yet over the people and rights `access`.
+    pub fn over(name: &str, access: Access) -> Lab {
+        Lab::built(name, access, |_| {})
+    }
+
+    fn built(name: &str, access: Access, link: fn(&mut PluginHost)) -> Lab {
         let plugins = plugins(&format!("{name}-plugins"));
         let media = Folder::new(&format!("{name}-media"));
         let mut host = PluginHost::scan(core::slice::from_ref(&plugins.0));
         link(&mut host);
         let store = SqliteStore::in_memory(Settings::default()).expect("a catalog");
-        let access = Access::in_memory();
         let admin = access.add_key("admin", &["admin"]).expect("an admin key");
         let node = Arc::new(Node::new(store, host, access));
         let server = Running::start(Arc::clone(&node), "127.0.0.1:0").expect("a server");
@@ -417,6 +425,34 @@ impl Lab {
             request = request.header(*name, *value);
         }
         Lab::answer(request.send(body))
+    }
+
+    /// Any `method` with `headers`, `key` and a JSON `body`; no body when it is null.
+    pub fn request(
+        &self,
+        method: &str,
+        path: &str,
+        key: Option<&str>,
+        headers: &[(&str, &str)],
+        body: &serde_json::Value,
+    ) -> Answer {
+        let mut request = ureq::http::Request::builder()
+            .method(method)
+            .uri(self.url(path));
+        if let Some(key) = key {
+            request = request.header("Authorization", format!("Bearer {key}"));
+        }
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        if body.is_null() {
+            return Lab::answer(self.agent.run(request.body(()).expect("a request")));
+        }
+        let request = request
+            .header("Content-Type", "application/json")
+            .body(body.to_string().into_bytes())
+            .expect("a request");
+        Lab::answer(self.agent.run(request))
     }
 
     pub fn put(&self, path: &str, body: &serde_json::Value) -> Answer {

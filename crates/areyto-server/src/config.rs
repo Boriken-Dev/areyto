@@ -59,7 +59,7 @@ pub struct Access {
     /// The catalog-wide grants (`[[access.grants]]`, each `subject` and `rights`). When given, they are the grants
     /// and nothing changes them but this file; absent, the grants are the catalog's.
     pub grants: Option<Vec<Grant>>,
-    /// How long a sign-in by name and password lasts, in seconds; twelve hours when absent.
+    /// How long a sign-in lasts, in seconds; twelve hours when absent.
     pub sign_in_s: Option<u64>,
     /// The addresses and networks of the proxies whose headers are believed; none when absent.
     pub trusted_proxies: Vec<String>,
@@ -68,6 +68,11 @@ pub struct Access {
     /// The header those proxies forward the client's certificate in (base64 DER, comma separated, the client's
     /// first), which they must remove from what clients send. Absent, nobody signs in with a certificate.
     pub certificate_header: Option<String>,
+    /// Which methods sign in from where (`[[access.sign_in_rules]]`), tried in order; when absent, a password or a
+    /// certificate from 10.0.0.0/8 and this machine, a certificate from anywhere else ([`crate::gate`]).
+    pub sign_in_rules: Option<Vec<crate::gate::Rule>>,
+    /// How often a sign-in may be tried.
+    pub throttle: crate::throttle::Limits,
     /// A directory whose people sign in with their name and password there; none when absent.
     pub ldap: Option<Ldap>,
 }

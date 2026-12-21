@@ -20,9 +20,11 @@ use sha2::{Digest, Sha256};
 /// How long a ticket lasts unless the node says otherwise.
 pub const LASTS: Duration = Duration::from_secs(60 * 60);
 
-/// What a sign-in's ticket is signed for in place of an item: no item's id is without a `:`, so a stream ticket
-/// never signs a person in and a sign-in never reads an item.
-pub const SIGN_IN: &str = "sign-in";
+/// What the ticket of a sign-in with a password is signed for in place of an item: no item's id is without a `:`, so a
+/// stream ticket never signs a person in and a sign-in never reads an item.
+pub const SIGN_IN_PASSWORD: &str = "sign-in/password";
+/// The same for a sign-in with a certificate, whose ticket names the certificate's fingerprint, a space and the person.
+pub const SIGN_IN_CERTIFICATE: &str = "sign-in/certificate";
 
 /// The settings family holding the signing key, under [`KEY`]. No route answers it.
 pub const SECRET: &str = "secret";

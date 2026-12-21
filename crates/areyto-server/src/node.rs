@@ -27,7 +27,7 @@ use crate::error::ApiError;
 use crate::events::Feed;
 use crate::gate::Gate;
 use crate::plugins::{Assembled, PluginHost};
-use crate::tickets::{Ticket, Tickets, random_hex};
+use crate::tickets::{SIGN_IN_CERTIFICATE, SIGN_IN_PASSWORD, Ticket, Tickets, random_hex};
 
 extern crate alloc;
 
@@ -217,6 +217,34 @@ pub const TASKS_KEPT: usize = 256;
 
 /// How long a sign-in lasts unless `[access] sign_in_s` says otherwise: twelve hours.
 pub const SIGN_IN_LASTS: Duration = Duration::from_secs(12 * 60 * 60);
+
+/// What a sign-in was made with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Proof {
+    /// The account's password.
+    Password,
+    /// The client certificate with this fingerprint, pinned to the account.
+    Certificate(String),
+}
+
+impl Proof {
+    /// The method's word in the sign-in rules.
+    pub fn method(&self) -> &'static str {
+        match self {
+            Proof::Password => coqui_access::methods::PASSWORD,
+            Proof::Certificate(_) => coqui_access::methods::CERTIFICATE,
+        }
+    }
+}
+
+/// A sign-in, as its token says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignIn {
+    /// The account's id.
+    pub person: String,
+    /// What it was made with.
+    pub proof: Proof,
+}
 
 /// A running node.
 #[derive(Debug)]
@@ -596,24 +624,47 @@ impl Node {
         *unpoisoned(self.gate.write()) = Arc::new(gate);
     }
 
-    /// A sign-in for `person` (an account's id): a ticket signed for [`crate::tickets::SIGN_IN`], which a request
-    /// carries as its bearer token, and how long it lasts.
+    /// A sign-in for `person` (an account's id) by `proof`: a ticket a request carries as its bearer token, and how
+    /// long it lasts, at most `most`.
     ///
     /// # Errors
     ///
     /// [`ApiError::Internal`] when the key cannot be read or made, or no random bytes come.
-    pub fn sign_in(&self, person: &str) -> Result<(String, Duration), ApiError> {
+    pub fn sign_in(
+        &self,
+        person: &str,
+        proof: &Proof,
+        most: Option<Duration>,
+    ) -> Result<(String, Duration), ApiError> {
         let lasts = *unpoisoned(self.sign_in_lasts.lock());
+        let lasts = most.map_or(lasts, |most| most.min(lasts));
+        let (signed_for, person) = match proof {
+            Proof::Password => (SIGN_IN_PASSWORD, person.to_owned()),
+            Proof::Certificate(fingerprint) => {
+                (SIGN_IN_CERTIFICATE, format!("{fingerprint} {person}"))
+            }
+        };
         self.tickets
-            .issue_lasting(&mut *self.store(), crate::tickets::SIGN_IN, person, lasts)
+            .issue_lasting(&mut *self.store(), signed_for, &person, lasts)
             .map_err(ApiError::Internal)
     }
 
-    /// The account id a sign-in's token names, when it is one, unexpired and not signed out.
-    pub fn signed_in(&self, token: &str) -> Option<String> {
-        self.tickets
-            .check(&*self.store(), token, crate::tickets::SIGN_IN)
-            .map(|ticket| ticket.person)
+    /// The sign-in `token` is, when it is one, unexpired and not signed out. Whether its account, its certificate and
+    /// the rules still stand is the caller's to ask.
+    pub fn signed_in(&self, token: &str) -> Option<SignIn> {
+        let store = self.store();
+        if let Some(ticket) = self.tickets.check(&*store, token, SIGN_IN_PASSWORD) {
+            return Some(SignIn {
+                person: ticket.person,
+                proof: Proof::Password,
+            });
+        }
+        let ticket = self.tickets.check(&*store, token, SIGN_IN_CERTIFICATE)?;
+        let (fingerprint, person) = ticket.person.split_once(' ')?;
+        Some(SignIn {
+            person: person.to_owned(),
+            proof: Proof::Certificate(fingerprint.to_owned()),
+        })
     }
 
     /// Revokes `ticket` for every process on the catalog; a failure is logged.

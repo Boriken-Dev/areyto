@@ -87,3 +87,32 @@ fn an_event_reaches_the_socket_as_its_model_in_json_with_its_seq() {
         "{text}"
     );
 }
+
+#[test]
+fn a_socket_closes_once_the_key_that_opened_it_is_removed() {
+    let lab = Lab::empty("events-ended");
+    let people = &lab.node.access;
+    people.grant("group:readers", &["list"]).expect("a grant");
+    let key = people.add_key("ana", &["readers"]).expect("a key");
+    let url = format!("ws://{}/api/v1/events", lab.server.addr());
+    let mut request = url.into_client_request().expect("a request");
+    request.headers_mut().insert(
+        "Authorization",
+        format!("Bearer {key}").parse().expect("a header"),
+    );
+    let stream = TcpStream::connect(lab.server.addr()).expect("a connection");
+    stream
+        .set_read_timeout(Some(areyto_server::api::PING * 2))
+        .expect("a timeout");
+    let (mut socket, _) = tungstenite::client(request, stream).expect("a WebSocket");
+    assert!(people.remove_key("ana").expect("removed"));
+    // The key is judged again at the first ping, so nothing comes before the end.
+    let ended = socket.read().expect_err("no message, and no more to come");
+    assert!(
+        !matches!(&ended, tungstenite::Error::Io(e) if matches!(
+            e.kind(),
+            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+        )),
+        "closed, not silent: {ended}"
+    );
+}

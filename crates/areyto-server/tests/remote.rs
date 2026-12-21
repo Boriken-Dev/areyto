@@ -1,0 +1,413 @@
+//! Signing in from elsewhere: a trusted proxy on loopback says where a client is and which certificate it holds, and
+//! the node offers a password inside and a certificate anywhere, refuses the rest before an account or a directory is
+//! asked, asks again at every request a sign-in's token makes, and refuses tries past the limits.
+
+mod support;
+
+use areyto_server::access::Access;
+use areyto_server::config::{self, Ldap};
+use areyto_server::gate::Gate;
+use areyto_server::throttle::Limits;
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+use coqui_peer_tls::Identity;
+use serde_json::{Value, json};
+use support::ldap::{BASE, Directory, Entry, SEARCH};
+use support::{Answer, Lab};
+
+const INSIDE: &str = "10.1.2.3";
+const OUTSIDE: &str = "203.0.113.9";
+const PASSWORD: &str = "a long secret phrase";
+
+/// `[access]` trusting this machine as the proxy, a refusal answered at once.
+fn access() -> config::Access {
+    config::Access {
+        trusted_proxies: vec!["127.0.0.1".to_owned()],
+        certificate_header: Some("X-Client-Cert".to_owned()),
+        throttle: Limits {
+            refusal_s: Some(0),
+            slow_s: Some(0),
+            ..Limits::default()
+        },
+        ..config::Access::default()
+    }
+}
+
+fn behind(lab: &Lab, access: &config::Access) {
+    lab.node.set_gate(Gate::new(access).expect("a gate"));
+}
+
+/// A node behind a trusted proxy, with the account `ana`, who may read.
+fn lab(name: &str) -> Lab {
+    let lab = Lab::empty(name);
+    let people = &lab.node.access;
+    people
+        .add_password("ana", PASSWORD, &["readers"])
+        .expect("an account");
+    people.grant("group:readers", &["read"]).expect("a grant");
+    behind(&lab, &access());
+    lab
+}
+
+fn header(identity: &Identity) -> String {
+    STANDARD.encode(identity.certificate_der())
+}
+
+fn certificate() -> Identity {
+    Identity::generate().expect("a certificate")
+}
+
+/// A client at `address`, holding `certificate`, whose requests carry `token`.
+#[derive(Clone, Copy)]
+struct Client<'a> {
+    lab: &'a Lab,
+    address: &'a str,
+    certificate: Option<&'a Identity>,
+    token: Option<&'a str>,
+}
+
+impl<'a> Client<'a> {
+    fn at(lab: &'a Lab, address: &'a str) -> Client<'a> {
+        Client {
+            lab,
+            address,
+            certificate: None,
+            token: None,
+        }
+    }
+    fn with(mut self, certificate: &'a Identity) -> Client<'a> {
+        self.certificate = Some(certificate);
+        self
+    }
+    fn by(mut self, token: &'a str) -> Client<'a> {
+        self.token = Some(token);
+        self
+    }
+    fn send(&self, method: &str, path: &str, body: &Value) -> Answer {
+        let shown = self.certificate.map(header);
+        let mut headers = vec![("X-Forwarded-For", self.address)];
+        if let Some(shown) = &shown {
+            headers.push(("X-Client-Cert", shown));
+        }
+        self.lab.request(method, path, self.token, &headers, body)
+    }
+    fn get(&self, path: &str) -> Answer {
+        self.send("GET", path, &Value::Null)
+    }
+    fn password(&self, name: &str, password: &str) -> Answer {
+        let body = json!({ "name": name, "password": password });
+        self.send("POST", "/api/v1/sign-in", &body)
+    }
+    fn by_certificate(&self) -> Answer {
+        self.send("POST", "/api/v1/sign-in/certificate", &Value::Null)
+    }
+}
+
+fn token(answer: &Answer) -> String {
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    answer.json()["token"].as_str().expect("a token").to_owned()
+}
+
+#[track_caller]
+fn refused(answer: &Answer, status: u16, code: &str) {
+    assert_eq!(answer.status, status, "{}", answer.text());
+    assert_eq!(answer.json()["code"], code, "{}", answer.text());
+}
+
+#[test]
+fn the_methods_offered_are_those_of_where_the_caller_is() {
+    let lab = lab("remote-offers");
+    let identity = certificate();
+    let offered = |client: Client| client.get("/api/v1/sign-in").json();
+    assert_eq!(
+        offered(Client::at(&lab, INSIDE)),
+        json!({ "methods": ["password", "certificate"], "certificate": false })
+    );
+    assert_eq!(
+        offered(Client::at(&lab, OUTSIDE).with(&identity)),
+        json!({ "methods": ["certificate"], "certificate": true })
+    );
+    for unknown in ["", "127.0.0.1", "nowhere"] {
+        assert_eq!(
+            offered(Client::at(&lab, unknown))["methods"],
+            json!(["certificate"]),
+            "{unknown:?} is no address inside"
+        );
+    }
+    // The proxy is no longer trusted: its headers are any client's words.
+    behind(&lab, &config::Access::default());
+    assert_eq!(
+        offered(Client::at(&lab, OUTSIDE).with(&identity)),
+        json!({ "methods": ["password"], "certificate": false })
+    );
+}
+
+#[test]
+fn a_password_from_outside_is_refused_and_no_directory_is_asked() {
+    let bea = Entry {
+        name: "bea",
+        password: PASSWORD,
+        group: "readers",
+    };
+    let directory = Directory::start(core::slice::from_ref(&bea));
+    let settings = Ldap {
+        url: directory.url(),
+        start_tls: false,
+        ca_file: None,
+        base: BASE.to_owned(),
+        bind: Some(SEARCH.0.to_owned()),
+        bind_password_file: None,
+        user_filter: None,
+        object_filter: None,
+        name_attribute: None,
+        group_attribute: None,
+        group_filter: None,
+        group_base: None,
+        nested_groups: false,
+        timeout_s: Some(5),
+    };
+    let accounts = areyto_server::directory::open(&settings, None, Some(SEARCH.1.to_owned()))
+        .expect("a directory");
+    let lab = Lab::over(
+        "remote-directory",
+        Access::in_memory().with_directory(accounts),
+    );
+    behind(&lab, &access());
+    let (inside, outside) = (Client::at(&lab, INSIDE), Client::at(&lab, OUTSIDE));
+
+    refused(&outside.password("bea", PASSWORD), 403, "not_offered");
+    let shapeless = outside.send("POST", "/api/v1/sign-in", &json!({}));
+    refused(&shapeless, 403, "not_offered");
+    assert_eq!(directory.people_bound(), 0, "nobody was asked");
+
+    let signed = token(&inside.password("bea", PASSWORD));
+    assert_eq!(inside.by(&signed).get("/api/v1/sign-in").status, 200);
+    let before = directory.binds_as(&bea.dn());
+    for _ in 0..3 {
+        refused(&inside.password("bea", "wrong"), 401, "unauthorized");
+    }
+    assert_eq!(directory.binds_as(&bea.dn()), before + 3);
+    for password in ["wrong", PASSWORD] {
+        refused(&inside.password("bea", password), 429, "too_many_tries");
+        refused(&inside.password("BEA", password), 429, "too_many_tries");
+    }
+    assert_eq!(
+        directory.binds_as(&bea.dn()),
+        before + 3,
+        "a try past the limit counts toward no lockout there"
+    );
+}
+
+#[test]
+fn a_password_sign_in_ends_when_it_is_used_from_outside() {
+    let lab = lab("remote-resume");
+    let (inside, outside) = (Client::at(&lab, INSIDE), Client::at(&lab, OUTSIDE));
+    let signed = token(&inside.password("ana", PASSWORD));
+    assert_eq!(inside.by(&signed).get("/api/v1/libraries").status, 200);
+    refused(
+        &outside.by(&signed).get("/api/v1/libraries"),
+        401,
+        "unauthorized",
+    );
+    refused(
+        &inside.by(&signed).get("/api/v1/libraries"),
+        401,
+        "unauthorized",
+    );
+    let key = lab.admin.clone();
+    assert_eq!(
+        outside.by(&key).get("/api/v1/libraries").status,
+        200,
+        "a key is held to no sign-in rule"
+    );
+}
+
+#[test]
+fn a_certificate_pinned_inside_signs_in_from_outside() {
+    let lab = lab("remote-enrol");
+    let identity = certificate();
+    let fingerprint = identity.fingerprint().canonical();
+    let (inside, outside) = (
+        Client::at(&lab, INSIDE).with(&identity),
+        Client::at(&lab, OUTSIDE).with(&identity),
+    );
+    refused(&outside.by_certificate(), 401, "unpinned");
+    let admin = lab.admin.clone();
+    let waiting = inside.by(&admin).get("/api/v1/certificates/waiting").json();
+    assert_eq!(
+        waiting["waiting"][0]["fingerprint"], fingerprint,
+        "{waiting}"
+    );
+    assert_eq!(waiting["waiting"][0]["address"], OUTSIDE, "{waiting}");
+
+    let signed = token(&inside.password("ana", PASSWORD));
+    let me = inside.by(&signed);
+    assert_eq!(me.get("/api/v1/certificates/waiting").status, 403);
+    let route = "/api/v1/account/certificates";
+    let again = json!({ "password": PASSWORD });
+    refused(
+        &me.send("PUT", route, &json!({ "password": "wrong" })),
+        401,
+        "unauthorized",
+    );
+    refused(
+        &Client::at(&lab, INSIDE)
+            .by(&signed)
+            .send("PUT", route, &again),
+        401,
+        "no_certificate",
+    );
+    assert_eq!(me.get(route).json(), json!({ "certificates": [] }));
+    let pinned = me.send("PUT", route, &again);
+    assert_eq!(pinned.status, 200, "{}", pinned.text());
+    let own = json!({ "fingerprint": fingerprint, "presented": true });
+    assert_eq!(pinned.json(), own);
+    assert_eq!(me.get(route).json(), json!({ "certificates": [own] }));
+    let waiting = inside.by(&admin).get("/api/v1/certificates/waiting").json();
+    assert_eq!(waiting, json!({ "waiting": [] }));
+
+    let answer = outside.by_certificate();
+    assert_eq!(answer.json()["name"], "ana", "{}", answer.text());
+    let far = token(&answer);
+    assert_eq!(outside.by(&far).get("/api/v1/libraries").status, 200);
+    assert_eq!(inside.by(&far).get("/api/v1/libraries").status, 200);
+    refused(
+        &outside.by(&far).send("PUT", route, &again),
+        403,
+        "not_offered",
+    );
+
+    let path = format!("{route}/{fingerprint}");
+    assert_eq!(
+        outside.by(&far).send("DELETE", &path, &Value::Null).status,
+        204
+    );
+    refused(
+        &outside.by(&far).get("/api/v1/libraries"),
+        401,
+        "unauthorized",
+    );
+    refused(&outside.by_certificate(), 401, "unpinned");
+    let missing = Client::at(&lab, INSIDE)
+        .by(&admin)
+        .send("DELETE", &path, &Value::Null);
+    assert_eq!(missing.status, 404, "one removes one's own alone");
+}
+
+#[test]
+fn a_certificate_missing_or_expired_is_told_apart() {
+    let lab = lab("remote-certificates");
+    let outside = Client::at(&lab, OUTSIDE);
+    refused(&outside.by_certificate(), 401, "no_certificate");
+    let garbage = [("X-Forwarded-For", OUTSIDE), ("X-Client-Cert", "garbage")];
+    let route = "/api/v1/sign-in/certificate";
+    refused(
+        &lab.request("POST", route, None, &garbage, &Value::Null),
+        401,
+        "no_certificate",
+    );
+    let now = std::time::SystemTime::now();
+    let hour = core::time::Duration::from_secs(60 * 60);
+    let old = Identity::builder()
+        .not_before(now - hour * 2)
+        .not_after(now - hour)
+        .generate()
+        .expect("a certificate");
+    let people = &lab.node.access;
+    people
+        .pin("ana", &old.fingerprint().canonical())
+        .expect("pinned");
+    refused(&outside.with(&old).by_certificate(), 401, "expired");
+
+    let short = Identity::builder()
+        .not_before(now - hour)
+        .not_after(now + hour)
+        .generate()
+        .expect("a certificate");
+    people
+        .pin("ana", &short.fingerprint().canonical())
+        .expect("pinned");
+    let signed = outside.with(&short).by_certificate();
+    let seconds = signed.json()["seconds"].as_u64().expect("seconds");
+    assert!(
+        (3000..=3600).contains(&seconds),
+        "no longer than the certificate: {seconds}"
+    );
+}
+
+#[test]
+fn an_account_made_again_ends_the_sign_ins_and_pins_of_the_first() {
+    let lab = lab("remote-again");
+    let identity = certificate();
+    let outside = Client::at(&lab, OUTSIDE).with(&identity);
+    let people = &lab.node.access;
+    let fingerprint = identity.fingerprint().canonical();
+    people.pin("ana", &fingerprint).expect("pinned");
+    let far = token(&outside.by_certificate());
+    assert!(people.remove("ana").expect("removed"));
+    people
+        .add_password("ana", PASSWORD, &["readers"])
+        .expect("an account");
+    refused(
+        &outside.by(&far).get("/api/v1/libraries"),
+        401,
+        "unauthorized",
+    );
+    refused(&outside.by_certificate(), 401, "unpinned");
+}
+
+#[test]
+fn certificates_and_enrolment_are_throttled_too() {
+    let lab = lab("remote-throttle");
+    let outside = Client::at(&lab, OUTSIDE);
+    for _ in 0..10 {
+        refused(
+            &outside.with(&certificate()).by_certificate(),
+            401,
+            "unpinned",
+        );
+    }
+    let known = certificate();
+    let people = &lab.node.access;
+    people
+        .pin("ana", &known.fingerprint().canonical())
+        .expect("pinned");
+    refused(
+        &outside.with(&known).by_certificate(),
+        429,
+        "too_many_tries",
+    );
+    let elsewhere = Client::at(&lab, "198.51.100.7").with(&known);
+    assert_eq!(elsewhere.by_certificate().status, 200);
+
+    let inside = Client::at(&lab, INSIDE).with(&known);
+    let signed = token(&inside.password("ana", PASSWORD));
+    let me = inside.by(&signed);
+    let route = "/api/v1/account/certificates";
+    for _ in 0..3 {
+        refused(
+            &me.send("PUT", route, &json!({ "password": "wrong" })),
+            401,
+            "unauthorized",
+        );
+    }
+    refused(
+        &me.send("PUT", route, &json!({ "password": PASSWORD })),
+        429,
+        "too_many_tries",
+    );
+}
+
+#[test]
+fn a_refusal_takes_as_long_as_the_limits_say() {
+    let lab = lab("remote-slow");
+    let mut access = access();
+    access.throttle.refusal_s = Some(1);
+    behind(&lab, &access);
+    let inside = Client::at(&lab, INSIDE);
+    for name in ["ana", "nobody"] {
+        let started = std::time::Instant::now();
+        assert_eq!(inside.password(name, "wrong").status, 401);
+        assert!(started.elapsed() >= core::time::Duration::from_secs(1));
+    }
+}

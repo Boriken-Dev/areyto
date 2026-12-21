@@ -36,7 +36,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use guatiao_serde::{Presentation, Walked};
 
 use crate::access::{Who, rights};
-use crate::caller::Peer;
+use crate::caller::{Caller, Peer};
 use crate::error::ApiError;
 use crate::forms::Group;
 use crate::negotiate::{Format, Model, answer, answer_with};
@@ -46,6 +46,7 @@ use crate::tls::{Tls, TlsListener};
 
 extern crate alloc;
 
+mod certificates;
 mod nodes;
 mod personal;
 mod records;
@@ -110,6 +111,7 @@ pub fn router_with_site(node: Shared, site: Option<std::path::PathBuf>) -> Route
         .merge(records::routes())
         .merge(sessions::routes())
         .merge(sign_in::routes())
+        .merge(certificates::routes())
         .route_layer(axum::middleware::from_fn(crate::negotiate::acceptable))
         .route("/api/v1/items/{id}/stream", get(stream))
         .route("/api/v1/tiles/{set}/{z}/{x}/{y}", get(tile))
@@ -313,20 +315,35 @@ fn bearer(headers: &HeaderMap) -> Option<&str> {
         .map(str::trim)
 }
 
-/// The person a bearer token names: a key, or a sign-in's token, whose account is looked up again so a removed or
-/// disabled account, or one in other groups, counts at once.
-fn person_of(node: &Node, headers: &HeaderMap) -> Result<Person, ApiError> {
-    let token = bearer(headers).ok_or(ApiError::Unauthorized)?;
-    let internal = |e: crate::access::AccessError| ApiError::Internal(e.to_string());
-    let who = match node.access.by_key(token).map_err(internal)? {
+/// What a request says of who sent it: the bearer token it carries, and where it came from.
+#[derive(Clone)]
+struct Asked {
+    token: String,
+    caller: Caller,
+}
+
+impl FromRequestParts<Shared> for Asked {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, node: &Shared) -> Result<Self, ApiError> {
+        let token = bearer(&parts.headers)
+            .ok_or(ApiError::Unauthorized)?
+            .to_string();
+        let Ok(caller) = Caller::from_request_parts(parts, node).await;
+        Ok(Asked { token, caller })
+    }
+}
+
+/// The person a request's token names: a key's, wherever it is used from, or a sign-in's, as its account and the
+/// sign-in rules stand now.
+fn person_of(node: &Node, asked: &Asked) -> Result<Person, ApiError> {
+    let keyed = node
+        .access
+        .by_key(&asked.token)
+        .map_err(|e| ApiError::Internal(e.to_string()))?;
+    let who = match keyed {
         Some(who) => who,
-        None => {
-            let person = node.signed_in(token).ok_or(ApiError::Unauthorized)?;
-            node.access
-                .by_person(&person)
-                .map_err(internal)?
-                .ok_or(ApiError::Unauthorized)?
-        }
+        None => sign_in::resumed(node, &asked.token, &asked.caller)?,
     };
     let rights = node.access.rights(&who);
     Ok(Person { who, rights })
@@ -336,10 +353,10 @@ impl FromRequestParts<Shared> for Person {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, node: &Shared) -> Result<Self, ApiError> {
+        let asked = Asked::from_request_parts(parts, node).await?;
         // Reading the key records and checking a key is blocking work.
         let node = Arc::clone(node);
-        let headers = parts.headers.clone();
-        blocking(move || person_of(&node, &headers)).await
+        blocking(move || person_of(&node, &asked)).await
     }
 }
 
@@ -958,6 +975,7 @@ async fn stream(
     State(node): State<Shared>,
     Path(id): Path<String>,
     param: Result<Params<TicketParam>, QueryRejection>,
+    asked: Result<Asked, ApiError>,
     headers: HeaderMap,
 ) -> Answer {
     let Params(param) = param?;
@@ -973,8 +991,8 @@ async fn stream(
             .await?;
         }
         None => {
-            let (node, headers) = (Arc::clone(&node), headers.clone());
-            blocking(move || person_of(&node, &headers))
+            let (node, asked) = (Arc::clone(&node), asked?);
+            blocking(move || person_of(&node, &asked))
                 .await?
                 .needs(rights::STREAM)?;
         }
@@ -1431,18 +1449,29 @@ async fn tile(
     .await
 }
 
-async fn events(State(node): State<Shared>, person: Person, upgrade: WebSocketUpgrade) -> Answer {
-    person.needs(rights::LIST)?;
+async fn events(State(node): State<Shared>, asked: Asked, upgrade: WebSocketUpgrade) -> Answer {
+    let person = still(&node, &asked).await?;
     let receiver = node.listen();
-    Ok(upgrade.on_upgrade(move |socket| relay(socket, receiver, person)))
+    Ok(upgrade.on_upgrade(move |socket| relay(socket, receiver, node, asked, person)))
+}
+
+/// Who a request to hear events is now, when they may.
+async fn still(node: &Shared, asked: &Asked) -> Result<Person, ApiError> {
+    let (node, asked) = (Arc::clone(node), asked.clone());
+    let person = blocking(move || person_of(&node, &asked)).await?;
+    person.needs(rights::LIST)?;
+    Ok(person)
 }
 
 /// Sends `person` the events they hear, each as the JSON text it was rendered as once; a client that falls behind
-/// hears `lagged` with how many it missed. A quiet socket is pinged every [`PING`]; a close or a read error ends it.
+/// hears `lagged` with how many it missed. A socket is pinged every [`PING`], when who `asked` is judged again: a
+/// sign-in that ended ends it, as a close or a read error does.
 async fn relay(
     mut socket: WebSocket,
     mut receiver: tokio::sync::broadcast::Receiver<Arc<crate::node::Event>>,
-    person: Person,
+    node: Shared,
+    asked: Asked,
+    mut person: Person,
 ) {
     use tokio::sync::broadcast::error::RecvError;
     let mut ping = tokio::time::interval(PING);
@@ -1469,6 +1498,12 @@ async fn relay(
                 Some(Ok(_)) => continue,
             },
             _ = ping.tick() => {
+                match still(&node, &asked).await {
+                    Ok(now) => person = now,
+                    Err(ApiError::Unauthorized | ApiError::Forbidden(_)) => return,
+                    // Accounts that cannot be read now say nothing of the person.
+                    Err(_) => {}
+                }
                 if socket.send(Message::Ping(Vec::new().into())).await.is_err() {
                     return;
                 }

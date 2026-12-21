@@ -14,6 +14,16 @@ pub enum ApiError {
     BadRequest(String),
     /// 401: no key or ticket, or one not known.
     Unauthorized,
+    /// 401: no client certificate came with the request, or one that cannot be read.
+    NoCertificate,
+    /// 401: the client certificate is pinned to no account that may sign in with it.
+    Unpinned,
+    /// 401: the client certificate is outside its dates.
+    Expired,
+    /// 403: the sign-in method named is not offered to the caller.
+    NotOffered(String),
+    /// 429: the caller failed to sign in too often.
+    TooManyTries,
     /// 403: the person lacks the right named.
     Forbidden(String),
     /// 404: nothing by that name.
@@ -37,6 +47,15 @@ impl core::fmt::Display for ApiError {
                 f.write_str(m)
             }
             Self::Unauthorized => f.write_str("a key or a ticket is needed"),
+            Self::NoCertificate => f.write_str("no client certificate came with the request"),
+            Self::Unpinned => {
+                f.write_str("the client certificate is not one an account has pinned")
+            }
+            Self::Expired => f.write_str("the client certificate is outside its dates"),
+            Self::NotOffered(method) => {
+                write!(f, "signing in with a {method} is not offered from here")
+            }
+            Self::TooManyTries => f.write_str("too many tries; wait a while"),
             Self::Forbidden(right) => write!(f, "needs the right `{right}`"),
             Self::NotFound(what) => write!(f, "no {what}"),
             Self::NotAcceptable => write!(
@@ -60,8 +79,11 @@ impl ApiError {
     pub fn status(&self) -> StatusCode {
         match self {
             Self::BadRequest(_) => StatusCode::BAD_REQUEST,
-            Self::Unauthorized => StatusCode::UNAUTHORIZED,
-            Self::Forbidden(_) => StatusCode::FORBIDDEN,
+            Self::Unauthorized | Self::NoCertificate | Self::Unpinned | Self::Expired => {
+                StatusCode::UNAUTHORIZED
+            }
+            Self::Forbidden(_) | Self::NotOffered(_) => StatusCode::FORBIDDEN,
+            Self::TooManyTries => StatusCode::TOO_MANY_REQUESTS,
             Self::NotFound(_) => StatusCode::NOT_FOUND,
             Self::NotAcceptable => StatusCode::NOT_ACCEPTABLE,
             Self::Conflict(_) => StatusCode::CONFLICT,
@@ -72,11 +94,17 @@ impl ApiError {
     }
 
     /// The stable code a client matches on: `bad_request`, `unauthorized`, `forbidden`, `not_found`,
-    /// `not_acceptable`, `conflict`, `unsupported_media_type`, `provider_failed` or `internal`.
+    /// `not_acceptable`, `conflict`, `unsupported_media_type`, `provider_failed` or `internal`; and of signing in
+    /// `no_certificate`, `unpinned`, `expired`, `not_offered` or `too_many_tries`.
     pub fn code(&self) -> &'static str {
         match self {
             Self::BadRequest(_) => "bad_request",
             Self::Unauthorized => "unauthorized",
+            Self::NoCertificate => "no_certificate",
+            Self::Unpinned => "unpinned",
+            Self::Expired => "expired",
+            Self::NotOffered(_) => "not_offered",
+            Self::TooManyTries => "too_many_tries",
             Self::Forbidden(_) => "forbidden",
             Self::NotFound(_) => "not_found",
             Self::NotAcceptable => "not_acceptable",
@@ -153,6 +181,7 @@ impl Refusal {
             413 => "too_large",
             415 => "unsupported_media_type",
             416 => "range_not_satisfiable",
+            429 => "too_many_tries",
             502 => "provider_failed",
             500..=599 => "internal",
             _ => "bad_request",
