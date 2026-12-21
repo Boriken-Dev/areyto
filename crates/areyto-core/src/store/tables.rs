@@ -470,6 +470,10 @@ impl Tables {
     /// `leases`, whose columns were already their rows', are copied as they are; and the audit, the one table of
     /// version 1 with an instant, is copied into itself, its time converted from Unix seconds to the nearest
     /// microsecond. Every instant column is coqui-db's default `TimeSpec`, exact to the nanosecond.
+    #[expect(
+        deprecated,
+        reason = "the text index and the view are SQL objects until declared indexes replace them"
+    )]
     pub(crate) fn schema(&self) -> Result<RecordSchema> {
         Ok(RecordSchema::builder(NAME, VERSION)
             .table(&self.nodes)
