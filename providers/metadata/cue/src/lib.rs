@@ -95,6 +95,7 @@ impl Metadata for Cue {
     fn describe(&self) -> Result<MetadataInfo, ProviderError> {
         Ok(MetadataInfo {
             records: Vec::new(),
+            reader_version: None,
             id: ID.to_string(),
             title: "Cue sheets".to_string(),
             content_types: vec![CONTENT_TYPE.to_string()],

@@ -210,6 +210,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   picture) the app draws, stopped when the player closes; the person's place is written with `PUT
   /api/v1/items/{ref}/state` on pause, on close and every 30 s while it moves, and the reader and the browser's player
   start from it.
+- A provider's reader version: `ContentTypeInfo::reader_version` and `MetadataInfo::reader_version` (`Option<u32>`,
+  `None` being 0). When a content type or metadata provider declares a version above the one a source's entries were
+  last read with, the next scan reads again every unchanged entry it covers, those it failed on or declined included:
+  a type's are the entries its name hints match and those whose item is of its type, a metadata provider's those
+  whose item is of a type it covers. Each source keeps the highest version every scan declared, in the setting
+  `scan_readers` (`scan::Readers`), never lowered, so a node of an older build sharing the catalog reads nothing
+  again. Adding the fields leaves every kind's table hash as it was.
 
 ### Changed
 

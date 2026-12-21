@@ -8,9 +8,18 @@ mod common;
 use alloc::sync::Arc;
 use core::sync::atomic::Ordering;
 
-use areyto_api::kinds::source::Source;
+use areyto_api::guatiao::FromValue;
+use areyto_api::guatiao::library::ProviderError;
+use areyto_api::kinds::content_type::{ContentTypeInfo, Probe, Probed, Recognition};
+use areyto_api::kinds::metadata::{Candidate, Metadata, MetadataInfo};
+use areyto_api::kinds::source::{Source, SourceAccess};
+use areyto_api::models::{IconRef, ItemRef, Record};
 use areyto_api::shape::{direction, structure};
+use areyto_api::testing::mocks::{MemorySource, MockContentType, MockMetadata, MockStream};
+use areyto_api::{ByteStream, names};
 use areyto_core::Store;
+use areyto_core::registry::Providers;
+use areyto_core::scan::{self, Readers, ScanReport};
 use common::index::*;
 use common::store;
 
@@ -237,4 +246,248 @@ fn a_type_is_told_the_names_beside_an_entry() {
     };
     assert_eq!(of("music/Album.mock"), ["Album.cue", "cover.jpg"]);
     assert!(of("top.mock").is_empty(), "{:?}", of("top.mock"));
+}
+
+/// The mock type declaring `version` as its reader; until `fixed` it declines `odd.mock` and fails to probe a file
+/// holding `#broken`.
+struct Versioned {
+    version: Option<u32>,
+    fixed: bool,
+    calls: Arc<core::sync::atomic::AtomicUsize>,
+}
+
+impl Versioned {
+    fn new(version: Option<u32>, fixed: bool) -> Versioned {
+        Versioned {
+            version,
+            fixed,
+            calls: Arc::default(),
+        }
+    }
+}
+
+impl areyto_api::ContentType for Versioned {
+    fn describe(&self) -> Result<ContentTypeInfo, ProviderError> {
+        let mut info = MockContentType.describe()?;
+        info.reader_version = self.version;
+        Ok(info)
+    }
+
+    fn recognise(&self, probe: Probe) -> Result<Recognition, ProviderError> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        if !self.fixed && probe.name == "odd.mock" {
+            return Ok(Recognition::not_mine());
+        }
+        MockContentType.recognise(probe)
+    }
+
+    fn icon(&self, item: &areyto_api::guatiao::Map) -> Result<IconRef, ProviderError> {
+        MockContentType.icon(item)
+    }
+
+    fn probe(&self, stream: &mut dyn ByteStream) -> Result<Probed, ProviderError> {
+        let bytes = areyto_core::access::read_up_to(stream, 1 << 20)?;
+        if !self.fixed && bytes.windows(7).any(|w| w == b"#broken") {
+            return Err(areyto_api::error::bad_value("unreadable"));
+        }
+        MockContentType.probe(&mut MockStream::new(bytes))
+    }
+}
+
+/// The mock sidecar provider declaring `version` as its reader.
+struct VersionedSidecar(Option<u32>);
+
+impl Metadata for VersionedSidecar {
+    fn describe(&self) -> Result<MetadataInfo, ProviderError> {
+        let mut info = MockMetadata::sidecar().describe()?;
+        info.reader_version = self.0;
+        Ok(info)
+    }
+
+    fn find(
+        &self,
+        item: ItemRef,
+        at: &mut dyn SourceAccess,
+    ) -> Result<Vec<Candidate>, ProviderError> {
+        MockMetadata::sidecar().find(item, at)
+    }
+
+    fn read(
+        &self,
+        item: ItemRef,
+        key: &str,
+        at: &mut dyn SourceAccess,
+    ) -> Result<Record, ProviderError> {
+        MockMetadata::sidecar().read(item, key, at)
+    }
+}
+
+const READ_AGAIN: [(&str, &str); 4] = [
+    ("a.mock", "#title A"),
+    ("bad.mock", "#title Bad\n#broken"),
+    ("odd.mock", "#title Odd"),
+    ("b.txt", "not mine"),
+];
+
+/// Providers with the memory source and `t`.
+fn with_type(src: &MemorySource, t: Arc<dyn areyto_api::ContentType>) -> Providers {
+    let mut providers = Providers::default();
+    providers
+        .add_source(SOURCE, Arc::new(src.clone()))
+        .expect("the source");
+    providers.add_content_type(t, 0).expect("the type");
+    providers
+}
+
+fn quiet(report: &ScanReport) -> bool {
+    report.new.is_empty() && report.changed.is_empty()
+}
+
+#[test]
+fn a_newer_reader_reads_its_entries_again_and_fills_what_it_failed_on() {
+    let src = source(&READ_AGAIN);
+    let mut s = store();
+    let before = Arc::new(Versioned::new(Some(1), false));
+    let first = run_scan(&mut s, &with_type(&src, before), &library());
+    assert_eq!(
+        first.unrecognised, 2,
+        "odd.mock declined, b.txt no type's: {first:?}"
+    );
+    let bad = id_of(&s, "bad.mock");
+    let layer = names::source::of(names::source::TYPE, "mock");
+    assert!(
+        s.record(&bad, &layer).expect("read").is_none(),
+        "a failed probe keeps no record"
+    );
+
+    let fixed = Arc::new(Versioned::new(Some(2), true));
+    let calls = fixed.calls.clone();
+    let providers = with_type(&src, fixed);
+    let second = run_scan(&mut s, &providers, &library());
+    assert_eq!(
+        second.unchanged, 1,
+        "only b.txt, which no hint covers: {second:?}"
+    );
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        3,
+        "a, bad and odd are recognised again"
+    );
+    let a = id_of(&s, "a.mock");
+    assert!(
+        second.changed.contains(&a) && second.changed.contains(&bad),
+        "{second:?}"
+    );
+    let odd = id_of(&s, "odd.mock");
+    assert!(
+        second.new.contains(&odd),
+        "the entry it declined is an item now: {second:?}"
+    );
+    let record = s
+        .record(&bad, &layer)
+        .expect("read")
+        .expect("the entry it failed on has its record now");
+    assert!(record.fields.get("bytes").is_some(), "{record:?}");
+    assert!(
+        second
+            .notices
+            .iter()
+            .any(|n| n.text.contains("'type:mock' reads at version 2")),
+        "{:?}",
+        second.notices
+    );
+
+    let third = run_scan(&mut s, &providers, &library());
+    assert_eq!(third.unchanged, 4, "{third:?}");
+    assert!(quiet(&third), "{third:?}");
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        3,
+        "the third scan read nothing again"
+    );
+}
+
+#[test]
+fn an_unchanged_reader_version_reads_nothing_again() {
+    let src = source(&READ_AGAIN);
+    let mut s = store();
+    run_scan(
+        &mut s,
+        &with_type(&src, Arc::new(Versioned::new(Some(1), false))),
+        &library(),
+    );
+    // Fixed, but at the same version: nothing tells the scan to read again.
+    let same = Arc::new(Versioned::new(Some(1), true));
+    let calls = same.calls.clone();
+    let again = run_scan(&mut s, &with_type(&src, same), &library());
+    assert_eq!(again.unchanged, 4, "{again:?}");
+    assert!(quiet(&again), "{again:?}");
+    assert_eq!(calls.load(Ordering::SeqCst), 0, "nothing recognised again");
+}
+
+#[test]
+fn an_older_reader_reads_nothing_again_and_lowers_no_record() {
+    let src = source(&READ_AGAIN);
+    let mut s = store();
+    let newer = Arc::new(Versioned::new(Some(2), true));
+    run_scan(&mut s, &with_type(&src, newer.clone()), &library());
+    assert_eq!(seen(&s).version("type:mock"), 2);
+
+    // A node of an older build, sharing the catalog.
+    let older = Arc::new(Versioned::new(Some(1), false));
+    let calls = older.calls.clone();
+    let report = run_scan(&mut s, &with_type(&src, older), &library());
+    assert_eq!(report.unchanged, 4, "{report:?}");
+    assert!(quiet(&report), "{report:?}");
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        0,
+        "the older node read nothing again"
+    );
+    assert_eq!(
+        seen(&s).version("type:mock"),
+        2,
+        "the record is not lowered"
+    );
+
+    let before = newer.calls.load(Ordering::SeqCst);
+    let back = run_scan(&mut s, &with_type(&src, newer.clone()), &library());
+    assert_eq!(back.unchanged, 4, "{back:?}");
+    assert_eq!(
+        newer.calls.load(Ordering::SeqCst),
+        before,
+        "the newer node has read them already"
+    );
+}
+
+#[test]
+fn a_newer_metadata_reader_reads_again_the_entries_of_the_types_it_covers() {
+    let src = source(&FILES);
+    let mut s = store();
+    let mut providers = providers(&src);
+    providers
+        .add_metadata(Arc::new(VersionedSidecar(None)))
+        .expect("the provider");
+    run_scan(&mut s, &providers, &library());
+
+    let mut providers = common::index::providers(&src);
+    providers
+        .add_metadata(Arc::new(VersionedSidecar(Some(1))))
+        .expect("the provider");
+    let report = run_scan(&mut s, &providers, &library());
+    let mut changed = report.changed.clone();
+    changed.sort();
+    let mut items = vec![id_of(&s, "a.mock"), id_of(&s, "show/s01e01.mock")];
+    items.sort();
+    assert_eq!(changed, items, "{report:?}");
+    assert_eq!(report.unchanged, 1, "b.txt has no item to pair: {report:?}");
+}
+
+/// The readers recorded for the memory source.
+fn seen(s: &areyto_core::SqlStore) -> Readers {
+    let value = s
+        .setting(scan::READERS, SOURCE)
+        .expect("read")
+        .expect("the source's readers are recorded");
+    Readers::from_value(&value).expect("a record of readers")
 }

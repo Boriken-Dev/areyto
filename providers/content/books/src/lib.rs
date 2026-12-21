@@ -883,6 +883,7 @@ impl Metadata for BookInfo {
     fn describe(&self) -> Result<MetadataInfo, ProviderError> {
         Ok(MetadataInfo {
             records: Vec::new(),
+            reader_version: None,
             id: INFO_ID.to_string(),
             title: "Book and comic metadata".to_string(),
             content_types: vec![ID.to_string()],

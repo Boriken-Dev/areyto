@@ -1,13 +1,17 @@
 //! Scanning a library: list each source, diff by `(source, key, stamp)`, recognise what is new or changed, shape and
 //! group it, read its technical facts, pair its metadata and resolve its icon. Each step is idempotent, and a
 //! provider's failure is a notice on the report, never the end of the scan.
+//!
+//! An unchanged entry is read again when a provider covering it declares a newer `reader_version` than the source's
+//! entries were last read with ([`READERS`]).
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use core::cmp::Reverse;
 
-use areyto_api::guatiao::{Alloc, FromValue, Map, MergeMode, ToValue};
+use areyto_api::guatiao::{Alloc, FromValue, Map, MergeMode, Schema, ToValue};
 use areyto_api::kinds::content_type::{ContentTypeInfo, Probe, Recognition};
 use areyto_api::kinds::enricher::Enrichment;
+use areyto_api::kinds::metadata::MetadataInfo;
 use areyto_api::kinds::source::Entry;
 use areyto_api::models::{GroupKey, Notice, Record};
 use areyto_api::shape::{Shape, structure, temporality};
@@ -29,7 +33,7 @@ pub struct ScanReport {
     pub new: Vec<String>,
     /// Items whose entries changed.
     pub changed: Vec<String>,
-    /// Entries unchanged since the last scan: not recognised again.
+    /// Entries unchanged since the last scan, whose readers are unchanged too: not read again.
     pub unchanged: usize,
     /// Entries no longer listed: marked gone, their items kept.
     pub gone: usize,
@@ -41,15 +45,176 @@ pub struct ScanReport {
     pub notices: Vec<Notice>,
 }
 
+/// The settings family a scan keeps, under each source's id, the reader versions its entries were last read with
+/// ([`Readers`]).
+pub const READERS: &str = "scan_readers";
+
+/// The reader versions a source's entries were last read with: per layer (`type:<id>`, `metadata:<id>`), the highest
+/// version a scan of the source declared. A layer not listed was read at version 0.
+#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(crate = ::areyto_api::guatiao)]
+pub struct Readers {
+    /// By layer.
+    #[map(default)]
+    pub layers: Vec<ReaderSeen>,
+}
+
+/// One layer's reader version in [`Readers`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(crate = ::areyto_api::guatiao)]
+pub struct ReaderSeen {
+    /// `type:<id>` or `metadata:<id>`.
+    pub layer: String,
+    /// Its `reader_version`.
+    pub version: u32,
+}
+
+impl Readers {
+    /// The version `layer` was read at: 0 when it is not listed.
+    pub fn version(&self, layer: &str) -> u32 {
+        self.layers
+            .iter()
+            .find(|r| r.layer == layer)
+            .map_or(0, |r| r.version)
+    }
+
+    /// These readers with each of `current` raised to its version where that is higher; none is lowered, so a node
+    /// declaring an older reader leaves the record as a newer one wrote it.
+    fn raised(&self, current: &[Reader<'_>]) -> Readers {
+        let mut layers: BTreeMap<&str, u32> = self
+            .layers
+            .iter()
+            .map(|r| (r.layer.as_str(), r.version))
+            .collect();
+        for reader in current {
+            let kept = layers.entry(reader.layer.as_str()).or_default();
+            *kept = (*kept).max(reader.version);
+        }
+        Readers {
+            layers: layers
+                .into_iter()
+                .map(|(layer, version)| ReaderSeen {
+                    layer: layer.to_string(),
+                    version,
+                })
+                .collect(),
+        }
+    }
+}
+
+/// A provider that reads a library's entries, with the version it declares.
+struct Reader<'p> {
+    layer: String,
+    version: u32,
+    covers: Covers<'p>,
+}
+
+/// Which entries a reader covers.
+enum Covers<'p> {
+    /// A type: entries its name hints match (every entry when it has none) and those whose item it made.
+    Type(&'p ContentTypeInfo),
+    /// A metadata provider: entries whose item is of a type it covers.
+    Metadata(&'p MetadataInfo),
+}
+
+/// The readers of `library`'s entries that declare a version: its enabled types and the metadata providers its
+/// profile ranks.
+fn readers<'p>(providers: &'p Providers, library: &Library) -> Vec<Reader<'p>> {
+    let types = providers
+        .content_types
+        .iter()
+        .filter(|t| library.enables(&t.info.id))
+        .filter_map(|t| {
+            Some(Reader {
+                layer: names::source::of(names::source::TYPE, &t.info.id),
+                version: t.info.reader_version?,
+                covers: Covers::Type(&t.info),
+            })
+        });
+    let metadata = providers
+        .metadata
+        .iter()
+        .filter(|m| {
+            library
+                .metadata
+                .rank(&m.info.id, &m.info.location)
+                .is_some()
+        })
+        .filter_map(|m| {
+            Some(Reader {
+                layer: names::source::of(names::source::METADATA, &m.info.id),
+                version: m.info.reader_version?,
+                covers: Covers::Metadata(&m.info),
+            })
+        });
+    types.chain(metadata).collect()
+}
+
+/// The readers `source`'s entries were last read with; an unreadable record counts as none, so every declared
+/// reader reads its entries again and the record is written anew.
+fn readers_seen(store: &dyn Store, source: &str) -> Result<Readers> {
+    Ok(store
+        .setting(READERS, source)?
+        .and_then(|v| Readers::from_value(&v).ok())
+        .unwrap_or_default())
+}
+
+/// Whether an unchanged entry, of item `item`, is covered by one of the readers that `moved`.
+fn read_again(
+    store: &dyn Store,
+    moved: &[&Reader<'_>],
+    entry: &Entry,
+    item: Option<&str>,
+) -> Result<bool> {
+    // The item's content type, read once and only when a reader needs it.
+    let mut found: Option<Option<String>> = None;
+    let mut content_type = |store: &dyn Store| -> Result<Option<String>> {
+        if found.is_none() {
+            let of = match item {
+                Some(id) => store.item(id)?.map(|i| i.content_type),
+                None => None,
+            };
+            found = Some(of);
+        }
+        Ok(found.clone().flatten())
+    };
+    for reader in moved {
+        let covered = match reader.covers {
+            Covers::Type(t) => {
+                t.name_hints.is_empty()
+                    || t.name_hints.iter().any(|h| glob(h, &entry.name))
+                    || content_type(store)?.is_some_and(|c| c == t.id)
+            }
+            Covers::Metadata(m) => content_type(store)?.is_some_and(|c| pair::covers(m, &c)),
+        };
+        if covered {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn info(subject: &str, text: String) -> Notice {
+    Notice {
+        level: names::level::INFO.to_string(),
+        subject: Some(subject.to_string()),
+        text,
+    }
+}
+
 type TypeEntry = Registered<dyn ContentType, ContentTypeInfo>;
 
-/// Scans `library`'s sources into `store`.
+/// Scans `library`'s sources into `store`. A new, changed or returning entry is read; so is an unchanged one when a
+/// type or metadata provider covering it declares a `reader_version` above the one the source's entries were last
+/// read with. A source listed whole has the versions of its readers recorded ([`READERS`]), each raised and never
+/// lowered: a node declaring an older reader reads nothing again.
 ///
 /// # Errors
 ///
 /// When the store fails, or the library names a source not registered.
 pub fn scan(store: &mut dyn Store, providers: &Providers, library: &Library) -> Result<ScanReport> {
     let mut report = ScanReport::default();
+    let current = readers(providers, library);
     for source_id in &library.sources {
         let source = providers
             .source(source_id)
@@ -68,6 +233,28 @@ pub fn scan(store: &mut dyn Store, providers: &Providers, library: &Library) -> 
             .into_iter()
             .map(|e| (e.key.clone(), e))
             .collect();
+        let seen_readers = readers_seen(store, source_id)?;
+        let moved: Vec<&Reader<'_>> = current
+            .iter()
+            .filter(|r| r.version > seen_readers.version(&r.layer))
+            .collect();
+        // A source scanned for the first time has nothing to read again.
+        let told = if known.is_empty() {
+            &[][..]
+        } else {
+            &moved[..]
+        };
+        for reader in told {
+            report.notices.push(info(
+                source_id,
+                format!(
+                    "'{}' reads at version {}, this source's entries at {}: those it covers are read again",
+                    reader.layer,
+                    reader.version,
+                    seen_readers.version(&reader.layer)
+                ),
+            ));
+        }
         let mut folders: BTreeMap<&str, Vec<String>> = BTreeMap::new();
         for entry in listed.iter().filter(|e| !e.dir) {
             folders
@@ -86,7 +273,11 @@ pub fn scan(store: &mut dyn Store, providers: &Providers, library: &Library) -> 
                 .collect();
             seen.insert(entry.key.clone());
             let previous = known.get(&entry.key);
-            if previous.is_some_and(|p| p.stamp == entry.stamp && p.gone.is_none()) {
+            if let Some(p) = previous
+                && p.stamp == entry.stamp
+                && p.gone.is_none()
+                && !read_again(&*store, &moved, entry, p.item.as_deref())?
+            {
                 report.unchanged += 1;
                 continue;
             }
@@ -122,6 +313,10 @@ pub fn scan(store: &mut dyn Store, providers: &Providers, library: &Library) -> 
                 store.put_entry(&row)?;
                 report.gone += 1;
             }
+        }
+        let raised = seen_readers.raised(&current);
+        if raised != seen_readers {
+            store.put_setting(READERS, source_id, &raised.to_value()?)?;
         }
     }
     Ok(report)

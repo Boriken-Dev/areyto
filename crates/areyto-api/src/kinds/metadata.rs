@@ -92,6 +92,9 @@ pub struct MetadataInfo {
     /// Its own tables, which `Record::own` fills.
     #[map(default)]
     pub records: Vec<RecordDecl>,
+    /// The version of how it finds and reads, `None` being 0. Raising it makes the next scan read again the entries of
+    /// every item of a type it covers, those it found nothing for included.
+    pub reader_version: Option<u32>,
 }
 
 /// Metadata that exists for an item.

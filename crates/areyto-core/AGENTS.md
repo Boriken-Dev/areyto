@@ -393,6 +393,17 @@ changed: Vec<String>, unchanged, gone, unrecognised: usize, containers: Vec<Stri
 
 - Each source is walked whole and diffed with `entries` by key and stamp. An unchanged entry is skipped: no type is
   asked again, recognised or not. An entry no longer listed is marked gone; its item stays.
+- An unchanged entry is read again, as a changed one (its item in `changed`, or in `new` when it now has one), when
+  a reader covering it moved: a type or metadata provider declaring a `reader_version`
+  above the one the source's entries were last read with. A type covers the entries its `name_hints` match (all,
+  with none) and those whose item is of its type, so the entries it declined or failed on are read again; a metadata
+  provider covers the entries whose item is of a type it covers. Only the library's enabled types and the metadata
+  providers its profile ranks are readers. Each moved reader is an `info` notice on a source that had entries.
+- Readers are recorded per source after it was listed whole: the setting `scan::READERS` (`"scan_readers"`) under
+  the source's id holds `Readers { layers: Vec<ReaderSeen { layer, version: u32 }> }` (`Readers::version(layer)`, 0
+  when absent; an unreadable record counts as none). Each version is raised to the highest a scan declared and never
+  lowered, so a node declaring an older reader (a mixed fleet) reads nothing again. `None` is version 0: a provider
+  declaring none is no reader.
 - Recognising: every enabled type whose `name_hints` match the name (`glob`: `*`, `?`, case ignored) is asked, and a
   type with none always is; `head` holds the first 64 KiB (`access::HEAD`) when a hint matched, and `siblings` the
   names of the other entries in the same folder (the part of the key before its last `/`). Highest confidence

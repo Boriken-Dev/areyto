@@ -126,6 +126,7 @@ impl Metadata for Xattr {
     fn describe(&self) -> Result<MetadataInfo, ProviderError> {
         Ok(MetadataInfo {
             records: Vec::new(),
+            reader_version: None,
             id: ID.to_string(),
             title: "Extended attributes".to_string(),
             content_types: vec!["*".to_string()],

@@ -519,6 +519,7 @@ impl Metadata for Nfo {
     fn describe(&self) -> Result<MetadataInfo, ProviderError> {
         Ok(MetadataInfo {
             records: Vec::new(),
+            reader_version: None,
             id: ID.to_string(),
             title: "NFO files".to_string(),
             content_types: vec!["video/*".to_string()],

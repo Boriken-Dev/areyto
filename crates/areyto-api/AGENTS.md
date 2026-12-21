@@ -57,8 +57,10 @@ pub trait ContentType: Send + Sync {
 
 - `describe`: `ContentTypeInfo { id, title, icon: Option<IconRef>, item_kinds: Vec<ItemKindInfo>, facets:
   Vec<FacetDef>, vocabularies: Vec<String>, formats: Vec<String>, name_hints: Vec<String>, records:
-  Vec<RecordDecl> }` (the type's own tables, below). `ItemKindInfo { id, title,
-  icon, card: Option<String> (names::card), parent: Option<String>, shape: Shape, list_columns: Vec<String>, detail:
+  Vec<RecordDecl>, reader_version: Option<u32> }` (the type's own tables, below). `reader_version` (`None` is 0):
+  raise it with a change to `recognise` or `probe` that reads an entry differently, and the next scan reads again
+  every entry the type covers (its name hints match, or its item is of the type), the declined and failed included.
+  `ItemKindInfo { id, title, icon, card: Option<String> (names::card), parent: Option<String>, shape: Shape, list_columns: Vec<String>, detail:
   Vec<String>, selectors: Vec<SelectorDef> }`. Every item kind has a shape the core presents (`Shape::check` empty); a
   container's structure is `container`.
 - `recognise` is pure and cheap: no I/O beyond the `Probe { name, key, size, mime, head: Option<Bytes>, siblings }`.
@@ -78,7 +80,8 @@ pub trait ContentType: Send + Sync {
   bytes in the item's own format, for a type that cuts its format (a capture's matching frames); `item_kind` is the
   whole's. The suite checks every example of every declared kind, and that a checked value checks again to itself.
 - **Every slot is in the kind's table hash, defaulted ones too**: adding a slot to a kind refuses every extension
-  built before it at load.
+  built before it at load. A model field is not in it: a model grows by an `Option` field (`reader_version`
+  did) and extensions built before it keep loading.
 
 ## `areyto_metadata` (`kinds::metadata`)
 
@@ -94,7 +97,8 @@ pub trait Metadata: Send + Sync {
 ```
 
 - `MetadataInfo { id, title, content_types: Vec<String> ("*" for any), location (names::location), facets, writes,
-  artwork, sends_content, records: Vec<RecordDecl> }`; a record `read` answers carries its rows in `Record::own`. `Candidate { key, title, year: Option<i32>, confidence: u8, detail: Map }`. `Written {
+  artwork, sends_content, records: Vec<RecordDecl>, reader_version: Option<u32> }` (raised with a change to `find`
+  or `read`: the next scan reads again the entries of every item of a type it covers); a record `read` answers carries its rows in `Record::own`. `Candidate { key, title, year: Option<i32>, confidence: u8, detail: Map }`. `Written {
   keys, notices }`.
 - **A metadata provider never opens a path**: it reads and writes through `at`, which the core lends for the call and
   which answers `refused` when the library does not allow writing.

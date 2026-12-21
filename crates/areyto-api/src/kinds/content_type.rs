@@ -97,6 +97,9 @@ pub struct ContentTypeInfo {
     /// Its own tables, which `Probed::own` fills.
     #[map(default)]
     pub records: Vec<RecordDecl>,
+    /// The version of how it recognises and probes, `None` being 0. Raising it makes the next scan read again every
+    /// entry it covers (its name hints match, or it made the item), those it failed on or declined included.
+    pub reader_version: Option<u32>,
 }
 
 /// One kind of item of a content type.

@@ -52,6 +52,13 @@ pub struct MetaLink {
 
 type MetadataEntry = Registered<dyn Metadata, MetadataInfo>;
 
+/// Whether a metadata provider is asked about items of `content_type`.
+pub(crate) fn covers(info: &MetadataInfo, content_type: &str) -> bool {
+    info.content_types
+        .iter()
+        .any(|t| t == "*" || t == content_type)
+}
+
 /// The providers the profile uses for `item`'s type, most preferred first.
 fn ranked<'p>(
     providers: &'p Providers,
@@ -61,12 +68,7 @@ fn ranked<'p>(
     let mut found: Vec<(usize, &MetadataEntry)> = providers
         .metadata
         .iter()
-        .filter(|m| {
-            m.info
-                .content_types
-                .iter()
-                .any(|t| t == "*" || *t == item.content_type)
-        })
+        .filter(|m| covers(&m.info, &item.content_type))
         .filter_map(|m| {
             library
                 .metadata

@@ -351,6 +351,7 @@ impl Metadata for Exif {
     fn describe(&self) -> Result<MetadataInfo, ProviderError> {
         Ok(MetadataInfo {
             records: Vec::new(),
+            reader_version: None,
             id: EXIF_ID.to_string(),
             title: "EXIF".to_string(),
             content_types: vec![ID.to_string()],
