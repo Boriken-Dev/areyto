@@ -28,6 +28,7 @@ coqui-access-acl = { workspace = true }
 coqui-access-key = { workspace = true }
 coqui-access-kit = { workspace = true }
 coqui-access-password = { workspace = true }
+coqui-peer-tls = { workspace = true }
 base64 = { workspace = true }
 getrandom = { workspace = true }
 # The loader: the plugin host maps provider libraries.
@@ -38,6 +39,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
 tokio = { workspace = true }
+tokio-rustls = { workspace = true }
 tokio-stream = { workspace = true }
 tower = { workspace = true }
 tower-http = { workspace = true }
@@ -48,6 +50,8 @@ ureq = { workspace = true }
 areyto-api = { workspace = true, features = ["testing"] }
 # A schema of the test's own on the PostgreSQL server `AREYTO_TEST_POSTGRES_URL` names.
 coqui-db = { workspace = true, features = ["testing"] }
+# Certificates and keys made by the tests.
+coqui-peer-tls = { workspace = true, features = ["generate"] }
 areyto-kit = { workspace = true, features = ["capture"] }
 etherparse = { workspace = true }
 pmtiles = { workspace = true, features = ["write"] }

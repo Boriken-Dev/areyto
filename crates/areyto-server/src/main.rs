@@ -180,6 +180,7 @@ fn hold_alone(catalog: &Catalog, state: &std::path::Path) -> Result<std::fs::Fil
 const FOLLOW: Duration = Duration::from_secs(2);
 
 fn serve(loaded: &Loaded) -> Result<(), String> {
+    let tls = loaded.tls().map_err(|e| e.to_string())?;
     let state = loaded.state_dir();
     let opener = catalog(loaded)?;
     let mut store = opener.open()?;
@@ -238,8 +239,9 @@ fn serve(loaded: &Loaded) -> Result<(), String> {
             std::thread::park();
         }
     }
-    let running = Running::start_with_site(node, &loaded.config.server.listen, loaded.site())
-        .map_err(|e| format!("{}: {e}", loaded.config.server.listen))?;
+    let listen = &loaded.config.server.listen;
+    let running = Running::serve(node, listen, tls.as_ref(), loaded.site())
+        .map_err(|e| format!("{listen}: {e}"))?;
     println!("listening on {}", running.url());
     running.wait();
     Ok(())
@@ -416,18 +418,18 @@ fn main() -> ExitCode {
         }
     };
     let done = match cli.command {
-        Command::Check => {
+        Command::Check => loaded.tls().map_err(|e| e.to_string()).map(|tls| {
             let file = loaded
                 .file
                 .as_deref()
                 .map_or_else(|| "none".to_string(), |f| f.display().to_string());
             println!("config: {file}");
             println!("listen: {}", loaded.config.server.listen);
+            println!("tls: {}", if tls.is_some() { "yes" } else { "no" });
             println!("state: {}", loaded.state_dir().display());
             println!("catalog: {}", loaded.catalog().shown());
             println!("roles: {}", loaded.config.server.roles.join(", "));
-            Ok(())
-        }
+        }),
         Command::Serve => serve(&loaded),
         Command::Worker => work(&loaded),
         Command::Key {

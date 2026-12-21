@@ -41,6 +41,7 @@ use crate::forms::Group;
 use crate::negotiate::{Format, Model, answer, answer_with};
 use crate::node::{Audience, Happening, Kept, Node, SourceSetting, family};
 use crate::plugins::{PluginProvider, ScanSummary};
+use crate::tls::{Tls, TlsListener};
 
 extern crate alloc;
 
@@ -113,6 +114,17 @@ pub fn router_with_site(node: Shared, site: Option<std::path::PathBuf>) -> Route
         .route("/api/v1/tiles/{set}/{z}/{x}/{y}", get(tile))
         .route("/api/v1/events", get(events))
         .fallback(move |request: axum::extract::Request| site_or_no_route(site.clone(), request))
+        .layer(axum::middleware::from_fn(crate::negotiate::render))
+        .layer(axum::middleware::map_response(guarded))
+        .with_state(node)
+}
+
+/// The stream route alone, for the play targets of a node whose own listener speaks TLS: they read a ticket's URL on
+/// this machine, and need not trust the listener's certificate or reach it by a name it holds.
+fn stream_router(node: Shared) -> Router {
+    Router::new()
+        .route("/api/v1/items/{id}/stream", get(stream))
+        .fallback(no_route)
         .layer(axum::middleware::from_fn(crate::negotiate::render))
         .layer(axum::middleware::map_response(guarded))
         .with_state(node)
@@ -1472,7 +1484,8 @@ async fn relay(
 #[derive(Debug)]
 pub struct Running {
     addr: SocketAddr,
-    stop: Option<tokio::sync::oneshot::Sender<()>>,
+    tls: bool,
+    stop: Option<tokio::sync::watch::Sender<bool>>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -1483,17 +1496,42 @@ impl Running {
     ///
     /// When the runtime cannot start or the address cannot be bound.
     pub fn start(node: Shared, listen: &str) -> std::io::Result<Running> {
-        Running::start_with_site(node, listen, None)
+        Running::serve(node, listen, None, None)
     }
 
     /// [`Running::start`], serving the files of `site` beside the API ([`router_with_site`]).
     ///
     /// # Errors
     ///
-    /// When the runtime cannot start or the address cannot be bound.
+    /// As [`Running::start`].
     pub fn start_with_site(
         node: Shared,
         listen: &str,
+        site: Option<std::path::PathBuf>,
+    ) -> std::io::Result<Running> {
+        Running::serve(node, listen, None, site)
+    }
+
+    /// Serves `node` on `listen` over TLS, and its streams alone on a free loopback port over plain HTTP, which is
+    /// where the node's own play targets read them.
+    ///
+    /// # Errors
+    ///
+    /// As [`Running::start`].
+    pub fn start_tls(node: Shared, listen: &str, tls: &Tls) -> std::io::Result<Running> {
+        Running::serve(node, listen, Some(tls), None)
+    }
+
+    /// Serves `node` on `listen`, over TLS when `tls` is given (as [`Running::start_tls`]), with the files of `site`
+    /// beside the API when it is given (as [`Running::start_with_site`]).
+    ///
+    /// # Errors
+    ///
+    /// As [`Running::start`].
+    pub fn serve(
+        node: Shared,
+        listen: &str,
+        tls: Option<&Tls>,
         site: Option<std::path::PathBuf>,
     ) -> std::io::Result<Running> {
         let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -1511,20 +1549,45 @@ impl Running {
             }
             _ => addr,
         };
-        node.set_base(&format!("http://{reach}"));
-        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
-        let app = router_with_site(node, site);
-        let thread = std::thread::spawn(move || {
-            runtime.block_on(async move {
-                let _ = axum::serve(listener, app)
-                    .with_graceful_shutdown(async move {
-                        let _ = stopped.await;
-                    })
-                    .await;
-            });
-        });
+        let (stop, stopped) = tokio::sync::watch::channel(false);
+        // Stopped when told to, or when nobody is left to say so.
+        let until = move || {
+            let mut stopped = stopped.clone();
+            async move {
+                let _ = stopped.wait_for(|stop| *stop).await;
+            }
+        };
+        let app = router_with_site(Arc::clone(&node), site).into_make_service();
+        let thread = if let Some(tls) = tls {
+            let own = runtime.block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))?;
+            node.set_base(&format!("http://{}", own.local_addr()?));
+            node.set_served(&format!("https://{reach}"));
+            let streams = stream_router(node).into_make_service();
+            let listener = {
+                let _inside = runtime.enter();
+                TlsListener::new(listener, tls)?
+            };
+            std::thread::spawn(move || {
+                runtime.block_on(async move {
+                    let _ = tokio::join!(
+                        axum::serve(listener, app).with_graceful_shutdown(until()),
+                        axum::serve(own, streams).with_graceful_shutdown(until()),
+                    );
+                });
+            })
+        } else {
+            node.set_base(&format!("http://{reach}"));
+            std::thread::spawn(move || {
+                runtime.block_on(async move {
+                    let _ = axum::serve(listener, app)
+                        .with_graceful_shutdown(until())
+                        .await;
+                });
+            })
+        };
         Ok(Running {
             addr,
+            tls: tls.is_some(),
             stop: Some(stop),
             thread: Some(thread),
         })
@@ -1535,9 +1598,10 @@ impl Running {
         self.addr
     }
 
-    /// `http://<addr>`.
+    /// `http://<addr>`, or `https://<addr>` over TLS.
     pub fn url(&self) -> String {
-        format!("http://{}", self.addr)
+        let scheme = if self.tls { "https" } else { "http" };
+        format!("{scheme}://{}", self.addr)
     }
 
     /// Blocks until it stops.
@@ -1551,7 +1615,7 @@ impl Running {
 impl Drop for Running {
     fn drop(&mut self) {
         if let Some(stop) = self.stop.take() {
-            let _ = stop.send(());
+            let _ = stop.send(true);
         }
     }
 }

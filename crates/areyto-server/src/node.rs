@@ -235,6 +235,7 @@ pub struct Node {
     scanning: Mutex<()>,
     rebuilding: Mutex<()>,
     base: OnceLock<String>,
+    served: OnceLock<String>,
     public: OnceLock<String>,
     compute: Mutex<ComputeProfile>,
     identity: Mutex<(areyto_core::nodes::Node, Duration)>,
@@ -266,6 +267,7 @@ impl Node {
             scanning: Mutex::new(()),
             rebuilding: Mutex::new(()),
             base: OnceLock::new(),
+            served: OnceLock::new(),
             public: OnceLock::new(),
             compute: Mutex::new(ComputeProfile::default()),
             identity: Mutex::new((
@@ -619,11 +621,17 @@ impl Node {
     }
 
     /// The URL clients reach this node at, which the stream URLs it hands out start with:
-    /// `server.public_url`, else [`Node::base`].
+    /// `server.public_url`, else [`Node::set_served`]'s, else [`Node::base`].
     pub fn public_base(&self) -> &str {
         self.public
             .get()
+            .or_else(|| self.served.get())
             .map_or_else(|| self.base(), String::as_str)
+    }
+
+    /// Sets the listener's URL, once, for a node that reaches itself elsewhere (one whose listener speaks TLS).
+    pub fn set_served(&self, url: &str) {
+        let _ = self.served.set(url.trim_end_matches('/').to_string());
     }
 
     /// Sets [`Node::public_base`], once; later calls change nothing.

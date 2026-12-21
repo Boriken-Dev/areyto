@@ -103,6 +103,18 @@ pub struct Server {
     /// `index.html` answering any path it lacks; relative to the configuration file's folder.
     /// Default: none, and only the API answers.
     pub site: Option<String>,
+    /// TLS on `listen`; plain HTTP when absent.
+    pub tls: Option<Tls>,
+}
+
+/// `[server] tls`: PEM files, relative to the configuration file's folder.
+#[derive(Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(crate = ::areyto_api::guatiao, deny_unknown_fields)]
+pub struct Tls {
+    /// The server's certificate, then its intermediates.
+    pub certificate: String,
+    /// Its private key, which only its owner may read.
+    pub key: String,
 }
 
 impl Default for Server {
@@ -113,6 +125,7 @@ impl Default for Server {
             public_url: None,
             roles: crate::roles::ALL.iter().map(ToString::to_string).collect(),
             site: None,
+            tls: None,
         }
     }
 }
@@ -296,6 +309,23 @@ impl Loaded {
             .site
             .as_deref()
             .map(|dir| self.resolve(dir))
+    }
+
+    /// What the listener presents, read from the files `[server] tls` names; `None` for plain HTTP.
+    ///
+    /// # Errors
+    ///
+    /// A [`ConfigError`] naming the key and the file ([`crate::tls::Tls::read`]).
+    pub fn tls(&self) -> Result<Option<crate::tls::Tls>, ConfigError> {
+        self.config
+            .server
+            .tls
+            .as_ref()
+            .map(|tls| {
+                crate::tls::Tls::read(&self.resolve(&tls.certificate), &self.resolve(&tls.key))
+                    .map_err(|why| ConfigError(format!("`[server] tls`: {why}")))
+            })
+            .transpose()
     }
 
     /// The state directory: the file's, else the user's data directory's `areyto`.
