@@ -5,9 +5,9 @@
 mod support;
 
 use areyto_server::access::Access;
-use areyto_server::config::{self, Ldap};
+use areyto_server::config;
 use areyto_server::directory;
-use support::ldap::{BASE, Directory, Entry, SEARCH};
+use support::ldap::{BASE, Directory, Entry, SEARCH, accounts};
 
 const BEA: Entry = Entry {
     name: "bea",
@@ -15,30 +15,9 @@ const BEA: Entry = Entry {
     group: "readers",
 };
 
-fn settings(url: &str) -> Ldap {
-    Ldap {
-        url: url.to_owned(),
-        start_tls: false,
-        ca_file: None,
-        base: BASE.to_owned(),
-        bind: Some(SEARCH.0.to_owned()),
-        bind_password_file: None,
-        user_filter: None,
-        object_filter: None,
-        name_attribute: None,
-        group_attribute: None,
-        group_filter: None,
-        group_base: None,
-        nested_groups: false,
-        timeout_s: Some(5),
-    }
-}
-
 /// People and rights over `directory`, asked anew by every value (a lookup is kept for a few seconds).
 fn access(directory: &Directory) -> Access {
-    let accounts = directory::open(&settings(&directory.url()), None, Some(SEARCH.1.to_owned()))
-        .expect("a directory");
-    Access::in_memory().with_directory(accounts)
+    Access::in_memory().with_directory(accounts(&directory.url()))
 }
 
 #[test]
@@ -85,10 +64,7 @@ fn an_account_here_answers_for_its_name_and_the_directory_is_not_asked() {
         None
     );
     assert_eq!(access.by_person(&BEA.dn()).expect("asked"), None);
-    let keyed = Access::in_memory().with_directory(
-        directory::open(&settings(&directory.url()), None, Some(SEARCH.1.to_owned()))
-            .expect("a directory"),
-    );
+    let keyed = Access::in_memory().with_directory(accounts(&directory.url()));
     keyed.add_key("bea", &[]).expect("a key");
     let before = directory.binds_as(&BEA.dn());
     assert_eq!(keyed.by_password("bea", BEA.password).expect("asked"), None);
@@ -160,20 +136,21 @@ fn the_search_accounts_password_is_read_from_a_file_only_its_owner_opens() {
         ("bind_password = \"inline\"\n", "bind_password"),
         ("user_filter = \"not a filter\"\n", "filter"),
         ("ca_file = \"nowhere.pem\"\n", "nowhere.pem"),
+        ("bind_method = \"kerberos\"\n", "bind_method"),
+        ("timeout_s = 5\n", "timeout_s"),
     ] {
         let file = folder.file("other.cfg", format!("{text}{change}").as_bytes());
         let why = config::load(Some(&file))
             .and_then(|loaded| loaded.ldap().map(drop))
-            .expect_err("refused")
+            .err()
+            .unwrap_or_else(|| panic!("{change}: not refused"))
             .to_string();
         assert!(why.contains(says), "{change}: {why}");
         assert!(!why.contains("inline"), "{why}");
     }
-    let clear = directory::open(
-        &settings("ldap://directory.example.org"),
-        None,
-        Some(SEARCH.1.to_owned()),
-    )
-    .expect_err("a password in clear text");
+    let mut clear = support::ldap::settings("ldap://directory.example.org");
+    clear.set(directory::PASSWORD_FILE, "ldap.password");
+    let clear =
+        directory::open(&clear, |file| folder.0.join(file)).expect_err("a password in clear text");
     assert!(!clear.contains(SEARCH.1), "{clear}");
 }

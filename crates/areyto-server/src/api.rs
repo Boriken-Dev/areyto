@@ -1610,7 +1610,8 @@ impl Running {
                 let _ = stopped.wait_for(|stop| *stop).await;
             }
         };
-        let app = router_with_site(Arc::clone(&node), site).into_make_service_with_connect_info::<Peer>();
+        let app =
+            router_with_site(Arc::clone(&node), site).into_make_service_with_connect_info::<Peer>();
         let thread = if let Some(tls) = tls {
             let own = runtime.block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))?;
             node.set_base(&format!("http://{}", own.local_addr()?));

@@ -5,14 +5,14 @@
 mod support;
 
 use areyto_server::access::Access;
-use areyto_server::config::{self, Ldap};
+use areyto_server::config;
 use areyto_server::gate::Gate;
 use areyto_server::throttle::Limits;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use coqui_peer_tls::Identity;
 use serde_json::{Value, json};
-use support::ldap::{BASE, Directory, Entry, SEARCH};
+use support::ldap::{Directory, Entry};
 use support::{Answer, Lab};
 
 const INSIDE: &str = "10.1.2.3";
@@ -150,24 +150,7 @@ fn a_password_from_outside_is_refused_and_no_directory_is_asked() {
         group: "readers",
     };
     let directory = Directory::start(core::slice::from_ref(&bea));
-    let settings = Ldap {
-        url: directory.url(),
-        start_tls: false,
-        ca_file: None,
-        base: BASE.to_owned(),
-        bind: Some(SEARCH.0.to_owned()),
-        bind_password_file: None,
-        user_filter: None,
-        object_filter: None,
-        name_attribute: None,
-        group_attribute: None,
-        group_filter: None,
-        group_base: None,
-        nested_groups: false,
-        timeout_s: Some(5),
-    };
-    let accounts = areyto_server::directory::open(&settings, None, Some(SEARCH.1.to_owned()))
-        .expect("a directory");
+    let accounts = support::ldap::accounts(&directory.url());
     let lab = Lab::over(
         "remote-directory",
         Access::in_memory().with_directory(accounts),

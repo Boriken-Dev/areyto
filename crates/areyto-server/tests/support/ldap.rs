@@ -2,7 +2,7 @@
 //! holds, counting the binds made as each. No test asks a real directory.
 
 use alloc::sync::Arc;
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::io::{Read as _, Write as _};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::{Mutex, PoisonError};
@@ -14,6 +14,26 @@ extern crate alloc;
 pub const BASE: &str = "dc=example,dc=test";
 /// The search account and its password.
 pub const SEARCH: (&str, &str) = ("cn=search,dc=example,dc=test", "search-secret");
+
+/// `[access.ldap]` for the directory at `url`, searched as [`SEARCH`] with the password in `search.password`.
+pub fn settings(url: &str) -> areyto_api::guatiao::Map {
+    let mut settings = areyto_api::guatiao::Map::new();
+    settings.set("url", url);
+    settings.set("base", BASE);
+    settings.set("bind", SEARCH.0);
+    settings.set("bind_password_file", "search.password");
+    settings.set("timeout_seconds", 5_i64);
+    settings
+}
+
+/// The directory at `url` as [`settings`] name it, its search password read from a file only its owner opens.
+pub fn accounts(url: &str) -> coqui_access_ldap::LdapAccounts {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let folder = super::Folder::new(&format!("ldap-{}", NEXT.fetch_add(1, Ordering::Relaxed)));
+    let secret = folder.file("search.password", SEARCH.1.as_bytes());
+    super::mode(&secret, 0o600);
+    areyto_server::directory::open(&settings(url), |file| folder.0.join(file)).expect("a directory")
+}
 
 const BIND: u8 = 0x60;
 const SEARCH_REQUEST: u8 = 0x63;
