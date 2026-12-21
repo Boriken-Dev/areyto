@@ -70,12 +70,8 @@ pub struct Access { pub grants: Option<Vec<access::Grant>>,     // `[access]`; `
                     pub sign_in_s: Option<u64>,                  // how long a sign-in lasts; 12 h when absent
                     pub trusted_proxies: Vec<String>, pub client_address_header: Option<String>,
                     pub certificate_header: Option<String>, pub sign_in_rules: Option<Vec<gate::Rule>>,
-                    pub throttle: throttle::Limits, pub ldap: Option<Ldap> }
-pub struct Ldap { pub url: String, pub start_tls: bool, pub ca_file: Option<String>, pub base: String,
-                  pub bind: Option<String>, pub bind_password_file: Option<String>, pub user_filter: Option<String>,
-                  pub object_filter: Option<String>, pub name_attribute: Option<String>,
-                  pub group_attribute: Option<String>, pub group_filter: Option<String>,
-                  pub group_base: Option<String>, pub nested_groups: bool, pub timeout_s: Option<u32> /* 10 */ }
+                    pub throttle: throttle::Limits,
+                    pub ldap: Option<Map> }   // coqui-access-ldap's settings, read by `directory::open`
 impl Access { pub fn sign_in_lasts(&self) -> Duration; }          // sign_in_s, else node::SIGN_IN_LASTS
 pub enum Catalog { File(PathBuf), Location(String) }
 impl Catalog { pub fn location(&self) -> String; pub fn shown(&self) -> String /* password hidden */; }
@@ -129,9 +125,13 @@ pub fn default_state_dir() -> PathBuf;
   `certificate_header` (none: nobody signs in with a certificate; the proxy must delete it from what clients send).
 - `[[access.sign_in_rules]]`: `allow` (`password`, `certificate`, each alone), `networks`, `subjects`, `purposes`; see
   `gate`. `[access.throttle]`: see `throttle`. `Config::check` refuses what either will not take, naming the key.
-- `[access.ldap]`: a directory asked about names no account in the catalog has. `bind_password_file` is refused like a
-  key file when others can open it; an inline password is an unknown key; `bind` without it is refused; `ldap://` is
-  refused without `start_tls` unless the host is this machine.
+- `[access.ldap]`: a directory asked about names no account in the catalog has; its keys are coqui-access-ldap's
+  `LdapAccountsConfig` (`url`, `base`, `bind`, `bind_method`, `user_filter`, `nested_groups`, `timeout_seconds`, ...),
+  and a key it lacks is refused by name. Its `ca_file`, `client_cert` and `client_key` are taken from the file's
+  folder. The search account's password is never written there: `bind_password_file` names a file holding it, refused
+  like a key file when others can open it, and `bind_password` is refused. `bind_method = "gssapi"` (Kerberos as the
+  process: `KRB5_CLIENT_KTNAME`, `KRB5CCNAME`) needs a build with `--features coqui-access-ldap/gssapi`; without it
+  the provider refuses it. `ldap://` is refused without `start_tls` unless the host is this machine.
 - Relative paths are taken from the file's folder. `plugin_path` with none configured: `exe`'s folder, and its
   `plugins` folder when it exists. Default state directory: `$XDG_DATA_HOME`/`~/.local/share` or `%LOCALAPPDATA%`,
   then `areyto`.
@@ -199,8 +199,9 @@ pub mod throttle {
     impl Throttle { pub fn new(Limits) -> Throttle; pub fn succeeded(&self, &Try);
                     pub fn begin(&self, address: Option<IpAddr>, account: Option<&str>) -> Option<Try>; }
 }
-pub mod directory { pub fn open(&config::Ldap, ca_file: Option<String>, password: Option<String>)
-                        -> Result<LdapAccounts, String>; }
+pub mod directory { pub const PASSWORD_FILE: &str;   // "bind_password_file"
+                    pub fn open(settings: &Map, resolve: impl Fn(&str) -> PathBuf)
+                        -> Result<LdapAccounts, String>; }   // `[access.ldap]`; asks the directory nothing
 ```
 
 - A peer that is no trusted proxy is the client, its headers ignored. Behind one, the client is the last hop that is no

@@ -142,8 +142,22 @@ bind_password_file = "ldap.password"
 user_filter = "(&(sAMAccountName={name})(memberOf=cn=media,ou=groups,dc=example,dc=org))"
 ```
 
+- The keys are those of coqui-access's LDAP provider (`coqui-access-ldap`'s `LdapAccountsConfig`); a key it does not
+  take is refused by name. Files are taken from the folder `areyto.cfg` is in.
 - The search account (`bind`) finds the person under `base`; their password is then checked by signing in to the
   directory as them. Its own password is in a file only its owner may open, never in `areyto.cfg`.
+- On a host joined to Active Directory the search can bind as the host itself, with no password at all:
+
+  ```toml
+  [access.ldap]
+  url = "ldaps://dc1.ad.example.org"
+  ca_file = "tls/ad-ca.pem"
+  base = "dc=ad,dc=example,dc=org"
+  bind_method = "gssapi"          # Kerberos as the process: KRB5_CLIENT_KTNAME=/etc/krb5.keytab
+  ```
+
+  This needs a server built with `--features coqui-access-ldap/gssapi` (the Kerberos development files and libclang
+  on Unix), and a URL naming the directory server by the name Kerberos knows it by (or `server_fqdn`).
 - A plain `ldap://` URL is refused unless `start_tls = true`, except on this machine.
 - `user_filter` limits who signs in, as above. The groups a person has there are their groups here: grant rights to
   them (`areyto grant group:media read`). A directory group named `admin` holds every right on a new catalog.

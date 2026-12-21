@@ -228,7 +228,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - `areyto-server` serves TLS itself: `[server] tls = { certificate, key }`; a key file others can open is refused.
 - `areyto-server` takes a client's address and certificate from the headers of a trusted proxy, and from no other peer:
   `[access] trusted_proxies`, `client_address_header`, `certificate_header`.
-- People of an LDAP directory or Active Directory sign in with their password there: `[access.ldap]`.
+- People of an LDAP directory or Active Directory sign in with their password there: `[access.ldap]`, which takes
+  coqui-access-ldap's settings as they are (Kerberos for the search with `bind_method = "gssapi"` in a build with
+  `--features coqui-access-ldap/gssapi`), the search account's password only from `bind_password_file`.
 - Client certificates pinned to an account sign in: `POST /api/v1/sign-in/certificate`, `areyto certificate`, and
   `/api/v1/account/certificates` for a person's own; `GET /api/v1/certificates/waiting` lists those nobody pinned.
 - Sign-in rules by network, person and purpose (`[[access.sign_in_rules]]`), asked before a sign-in, after it and at each
