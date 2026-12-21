@@ -13,10 +13,6 @@ exclude = [".*", "*.local.*"]
 name = "areyto"
 path = "src/main.rs"
 
-[features]
-# A catalog on a PostgreSQL server (`[database] location = "postgres://..."`): several processes on one catalog.
-postgres = ["areyto-core/postgres"]
-
 [dependencies]
 anycfg = { workspace = true }
 areyto-api = { workspace = true }
