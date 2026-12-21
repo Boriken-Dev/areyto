@@ -323,9 +323,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - A query's terms on an item's own columns (`type`, `kind`, `temporality`, `structure`, `part`), in `all` or `not`,
   filter the items in one read rather than each joining the query as a set operation: `type:video -kind:episode`
   reads the items once instead of three times.
+- `areyto-core`'s text search and places are coqui-db's declared indexes, kept with every write: a text index of each
+  text value's words and a bounds index of each place's box, so the query has no SQL of its own left. The records
+  are version 4, which an older build refuses: opening an older catalog writes each facet value's words, builds both indexes from the rows and drops
+  `texts`, `text_rows`, `place_index`, `facet_values_text` and the view `effective`, taking over PostgreSQL's
+  `places_bounds` as it is (30,000 items and 45,000 texts: 3.3 s on SQLite).
+- A `text` term reads words the same way on both databases: runs of Unicode letters and digits, a phrase being its
+  words in a row, with accents and case ignored on both (each side decomposed, its non-spacing marks dropped, then
+  lower-cased by Unicode). On PostgreSQL `pelicula` now finds `película` and `naive` `naïve`, as on SQLite already;
+  on both, a decomposed accent matches a composed one and `istanbul` finds `İstanbul`. On PostgreSQL a path, an
+  address, a URL, a hyphenated word or a number with a point (`/music/a.mp3`, `user@example.com`, `foo-bar`, `3.14`,
+  `AC/DC`) is its words, so a part of it (`mp3`, `example`, `14`, `dc`) finds it, as on SQLite already; letters are
+  lower-cased by Unicode rather than the server's locale, and `x²` is the word `x²`, not `x`.
+- A place whose box runs west past the antimeridian (its west above its east) is kept on SQLite, where the R*Tree
+  refused it and with it the whole layer, and lies in no `within` box on either database (PostgreSQL found it in
+  the boxes holding the box between its two longitudes). A `within` side of `inf` or `-inf` lies past every place.
 
 ### Fixed
 
+- A person's rejection no longer removes the layer's other values of that facet from text search: the full-text
+  rows were kept per layer and facet, and a rejection dropped them all.
 - A provider's own table new to the catalog, or columns added to one, fill in for the items already catalogued:
   `records::register` clears the entries of a type's or a metadata provider's items so the next scan reads them
   again, and queues an enricher's done jobs again at idle priority, as a table made again did. A provider declaring

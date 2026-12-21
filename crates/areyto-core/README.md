@@ -30,8 +30,8 @@ the graph. Documentation:
   in `requires` order; a new model version queues reruns for idle time; exact duplicates by hash.
 - **Collections and playlists**: smart (a saved query) or manual collections, ordered playlists, each person's state
   of an item.
-- **SQLite or PostgreSQL**: SQLite built from source, with FTS5 for text and an R*Tree for places; or a PostgreSQL
-  server, with a `tsvector` for text and a `box` for places. Claims and leases keep the database's clock.
+- **SQLite or PostgreSQL**: SQLite built from source, or a PostgreSQL server; text values are found by their words
+  and places by their box through indexes coqui-db keeps, alike on both. Claims and leases keep the database's clock.
 
 ## Installation
 

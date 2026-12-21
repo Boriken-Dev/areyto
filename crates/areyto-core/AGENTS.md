@@ -6,7 +6,8 @@ documentation lives with the source at <https://github.com/Boriken-Dev/areyto>.
 
 Features: `sqlite` (default; SQLite bundled through `coqui-db` and `rusqlite` 0.41: built from source, FTS5 and R*Tree
 compiled in) and `postgres` (PostgreSQL through `coqui-db`'s `tokio-postgres`; nothing of it is built without the
-feature). MSRV: Rust 1.100. Depends on `areyto-api`, `coqui-db` (pinned by commit, with `records`) and `sha2` 0.10.
+feature). MSRV: Rust 1.100. Depends on `areyto-api`, `coqui-db` (pinned by commit, with `records`), `sha2` 0.10, and
+`unicode-normalization` and `unicode-properties` 0.1 (the text fold).
 
 Imports: the root re-exports `Item`, `PartOf`, `SqlStore`, `SqliteStore`, `Store`, `EntryRow`, `EventRow`, `QueryResult`, `FacetCount`,
 `LayerWrite`, `RecordTable`, `Declared`, and defines
@@ -167,36 +168,37 @@ pub trait Store: Send {
   connection (opening included); one made before nodes gains
   the `nodes` and `leases` tables and the jobs' `node` and `lease_until` columns when opened, and a catalog made
   before the schema was versioned opens as it is and gains the version table `catalog_version`. The schema is
-  version 7; a version 1 catalog (either database) gains `access_records` and `access_revisions` when opened, a
+  version 7; a version 1 catalog (either database) gains `access_records` and `access_revisions` when opened, and a
   version 2 catalog's events table keeps its event as bytes from then on, its rows (JSON text) dropped (PostgreSQL
-  keeps the id sequence), and a SQLite catalog older than version 4 gains `text_rows`, the full-text rows by item and
-  source, filled from its texts. A newer build's catalog is `Error::Database` (`SchemaNewer`).
+  keeps the id sequence). A newer build's catalog is `Error::Database` (`SchemaNewer`), and an older build refuses a
+  catalog whose records this one moved to version 4.
 - Layout: `items`, `entities`, `relations`, `places`, `facet_values`, `times`, `links`, `user_state`, `stale`,
   `members`, `leases`, `nodes`, `playlists`, `settings`, `facet_defs`, `access_records`, `access_revisions`, `entries`,
-  `audit`, `collections` and `jobs` are coqui-db records (their version, 2, under `areyto-catalog` in `coqui_db_schema`): each model's fields are typed
+  `audit`, `collections` and `jobs` are coqui-db records (their version, 4, under `areyto-catalog` in `coqui_db_schema`): each model's fields are typed
   columns, a nested field (a list, a struct, a map, a setting's or a person's record's open value) one column in the
   wire encoding, beside a `coqui_db_revision` column. An item's `shape`, `part_of` (with its `selector`) and `source`
   are a column per field (`shape_temporality`, `part_of_layer`, `source_key`, ...); a relation is
   `relations(id, item, source, relation_<field>...)` and a place `places(id, item, source, min_lat, max_lat, min_lon,
   max_lon, place_<field>...)`, `id` a number the database assigns in the order written, with an index on
-  `(item, source)`; a facet value is `facet_values(id, item, text, num, rejected, value_<field>...)` (`text` and `num`
-  what the query compares, `rejected` a person's rejection, `value_source` the layer or the person), indexed by
-  `(item, value_source)`, `(value_facet, num)`, the rejections by `(item, value_facet, text)` and the text by
-  `facet_values_text` (`(value_facet, text)` on SQLite, a hash of `text` on PostgreSQL), and the view `effective`
-  holds the values no rejection hides; a time is `times(id, item, time_<field>...)`, indexed by `(item, time_source)`
+  `(item, source)` and a bounds index of the box; a facet value is `facet_values(id, item, text, num, rejected,
+  value_<field>..., position, own, words)` (`text` and `num` what the query compares, `rejected` a person's rejection,
+  `value_source` the layer or the person, `words` a text value's words, empty for a number or a rejection), indexed
+  by `(item, value_source)`, `(value_facet, num)`, the rejections by `(item, value_facet, text)`, a hash index of
+  `text` and a text index of `words`, each declared on the table and kept by coqui-db with every write; a time is `times(id, item, time_<field>...)`, indexed by `(item, time_source)`
   and `time_start`. A job is `jobs(id, item, task, device, state, priority, attempts, model_version, reason,
   needs_<field>..., requires, node, lease_until)`, `id` its own field and the key the database assigns (SQLite
   `AUTOINCREMENT`, PostgreSQL identity, moved past an id given), indexed by `(state, priority)`, `(state,
   lease_until)` and `item`. Items are indexed by `hash` and by `parent`. The audit is keyed by an `id` outside the line, the
-  largest kept plus one. SQLite finds places through the R*Tree `place_index` (keyed by `places.id`), PostgreSQL
-  through the GiST index `places_bounds` of `box(point(min_lon, min_lat), point(max_lon, max_lat))`. `texts` (the
-  full-text rows: FTS5 with `text_rows` on SQLite, a `tsvector` with a GIN index on PostgreSQL) and `events` are
-  SQL, an event kept whole in the wire encoding. A record is `record_layers(item, layer)`, `layer_fields(item, layer,
+  largest kept plus one. `events` is SQL, an event kept whole in the wire encoding. A record is `record_layers(item, layer)`, `layer_fields(item, layer,
   position, field, list, value)`, `external_ids(item, layer, position, catalog, id, value)` (indexed by `(catalog,
   id)`), `people`, `layer_positions`, `artwork` and `layer_children`, each keyed by `(item, layer, position)`, and
   facet values with `position` and `own`; a provider's table is a coqui-db record schema of its own (version 1 and up
   under its name), keyed by `item` and its key. Opening a catalog older than version 7 decodes each row of `records`
-  (a record kept whole) into those rows once, in one transaction, and drops `records`. Opening a catalog older than version 6 copies each table it kept in SQL that is now a
+  (a record kept whole) into those rows once, in one transaction, and drops `records`. Opening a catalog whose
+  records are older than version 4 copies the facet values into themselves with their words, and coqui-db builds the
+  text and bounds indexes from the rows in place of `texts`, `text_rows`, `place_index`, `facet_values_text`, the view
+  `effective` and `places_bounds` (taken over as it is where it matches): one transaction, which holds the two tables
+  until it ends. Opening a catalog older than version 6 copies each table it kept in SQL that is now a
   record table into its columns in one transaction (`entries`, `access_revisions`, `stale`, `members` and `leases`,
   already columns, are copied as they are; relations, places, facet values and times keep their order by an id,
   SQLite's rowid or a number PostgreSQL gives the rows as the table holds them; jobs keep their ids, and new ids
@@ -256,9 +258,14 @@ pub trait Store: Send {
   `dialect() -> Dialect`, `compile_options() -> Result<Vec<String>>` (SQLite's; empty on PostgreSQL).
   `SqliteStore` is `SqlStore`'s other name. A database whose feature was not built is `Error::Database`
   (`Unsupported`).
-- On PostgreSQL every text column is `COLLATE "C"` (orders by byte, as SQLite), text search is a `tsvector` with the
-  `simple` configuration (no stemming; a phrase is the words in order, but its words split where PostgreSQL's parser
-  splits them, which keeps a path or an address whole, and accents count), and places a `box` with a GiST index.
+- On PostgreSQL every text column is `COLLATE "C"` (orders by byte, as SQLite).
+- `TEXT` finds the text values whose words hold the term's words in a row, in order, alike on both databases. Words
+  are runs of Unicode letters and digits after a fold of both the value and the term (canonical decomposition, its
+  non-spacing marks dropped, then `str::to_lowercase`), so accents and case are ignored: `pelicula` finds `película`,
+  `istanbul` `İstanbul`, a decomposed accent a composed one. No stemming, no prefix match. A path, an address or a
+  number with a point is its words, so `/music/a.mp3` is found by itself and by `mp3`, `AC/DC` by `dc`, `3.14` by
+  `14`; quotes and words such as `or` are only characters. A term with no letter or digit finds nothing; a number
+  value is not searched as text.
   `UNDER` compares bytes on both: the value itself, or text starting with it and `/`.
 
 ## Items and settings (`model`, root)
@@ -329,7 +336,7 @@ pub fn text::parse(source: &str) -> Result<Query>;
   `ToValue`, `FromValue` and `Schema`, so a query crosses as JSON.
 - `op`: `EQ` `=`, `NE` `!=` (has no value equal), `LT` `<`, `LE` `<=`, `GT` `>`, `GE` `>=` (numbers), `IN` (comma
   list), `UNDER` (the value or below it in a `/` hierarchy), `WITHIN` (`west,south,east,north` degrees: the place lies
-  wholly inside), `DURING` (`2026`, `2026-12`, `2026-12-05`, or `FROM..TO`: overlaps), `TEXT` (words, full-text),
+  wholly inside), `DURING` (`2026`, `2026-12`, `2026-12-05`, or `FROM..TO`: overlaps), `TEXT` (words in a row, as below),
   `EXISTS`. An unknown operator is `Error::Invalid`.
 - `field`: `TYPE` `type`, `KIND` `kind`, `TEMPORALITY`, `STRUCTURE` (the item's own); `ANY_TEXT` `*` (with `TEXT`);
   `ANY_TIME` `time` and `ANY_PLACE` `place`; `PART` `part`, the layer that made a part (`part exists` matches every
