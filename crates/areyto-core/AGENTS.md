@@ -146,8 +146,7 @@ pub trait Store: Send {
   then `Selector::start`, then a numeric key by number, then key.
   `remove_item` removes an item, its parts, and every row about it (values, texts, relations, times, places, records
   and the rows of every provider's table, its provider loaded or not,
-  links, stale marks, jobs, collection memberships, personal state). A catalog made before parts gains the
-  `part_layer` column when opened.
+  links, stale marks, jobs, collection memberships, personal state).
 - Settings are a server's records (libraries, sources' settings, profiles): one `Value` per family and id, kept
   as one column; the core reads none of them.
 - `put_job` inserts a job whose `id` is 0 and answers its id, else writes it under its id (never given to a later new
@@ -165,13 +164,11 @@ pub trait Store: Send {
   the database's clock in ms. `finish` writes the job as given, keeps its `node` and clears `lease_until`, only while `node` holds it.
   `hold_lease` renews for its holder and, with `take`, takes a free or lapsed lease.
 - A file catalog uses WAL, writes in IMMEDIATE transactions, and waits up to 10 s for a lock held by another
-  connection (opening included); one made before nodes gains
-  the `nodes` and `leases` tables and the jobs' `node` and `lease_until` columns when opened, and a catalog made
-  before the schema was versioned opens as it is and gains the version table `catalog_version`. The schema is
-  version 7; a version 1 catalog (either database) gains `access_records` and `access_revisions` when opened, and a
-  version 2 catalog's events table keeps its event as bytes from then on, its rows (JSON text) dropped (PostgreSQL
-  keeps the id sequence). A newer build's catalog is `Error::Database` (`SchemaNewer`), and an older build refuses a
-  catalog whose records this one moved to version 4.
+  connection (opening included). The schema is version 7 (`catalog_version`) and its records version 4, the oldest
+  this build opens: a catalog older than either, or one holding the catalog's tables with no version recorded, is
+  refused as it opens (`Error::Invalid`, saying to open it once with an areyto build of main at commit 7aeb3cb, the
+  last that upgrades it, then with this one) and left as it was. A newer build's catalog is `Error::Database`
+  (`SchemaNewer`).
 - Layout: `items`, `entities`, `relations`, `places`, `facet_values`, `times`, `links`, `user_state`, `stale`,
   `members`, `leases`, `nodes`, `playlists`, `settings`, `facet_defs`, `access_records`, `access_revisions`, `entries`,
   `audit`, `collections` and `jobs` are coqui-db records (their version, 4, under `areyto-catalog` in `coqui_db_schema`): each model's fields are typed
@@ -193,27 +190,13 @@ pub trait Store: Send {
   position, field, list, value)`, `external_ids(item, layer, position, catalog, id, value)` (indexed by `(catalog,
   id)`), `people`, `layer_positions`, `artwork` and `layer_children`, each keyed by `(item, layer, position)`, and
   facet values with `position` and `own`; a provider's table is a coqui-db record schema of its own (version 1 and up
-  under its name), keyed by `item` and its key. Opening a catalog older than version 7 decodes each row of `records`
-  (a record kept whole) into those rows once, in one transaction, and drops `records`. Opening a catalog whose
-  records are older than version 4 copies the facet values into themselves with their words, and coqui-db builds the
-  text and bounds indexes from the rows in place of `texts`, `text_rows`, `place_index`, `facet_values_text`, the view
-  `effective` and `places_bounds` (taken over as it is where it matches): one transaction, which holds the two tables
-  until it ends. Opening a catalog older than version 6 copies each table it kept in SQL that is now a
-  record table into its columns in one transaction (`entries`, `access_revisions`, `stale`, `members` and `leases`,
-  already columns, are copied as they are; relations, places, facet values and times keep their order by an id,
-  SQLite's rowid or a number PostgreSQL gives the rows as the table holds them; jobs keep their ids, and new ids
-  follow the largest): every row is decoded as its model,
-  and one that does not decode refuses the upgrade (`Error::Database`, naming the table and the field) with every
-  row kept; the SQL schema's step has already run then, so an older build refuses the catalog. A facet definition's
-  declaring type (`type_id`) is not kept. A whole number kept as a column holds at most `i64::MAX`: a person's
+  under its name), keyed by `item` and its key. A facet definition's declaring type (`type_id`) is not kept. A whole number kept as a column holds at most `i64::MAX`: a person's
   `position_ms` past it is refused (`Error::Database`), while a nested one (an anchor's, a shape's) keeps any `u64`.
   An instant reads back exactly, from 0000-01-01 to 9999-12-31, the years a `Timestamp` holds: one kept as a column
   (a time's `start` and `end`, a value's `at`, a person's `last_played`, an audit line's `at`) is coqui-db's
   `TimeSpec`, the column `<name>` of whole Unix seconds (floored, so before 1970 too) and `<name>_nsec` of the
   nanoseconds after them, compared, ordered and indexed as the pair; one nested (a track point's, a stream's
-  `start_wall`) is kept whole. SQL that reads one compares `(<name>, <name>_nsec)` as a row. A version 5 catalog's
-  audit times, kept as Unix seconds in a double, are copied into seconds and nanoseconds to the nearest microsecond,
-  and one outside those years refuses the upgrade (`Error::Database`, naming `audit` and `at`) with every row kept.
+  `start_wall`) is kept whole. SQL that reads one compares `(<name>, <name>_nsec)` as a row.
 - Events, for the processes sharing a catalog (inherent on `SqlStore`): `put_event<T: Walk + ?Sized>(audience: &str,
   event: &T) -> Result<i64>` keeps a row, the event in the wire encoding (`EventRow { id, audience, event: Value,
   at }`, `Debug, Clone, PartialEq`, `at` the database's clock in ms) and answers its

@@ -339,6 +339,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   refused it and with it the whole layer, and lies in no `within` box on either database (PostgreSQL found it in
   the boxes holding the box between its two longitudes). A `within` side of `inf` or `-inf` lies past every place.
 
+### Removed
+
+- Upgrades of catalogs older than 7: the oldest catalog `areyto-core` opens is catalog version 7 with its records at
+  version 4. An older one, or one recording no version, is refused (`Error::Invalid`) and left as it was; an areyto
+  build of main at commit 7aeb3cb upgrades it.
+
 ### Fixed
 
 - A person's rejection no longer removes the layer's other values of that facet from text search: the full-text

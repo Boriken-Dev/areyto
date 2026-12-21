@@ -45,6 +45,9 @@ areyto-core = { git = "https://github.com/Boriken-Dev/areyto" }
 | `sqlite` (default) | the catalog in a SQLite file or in memory |
 | `postgres` | the catalog on a PostgreSQL server: `SqlStore::connect("postgres://...", settings)` |
 
+The oldest catalog this opens is catalog version 7 with its records at version 4. An older one is refused and left
+as it was: open it once with an areyto build of main at commit 7aeb3cb, the last that upgrades it, then with this one.
+
 ## Quick start
 
 ```rust
