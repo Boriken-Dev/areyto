@@ -22,6 +22,8 @@ pub enum ApiError {
     Expired,
     /// 403: the sign-in method named is not offered to the caller.
     NotOffered(String),
+    /// 403: a request authorized by the cookie came from a page of another site, or one that does not say.
+    ForeignOrigin,
     /// 429: the caller failed to sign in too often.
     TooManyTries,
     /// 403: the person lacks the right named.
@@ -55,6 +57,9 @@ impl core::fmt::Display for ApiError {
             Self::NotOffered(method) => {
                 write!(f, "signing in with a {method} is not offered from here")
             }
+            Self::ForeignOrigin => {
+                f.write_str("the request's `Origin` is not `[server] public_url`'s")
+            }
             Self::TooManyTries => f.write_str("too many tries; wait a while"),
             Self::Forbidden(right) => write!(f, "needs the right `{right}`"),
             Self::NotFound(what) => write!(f, "no {what}"),
@@ -82,7 +87,7 @@ impl ApiError {
             Self::Unauthorized | Self::NoCertificate | Self::Unpinned | Self::Expired => {
                 StatusCode::UNAUTHORIZED
             }
-            Self::Forbidden(_) | Self::NotOffered(_) => StatusCode::FORBIDDEN,
+            Self::Forbidden(_) | Self::NotOffered(_) | Self::ForeignOrigin => StatusCode::FORBIDDEN,
             Self::TooManyTries => StatusCode::TOO_MANY_REQUESTS,
             Self::NotFound(_) => StatusCode::NOT_FOUND,
             Self::NotAcceptable => StatusCode::NOT_ACCEPTABLE,
@@ -95,7 +100,7 @@ impl ApiError {
 
     /// The stable code a client matches on: `bad_request`, `unauthorized`, `forbidden`, `not_found`,
     /// `not_acceptable`, `conflict`, `unsupported_media_type`, `provider_failed` or `internal`; and of signing in
-    /// `no_certificate`, `unpinned`, `expired`, `not_offered` or `too_many_tries`.
+    /// `no_certificate`, `unpinned`, `expired`, `not_offered`, `too_many_tries` or `foreign_origin`.
     pub fn code(&self) -> &'static str {
         match self {
             Self::BadRequest(_) => "bad_request",
@@ -104,6 +109,7 @@ impl ApiError {
             Self::Unpinned => "unpinned",
             Self::Expired => "expired",
             Self::NotOffered(_) => "not_offered",
+            Self::ForeignOrigin => "foreign_origin",
             Self::TooManyTries => "too_many_tries",
             Self::Forbidden(_) => "forbidden",
             Self::NotFound(_) => "not_found",

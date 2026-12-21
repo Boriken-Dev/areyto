@@ -218,6 +218,17 @@ pub const TASKS_KEPT: usize = 256;
 /// How long a sign-in lasts unless `[access] sign_in_s` says otherwise: twelve hours.
 pub const SIGN_IN_LASTS: Duration = Duration::from_secs(12 * 60 * 60);
 
+/// `url`'s scheme, host and port, lowercase, the scheme's own port left out.
+fn origin_of(url: &str) -> Option<String> {
+    let url: axum::http::Uri = url.parse().ok()?;
+    let (scheme, host) = (url.scheme_str()?, url.host()?);
+    let port = match (scheme, url.port_u16()) {
+        (_, None) | ("https", Some(443)) | ("http", Some(80)) => String::new(),
+        (_, Some(port)) => format!(":{port}"),
+    };
+    Some(format!("{scheme}://{host}{port}").to_ascii_lowercase())
+}
+
 /// What a sign-in was made with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Proof {
@@ -691,6 +702,11 @@ impl Node {
             .get()
             .or_else(|| self.served.get())
             .map_or_else(|| self.base(), String::as_str)
+    }
+
+    /// The origin (`https://media.example.org`) of `server.public_url`, as a browser writes it; `None` when none is set.
+    pub fn public_origin(&self) -> Option<String> {
+        origin_of(self.public.get()?)
     }
 
     /// Sets the listener's URL, once, for a node that reaches itself elsewhere (one whose listener speaks TLS).

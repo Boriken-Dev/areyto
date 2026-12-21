@@ -1,7 +1,8 @@
 //! The HTTP API under `/api/v1`: models in and out, in the format a request negotiates ([`crate::negotiate`]:
 //! JSON by default, Guatiao's wire encoding, YAML).
 //!
-//! Every route needs a person: `Authorization: Bearer <key>`. A stream also takes the ticket
+//! Every route but signing in needs a person: `Authorization: Bearer <key or sign-in token>`, or a sign-in's cookie from
+//! a page of the node's own. A stream also takes the ticket
 //! its URL carries (`?ticket=`), which is all a player or a play target holds. Bytes are proxied:
 //! a client never reaches a source. An item is named in a path by its ref ([`item_ref`]), and
 //! every refusal is a [`Refusal`](crate::error::Refusal), `{"error", "code"}`.
@@ -47,6 +48,7 @@ use crate::tls::{Tls, TlsListener};
 extern crate alloc;
 
 mod certificates;
+mod cookie;
 mod nodes;
 mod personal;
 mod records;
@@ -315,10 +317,12 @@ fn bearer(headers: &HeaderMap) -> Option<&str> {
         .map(str::trim)
 }
 
-/// What a request says of who sent it: the bearer token it carries, and where it came from.
+/// What a request says of who sent it: the token it carries, as its bearer or in the cookie, and where it came from.
 #[derive(Clone)]
 struct Asked {
     token: String,
+    /// Whether the token is the cookie's, read only when no `Authorization` came.
+    cookie: bool,
     caller: Caller,
 }
 
@@ -326,21 +330,34 @@ impl FromRequestParts<Shared> for Asked {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, node: &Shared) -> Result<Self, ApiError> {
-        let token = bearer(&parts.headers)
-            .ok_or(ApiError::Unauthorized)?
-            .to_string();
+        let cookie = !parts.headers.contains_key(header::AUTHORIZATION);
+        let token = if cookie {
+            cookie::token(parts, node)?
+        } else {
+            bearer(&parts.headers)
+                .ok_or(ApiError::Unauthorized)?
+                .to_string()
+        };
         let Ok(caller) = Caller::from_request_parts(parts, node).await;
-        Ok(Asked { token, caller })
+        Ok(Asked {
+            token,
+            cookie,
+            caller,
+        })
     }
 }
 
 /// The person a request's token names: a key's, wherever it is used from, or a sign-in's, as its account and the
 /// sign-in rules stand now.
 fn person_of(node: &Node, asked: &Asked) -> Result<Person, ApiError> {
-    let keyed = node
-        .access
-        .by_key(&asked.token)
-        .map_err(|e| ApiError::Internal(e.to_string()))?;
+    // The cookie holds a sign-in and nothing else.
+    let keyed = if asked.cookie {
+        None
+    } else {
+        node.access
+            .by_key(&asked.token)
+            .map_err(|e| ApiError::Internal(e.to_string()))?
+    };
     let who = match keyed {
         Some(who) => who,
         None => sign_in::resumed(node, &asked.token, &asked.caller)?,

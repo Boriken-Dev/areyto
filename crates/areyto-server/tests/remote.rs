@@ -411,3 +411,124 @@ fn a_refusal_takes_as_long_as_the_limits_say() {
         assert!(started.elapsed() >= core::time::Duration::from_secs(1));
     }
 }
+
+const SITE: &str = "https://media.example.org";
+const LIBRARIES: &str = "/api/v1/libraries";
+
+/// The one cookie `answer` sets, as the browser sends it back, and its attributes.
+fn cookie(answer: &Answer) -> (String, Vec<String>) {
+    let set = answer.header("set-cookie").expect("a cookie");
+    let mut parts = set.split("; ").map(ToOwned::to_owned);
+    (parts.next().expect("a pair"), parts.collect())
+}
+
+/// A sign-in by a page of the node's own, and the cookie it left.
+fn signed_page(lab: &Lab) -> String {
+    let body = json!({ "name": "ana", "password": PASSWORD });
+    let headers = [("X-Forwarded-For", INSIDE), ("Origin", SITE)];
+    let signed = lab.request("POST", "/api/v1/sign-in?cookie=true", None, &headers, &body);
+    let token = token(&signed);
+    let (pair, attributes) = cookie(&signed);
+    assert_eq!(pair, format!("__Host-areyto={token}"));
+    let wanted = [
+        "Max-Age=43200",
+        "Path=/",
+        "Secure",
+        "HttpOnly",
+        "SameSite=Strict",
+    ];
+    assert_eq!(attributes, wanted);
+    pair
+}
+
+#[test]
+fn a_page_signs_in_for_a_cookie_that_reads_and_changes_things_from_that_page_alone() {
+    let lab = lab("remote-cookie");
+    lab.node.set_public_url("https://Media.example.org:443/");
+    let cookie = signed_page(&lab);
+    let ask = |method: &str, path: &str, more: &[(&str, &str)]| {
+        let mut headers = vec![("X-Forwarded-For", INSIDE), ("Cookie", &*cookie)];
+        headers.extend(more);
+        lab.request(method, path, None, &headers, &Value::Null)
+    };
+    assert_eq!(ask("GET", LIBRARIES, &[]).status, 200);
+    let bad_bearer = ask("GET", LIBRARIES, &[("Authorization", "Bearer none")]);
+    refused(&bad_bearer, 401, "unauthorized");
+    let two = ask("GET", LIBRARIES, &[("Cookie", "__Host-areyto=other")]);
+    refused(&two, 401, "unauthorized");
+    for foreign in [
+        &[][..],
+        &[("Origin", "https://evil.example.org")],
+        &[("Origin", "null")],
+        &[("Origin", "http://media.example.org")],
+    ] {
+        refused(
+            &ask("DELETE", "/api/v1/sign-in", foreign),
+            403,
+            "foreign_origin",
+        );
+    }
+    let out = ask("DELETE", "/api/v1/sign-in", &[("Origin", SITE)]);
+    assert_eq!(out.status, 204, "{}", out.text());
+    let gone = out.header("set-cookie").expect("the cookie is taken back");
+    assert!(gone.starts_with("__Host-areyto=; Max-Age=0; "), "{gone}");
+    refused(&ask("GET", LIBRARIES, &[]), 401, "unauthorized");
+}
+
+#[test]
+fn a_cookie_is_set_for_a_page_of_the_nodes_own_and_holds_no_key() {
+    let lab = lab("remote-cookie-set");
+    let identity = certificate();
+    let people = &lab.node.access;
+    people
+        .pin("ana", &identity.fingerprint().canonical())
+        .expect("pinned");
+    let shown = header(&identity);
+    let route = "/api/v1/sign-in/certificate?cookie=true";
+    let ask = |origin: Option<&str>| {
+        let mut headers = vec![("X-Forwarded-For", OUTSIDE), ("X-Client-Cert", &*shown)];
+        headers.extend(origin.map(|origin| ("Origin", origin)));
+        lab.request("POST", route, None, &headers, &Value::Null)
+    };
+    refused(&ask(Some(SITE)), 403, "foreign_origin");
+    lab.node.set_public_url(SITE);
+    refused(&ask(None), 403, "foreign_origin");
+    refused(
+        &ask(Some("https://evil.example.org")),
+        403,
+        "foreign_origin",
+    );
+    let signed = ask(Some(SITE));
+    assert_eq!(
+        cookie(&signed).0,
+        format!("__Host-areyto={}", token(&signed))
+    );
+
+    let key = format!("__Host-areyto={}", lab.admin);
+    let headers = [("X-Forwarded-For", INSIDE), ("Cookie", &*key)];
+    let keyed = lab.request("GET", LIBRARIES, None, &headers, &Value::Null);
+    refused(&keyed, 401, "unauthorized");
+}
+
+#[test]
+fn the_event_socket_takes_the_cookie_from_the_nodes_own_page_alone() {
+    use tungstenite::client::IntoClientRequest as _;
+    let lab = lab("remote-cookie-events");
+    lab.node.set_public_url(SITE);
+    let cookie = signed_page(&lab);
+    let open = |origin: Option<&str>| {
+        let url = format!("ws://{}/api/v1/events", lab.server.addr());
+        let mut request = url.into_client_request().expect("a request");
+        let headers = request.headers_mut();
+        headers.insert("X-Forwarded-For", INSIDE.parse().expect("a header"));
+        headers.insert("Cookie", cookie.parse().expect("a header"));
+        if let Some(origin) = origin {
+            headers.insert("Origin", origin.parse().expect("a header"));
+        }
+        let stream = std::net::TcpStream::connect(lab.server.addr()).expect("a connection");
+        tungstenite::client(request, stream).is_ok()
+    };
+    assert!(open(Some(SITE)));
+    assert!(!open(None));
+    assert!(!open(Some("https://evil.example.org")));
+}

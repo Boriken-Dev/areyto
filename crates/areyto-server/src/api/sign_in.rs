@@ -5,17 +5,20 @@
 //! offered to the caller is refused before any account or directory hears of it. The token is a ticket signed with the
 //! catalog's key that names the account's id and how the sign-in was made, and lasts `[access] sign_in_s`. Each request
 //! looks the account up again and asks the rules again ([`resumed`]), so removing or disabling the account, removing
-//! the certificate's pin, or using a sign-in from where it would not be allowed ends it.
+//! the certificate's pin, or using a sign-in from where it would not be allowed ends it. With `?cookie=true` the token is
+//! also set as the browser's cookie ([`cookie`]).
 
 use core::net::IpAddr;
 use core::time::Duration;
 
 use areyto_api::guatiao::{FromValue, ToValue};
-use axum::http::StatusCode;
-use axum::response::IntoResponse as _;
+use axum::extract::Query as Params;
+use axum::extract::rejection::QueryRejection;
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{IntoResponse as _, Response};
 use coqui_access::{methods, purposes};
 
-use super::{Answer, ApiError, Asked, Model, Shared, State, answer, blocking, person_of};
+use super::{Answer, ApiError, Asked, Model, Shared, State, answer, blocking, cookie, person_of};
 use crate::access::{Judged, Who};
 use crate::caller::{Caller, Forwarded, Presented};
 use crate::gate::Gate;
@@ -59,6 +62,27 @@ struct SignedIn {
     seconds: u64,
     name: String,
     rights: Vec<String>,
+}
+
+/// A sign-in's query.
+#[derive(Debug, serde::Deserialize)]
+struct CookieParam {
+    /// Also set the token as the browser's cookie.
+    #[serde(default)]
+    cookie: bool,
+}
+
+/// Whether the caller wants the cookie, which only a page of the node's own may ask for.
+fn wanted(
+    node: &Node,
+    param: Result<Params<CookieParam>, QueryRejection>,
+    headers: &HeaderMap,
+) -> Result<bool, ApiError> {
+    let Params(CookieParam { cookie }) = param?;
+    if cookie {
+        cookie::from_own_page(node, headers)?;
+    }
+    Ok(cookie)
 }
 
 async fn offered(State(node): State<Shared>, caller: Caller) -> Answer {
@@ -137,31 +161,40 @@ pub(super) fn unasked(e: &impl core::fmt::Display) -> ApiError {
     ApiError::Internal("the accounts cannot be read".to_string())
 }
 
-/// The answer to a sign-in as `who`, by `proof`, lasting at most until `until` (seconds since the Unix epoch).
+/// The answer to a sign-in as `who`, by `proof`, lasting at most until `until` (seconds since the Unix epoch), its token
+/// set as the browser's cookie too when `cookie`.
 fn signed_in(
     node: &Node,
     who: Who,
     proof: &Proof,
     until: Option<i64>,
-) -> Result<SignedIn, ApiError> {
+    cookie: bool,
+) -> Result<Response, ApiError> {
     let most = until.map(|until| Duration::from_secs(u64::try_from(until - now()).unwrap_or(0)));
     let (token, lasts) = node.sign_in(&who.person, proof, most)?;
-    let rights = node.access.rights(&who);
-    Ok(SignedIn {
+    let set = cookie.then(|| cookie::set(&token, lasts));
+    let mut response = answer(SignedIn {
         token,
         seconds: lasts.as_secs(),
+        rights: node.access.rights(&who),
         name: who.name,
-        rights,
-    })
+    });
+    if let Some(set) = set {
+        response.headers_mut().insert(header::SET_COOKIE, set?);
+    }
+    Ok(response)
 }
 
 async fn with_password(
     State(node): State<Shared>,
     caller: Caller,
+    param: Result<Params<CookieParam>, QueryRejection>,
+    headers: HeaderMap,
     body: Result<Model<Credentials>, ApiError>,
 ) -> Answer {
     let gate = node.gate();
     offers(&gate, purposes::SIGN_IN, methods::PASSWORD, caller.address)?;
+    let cookie = wanted(&node, param, &headers)?;
     let Model(Credentials { name, password }) = body?;
     let judge = {
         let (node, gate, name) = (node.clone(), gate.clone(), name.clone());
@@ -184,13 +217,19 @@ async fn with_password(
         judge,
     )
     .await?;
-    blocking(move || Ok(answer(signed_in(&node, who, &Proof::Password, None)?))).await
+    blocking(move || signed_in(&node, who, &Proof::Password, None, cookie)).await
 }
 
-async fn with_certificate(State(node): State<Shared>, caller: Caller) -> Answer {
+async fn with_certificate(
+    State(node): State<Shared>,
+    caller: Caller,
+    param: Result<Params<CookieParam>, QueryRejection>,
+    headers: HeaderMap,
+) -> Answer {
     let gate = node.gate();
     let address = caller.address;
     offers(&gate, purposes::SIGN_IN, methods::CERTIFICATE, address)?;
+    let cookie = wanted(&node, param, &headers)?;
     let presented = certificate_of(&caller)?.clone();
     let until = presented.leaf.not_after;
     let proof = Proof::Certificate(presented.fingerprint());
@@ -209,7 +248,7 @@ async fn with_certificate(State(node): State<Shared>, caller: Caller) -> Answer 
         }
     };
     let who = tried(&gate, address, None, ApiError::Unpinned, judge).await?;
-    blocking(move || Ok(answer(signed_in(&node, who, &proof, Some(until))?))).await
+    blocking(move || signed_in(&node, who, &proof, Some(until), cookie)).await
 }
 
 /// Who a sign-in's token is, asked of the accounts and the rules as they stand; one the rules no longer allow is
@@ -250,7 +289,12 @@ async fn sign_out(State(node): State<Shared>, asked: Asked) -> Answer {
             ));
         }
         node.revoke_ticket(&asked.token);
-        Ok(StatusCode::NO_CONTENT.into_response())
+        let mut response = StatusCode::NO_CONTENT.into_response();
+        if asked.cookie {
+            let gone = cookie::set("", Duration::ZERO)?;
+            response.headers_mut().insert(header::SET_COOKIE, gone);
+        }
+        Ok(response)
     })
     .await
 }
