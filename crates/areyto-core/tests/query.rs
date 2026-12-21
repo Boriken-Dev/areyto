@@ -4,10 +4,10 @@
 mod common;
 
 use areyto_core::query::{Query, Term, op};
-use areyto_core::{SqlStore, Store};
+use areyto_core::{DbStore, Store};
 use common::*;
 
-fn catalog() -> SqlStore {
+fn catalog() -> DbStore {
     let mut s = store();
     add(&mut s, &["a", "b", "c", "d"]);
     s.put_item(&areyto_core::Item::new(

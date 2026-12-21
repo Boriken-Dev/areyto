@@ -6,7 +6,7 @@ mod common;
 use core::time::Duration;
 
 use areyto_api::guatiao::{Map, Value};
-use areyto_core::store::{Dialect, EVENTS_CHANNEL, Heard};
+use areyto_core::store::{EVENTS_CHANNEL, Heard};
 
 /// An event of `kind`, as the server sends one.
 fn event(kind: &str) -> Value {
@@ -70,10 +70,10 @@ fn old_events_are_pruned_and_ids_are_not_reused() {
 #[test]
 fn a_listener_hears_each_event_id_once_it_commits_on_postgresql() {
     let mut store = common::store();
-    if store.dialect() != Dialect::Postgres {
+    if !store.listens() {
         assert!(
             store.listen(&[EVENTS_CHANNEL]).is_err(),
-            "SQLite has no listener: one process holds its catalog"
+            "this database has no listener: one process holds its catalog"
         );
         eprintln!(
             "skipped: {} names no PostgreSQL server",
@@ -81,24 +81,43 @@ fn a_listener_hears_each_event_id_once_it_commits_on_postgresql() {
         );
         return;
     }
+    // The channel is the database's, and the other tests of this binary announce their first ids on it: these are
+    // numbered past them, so each can be told from theirs.
+    for _ in 0..20 {
+        store.put_event("everyone", &Map::new()).expect("kept");
+    }
     let listener = store.listen(&[EVENTS_CHANNEL]).expect("a listener");
-    let id = store.put_event("everyone", &Map::new()).expect("kept");
-    let wanted = id.to_string();
+    let ids: Vec<i64> = (0..5)
+        .map(|_| store.put_event("everyone", &Map::new()).expect("kept"))
+        .collect();
+    let mut heard: Vec<String> = Vec::new();
     let until = std::time::Instant::now() + Duration::from_secs(10);
-    // The channel is the database's: other tests' schemas announce on it too.
+    // Each id is waited for, then the listener is read a while longer for a second announcement of any.
+    let mut quiet = None;
     loop {
+        let all = ids.iter().all(|id| heard.contains(&id.to_string()));
         assert!(
             std::time::Instant::now() < until,
-            "event {id} was not announced"
+            "events {ids:?} were not all announced: {heard:?}"
         );
-        match listener
+        if all
+            && quiet.get_or_insert_with(std::time::Instant::now).elapsed() > Duration::from_secs(1)
+        {
+            break;
+        }
+        if let Some(Heard::Notification(n)) = listener
             .recv(Duration::from_millis(200))
             .expect("a listener")
+            && n.channel == EVENTS_CHANNEL
         {
-            Some(Heard::Notification(n)) if n.channel == EVENTS_CHANNEL && n.payload == wanted => {
-                break;
-            }
-            _ => {}
+            heard.push(n.payload);
         }
+    }
+    for id in ids {
+        let said = heard
+            .iter()
+            .filter(|payload| **payload == id.to_string())
+            .count();
+        assert_eq!(said, 1, "event {id} was announced {said} times: {heard:?}");
     }
 }

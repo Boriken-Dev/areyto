@@ -14,8 +14,7 @@ use std::time::Instant;
 
 use areyto_api::kinds::enricher::Enrichment;
 use areyto_core::query::{Query, Term, field, op};
-use areyto_core::store::Dialect;
-use areyto_core::{Item, PartOf, QueryResult, SqlStore, Store};
+use areyto_core::{DbStore, Item, PartOf, QueryResult, Store};
 use common::*;
 
 /// The items with values, written as parts of [`WHOLES`] wholes.
@@ -30,13 +29,23 @@ const YEARS: usize = 30;
 /// The items a list answers at once, as the server's page.
 const PAGE: usize = 100;
 
-/// How long a query may take on `dialect`: SQLite's bound, then PostgreSQL's.
-fn bound(dialect: Dialect, sqlite_ms: u64, postgres_ms: u64) -> Duration {
-    Duration::from_millis(if dialect == Dialect::Sqlite {
-        sqlite_ms
+/// How long a query may take: the bound of a catalog in a file or memory, then of one on a server, whichever this run
+/// uses.
+fn bound(alone_ms: u64, server_ms: u64) -> Duration {
+    Duration::from_millis(if postgres_url().is_some() {
+        server_ms
     } else {
-        postgres_ms
+        alone_ms
     })
+}
+
+/// Where this run keeps its catalogs, for the report.
+fn kept() -> &'static str {
+    if postgres_url().is_some() {
+        "a server"
+    } else {
+        "a file or memory"
+    }
 }
 
 fn id(n: usize) -> String {
@@ -69,7 +78,7 @@ fn valued(n: usize) -> (Item, Enrichment) {
 
 /// Items `0..ITEMS`, a whole's parts to a transaction: written one item at a time, a catalog on PostgreSQL commits
 /// ten thousand transactions, which a loaded disk makes minutes. Then the rejections.
-fn seed(s: &mut SqlStore) {
+fn seed(s: &mut DbStore) {
     let per_whole = ITEMS / WHOLES;
     for w in 0..WHOLES {
         let whole = format!("w{w:02}");
@@ -85,7 +94,7 @@ fn seed(s: &mut SqlStore) {
 }
 
 /// The query's answer and the fastest of three runs: a run slowed by a busy machine says nothing of the query.
-fn timed(s: &SqlStore, query: &Query) -> (QueryResult, Duration) {
+fn timed(s: &DbStore, query: &Query) -> (QueryResult, Duration) {
     let mut fastest = Duration::MAX;
     let mut answer = None;
     for _ in 0..3 {
@@ -110,16 +119,16 @@ fn n(count: usize) -> u64 {
 }
 
 /// Says what was measured, past the test harness's capture, which hides a passing test's output.
-fn report(s: &SqlStore, what: &str, took: Duration, bound: Duration) {
+fn report(what: &str, took: Duration, bound: Duration) {
     let _ = writeln!(
         std::io::stderr(),
-        "scale on {:?}, {ITEMS} items: {what} took {took:?} (bound {bound:?})",
-        s.dialect()
+        "scale on {}, {ITEMS} items: {what} took {took:?} (bound {bound:?})",
+        kept()
     );
 }
 
 /// The first page of `ids` as a list answers it, and the fastest of three reads of it.
-fn page(s: &SqlStore, ids: &[String]) -> Duration {
+fn page(s: &DbStore, ids: &[String]) -> Duration {
     let mut fastest = Duration::MAX;
     for _ in 0..3 {
         let started = Instant::now();
@@ -183,19 +192,14 @@ fn whole_catalog_queries_and_their_facet_counts_stay_far_below_quadratic() {
     assert_eq!(count(&in_mixed, "genre", "g1"), 0);
     assert_eq!(count(&in_mixed, "labels", "red fox"), n(expected));
 
-    let dialect = s.dialect();
     let bounds = [
-        ("the unfiltered query", unfiltered, bound(dialect, 700, 800)),
-        ("a page of its items", first_page, bound(dialect, 40, 1_500)),
-        ("a query by genre", by_genre, bound(dialect, 250, 250)),
-        (
-            "a query of all, any and not",
-            by_mixed,
-            bound(dialect, 1_800, 1_500),
-        ),
+        ("the unfiltered query", unfiltered, bound(700, 800)),
+        ("a page of its items", first_page, bound(40, 1_500)),
+        ("a query by genre", by_genre, bound(250, 250)),
+        ("a query of all, any and not", by_mixed, bound(1_800, 1_500)),
     ];
     for (what, took, bound) in bounds {
-        report(&s, what, took, bound);
+        report(what, took, bound);
     }
     for (what, took, bound) in bounds {
         assert!(took < bound, "{what}: {took:?}, past {bound:?}");
@@ -221,14 +225,14 @@ fn a_text_query_over_a_value_most_items_share_stays_far_below_quadratic() {
         count(&with_words, "genre", "g0"),
         n(ITEMS / GENRES) - rejected
     );
-    // SQLite has had no linear run to measure: it is held to PostgreSQL's bound.
-    let bound = bound(s.dialect(), 2_000, 2_000);
-    report(&s, "a text query", by_text, bound);
+    // A file has had no linear run to measure: it is held to a server's bound.
+    let bound = bound(2_000, 2_000);
+    report("a text query", by_text, bound);
     assert!(by_text < bound, "{by_text:?}, past {bound:?}");
 }
 
 /// The middle of `times` writes of one item's layer in `s`.
-fn layer_write(s: &mut SqlStore, item: &str, times: usize) -> Duration {
+fn layer_write(s: &mut DbStore, item: &str, times: usize) -> Duration {
     let mut took: Vec<Duration> = (0..times)
         .map(|round| {
             let layer = facets(vec![
@@ -260,8 +264,8 @@ fn writing_a_layer_costs_about_the_same_in_a_large_catalog_as_in_a_small_one() {
     let large = layer_write(&mut large, &id(0), 21);
     let _ = writeln!(
         std::io::stderr(),
-        "scale on {:?}: a layer written among {} items took {small:?}, among {ITEMS} {large:?}",
-        s.dialect(),
+        "scale on {}: a layer written among {} items took {small:?}, among {ITEMS} {large:?}",
+        kept(),
         ITEMS / 10,
     );
     assert!(

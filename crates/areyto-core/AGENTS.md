@@ -4,22 +4,21 @@ Header-file-style reference for the `areyto-core` crate: every public item with 
 so the crate can be used without reading its source. It ships inside the package and is self-contained. Development
 documentation lives with the source at <https://github.com/Boriken-Dev/areyto>.
 
-Features: `sqlite` (default; SQLite bundled through `coqui-db` and `rusqlite` 0.41: built from source, FTS5 and R*Tree
-compiled in) and `postgres` (PostgreSQL through `coqui-db`'s `tokio-postgres`; nothing of it is built without the
-feature). MSRV: Rust 1.100. Depends on `areyto-api`, `coqui-db` (pinned by commit, with `records`), `sha2` 0.10, and
-`unicode-normalization` and `unicode-properties` 0.1 (the text fold).
+No features: every database coqui-db supports is built, and the catalog's location says which one holds it. MSRV: Rust
+1.100. Depends on `areyto-api`, `coqui-db` (pinned by commit, with `records` and `databases`), `sha2` 0.10, and
+`unicode-normalization` and `unicode-properties` 0.1 (the text fold). The core writes no SQL and names no database.
 
-Imports: the root re-exports `Item`, `PartOf`, `SqlStore`, `SqliteStore`, `Store`, `EntryRow`, `EventRow`, `QueryResult`, `FacetCount`,
+Imports: the root re-exports `Item`, `PartOf`, `DbStore`, `Store`, `EntryRow`, `EventRow`, `QueryResult`, `FacetCount`,
 `LayerWrite`, `RecordTable`, `Declared`, and defines
 `Error`, `Result` and `Settings`. Public modules: `access`, `collections`, `entities`, `facets`, `geocode`, `hash`, `icon`, `jobs`,
 `lease`, `library`, `merge`, `model`, `nodes`, `pair`, `parts`, `places`, `playlists`, `profile`, `query` (with `query::text`), `records`, `registry`,
-`scan`, `state`, `store` (with `store::sql`, `store::sqlite`, `store::EVENTS_CHANNEL` (`"areyto_events"`), and coqui-db's
-`Dialect`, `Listener`, `Notification`, `Event` as `Heard` and `location::redact` as `redact`), `times`, `views`. The core names no content type: a test fails if its
+`scan`, `state`, `store` (with `store::db`, `store::EVENTS_CHANNEL` (`"areyto_events"`), and coqui-db's
+`Location`, `Listener`, `Notification` and `Event` as `Heard`), `times`, `views`. The core names no content type: a test fails if its
 source quotes one. It takes providers as the kinds' traits, never through a loader, and never opens a path.
 
 No `unsafe`: `#![forbid(unsafe_code)]`.
 
-## Store (`areyto_core::Store`, `store::sql::SqlStore`)
+## Store (`areyto_core::Store`, `store::db::DbStore`)
 
 ```rust
 pub trait Store: Send {
@@ -157,21 +156,22 @@ pub trait Store: Send {
   priority then oldest, whose `needs` `node` meets and none of whose `requires` is queued or running for its item
   (idle-priority ones only when `idle`), become `running`, held by `node.id` until now plus `lease`, `attempts` + 1
   (a lapsed run counts, so its re-claim shows 2). Each claim, renewal, finish and lease change is one write
-  transaction (IMMEDIATE on SQLite, READ COMMITTED on PostgreSQL), so connections to one catalog never claim a job
+  transaction (coqui-db's write), so connections to one catalog never claim a job
   twice: a job is written only over its row as read (by its revision), and writers of the jobs table queue on it from
   their first write, so of two claims one takes a job and the other passes it over; renewals, finishes and leases are
   written the same way, so of two takers one holds a lease. Times (`lease_until`, a lease's end, a node's `seen`) are
   the database's clock in ms. `finish` writes the job as given, keeps its `node` and clears `lease_until`, only while `node` holds it.
   `hold_lease` renews for its holder and, with `take`, takes a free or lapsed lease.
-- A file catalog uses WAL, writes in IMMEDIATE transactions, and waits up to 10 s for a lock held by another
-  connection (opening included). The schema is version 7 (`catalog_version`) and its records version 4, the oldest
-  this build opens: a catalog older than either, or one holding the catalog's tables with no version recorded, is
-  refused as it opens (`Error::Invalid`, saying to open it once with an areyto build of main at commit 03c5d7e, the
-  last that upgrades it, then with this one) and left as it was. A newer build's catalog is `Error::Database`
-  (`SchemaNewer`).
+- Waits on a lock are coqui-db's defaults (30 s for a busy file, 15 s for a lock), opening included. The records are
+  version 8 under `areyto-catalog` (version 8 keeps the events as records, copied from the table an older catalog
+  kept them in), and version 4 is the oldest this build opens: a catalog older than that, or one holding the
+  catalog's tables with no version recorded, is refused as it opens (`Error::Invalid`, saying to open it once with an
+  areyto build of main at commit 03c5d7e, the last that upgrades it, then with this one) and left as it was. A newer
+  build's catalog is `Error::Database` (`SchemaNewer`). A catalog an older build opened keeps its `catalog_version`
+  table, which nothing reads.
 - Layout: `items`, `entities`, `relations`, `places`, `facet_values`, `times`, `links`, `user_state`, `stale`,
   `members`, `leases`, `nodes`, `playlists`, `settings`, `facet_defs`, `access_records`, `access_revisions`, `entries`,
-  `audit`, `collections` and `jobs` are coqui-db records (their version, 4, under `areyto-catalog` in `coqui_db_schema`): each model's fields are typed
+  `audit`, `collections`, `jobs` and `events` are coqui-db records (their version, 8, under `areyto-catalog` in `coqui_db_schema`): each model's fields are typed
   columns, a nested field (a list, a struct, a map, a setting's or a person's record's open value) one column in the
   wire encoding, beside a `coqui_db_revision` column. An item's `shape`, `part_of` (with its `selector`) and `source`
   are a column per field (`shape_temporality`, `part_of_layer`, `source_key`, ...); a relation is
@@ -183,10 +183,10 @@ pub trait Store: Send {
   by `(item, value_source)`, `(value_facet, num)`, the rejections by `(item, value_facet, text)`, a hash index of
   `text` and a text index of `words`, each declared on the table and kept by coqui-db with every write; a time is `times(id, item, time_<field>...)`, indexed by `(item, time_source)`
   and `time_start`. A job is `jobs(id, item, task, device, state, priority, attempts, model_version, reason,
-  needs_<field>..., requires, node, lease_until)`, `id` its own field and the key the database assigns (SQLite
-  `AUTOINCREMENT`, PostgreSQL identity, moved past an id given), indexed by `(state, priority)`, `(state,
+  needs_<field>..., requires, node, lease_until)`, `id` its own field and the key the database assigns (never given
+  twice, moved past an id given), indexed by `(state, priority)`, `(state,
   lease_until)` and `item`. Items are indexed by `hash` and by `parent`. The audit is keyed by an `id` outside the line, the
-  largest kept plus one. `events` is SQL, an event kept whole in the wire encoding. A record is `record_layers(item, layer)`, `layer_fields(item, layer,
+  largest kept plus one. `events(id, audience, event, at)` keeps each event as the value it was sent as, `id` its own field and the key the database assigns, indexed by `at`. A record is `record_layers(item, layer)`, `layer_fields(item, layer,
   position, field, list, value)`, `external_ids(item, layer, position, catalog, id, value)` (indexed by `(catalog,
   id)`), `people`, `layer_positions`, `artwork` and `layer_children`, each keyed by `(item, layer, position)`, and
   facet values with `position` and `own`; a provider's table is a coqui-db record schema of its own (version 1 and up
@@ -196,17 +196,18 @@ pub trait Store: Send {
   (a time's `start` and `end`, a value's `at`, a person's `last_played`, an audit line's `at`) is coqui-db's
   `TimeSpec`, the column `<name>` of whole Unix seconds (floored, so before 1970 too) and `<name>_nsec` of the
   nanoseconds after them, compared, ordered and indexed as the pair; one nested (a track point's, a stream's
-  `start_wall`) is kept whole. SQL that reads one compares `(<name>, <name>_nsec)` as a row.
-- Events, for the processes sharing a catalog (inherent on `SqlStore`): `put_event<T: Walk + ?Sized>(audience: &str,
-  event: &T) -> Result<i64>` keeps a row, the event in the wire encoding (`EventRow { id, audience, event: Value,
-  at }`, `Debug, Clone, PartialEq`, `at` the database's clock in ms) and answers its
-  id from the database (SQLite `AUTOINCREMENT`, PostgreSQL identity: never reused after a prune; later events get
-  larger ids, though they may commit out of order); on PostgreSQL it `NOTIFY`s `EVENTS_CHANNEL` with the id in the
-  same transaction. `event(id)`, `events_after(after, limit)` (oldest first), `last_event()` (0 when none),
-  `prune_events(kept: Duration) -> Result<u64>` (rows older than `kept`). `listen(channels) -> Result<Listener>` is
-  coqui-db's: PostgreSQL only (`Unsupported` on SQLite); a channel is the whole database's, so other schemas' ids are
-  heard too. `add_setting` inserts only when absent: of connections adding one at once, exactly one wins.
-- People's records, for a server's keys, accounts and grants (inherent on `SqlStore`; the core never reads them):
+  `start_wall`) is kept whole. A reader outside the store compares `(<name>, <name>_nsec)` as a row.
+- Events, for the processes sharing a catalog (inherent on `DbStore`): `put_event<T: Walk + ?Sized>(audience: &str,
+  event: &T) -> Result<i64>` keeps a row (`EventRow { id, audience, event: Value, at }`, `Debug, Clone, PartialEq,
+  ToValue, FromValue, Schema`, `at` the database's clock in ms) and answers its id from the database (never reused,
+  after a prune or an upgrade of a catalog whose events were emptied; later events get larger ids, though they may
+  commit out of order); where `listens()` it announces the id on `EVENTS_CHANNEL` in the same transaction, once, at
+  commit. `event(id)`, `events_after(after, limit)` (oldest first), `last_event()` (0 when none),
+  `prune_events(kept: Duration) -> Result<u64>` (rows older than `kept`). `listens() -> bool` is coqui-db's: whether
+  the database announces to listeners, so several processes may share the catalog. `listen(channels) ->
+  Result<Listener>` is coqui-db's: `Unsupported` where `listens()` is false; a channel is the whole database's, so
+  other schemas' ids are heard too. `add_setting` inserts only when absent: of connections adding one at once, exactly one wins.
+- People's records, for a server's keys, accounts and grants (inherent on `DbStore`; the core never reads them):
   Guatiao values kept by kind and key (`access_records(kind, key, record)`, the record one column in the wire
   encoding), and a revision per kind (`access_revisions`) that starts at 0, grows by one with each write transaction
   that alters the kind, and never goes back.
@@ -215,7 +216,7 @@ pub trait Store: Send {
   pub struct AccessRecord { pub key: String, pub record: Value }
   pub struct AccessRecords { pub kind: String, pub revision: u64, pub records: Vec<AccessRecord> }   // by key
   pub enum AccessChange { Put { kind: String, key: String, record: Value }, Remove { kind: String, key: String } }
-  impl SqlStore {
+  impl DbStore {
       pub fn access_records(&self, kind: &str) -> Result<AccessRecords>;     // one read transaction
       pub fn access_revision(&self, kind: &str) -> Result<u64>;             // 0 when never written
       pub fn access_record(&self, kind: &str, key: &str) -> Result<Option<Value>>;
@@ -226,22 +227,19 @@ pub trait Store: Send {
   ```
 
   `update_access` is one write transaction: it first makes each kind's revision row if missing, which holds the
-  revisions table until the transaction ends (on PostgreSQL a write holds its table; SQLite's IMMEDIATE transaction
-  holds the database), so updates of any kinds queue there; then it reads every kind in `kinds` (in that order, for
+  revisions table until the transaction ends (a write holds its table, or the whole database where it must), so updates of any kinds queue there; then it reads every kind in `kinds` (in that order, for
   `decide`), writes the changes and moves the revision of each kind a change altered. No other `update_access` runs
   between the read and the write, so an insert when absent, or a key unique across several kinds, holds across
   connections and processes. A put of the record already there or a removal of nothing alters nothing. An `Err` from
   `decide` writes nothing; a change to a kind not in `kinds` is `Error::Invalid`, and so is a transaction the
-  database ran again after `decide` answered (records rerun one PostgreSQL ends for a deadlock, which these writes,
+  database ran again after `decide` answered (records rerun one the database ends for a deadlock, which these writes,
   always in one order, do not meet). The types are in `store`.
-- `SqlStore::connect(location: &str, settings) -> Result<SqlStore>` takes `sqlite:PATH`, `sqlite::memory:` or
-  `postgres://user:password@host:port/db?sslmode=...` (coqui-db's locations; `verify-full` by default);
-  `SqlStore::connect_with_password(location, password: Option<&str>, settings)` logs in with `password` when the
-  location names none; `SqlStore::open(path: &Path, settings)` (a SQLite file, created if missing), `SqlStore::in_memory(settings)`,
-  `dialect() -> Dialect`, `compile_options() -> Result<Vec<String>>` (SQLite's; empty on PostgreSQL).
-  `SqliteStore` is `SqlStore`'s other name. A database whose feature was not built is `Error::Database`
-  (`Unsupported`).
-- On PostgreSQL every text column is `COLLATE "C"` (orders by byte, as SQLite).
+- `DbStore::open(location: Location, settings) -> Result<DbStore>` opens the catalog in the database `location` names
+  (`coqui_db::Location`, re-exported as `store::Location`: `Location::file(path)`, `Location::memory()`, or
+  `Location::parse(text)` for any other it can name); `DbStore::open_with_password(location, password:
+  Option<&str>, settings)` logs in with `password` when the location names none; `DbStore::in_memory(settings)` is
+  `open(Location::memory(), ...)`; `listens() -> bool`. A location whose database cannot be reached is
+  `Error::Database`. Text columns order by byte on every database.
 - `TEXT` finds the text values whose words hold the term's words in a row, in order, alike on both databases. Words
   are runs of Unicode letters and digits after a fold of both the value and the term (canonical decomposition, its
   non-spacing marks dropped, then `str::to_lowercase`), so accents and case are ignored: `pelicula` finds `película`,
@@ -640,8 +638,8 @@ and `core::error::Error`; `Result<T>` is `Result<T, Error>`.
 
 - A `Store` is `Send`, not `Sync`: one connection, one caller at a time. Its calls block; async code calls them
   through `spawn_blocking`.
-- The tests run every suite on SQLite in memory, or on the PostgreSQL server `AREYTO_TEST_POSTGRES_URL` names (a
-  schema of each test's own); `tests/backends.rs` holds what differs and skips its PostgreSQL cases without it.
+- The tests run every suite on a database in memory, or on the server `AREYTO_TEST_POSTGRES_URL` names (a
+  schema of each test's own); `tests/backends.rs` holds what differs and skips its server cases without it.
 - `NE` matches items with no value for the facet as well.
 - Times and buckets are UTC; a time zone in a `TimeValue` is kept but not applied.
 - An item's id is built from its library, source and key: moving an entry to another key makes another item.

@@ -14,7 +14,7 @@ use areyto_api::testing::mocks::MockMetadata;
 use areyto_core::library::Library;
 use areyto_core::pair::{self, link_state};
 use areyto_core::registry::Providers;
-use areyto_core::{SqlStore, Store};
+use areyto_core::{DbStore, Store};
 use common::index::*;
 use common::store;
 
@@ -27,7 +27,7 @@ struct Fixture {
     src: areyto_api::testing::mocks::MemorySource,
     providers: Providers,
     library: Library,
-    store: SqlStore,
+    store: DbStore,
     writes: Arc<core::sync::atomic::AtomicUsize>,
 }
 

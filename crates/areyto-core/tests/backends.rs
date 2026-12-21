@@ -14,18 +14,17 @@ use std::sync::Barrier;
 use areyto_core::jobs::{Job, priority, state};
 use areyto_core::nodes::{Node, now_ms};
 use areyto_core::query::Query;
-use areyto_core::store::Dialect;
-use areyto_core::{Settings, SqlStore, Store, lease};
+use areyto_core::{DbStore, Settings, Store, lease};
 use common::*;
 use coqui_db::testing::TestSchema;
 use coqui_db::{Database, Location};
 
 const LEASE: Duration = Duration::from_secs(60);
 
-fn sqlite_at(path: &std::path::Path) -> Database {
-    let location =
-        Location::parse(&format!("sqlite://{}", path.display())).expect("a SQLite location");
-    Database::builder(location).open().expect("a database")
+fn database_at(path: &std::path::Path) -> Database {
+    Database::builder(Location::file(path))
+        .open()
+        .expect("a database")
 }
 
 /// A SQLite file of a test's own, whatever backend the run uses.
@@ -88,22 +87,31 @@ fn server(test: &str) -> Option<String> {
 #[test]
 fn a_catalog_file_is_in_wal() {
     let file = File::new("wal");
-    let mut s = SqlStore::open(&file.0, Settings::default()).expect("opened");
+    let mut s = DbStore::open(Location::file(&file.0), Settings::default()).expect("opened");
     s.put_item(&item("a")).expect("an item");
-    let mode = sqlite_at(&file.0)
+    let mode = database_at(&file.0)
         .read_one("PRAGMA journal_mode", &[])
         .expect("the journal mode");
     assert_eq!(mode[0].text(0).expect("text"), "wal");
 }
 
+/// A file location makes the catalog's file; a memory location is a catalog of its own, gone when its handles are.
 #[test]
-fn a_location_names_the_backend() {
+fn a_location_names_the_catalog() {
     let file = File::new("location");
-    let s = SqlStore::connect(&format!("sqlite:{}", file.0.display()), Settings::default())
-        .expect("a SQLite location");
-    assert_eq!(s.dialect(), Dialect::Sqlite);
-    assert!(SqlStore::connect("mysql://localhost/catalog", Settings::default()).is_err());
-    assert!(SqlStore::connect(&file.0.display().to_string(), Settings::default()).is_err());
+    let mut s = DbStore::open(Location::file(&file.0), Settings::default()).expect("a file");
+    s.put_item(&item("a")).expect("an item");
+    assert!(file.0.exists(), "the catalog's file was made");
+    let mut memory = DbStore::open(Location::memory(), Settings::default()).expect("memory");
+    assert!(
+        memory
+            .query(&Query::default())
+            .expect("a query")
+            .ids
+            .is_empty()
+    );
+    memory.put_item(&item("b")).expect("an item");
+    assert_eq!(s.query(&Query::default()).expect("a query").ids, ["a"]);
 }
 
 /// Connections opening one new catalog at once all succeed, and make its schema once.
@@ -150,8 +158,7 @@ fn postgres_connections_claiming_at_once_never_share_a_job() {
         return;
     };
     let schema = TestSchema::create(&url).expect("a test schema");
-    let open =
-        || SqlStore::connect(schema.location().as_str(), Settings::default()).expect("a store");
+    let open = || DbStore::open(schema.location(), Settings::default()).expect("a store");
     let mut s = open();
     for n in 0..200 {
         s.put_job(&queued(&format!("item-{n}"))).expect("a job");
@@ -215,9 +222,8 @@ fn postgres_connections_taking_the_leader_lease_at_once_leave_one_holder() {
         return;
     };
     let schema = TestSchema::create(&url).expect("a test schema");
-    let open =
-        || SqlStore::connect(schema.location().as_str(), Settings::default()).expect("a store");
-    let mut stores: Vec<SqlStore> = (0..6).map(|_| open()).collect();
+    let open = || DbStore::open(schema.location(), Settings::default()).expect("a store");
+    let mut stores: Vec<DbStore> = (0..6).map(|_| open()).collect();
     for round in 0..5 {
         let ready = Barrier::new(stores.len());
         let held: Vec<bool> = std::thread::scope(|scope| {
@@ -256,11 +262,7 @@ fn postgres_connections_taking_the_leader_lease_at_once_leave_one_holder() {
 /// The other suites' stores are on the backend this run chose: PostgreSQL when `AREYTO_TEST_POSTGRES_URL` is set.
 #[test]
 fn the_suites_run_on_the_backend_the_run_chose() {
-    let wanted = if postgres_url().is_some() {
-        Dialect::Postgres
-    } else {
-        Dialect::Sqlite
-    };
-    assert_eq!(store().dialect(), wanted);
-    assert_eq!(TempDb::new("chosen").open().dialect(), wanted);
+    let wanted = postgres_url().is_some();
+    assert_eq!(store().listens(), wanted);
+    assert_eq!(TempDb::new("chosen").open().listens(), wanted);
 }

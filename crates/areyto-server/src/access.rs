@@ -18,7 +18,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError, RwLock};
 
 use areyto_api::guatiao::{FromValue, Schema, ToValue};
 use areyto_core::store::{AccessChange, AccessRecords};
-use areyto_core::{Settings, SqlStore};
+use areyto_core::{DbStore, Settings};
 use coqui_access::guatiao::Status;
 use coqui_access::guatiao::library::ProviderError;
 use coqui_access::{
@@ -109,7 +109,7 @@ pub mod rights {
 }
 
 /// The kinds of record kept in the catalog's people's records
-/// ([`SqlStore::access_records`](areyto_core::SqlStore::access_records)).
+/// ([`DbStore::access_records`](areyto_core::DbStore::access_records)).
 pub mod kinds {
     /// Bearer keys (`coqui_access_key::KeyRecord`), by account name.
     pub const KEY: &str = "key";
@@ -158,7 +158,7 @@ impl fmt::Display for AccessError {
 impl core::error::Error for AccessError {}
 
 /// The catalog connection the tables and grants share: [`Access`] is used from many threads.
-type Shared = Arc<Mutex<SqlStore>>;
+type Shared = Arc<Mutex<DbStore>>;
 
 /// Bearer keys, password accounts, a directory's accounts, pinned certificates and catalog-wide grants.
 pub struct Access {
@@ -220,7 +220,7 @@ impl Access {
     /// # Errors
     ///
     /// When the records cannot be read or hold what is not valid, or `configured` names an unknown right or subject.
-    pub fn open(store: SqlStore, configured: Option<&[Grant]>) -> Result<Access, AccessError> {
+    pub fn open(store: DbStore, configured: Option<&[Grant]>) -> Result<Access, AccessError> {
         let store: Shared = Arc::new(Mutex::new(store));
         let key_table = Arc::new(CatalogTable::new(&store, kinds::KEY, &[kinds::PASSWORD]));
         let keys_table: Arc<dyn Table<KeyRecord>> = Arc::clone(&key_table) as _;
@@ -267,9 +267,9 @@ impl Access {
     ///
     /// # Panics
     ///
-    /// When SQLite cannot start in memory.
+    /// When the database cannot start in memory.
     pub fn in_memory() -> Access {
-        let store = SqlStore::in_memory(Settings::default()).expect("SQLite starts in memory");
+        let store = DbStore::in_memory(Settings::default()).expect("the database starts in memory");
         Access::open(store, None).expect("an empty catalog's records are valid")
     }
 
@@ -799,7 +799,7 @@ fn provider_error(what: &str, error: &ProviderError) -> AccessError {
     AccessError(format!("{what}: {error}"))
 }
 
-fn lock(store: &Shared) -> MutexGuard<'_, SqlStore> {
+fn lock(store: &Shared) -> MutexGuard<'_, DbStore> {
     store.lock().unwrap_or_else(PoisonError::into_inner)
 }
 

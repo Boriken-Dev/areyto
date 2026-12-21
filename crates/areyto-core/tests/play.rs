@@ -20,7 +20,7 @@ use areyto_api::testing::mocks::MockTarget;
 use areyto_api::{PlayEvents, PlaySession, PlayTarget, Source as _, names, needs};
 use areyto_core::play::{self, NEEDS_CONVERTER, Opening, PlayProfile};
 use areyto_core::registry::Providers;
-use areyto_core::{Error, Item, SqlStore, Store, parts};
+use areyto_core::{DbStore, Error, Item, Store, parts};
 use common::index::*;
 use common::store;
 
@@ -118,7 +118,7 @@ impl PlayTarget for Keeper {
 }
 
 struct World {
-    store: SqlStore,
+    store: DbStore,
     providers: Providers,
     clip: Item,
     requests: Arc<Mutex<Vec<PlayRequest>>>,

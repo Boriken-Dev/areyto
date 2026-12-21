@@ -7,7 +7,7 @@ use areyto_api::kinds::enricher::Enrichment;
 use areyto_api::names;
 use areyto_api::place::{BBox, Geometry, PlaceValue};
 use areyto_core::query::{Query, Term, op};
-use areyto_core::{SqlStore, Store};
+use areyto_core::{DbStore, Store};
 use common::*;
 
 const POINTS: usize = 1_000;
@@ -26,7 +26,7 @@ fn points() -> Vec<(f64, f64)> {
         .collect()
 }
 
-fn catalog() -> (SqlStore, Vec<(f64, f64)>) {
+fn catalog() -> (DbStore, Vec<(f64, f64)>) {
     let mut s = store();
     let points = points();
     for (i, (lat, lon)) in points.iter().enumerate() {

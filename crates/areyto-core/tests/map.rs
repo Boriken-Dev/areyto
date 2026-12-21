@@ -22,7 +22,7 @@ use areyto_core::places::{Line, cell};
 use areyto_core::profile::ComputeProfile;
 use areyto_core::query::{Query, Term, op};
 use areyto_core::times::unit;
-use areyto_core::{SqlStore, Store, geocode};
+use areyto_core::{DbStore, Store, geocode};
 use common::*;
 
 const SAN_JUAN: (f64, f64) = (18.4655, -66.1057);
@@ -55,7 +55,7 @@ fn talked(from: &str, to: &str, bytes: u64) -> Relation {
 }
 
 /// A capture from Brisbane to Cheney, with a private client beside it, as the dissector and GeoIP write it.
-fn capture(s: &mut SqlStore, id: &str, bytes: u64, at: &str, tag: &str) {
+fn capture(s: &mut DbStore, id: &str, bytes: u64, at: &str, tag: &str) {
     let dissected = Enrichment {
         facets: vec![text("tag", tag)],
         relations: vec![
@@ -79,7 +79,7 @@ fn capture(s: &mut SqlStore, id: &str, bytes: u64, at: &str, tag: &str) {
     s.write_layer(id, GEOIP, &located).expect("the places");
 }
 
-fn catalog() -> SqlStore {
+fn catalog() -> DbStore {
     let mut s = store();
     add(&mut s, &["photo", "cap1", "cap2", "note"]);
     let photo = Enrichment {
@@ -95,7 +95,7 @@ fn catalog() -> SqlStore {
 }
 
 /// The catalog and a third capture the dissector saw but GeoIP did not: its hosts are placed only by the others.
-fn with_unplaced() -> SqlStore {
+fn with_unplaced() -> DbStore {
     let mut s = catalog();
     add(&mut s, &["cap3"]);
     let dissected = Enrichment {

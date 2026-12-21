@@ -137,7 +137,7 @@ extern crate alloc;
 
 use alloc::sync::Arc;
 
-use areyto_core::{Settings, SqliteStore};
+use areyto_core::{DbStore, Settings};
 use areyto_kit::capture::{Frame, write};
 use areyto_server::access::Access;
 use areyto_server::api::Running;
@@ -268,7 +268,7 @@ impl Lab {
         let media = Folder::new(&format!("{name}-media"));
         let mut host = PluginHost::scan(core::slice::from_ref(&plugins.0));
         link(&mut host);
-        let store = SqliteStore::in_memory(Settings::default()).expect("a catalog");
+        let store = DbStore::in_memory(Settings::default()).expect("a catalog");
         let admin = access.add_key("admin", &["admin"]).expect("an admin key");
         let node = Arc::new(Node::new(store, host, access));
         let server = Running::start(Arc::clone(&node), "127.0.0.1:0").expect("a server");

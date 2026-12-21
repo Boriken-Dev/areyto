@@ -5,8 +5,7 @@ signature, contract and gotchas, and every HTTP route, so the server can be used
 inside the package and is self-contained. Development documentation lives with the source at
 <https://github.com/Boriken-Dev/areyto>.
 
-Feature `postgres` (off by default): a catalog on PostgreSQL, forwarding to `areyto-core/postgres`; without it a
-`postgres://` location is refused as unsupported when the catalog opens. MSRV: Rust 1.100. Depends on `areyto-api`, `areyto-core`, Guatiao (with its loader),
+No features: the catalog's database is the one its location names. MSRV: Rust 1.100. Depends on `areyto-api`, `areyto-core`, Guatiao (with its loader),
 `guatiao-serde`, `guatiao-intake`, coqui-access (`coqui-access`, `-acl`, `-key`, `-kit`,
 `-ldap`, `-mtls`, `-password`, `-signin`), coqui-peer-tls and tokio-rustls (the listener), coqui-net-acl, anycfg, axum 0.8,
 tokio, clap, serde (query strings), serde_json (JSON through guatiao-serde's bridge, the worker's client) and
@@ -44,12 +43,12 @@ name is refused ("there is no account named `NAME`"). `certificate` takes exactl
 unknown account, a pin another account holds, a fifth pin and a removal of what is not pinned. `records drop` of a table the catalog does not keep is refused
 ("there is no record table `TABLE`"); its rows and facet values go at once, the table when the catalog is next
 opened. A rotated or removed key is refused by every process on the catalog from its next request. A fresh catalog
-grants `group:admin` → `full`. The server writes no file but the catalog (and `serve`'s lock beside a SQLite one).
-`serve` on a database that cannot be shared by several processes (one without `LISTEN`; SQLite) holds `<file>.lock`
+grants `group:admin` → `full`. The server writes no file but the catalog (and `serve`'s lock beside a catalog file).
+`serve` on a database that cannot be shared by several processes (`DbStore::listens()` false) holds `<file>.lock`
 beside a catalog file, else `catalog.lock` in the state directory, while it runs; a second `serve` exits 1 with
 "another areyto serves this catalog (...); its database does not support several processes at once". In-process
-connections are not locked out. On
-PostgreSQL `serve` opens one connection for the node, one for people and rights, one for the leader lease, one to
+connections are not locked out. Where
+the database listens `serve` opens one connection for the node, one for people and rights, one for the leader lease, one to
 write events, and with `web` one to read them (plus a listener) and with `worker` one to run jobs. `docs/deploying.md` has the layouts.
 
 ## Configuration (`config`)
@@ -108,11 +107,12 @@ pub fn default_state_dir() -> PathBuf;
   answering a path it lacks; relative to the file's folder (`Loaded::site()`). Its answers carry a
   `Content-Security-Policy` that lets a page load only the node's own files and API (WebAssembly and inline styles
   allowed, for Flutter's engine); the API's carry none. Without it only the API answers.
-- `[database]`: `path` (SQLite, in the state directory; `database()`) or `location` (`sqlite:PATH`, a relative path
-  from the state directory, or `postgres://...`), never both (refused naming both); `catalog()` is
-  `File(database())` without a location. `password_file` (relative to the file's folder) is read and trimmed by
-  `database_password()` and passed to the connection when the location names no password; an unreadable file is an
-  error naming it. A location is shown only through `Catalog::shown` (coqui-db's redaction).
+- `[database]`: `path` (a file in the state directory; `database()`) or `location` (a coqui-db location; a relative
+  file is taken from the configuration file's folder), never both (refused naming both); `catalog() ->
+  Result<Location, ConfigError>` is `Location::file(database())` without a location, else the location read and made
+  relative to the file's folder (a location that does not parse is a `ConfigError`). `password_file` (relative to the
+  file's folder) is read and trimmed by `database_password()` and passed to the connection when the location names no
+  password; an unreadable file is an error naming it. A location is shown only through `Location::redacted`.
 - `[server] roles`: any of `roles::ALL` (`web`, `worker`); an unknown one is refused naming it and the known ones;
   none is refused.
 - `[access] grants`: absent, the grants are the catalog's; present (an empty list too), they are the grants, and
@@ -219,14 +219,14 @@ pub mod directory { pub const PASSWORD_FILE: &str;   // "bind_password_file"
 pub const WEB: &str = "web";   pub const WORKER: &str = "worker";   pub const ALL: [&str; 2];
 pub fn check(roles: &[String]) -> Result<(), String>;
 pub fn has(roles: &[String], role: &str) -> bool;
-pub fn work(node: Arc<Node>, store: SqlStore, idle: Duration) -> Result<(), String>;             // thread `areyto-worker`
+pub fn work(node: Arc<Node>, store: DbStore, idle: Duration) -> Result<(), String>;             // thread `areyto-worker`
 pub fn follow_settings(node: Arc<Node>, every: Duration) -> Result<(), String>;                  // thread `areyto-settings`
 ```
 
 - `work`: on its own connection, `node.refresh()`, then `node.scheduler().run(store, providers, idle_hours)`, the
   last true in the compute profile's idle hours (UTC), then sleeps the `idle` argument (`[worker] idle_s`,
   default 5 s); forever. Errors are logged.
-- `follow_settings`: `node.refresh()` every `every`; `serve` runs it (every 2 s) in a `web` process on PostgreSQL.
+- `follow_settings`: `node.refresh()` every `every`; `serve` runs it (every 2 s) in a `web` process on a database that listens.
 - A process without `worker` still scans: items are entered and jobs queued, none run (`Node::works`).
 
 ## Events across processes (`events`)
@@ -237,17 +237,17 @@ pub const PRUNED_EVERY: Duration;  // 10 min
 pub fn audience_text(&Audience) -> String;   // "everyone" | "managers" | "owner:<person>"
 pub fn audience_of(&str) -> Option<Audience>;
 pub struct Feed;   // a connection of its own that keeps events
-impl Feed { pub fn new(store: SqlStore) -> Feed;
+impl Feed { pub fn new(store: DbStore) -> Feed;
             pub fn publish(&self, audience: &Audience, event: &Happening) -> Result<i64, String>; }
-pub fn share(node: &Arc<Node>, writer: SqlStore, reader: Option<SqlStore>) -> Result<(), String>;
+pub fn share(node: &Arc<Node>, writer: DbStore, reader: Option<DbStore>) -> Result<(), String>;
 ```
 
-- `serve` calls `share` on PostgreSQL only (`reader` with `web`): `Node::send` then keeps each event through the feed
-  (`SqlStore::put_event`, the event in the wire encoding, which `NOTIFY`s `areyto_events` with the id in the same
+- `serve` calls `share` where the database listens only (`reader` with `web`): `Node::send` then keeps each event through the feed
+  (`DbStore::put_event`, the event in the wire encoding, which announces `areyto_events` with the id in the same
   transaction) and delivers nothing itself. The reader's thread (`areyto-events`) listens first, reads the last id,
   then delivers each announced row's value once, in the order heard, with `seq` = the row's id; on `Reconnected`/`Lagged` it reads every row above the last
   it delivered. Ids from other schemas on the channel are read and ignored. It prunes rows older than `KEPT`.
-- On SQLite nothing is shared: events are numbered from 1 in process, as before.
+- Where the database does not listen nothing is shared: events are numbered from 1 in process, as before.
 
 ## People and rights (`access`)
 
@@ -264,8 +264,8 @@ pub mod kinds { KEY = "key", PASSWORD = "password", CERTIFICATE = "certificate",
 pub fn check_grants(grants: &[Grant]) -> Result<(), String>;
 pub struct Access;   // Send + Sync; Debug shows no secret
 impl Access {
-    pub fn open(store: SqlStore, configured: Option<&[Grant]>) -> Result<Access, AccessError>;
-    pub fn in_memory() -> Access;   // its own SQLite catalog in memory
+    pub fn open(store: DbStore, configured: Option<&[Grant]>) -> Result<Access, AccessError>;
+    pub fn in_memory() -> Access;   // its own catalog in memory
     pub fn with_directory(self, LdapAccounts) -> Access;   // asked about names no account here has
     pub fn add_key(&self, name: &str, groups: &[&str]) -> Result<String, AccessError>;   // the key, once
     pub fn add_password(&self, name: &str, password: &str, groups: &[&str]) -> Result<(), AccessError>;
@@ -301,7 +301,7 @@ impl Access {
 - `open` keeps everything in the catalog `store` connects to, through that connection alone (behind a mutex):
   coqui-access-key's `KeyRecord`s under kind `key`, coqui-access-password's `AccountRecord`s under `password`, both
   keyed by account name, and grants under `grant`, keyed by subject; each is its Guatiao value
-  (`areyto_core::SqlStore::access_records`). Each use asks the kind's revision (one small read) and rereads the
+  (`areyto_core::DbStore::access_records`). Each use asks the kind's revision (one small read) and rereads the
   records only when it moved, so a key, a removal or a grant made by any process on the catalog counts at once.
   Every change is one `update_access` transaction.
 - A name is one account across keys and passwords: `add_key` and `add_password` are refused ("the account name

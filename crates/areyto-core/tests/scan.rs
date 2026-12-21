@@ -521,7 +521,7 @@ fn a_full_scan_reads_every_entry_once_and_the_next_reads_none() {
 }
 
 /// The readers recorded for the memory source.
-fn seen(s: &areyto_core::SqlStore) -> Readers {
+fn seen(s: &areyto_core::DbStore) -> Readers {
     let value = s
         .setting(scan::READERS, SOURCE)
         .expect("read")

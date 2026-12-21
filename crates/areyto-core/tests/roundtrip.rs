@@ -32,7 +32,7 @@ use areyto_core::query::{Query, Term, field, op};
 use areyto_core::registry::Providers;
 use areyto_core::state::UserState;
 use areyto_core::store::{AccessChange, EntryRow};
-use areyto_core::{Error, Item, LayerWrite, PartOf, SqlStore, Store, parts, times};
+use areyto_core::{DbStore, Error, Item, LayerWrite, PartOf, Store, parts, times};
 use common::*;
 
 /// A metadata provider's layer.
@@ -374,7 +374,7 @@ fn full_node(id: &str) -> Node {
     }
 }
 
-fn layer_of(store: &SqlStore, item: &str) -> Vec<FacetValue> {
+fn layer_of(store: &DbStore, item: &str) -> Vec<FacetValue> {
     store.values(item).expect("values")
 }
 

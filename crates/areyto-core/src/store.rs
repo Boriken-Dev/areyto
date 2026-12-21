@@ -1,20 +1,17 @@
 //! The store every part of the core reads and writes through.
 
+pub mod db;
 mod joined;
 mod layers;
 mod own;
-mod postgres;
-pub mod sql;
-pub mod sqlite;
 mod tables;
 
-pub use coqui_db::Dialect;
-/// A location with its password hidden, for logs and messages.
-pub use coqui_db::location::redact;
-/// What a listener hears ([`sql::SqlStore::listen`]): coqui-db's `Event`, `Listener` and `Notification`.
+/// Where a catalog is: coqui-db's location, made by `Location::file` or `Location::memory` or read from text.
+pub use coqui_db::Location;
+/// What a listener hears ([`db::DbStore::listen`]): coqui-db's `Event`, `Listener` and `Notification`.
 pub use coqui_db::{Event as Heard, Listener, Notification};
 
-/// The channel [`sql::SqlStore::put_event`] announces each event's id on, on PostgreSQL. A channel belongs to the
+/// The channel [`db::DbStore::put_event`] announces each event's id on, where the database listens. A channel belongs to the
 /// whole database, not to a schema.
 pub const EVENTS_CHANNEL: &str = "areyto_events";
 
@@ -80,7 +77,7 @@ pub struct EntryRow {
 }
 
 /// One of the records a server keeps of its people (keys, accounts, grants): a Guatiao value under a key, among the
-/// records of its kind ([`sql::SqlStore::access_records`]). The core never reads the value.
+/// records of its kind ([`db::DbStore::access_records`]). The core never reads the value.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AccessRecord {
     /// What identifies it among its kind's records.
@@ -100,7 +97,7 @@ pub struct AccessRecords {
     pub records: Vec<AccessRecord>,
 }
 
-/// A change [`sql::SqlStore::update_access`] makes to a kind it read.
+/// A change [`db::DbStore::update_access`] makes to a kind it read.
 #[derive(Debug, Clone, PartialEq)]
 pub enum AccessChange {
     /// Keeps `record` under `key`, replacing the one there.
@@ -185,8 +182,9 @@ pub struct Declared {
     pub rebuilt: Vec<String>,
 }
 
-/// An event kept for the processes sharing a catalog ([`sql::SqlStore::put_event`]).
-#[derive(Debug, Clone, PartialEq)]
+/// An event kept for the processes sharing a catalog ([`db::DbStore::put_event`]).
+#[derive(Debug, Clone, PartialEq, ToValue, FromValue, Schema)]
+#[map(crate = ::areyto_api::guatiao)]
 pub struct EventRow {
     /// Its id, from the database: later events have larger ids, though one may commit before a smaller one.
     pub id: i64,

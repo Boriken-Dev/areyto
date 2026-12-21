@@ -5,8 +5,8 @@
 //! [`api`] its HTTP API, [`tls`] its listener's certificate, [`caller`] who a request comes from and [`gate`] how
 //! they may sign in, [`negotiate`] the formats it speaks and [`health`] the routes a supervisor asks; [`records`]
 //! names providers' own tables as a person does; [`roles`]
-//! says what one process of a catalog does and [`events`] shares events between the processes of a PostgreSQL
-//! catalog; [`worker`] is a node with no catalog, working for a server over that API.
+//! says what one process of a catalog does and [`events`] shares events between the processes of a catalog whose database
+//! announces them; [`worker`] is a node with no catalog, working for a server over that API.
 
 #[cfg(doctest)]
 #[doc = include_str!("../README.md")]

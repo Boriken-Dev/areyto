@@ -5,8 +5,8 @@
 //! replaces only its own and a person's rejection hides a value whoever wrote it, and answers one [`Query`](query::Query)
 //! model for search, filters, smart collections, the map, the timeline and the graph.
 //!
-//! [`SqlStore`] is the store, on SQLite (the `sqlite` feature, the default) or PostgreSQL (the `postgres` feature),
-//! with a text index of text values' words and a bounds index of places; [`SqliteStore`] is its name on SQLite.
+//! [`DbStore`] is the store, on the database a coqui-db location names, kept through coqui-db's records alone, with a
+//! text index of text values' words and a bounds index of places.
 //!
 //! Items come from [`scan`](scan::scan): a library's sources listed and diffed, each entry recognised by the content
 //! type surest of it, paired with metadata by the library's profile ([`pair`]), and given jobs that a
@@ -53,8 +53,7 @@ use areyto_api::guatiao::{FromValue, Schema, ToValue};
 struct ReadmeDoctests;
 
 pub use model::{Item, PartOf};
-pub use store::sql::SqlStore;
-pub use store::sqlite::SqliteStore;
+pub use store::db::DbStore;
 pub use store::{
     Declared, EntryRow, EventRow, FacetCount, LayerWrite, QueryResult, RecordTable, Store,
 };

@@ -5,7 +5,7 @@ mod support;
 
 use core::time::Duration;
 
-use areyto_core::{Settings, SqlStore, Store as _};
+use areyto_core::{DbStore, Settings, Store as _};
 use areyto_server::access::Access;
 use areyto_server::node::Node;
 use areyto_server::plugins::PluginHost;
@@ -18,7 +18,7 @@ fn two_nodes(folder: &support::Folder) -> (Node, Node) {
     let file = folder.0.join("catalog.db");
     let open = || {
         Node::new(
-            SqlStore::open(&file, Settings::default()).expect("a catalog"),
+            DbStore::open(coqui_db::Location::file(&file), Settings::default()).expect("a catalog"),
             PluginHost::scan(&[]),
             Access::in_memory(),
         )

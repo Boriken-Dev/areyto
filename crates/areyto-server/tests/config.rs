@@ -260,8 +260,8 @@ key_file = "worker.key"
 }
 
 #[test]
-fn a_location_names_the_catalog_and_a_sqlite_one_is_a_file_in_the_state_directory() {
-    use areyto_server::config::Catalog;
+fn a_location_names_the_catalog_and_a_relative_file_is_beside_the_configuration() {
+    use areyto_core::store::Location;
     let folder = Folder::new("location");
     let file = folder.file(
         "areyto.cfg",
@@ -269,20 +269,24 @@ fn a_location_names_the_catalog_and_a_sqlite_one_is_a_file_in_the_state_director
     );
     let loaded = config::load(Some(&file)).expect("loaded");
     assert_eq!(
-        loaded.catalog(),
-        Catalog::File(folder.0.join("state").join("lab.db"))
+        loaded.catalog().expect("a location").file_path(),
+        Some(folder.0.join("lab.db").as_path())
     );
     let file = folder.file(
         "pg.cfg",
         "[database]\nlocation = \"postgres://areyto:hunter2@db.lan:5432/areyto\"\n",
     );
     let loaded = config::load(Some(&file)).expect("loaded");
-    let catalog = loaded.catalog();
+    let catalog = loaded.catalog().expect("a location");
     assert_eq!(
         catalog,
-        Catalog::Location("postgres://areyto:hunter2@db.lan:5432/areyto".to_string())
+        Location::parse("postgres://areyto:hunter2@db.lan:5432/areyto").expect("a location")
     );
-    assert!(!catalog.shown().contains("hunter2"), "{}", catalog.shown());
+    assert!(
+        !catalog.redacted().contains("hunter2"),
+        "{}",
+        catalog.redacted()
+    );
     let (ok, text) = check(&["--config", file.to_str().expect("UTF-8"), "check"], None);
     assert!(ok, "{text}");
     assert!(
@@ -290,8 +294,25 @@ fn a_location_names_the_catalog_and_a_sqlite_one_is_a_file_in_the_state_director
         "{text}"
     );
     assert_eq!(
-        Loaded::default().catalog(),
-        Catalog::File(Loaded::default().database())
+        Loaded::default()
+            .catalog()
+            .expect("the default")
+            .file_path(),
+        Some(Loaded::default().database().as_path())
+    );
+}
+
+#[test]
+fn a_path_names_a_file_in_the_state_directory() {
+    let folder = Folder::new("path");
+    let file = folder.file(
+        "areyto.cfg",
+        "[server]\nstate_dir = \"state\"\n\n[database]\npath = \"lab.db\"\n",
+    );
+    let loaded = config::load(Some(&file)).expect("loaded");
+    assert_eq!(
+        loaded.catalog().expect("a path").file_path(),
+        Some(folder.0.join("state").join("lab.db").as_path())
     );
 }
 

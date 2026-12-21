@@ -14,7 +14,7 @@ use areyto_api::{ByteStream, ContentType, names};
 use areyto_content_audio::{Audio, AudioFile, Container, FILE_RECORD, kind, sniff};
 use areyto_core::library::Library;
 use areyto_core::registry::Providers;
-use areyto_core::{SqliteStore, Store};
+use areyto_core::{DbStore, Store};
 use areyto_metadata_cue::Cue;
 use mp4_atom::{
     Audio as AudioEntry, Chpl, ChplEntry, Codec, Encode, Esds, FixedPoint, Ftyp, Hdlr, Mdhd, Mdia,
@@ -642,7 +642,7 @@ impl WithValue for Selector {
 }
 
 /// A scan of a FLAC with its cue sheet beside it, by the audio type and the cue provider.
-fn scanned(files: &[(&str, &[u8])]) -> (SqliteStore, String) {
+fn scanned(files: &[(&str, &[u8])]) -> (DbStore, String) {
     let source = MemorySource::with_files(files.iter().copied());
     let mut providers = Providers::default();
     providers
@@ -652,7 +652,7 @@ fn scanned(files: &[(&str, &[u8])]) -> (SqliteStore, String) {
         .add_content_type(Arc::new(Audio), 0)
         .expect("the type");
     providers.add_metadata(Arc::new(Cue)).expect("the sheets");
-    let mut store = SqliteStore::in_memory(areyto_core::Settings::default()).expect("a store");
+    let mut store = DbStore::in_memory(areyto_core::Settings::default()).expect("a store");
     // As a server does once its providers are loaded.
     areyto_core::records::register(&mut store, &providers).expect("the tables");
     areyto_core::scan::scan(&mut store, &providers, &Library::new("music", &["disk"]))

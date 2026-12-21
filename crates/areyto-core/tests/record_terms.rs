@@ -7,7 +7,7 @@ mod common;
 use areyto_api::guatiao::{FromValue, Schema, ToValue};
 use areyto_api::models::{OwnRows, Record, RecordDecl};
 use areyto_core::query::{Query, Term, field, op, text};
-use areyto_core::{Error, LayerWrite, SqlStore, Store};
+use areyto_core::{DbStore, Error, LayerWrite, Store};
 use common::*;
 
 const TYPE: &str = "type:mock";
@@ -39,7 +39,7 @@ fn shot(width: u32, ratio: f64, lens: &str, raw: bool) -> Shot {
 }
 
 /// Items `a`, `b`, `c` with a shot each and `d` with none.
-fn shots() -> SqlStore {
+fn shots() -> DbStore {
     let mut s = store();
     add(&mut s, &["a", "b", "c", "d"]);
     let decl = RecordDecl::of::<Shot>("shot").expect("a schema");
@@ -70,13 +70,13 @@ fn shots() -> SqlStore {
     s
 }
 
-fn ids(s: &SqlStore, q: &str) -> Vec<String> {
+fn ids(s: &DbStore, q: &str) -> Vec<String> {
     s.query(&text::parse(q).expect("a query"))
         .unwrap_or_else(|e| panic!("{q}: {e}"))
         .ids
 }
 
-fn refusal(s: &SqlStore, q: &str) -> String {
+fn refusal(s: &DbStore, q: &str) -> String {
     match s.query(&text::parse(q).expect("a query")) {
         Err(Error::Invalid(why)) => why,
         other => panic!("{q}: refused as invalid, not {other:?}"),

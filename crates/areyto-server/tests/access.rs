@@ -5,7 +5,7 @@
 //! shown holds a secret.
 //!
 //! The catalog is a SQLite file, or a schema of the test's own on the PostgreSQL server
-//! `AREYTO_TEST_POSTGRES_URL` names (with the `postgres` feature).
+//! `AREYTO_TEST_POSTGRES_URL` names.
 
 use core::net::IpAddr;
 use std::path::PathBuf;
@@ -13,7 +13,7 @@ use std::sync::Barrier;
 
 use areyto_api::guatiao::Value;
 use areyto_core::store::AccessChange;
-use areyto_core::{Settings, SqlStore};
+use areyto_core::{DbStore, Settings};
 use areyto_server::access::{Access, Grant, Judged, PinError, Who, kinds, rights};
 use areyto_server::caller::Presented;
 use coqui_db::testing::TestSchema;
@@ -39,11 +39,12 @@ impl Catalog {
         catalog
     }
 
-    fn open(&self) -> SqlStore {
+    fn open(&self) -> DbStore {
         match &self.schema {
-            Some(schema) => SqlStore::connect(schema.location().as_str(), Settings::default())
+            Some(schema) => DbStore::open(schema.location(), Settings::default())
                 .expect("a catalog on PostgreSQL"),
-            None => SqlStore::open(&self.file, Settings::default()).expect("a catalog file"),
+            None => DbStore::open(coqui_db::Location::file(&self.file), Settings::default())
+                .expect("a catalog file"),
         }
     }
 

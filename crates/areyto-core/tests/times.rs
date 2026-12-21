@@ -6,10 +6,10 @@ use areyto_api::kinds::enricher::Enrichment;
 use areyto_api::names;
 use areyto_core::query::{Query, Term, op};
 use areyto_core::times::unit;
-use areyto_core::{SqlStore, Store};
+use areyto_core::{DbStore, Store};
 use common::*;
 
-fn catalog() -> SqlStore {
+fn catalog() -> DbStore {
     let mut s = store();
     add(&mut s, &["nov", "dec1", "dec2", "span"]);
     let times = [

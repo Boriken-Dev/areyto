@@ -17,7 +17,7 @@ records in the catalog. The file is the one `--config` names, else the one `AREY
 
 ```toml
 [database]
-path = "catalog.db"              # in the state directory; or `location = "postgres://..."`
+path = "catalog.db"              # in the state directory; or `location = "<a coqui-db location>"`
 
 [server]
 listen = "127.0.0.1:8650"
@@ -47,7 +47,7 @@ its key. Every process serving the catalog refuses the old key from its next req
 while the server runs. `POST /api/v1/keys/{name}/rotate` and `DELETE /api/v1/keys/{name}` do the same for a key with
 the `manage` right.
 
-One process serves a SQLite catalog. Built with the `postgres` feature, several processes serve one PostgreSQL
+One process serves a catalog whose database cannot announce changes to it; where it can (a server), several processes serve one
 catalog behind a load balancer, each in the roles its `[server] roles` names (`web`, `worker`); the deployment guide
 (`docs/deploying.md` on the site) says how.
 
@@ -76,9 +76,9 @@ trusted proxy forwards.
   ranges; a part streams as its own slice.
 - **Play**: an item's targets for the person asking, their sessions (a `records` target's rows, a `pages` target's
   pages), and an audit of what left.
-- **Events** on a WebSocket, each numbered, a session's only to its owner; on PostgreSQL every frontend's clients hear
+- **Events** on a WebSocket, each numbered, a session's only to its owner; where the database listens every frontend's clients hear
   every frontend's events.
-- **Several frontends** on one PostgreSQL catalog: signed stream tickets any of them checks, events shared through the
+- **Several frontends** on one catalog whose database listens: signed stream tickets any of them checks, events shared through the
   catalog, a background worker role, and the `leader` lease taken over when its holder stops.
 
 Every route needs `Authorization: Bearer <key>`; every refusal is `{"error", "code"}`. An item is named in a path by

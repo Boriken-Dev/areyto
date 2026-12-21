@@ -13,7 +13,7 @@ use areyto_api::shape::{self, Shape};
 use areyto_api::testing::mocks::{MemoryInput, MemorySource};
 use areyto_api::{ByteStream, names};
 use areyto_core::registry::Providers;
-use areyto_core::{Item, LayerWrite, SqliteStore, Store};
+use areyto_core::{DbStore, Item, LayerWrite, Store};
 use areyto_enricher_labels::{
     LabelScore, Labels, SCORE_RECORD, SIDE, TOP, class_names, edge, labelled, model, ranked,
     tensor, verify_model,
@@ -337,7 +337,7 @@ fn a_pictures_scores_read_back_from_the_table_each_label_a_value_once() {
     providers
         .add_enricher(Arc::new(Labels))
         .expect("the enricher");
-    let mut store = SqliteStore::in_memory(areyto_core::Settings::default()).expect("a store");
+    let mut store = DbStore::in_memory(areyto_core::Settings::default()).expect("a store");
     // As a server does once its providers are loaded.
     areyto_core::records::register(&mut store, &providers).expect("the tables");
     let table = store

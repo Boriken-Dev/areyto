@@ -10,7 +10,7 @@ use areyto_api::{Source as _, names};
 use areyto_content_pcap::{Pcap, walk};
 use areyto_core::library::Library;
 use areyto_core::registry::Providers;
-use areyto_core::{SqliteStore, Store, parts, play};
+use areyto_core::{DbStore, Store, parts, play};
 
 const SERVER: [u8; 4] = [93, 184, 215, 14];
 const OTHER: [u8; 4] = [192, 0, 2, 7];
@@ -65,7 +65,7 @@ fn a_flow_exported_into_a_source_is_a_capture_of_exactly_that_flow() {
     providers
         .add_content_type(Arc::new(Pcap), 0)
         .expect("the type");
-    let mut store = SqliteStore::in_memory(areyto_core::Settings::default()).expect("a store");
+    let mut store = DbStore::in_memory(areyto_core::Settings::default()).expect("a store");
     areyto_core::scan::scan(&mut store, &providers, &Library::new("captures", &["lab"]))
         .expect("a scan");
     let capture = store

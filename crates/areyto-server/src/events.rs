@@ -1,10 +1,10 @@
-//! Events shared by every process on one PostgreSQL catalog.
+//! Events shared by every process on one catalog whose database announces them to its listeners.
 //!
 //! A process sends an event by keeping it in the catalog's `events` table, which announces its id on
 //! [`EVENTS_CHANNEL`] as it commits ([`Feed`]). Each process serving the web listens on that channel, reads each
 //! announced row and hands it to its own WebSocket clients by audience, the row's id as the event's `seq`
 //! ([`share`]). When the listener reconnects or falls behind, it reads every row above the last id it delivered.
-//! On SQLite one process holds the catalog and its events stay in process ([`Node::send`]).
+//! Where it does not, one process holds the catalog and its events stay in process ([`Node::send`]).
 
 extern crate alloc;
 
@@ -14,7 +14,7 @@ use core::time::Duration;
 use std::sync::{Mutex, PoisonError};
 use std::time::Instant;
 
-use areyto_core::SqlStore;
+use areyto_core::DbStore;
 use areyto_core::store::{EVENTS_CHANNEL, EventRow, Heard, Listener};
 
 use crate::node::{Audience, Happening, Node};
@@ -56,12 +56,12 @@ pub fn audience_of(text: &str) -> Option<Audience> {
 /// scan holds the node's connection does not wait for it.
 #[derive(Debug)]
 pub struct Feed {
-    store: Mutex<SqlStore>,
+    store: Mutex<DbStore>,
 }
 
 impl Feed {
     /// A feed writing through `store`.
-    pub fn new(store: SqlStore) -> Feed {
+    pub fn new(store: DbStore) -> Feed {
         Feed {
             store: Mutex::new(store),
         }
@@ -111,7 +111,7 @@ impl Delivered {
 #[derive(Debug)]
 struct Relay {
     node: Arc<Node>,
-    store: SqlStore,
+    store: DbStore,
     delivered: Delivered,
 }
 
@@ -172,7 +172,7 @@ impl Relay {
 /// # Errors
 ///
 /// When the listener cannot start or the catalog cannot be read.
-pub fn share(node: &Arc<Node>, writer: SqlStore, reader: Option<SqlStore>) -> Result<(), String> {
+pub fn share(node: &Arc<Node>, writer: DbStore, reader: Option<DbStore>) -> Result<(), String> {
     let Some(reader) = reader else {
         node.share_events(Feed::new(writer));
         return Ok(());

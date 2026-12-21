@@ -21,6 +21,7 @@ use anycfg::{Callbacks, CodecError, Formats, Options, Search};
 use areyto_api::guatiao::{Alloc, FromValue, Map, Schema, ToValue, Value};
 use areyto_core::nodes::Interface;
 use areyto_core::profile::DeviceLimit;
+use areyto_core::store::Location;
 use guatiao_serde::{Presentation, text};
 
 /// The file searched for beneath the user's and the system's configuration directories.
@@ -86,14 +87,15 @@ impl Access {
     }
 }
 
-/// `[database]`: a SQLite file (`path`), or any location (`location`); not both.
+/// `[database]`: a catalog file (`path`), or any coqui-db location (`location`); not both.
 #[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
 #[map(crate = ::areyto_api::guatiao, deny_unknown_fields, default)]
 pub struct Database {
-    /// The SQLite catalog; relative to the state directory. Default `catalog.db`.
+    /// The catalog's file; relative to the state directory. Default `catalog.db`.
     pub path: Option<String>,
-    /// Where the catalog is, as a database location: `sqlite:PATH` (a relative path from the state directory) or
-    /// `postgres://user@host:port/db?sslmode=verify-full`. Several processes share a catalog only on a database that supports it (PostgreSQL does).
+    /// Where the catalog is, as a coqui-db location, a relative file taken from the configuration file's folder. Which
+    /// database holds it is the location's to say; several processes share a catalog only where the database
+    /// announces changes to them.
     pub location: Option<String>,
     /// A file holding the database password, read and trimmed; relative to the configuration file's folder. Used
     /// when the location names none.
@@ -141,33 +143,6 @@ impl Default for Server {
             roles: crate::roles::ALL.iter().map(ToString::to_string).collect(),
             site: None,
             tls: None,
-        }
-    }
-}
-
-/// Where the catalog is, as [`Loaded::catalog`] resolves it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Catalog {
-    /// A database in one file, such as SQLite's.
-    File(PathBuf),
-    /// Any other database location (`postgres://...`), as written.
-    Location(String),
-}
-
-impl Catalog {
-    /// The location to connect to.
-    pub fn location(&self) -> String {
-        match self {
-            Catalog::File(path) => format!("sqlite://{}", path.display()),
-            Catalog::Location(location) => location.clone(),
-        }
-    }
-
-    /// What to show of it in a log or a message: the file, or the location with any password hidden.
-    pub fn shown(&self) -> String {
-        match self {
-            Catalog::File(path) => path.display().to_string(),
-            Catalog::Location(location) => areyto_core::store::redact(location),
         }
     }
 }
@@ -366,27 +341,29 @@ impl Loaded {
             .map_or_else(default_state_dir, |dir| self.resolve(dir))
     }
 
-    /// The SQLite file `[database] path` names (default [`CATALOG`]), in the state directory.
+    /// The file `[database] path` names (default [`CATALOG`]), in the state directory.
     pub fn database(&self) -> PathBuf {
         let state = self.state_dir();
         let name = self.config.database.path.as_deref().unwrap_or(CATALOG);
         state.join(name)
     }
 
-    /// Where the catalog is: `[database] location`, a `sqlite:` one's relative path taken from the state directory;
-    /// else the file [`Loaded::database`] names.
-    pub fn catalog(&self) -> Catalog {
-        let Some(location) = self.config.database.location.as_deref() else {
-            return Catalog::File(self.database());
+    /// Where the catalog is: `[database] location`, read as a coqui-db location, a relative file taken from the
+    /// configuration file's folder; else the file [`Loaded::database`] names.
+    ///
+    /// # Errors
+    ///
+    /// A [`ConfigError`] when the location is not one; never its password.
+    pub fn catalog(&self) -> Result<Location, ConfigError> {
+        let Some(text) = self.config.database.location.as_deref() else {
+            return Ok(Location::file(&self.database()));
         };
-        let file = location
-            .strip_prefix("sqlite://")
-            .or_else(|| location.strip_prefix("sqlite:"))
-            .filter(|path| !path.is_empty() && *path != ":memory:");
-        match file {
-            Some(path) => Catalog::File(self.state_dir().join(path)),
-            None => Catalog::Location(location.to_string()),
-        }
+        let location = Location::parse(text)
+            .map_err(|e| ConfigError(format!("`[database] location`: {e}")))?;
+        Ok(match self.beside() {
+            Some(beside) => location.relative_to(beside),
+            None => location,
+        })
     }
 
     /// The database password from `[database] password_file`, trimmed; `None` when none is named.

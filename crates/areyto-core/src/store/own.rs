@@ -18,7 +18,7 @@ use sha2::{Digest, Sha256};
 use crate::store::RecordTable;
 use crate::{Error, Result};
 
-/// The longest name the database keeps whole: PostgreSQL cuts longer ones short.
+/// The longest name coqui-db keeps whole: it refuses longer ones.
 const LONGEST_NAME: usize = 63;
 
 /// The column that keys every row by its item, outside the provider's row.

@@ -28,7 +28,7 @@ use areyto_core::profile::ComputeProfile;
 use areyto_core::registry::Providers;
 use areyto_core::scan::ScanReport;
 use areyto_core::store::EntryRow;
-use areyto_core::{Item, LayerWrite, PartOf, SqlStore, Store, parts, records};
+use areyto_core::{DbStore, Item, LayerWrite, PartOf, Store, parts, records};
 use common::*;
 
 const TYPE: &str = "type:mock";
@@ -92,7 +92,7 @@ fn record_write(record: Record) -> LayerWrite {
 }
 
 /// The rows of `layer`'s shot table for `item`, read as `T`.
-fn shots<T: FromValue>(s: &SqlStore, item: &str, layer: &str) -> Vec<T> {
+fn shots<T: FromValue>(s: &DbStore, item: &str, layer: &str) -> Vec<T> {
     s.record(item, layer)
         .expect("a record")
         .map(|r| r.own)
@@ -103,7 +103,7 @@ fn shots<T: FromValue>(s: &SqlStore, item: &str, layer: &str) -> Vec<T> {
         .unwrap_or_default()
 }
 
-fn values_of(s: &SqlStore, item: &str, facet: &str) -> Vec<String> {
+fn values_of(s: &DbStore, item: &str, facet: &str) -> Vec<String> {
     s.values(item)
         .expect("values")
         .into_iter()
@@ -771,7 +771,7 @@ fn tabled(src: &MemorySource, type_version: u32, enricher_version: u32) -> Provi
 }
 
 /// `task`'s queued jobs: item and priority.
-fn queued(s: &SqlStore, task: &str) -> Vec<(String, i32)> {
+fn queued(s: &DbStore, task: &str) -> Vec<(String, i32)> {
     s.jobs(Some(state::QUEUED))
         .expect("jobs")
         .into_iter()
@@ -781,7 +781,7 @@ fn queued(s: &SqlStore, task: &str) -> Vec<(String, i32)> {
 }
 
 /// Scans `src` with `providers` and runs every job, idle ones included; answers the scan.
-fn scan_and_run(s: &mut SqlStore, providers: &Providers) -> ScanReport {
+fn scan_and_run(s: &mut DbStore, providers: &Providers) -> ScanReport {
     let report = index::run_scan(s, providers, &index::library());
     let scheduler = Scheduler::new(ComputeProfile::default());
     scheduler
@@ -981,7 +981,7 @@ fn entry_of(key: &str, item: &str) -> EntryRow {
 
 /// Writes into `s` an item of the mock type for each of `keys`, with its entry, linked to the mock sidecar; those of
 /// `recorded` hold the sidecar's record, with a title. No provider's table holds a row of them. Answers the items.
-fn linked(s: &mut SqlStore, keys: &[&str], recorded: &[&str]) -> Vec<String> {
+fn linked(s: &mut DbStore, keys: &[&str], recorded: &[&str]) -> Vec<String> {
     let mut ids = Vec::new();
     for key in keys {
         let item = scanned(key);
@@ -1013,7 +1013,7 @@ fn linked(s: &mut SqlStore, keys: &[&str], recorded: &[&str]) -> Vec<String> {
 }
 
 /// The stamps of `items`' entries, in their order.
-fn stamps(s: &SqlStore, items: &[String]) -> Vec<String> {
+fn stamps(s: &DbStore, items: &[String]) -> Vec<String> {
     let entries = s.entries(index::SOURCE).expect("entries");
     items
         .iter()

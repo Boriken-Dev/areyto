@@ -26,7 +26,7 @@ fn keys(read: &AccessRecords) -> Vec<&str> {
 }
 
 /// Adds `key` to `kind` unless any of `kinds` holds it; whether it did.
-fn add_if_absent(store: &mut areyto_core::SqlStore, kind: &str, kinds: &[&str], key: &str) -> bool {
+fn add_if_absent(store: &mut areyto_core::DbStore, kind: &str, kinds: &[&str], key: &str) -> bool {
     store
         .update_access(kinds, |read| {
             if read.iter().any(|k| k.records.iter().any(|r| r.key == key)) {
@@ -159,7 +159,7 @@ fn records_survive_reopening_and_every_connection_sees_another_s_change() {
 fn race(
     db: &common::TempDb,
     connections: usize,
-    try_add: impl Fn(usize, &mut areyto_core::SqlStore) -> bool + Sync,
+    try_add: impl Fn(usize, &mut areyto_core::DbStore) -> bool + Sync,
 ) -> usize {
     let mut stores: Vec<_> = (0..connections).map(|_| db.open()).collect();
     let ready = Barrier::new(connections);

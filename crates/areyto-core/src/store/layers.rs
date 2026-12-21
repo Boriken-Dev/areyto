@@ -468,7 +468,7 @@ fn parts_in(tx: &mut RecordTx<'_>, t: &Tables, item: &str, layer: &str) -> Resul
         .into_iter()
         .map(|s| s.row)
         .collect();
-    crate::store::sql::part_order(&mut items);
+    crate::store::db::part_order(&mut items);
     let mut parts = Vec::new();
     for part in items {
         let Some(of) = part.part_of.clone() else {

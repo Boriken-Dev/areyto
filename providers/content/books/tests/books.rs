@@ -18,7 +18,7 @@ use areyto_content_books::{
 };
 use areyto_core::library::Library;
 use areyto_core::registry::Providers;
-use areyto_core::{SqliteStore, Store};
+use areyto_core::{DbStore, Store};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
@@ -707,7 +707,7 @@ fn a_scanned_comic_s_row_reads_back_from_its_table_each_value_kept_once() {
     providers
         .add_content_type(Arc::new(Books), 0)
         .expect("the type");
-    let mut store = SqliteStore::in_memory(areyto_core::Settings::default()).expect("a store");
+    let mut store = DbStore::in_memory(areyto_core::Settings::default()).expect("a store");
     // As a server does once its providers are loaded.
     areyto_core::records::register(&mut store, &providers).expect("the tables");
     areyto_core::scan::scan(&mut store, &providers, &Library::new("books", &["disk"]))

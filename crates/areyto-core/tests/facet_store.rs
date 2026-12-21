@@ -8,7 +8,7 @@ use areyto_api::names;
 use areyto_core::Store;
 use common::*;
 
-fn texts(store: &areyto_core::SqlStore, item: &str, facet: &str) -> Vec<String> {
+fn texts(store: &areyto_core::DbStore, item: &str, facet: &str) -> Vec<String> {
     let mut found: Vec<String> = store
         .values(item)
         .expect("values")
@@ -113,16 +113,4 @@ fn a_second_meaning_of_a_facet_id_is_filed_under_its_type() {
         s.facet_def("third.genre").expect("read").map(|d| d.value),
         Some(names::value::NUMBER.to_string())
     );
-}
-
-#[test]
-fn the_bundled_sqlite_has_full_text_search_and_the_rtree() {
-    let s = areyto_core::SqliteStore::in_memory(areyto_core::Settings::default()).expect("a store");
-    let options = s.compile_options().expect("compile options");
-    for needed in ["ENABLE_FTS5", "ENABLE_RTREE"] {
-        assert!(
-            options.iter().any(|o| o == needed),
-            "{needed} missing from {options:?}"
-        );
-    }
 }

@@ -19,7 +19,7 @@ use areyto_core::jobs::Scheduler;
 use areyto_core::library::Library;
 use areyto_core::profile::ComputeProfile;
 use areyto_core::registry::Providers;
-use areyto_core::{SqliteStore, Store};
+use areyto_core::{DbStore, Store};
 use areyto_enricher_pcap_dissect::{
     Dissect, FLOW_RECORD, FlowRow, PROTOCOL_RECORD, ProtocolRow, inspect,
 };
@@ -539,7 +539,7 @@ fn a_captures_rows_read_back_from_the_tables_each_value_kept_once() {
     providers
         .add_enricher(Arc::new(Dissect))
         .expect("the dissector");
-    let mut store = SqliteStore::in_memory(areyto_core::Settings::default()).expect("a store");
+    let mut store = DbStore::in_memory(areyto_core::Settings::default()).expect("a store");
     // As a server does once its providers are loaded.
     areyto_core::records::register(&mut store, &providers).expect("the tables");
     let tables: Vec<(String, Vec<String>)> = store

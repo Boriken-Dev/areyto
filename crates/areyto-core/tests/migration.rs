@@ -1,11 +1,9 @@
-//! The oldest catalog the store opens is catalog version 7 with its records at version 4: an older one, or one that
-//! records no version, is refused with what to open it with first, and left as it was. A new catalog keeps each model
-//! as a column per field. Runs on the backend the run chose (`AREYTO_TEST_POSTGRES_URL`).
+//! The oldest catalog the store opens has its records at version 4: an older one is refused with what to open it with
+//! first, and left as it was. A new catalog keeps each model as a column per field. Runs on the backend the run chose (`AREYTO_TEST_POSTGRES_URL`).
 
 mod common;
 
 use areyto_core::Error;
-use areyto_core::store::Dialect;
 use common::*;
 use coqui_db::Database;
 
@@ -19,14 +17,11 @@ fn number(db: &Database, sql: &str) -> i64 {
         .expect("a number")
 }
 
-/// The catalog version and its records' version, as kept.
-fn versions(db: &Database) -> (i64, i64) {
-    (
-        number(db, "SELECT max(version) FROM catalog_version"),
-        number(
-            db,
-            "SELECT version FROM coqui_db_schema WHERE name = 'areyto-catalog'",
-        ),
+/// The version of the catalog's records, as kept.
+fn records_version(db: &Database) -> i64 {
+    number(
+        db,
+        "SELECT version FROM coqui_db_schema WHERE name = 'areyto-catalog'",
     )
 }
 
@@ -37,43 +32,6 @@ fn refusal(db: &TempDb) -> String {
         Err(other) => panic!("refused otherwise: {other}"),
         Ok(_) => panic!("an older catalog opened"),
     }
-}
-
-#[test]
-fn a_catalog_older_than_version_7_is_refused_and_left_as_it_was() {
-    let db = TempDb::new("older-catalog");
-    drop(db.open());
-    let raw = db.raw();
-    raw.write(|tx| tx.execute("UPDATE catalog_version SET version = 6", &[]))
-        .expect("the catalog as version 6 left it");
-    let message = refusal(&db);
-    assert!(
-        message.contains("version 6") && message.contains(UPGRADES),
-        "{message}"
-    );
-    assert_eq!(versions(&raw), (6, 4), "left as it was");
-    raw.write(|tx| tx.execute("UPDATE catalog_version SET version = 7", &[]))
-        .expect("the catalog at version 7 again");
-    drop(db.open());
-}
-
-#[test]
-fn a_catalog_that_records_no_version_is_refused_and_left_as_it_was() {
-    let db = TempDb::new("unversioned-catalog");
-    drop(db.open());
-    let raw = db.raw();
-    raw.write(|tx| tx.batch("DROP TABLE catalog_version"))
-        .expect("the catalog with no version");
-    let message = refusal(&db);
-    assert!(
-        message.contains("no version") && message.contains(UPGRADES),
-        "{message}"
-    );
-    assert!(
-        raw.read_one("SELECT version FROM catalog_version", &[])
-            .is_err(),
-        "no version is recorded in it"
-    );
 }
 
 /// Records at version 2, as a catalog of version 7 could keep them: without `record_tables`, which version 3 added.
@@ -94,17 +52,16 @@ fn a_catalog_whose_records_are_older_than_version_4_is_refused_and_left_as_it_wa
         message.contains("version 4") && message.contains(UPGRADES),
         "{message}"
     );
-    assert_eq!(versions(&raw), (7, 2), "left as it was");
+    assert_eq!(records_version(&raw), 2, "left as it was");
 }
 
-/// Every column of bytes a new catalog holds, by table: a nested field of a record, kept in the wire encoding, or one
-/// of the two models still kept whole, an event and a provider's record.
+/// Every column of bytes a new catalog holds, by table: a nested field of a record, kept in the wire encoding.
 const BYTES_COLUMNS: &[(&str, &str)] = &[
     ("access_records", "record"),
     ("collections", "query"),
     ("entities", "merged_from"),
     ("entities", "properties"),
-    // An event is kept for an hour at most, whole as it was sent.
+    // An event is kept for an hour at most, as the value it was sent as.
     ("events", "event"),
     // An id that is not text, as it was given.
     ("external_ids", "value"),
@@ -146,7 +103,7 @@ const BYTES_COLUMNS: &[(&str, &str)] = &[
 
 /// Every column of bytes in `db`'s tables, past those SQLite's text and bounds indexes keep for themselves.
 fn bytes_columns(db: &Database) -> Vec<(String, String)> {
-    let sql = if db.dialect() == Dialect::Sqlite {
+    let sql = if postgres_url().is_none() {
         "SELECT m.name, c.name FROM sqlite_master m, pragma_table_xinfo(m.name) c WHERE m.type = 'table' \
          AND m.name NOT LIKE 'coqui\\_db\\_text\\_%' ESCAPE '\\' \
          AND m.name NOT LIKE 'coqui\\_db\\_bounds\\_%' ESCAPE '\\' \
@@ -169,8 +126,8 @@ fn bytes_columns(db: &Database) -> Vec<(String, String)> {
         .collect()
 }
 
-/// No column of a new catalog keeps a model whole but an event: each other model, a job and a provider's record
-/// included, is a column per field.
+/// No column of a new catalog keeps a model whole: each model, a job and a provider's record included, is a column per
+/// field.
 #[test]
 fn a_catalog_keeps_its_models_as_columns() {
     let new = TempDb::new("columns-new");

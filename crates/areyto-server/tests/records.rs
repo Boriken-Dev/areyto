@@ -2,7 +2,7 @@
 //! key, and a capture's rows, from the plug-ins' probe and dissector, read back from theirs.
 //!
 //! The catalog is a SQLite file, or a schema of the test's own on the PostgreSQL server
-//! `AREYTO_TEST_POSTGRES_URL` names (with the `postgres` feature).
+//! `AREYTO_TEST_POSTGRES_URL` names.
 
 mod support;
 
@@ -17,7 +17,7 @@ use areyto_api::testing::mocks::MemorySource;
 use areyto_core::jobs::Scheduler;
 use areyto_core::library::Library;
 use areyto_core::profile::ComputeProfile;
-use areyto_core::{Settings, SqlStore, Store, records};
+use areyto_core::{DbStore, Settings, Store, records};
 use areyto_server::plugins::PluginHost;
 use coqui_db::testing::TestSchema;
 
@@ -41,11 +41,12 @@ impl Catalog {
         catalog
     }
 
-    fn open(&self) -> SqlStore {
+    fn open(&self) -> DbStore {
         match &self.schema {
-            Some(schema) => SqlStore::connect(schema.location().as_str(), Settings::default())
+            Some(schema) => DbStore::open(schema.location(), Settings::default())
                 .expect("a catalog on PostgreSQL"),
-            None => SqlStore::open(&self.file, Settings::default()).expect("a catalog file"),
+            None => DbStore::open(coqui_db::Location::file(&self.file), Settings::default())
+                .expect("a catalog file"),
         }
     }
 
@@ -65,7 +66,7 @@ impl Drop for Catalog {
 }
 
 /// The rows of `record` in `layer`'s record of `item`, each as its map.
-fn rows(store: &SqlStore, item: &str, layer: &str, record: &str) -> Vec<Map> {
+fn rows(store: &DbStore, item: &str, layer: &str, record: &str) -> Vec<Map> {
     store
         .record(item, layer)
         .expect("a read")

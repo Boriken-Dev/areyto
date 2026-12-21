@@ -13,7 +13,7 @@ use areyto_api::names;
 use areyto_api::place::{Geometry, PlaceValue};
 use areyto_api::shape::{Shape, structure, temporality};
 use areyto_api::time::TimeValue;
-use areyto_core::{Item, Settings, SqlStore, Store};
+use areyto_core::{DbStore, Item, Settings, Store};
 
 pub const ENRICHER: &str = "enricher:mock";
 pub const PERSON: &str = "person:a";
@@ -28,20 +28,20 @@ pub fn postgres_url() -> Option<String> {
         .filter(|url| !url.is_empty())
 }
 
-pub fn store() -> SqlStore {
+pub fn store() -> DbStore {
     store_with(Settings::default())
 }
 
 /// A store of the test's own with `settings`, on the backend this run uses.
-pub fn store_with(settings: Settings) -> SqlStore {
+pub fn store_with(settings: Settings) -> DbStore {
     match postgres_url() {
         Some(url) => {
             let schema = coqui_db::testing::TestSchema::create(&url).expect("a test schema");
-            SqlStore::connect(schema.location().as_str(), settings)
+            DbStore::open(schema.location(), settings)
                 .expect("a store on PostgreSQL")
                 .holding(schema)
         }
-        None => SqlStore::in_memory(settings).expect("a store in memory"),
+        None => DbStore::in_memory(settings).expect("a store in memory"),
     }
 }
 
@@ -55,7 +55,7 @@ pub fn item(id: &str) -> Item {
     )
 }
 
-pub fn add(store: &mut SqlStore, ids: &[&str]) {
+pub fn add(store: &mut DbStore, ids: &[&str]) {
     for id in ids {
         store.put_item(&item(id)).expect("the item is stored");
     }
@@ -156,7 +156,7 @@ pub mod index {
     use areyto_core::library::Library;
     use areyto_core::registry::Providers;
     use areyto_core::scan::{ScanReport, scan};
-    use areyto_core::{SqlStore, Store};
+    use areyto_core::{DbStore, Store};
 
     pub const SOURCE: &str = "mem";
     pub const LIBRARY: &str = "lib";
@@ -181,12 +181,12 @@ pub mod index {
         providers
     }
 
-    pub fn run_scan(store: &mut SqlStore, providers: &Providers, library: &Library) -> ScanReport {
+    pub fn run_scan(store: &mut DbStore, providers: &Providers, library: &Library) -> ScanReport {
         scan(store, providers, library).expect("a scan")
     }
 
     /// The id of the item scanned from `key`.
-    pub fn id_of(store: &SqlStore, key: &str) -> String {
+    pub fn id_of(store: &DbStore, key: &str) -> String {
         store
             .entries(SOURCE)
             .expect("entries")
@@ -476,20 +476,20 @@ impl TempDb {
     }
 
     /// Another connection to the same catalog.
-    pub fn open(&self) -> SqlStore {
+    pub fn open(&self) -> DbStore {
         self.open_with(Settings::default())
     }
 
     /// Another connection to the same catalog, with `settings`.
-    pub fn open_with(&self, settings: Settings) -> SqlStore {
+    pub fn open_with(&self, settings: Settings) -> DbStore {
         self.try_open(settings).expect("a store")
     }
 
     /// Another connection to the same catalog, or why the store refused it.
-    pub fn try_open(&self, settings: Settings) -> areyto_core::Result<SqlStore> {
+    pub fn try_open(&self, settings: Settings) -> areyto_core::Result<DbStore> {
         match &self.schema {
-            Some(schema) => SqlStore::connect(schema.location().as_str(), settings),
-            None => SqlStore::open(&self.path, settings),
+            Some(schema) => DbStore::open(schema.location(), settings),
+            None => DbStore::open(coqui_db::Location::file(&self.path), settings),
         }
     }
 
@@ -497,9 +497,8 @@ impl TempDb {
     /// back.
     pub fn raw(&self) -> coqui_db::Database {
         let location = match &self.schema {
-            Some(schema) => schema.location().clone(),
-            None => coqui_db::Location::parse(&format!("sqlite://{}", self.path.display()))
-                .expect("a SQLite location"),
+            Some(schema) => schema.location(),
+            None => coqui_db::Location::file(&self.path),
         };
         coqui_db::Database::builder(location)
             .open()

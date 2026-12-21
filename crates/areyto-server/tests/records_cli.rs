@@ -8,7 +8,7 @@ use std::process::{Command, Output, Stdio};
 
 use areyto_api::guatiao::{FromValue, Schema, ToValue};
 use areyto_api::models::RecordDecl;
-use areyto_core::{Settings, SqlStore, Store as _};
+use areyto_core::{DbStore, Settings, Store as _};
 use areyto_server::access::Access;
 
 #[derive(Debug, Clone, Default, PartialEq, ToValue, FromValue, Schema)]
@@ -54,7 +54,8 @@ fn records_lists_the_tables_and_drops_one_by_either_name() {
     assert!(listed.stdout.is_empty(), "no tables yet: {}", said(&listed));
     let file = state.0.join("state").join("catalog.db");
     {
-        let mut store = SqlStore::open(&file, Settings::default()).expect("the catalog");
+        let mut store = DbStore::open(coqui_db::Location::file(&file), Settings::default())
+            .expect("the catalog");
         for layer in ["type:one", "type:two"] {
             let decl = RecordDecl::of::<Shot>("shot").expect("a schema");
             store.declare_records(layer, &[decl]).expect("declared");
@@ -111,7 +112,8 @@ fn password_makes_an_account_from_standard_input_and_removes_it() {
     );
     let file = state.0.join("state").join("catalog.db");
     let open = || {
-        let store = SqlStore::open(&file, Settings::default()).expect("the catalog");
+        let store = DbStore::open(coqui_db::Location::file(&file), Settings::default())
+            .expect("the catalog");
         Access::open(store, None).expect("the accounts")
     };
     let who = open()

@@ -31,8 +31,9 @@ the graph. Documentation:
   in `requires` order; a new model version queues reruns for idle time; exact duplicates by hash.
 - **Collections and playlists**: smart (a saved query) or manual collections, ordered playlists, each person's state
   of an item.
-- **SQLite or PostgreSQL**: SQLite built from source, or a PostgreSQL server; text values are found by their words
-  and places by their box through indexes coqui-db keeps, alike on both. Claims and leases keep the database's clock.
+- **One store, any database**: the catalog is in the database a coqui-db location names (a file, memory, a server);
+  text values are found by their words and places by their box through indexes coqui-db keeps, alike on all. Claims
+  and leases keep the database's clock.
 
 ## Installation
 
@@ -41,12 +42,10 @@ the graph. Documentation:
 areyto-core = { git = "https://github.com/Boriken-Dev/areyto" }
 ```
 
-| feature | what |
-| --- | --- |
-| `sqlite` (default) | the catalog in a SQLite file or in memory |
-| `postgres` | the catalog on a PostgreSQL server: `SqlStore::connect("postgres://...", settings)` |
+There are no features: `DbStore::open(Location::file(path), settings)` or `DbStore::open(location, settings)` for any
+other location, and the database is the location's to choose.
 
-The oldest catalog this opens is catalog version 7 with its records at version 4. An older one is refused and left
+The oldest catalog this opens has its records at version 4. An older one is refused and left
 as it was: open it once with an areyto build of main at commit 03c5d7e, the last that upgrades it, then with this one.
 
 ## Quick start
@@ -56,9 +55,9 @@ use areyto_api::facets::FacetValue;
 use areyto_api::kinds::enricher::Enrichment;
 use areyto_api::shape::{Shape, structure, temporality};
 use areyto_core::query::text;
-use areyto_core::{Item, Settings, SqliteStore, Store};
+use areyto_core::{DbStore, Item, Settings, Store};
 
-let mut store = SqliteStore::in_memory(Settings::default())?;
+let mut store = DbStore::in_memory(Settings::default())?;
 store.put_item(&Item::new("a", "note", "note", Shape::new(temporality::STATIC, structure::SINGLE)))?;
 let labels = Enrichment {
     facets: vec![FacetValue { facet: "label".into(), value: "dog".into(), ..FacetValue::default() }],
@@ -73,7 +72,7 @@ assert_eq!(store.query(&text::parse("type:note label:dog")?)?.ids, ["a"]);
 
 | module | holds |
 | --- | --- |
-| `store` | the `Store` trait, `QueryResult`, `FacetCount`; `store::sql::SqlStore` (also named `SqliteStore`) |
+| `store` | the `Store` trait, `QueryResult`, `FacetCount`; `store::db::DbStore` |
 | `model` | `Item` |
 | `query` | `Query`, `Term`, the operators and fields; `query::text` parses the text form |
 | `facets` | how values are indexed, and where a second meaning of a facet id is filed |

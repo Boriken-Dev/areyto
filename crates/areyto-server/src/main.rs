@@ -8,11 +8,11 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use areyto_core::profile::ComputeProfile;
-use areyto_core::store::Dialect;
-use areyto_core::{Settings, SqlStore, Store as _, lease};
+use areyto_core::store::Location;
+use areyto_core::{DbStore, Settings, Store as _, lease};
 use areyto_server::access::Access;
 use areyto_server::api::Running;
-use areyto_server::config::{self, Catalog, Loaded};
+use areyto_server::config::{self, Loaded};
 use areyto_server::gate::Gate;
 use areyto_server::node::Node;
 use areyto_server::plugins::PluginHost;
@@ -140,8 +140,8 @@ fn access(loaded: &Loaded, opener: &Opener) -> Result<Access, String> {
 fn catalog(loaded: &Loaded) -> Result<Opener, String> {
     let state = loaded.state_dir();
     std::fs::create_dir_all(&state).map_err(|e| format!("{}: {e}", state.display()))?;
-    let catalog = loaded.catalog();
-    if let Catalog::File(path) = &catalog
+    let catalog = loaded.catalog().map_err(|e| e.to_string())?;
+    if let Some(path) = catalog.file_path()
         && let Some(folder) = path.parent()
     {
         std::fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
@@ -154,38 +154,32 @@ fn catalog(loaded: &Loaded) -> Result<Opener, String> {
 
 /// Opens connections to the configured catalog, each its own.
 struct Opener {
-    catalog: Catalog,
+    catalog: Location,
     password: Option<String>,
 }
 
 impl Opener {
-    fn open(&self) -> Result<SqlStore, String> {
-        SqlStore::connect_with_password(
-            &self.catalog.location(),
+    fn open(&self) -> Result<DbStore, String> {
+        DbStore::open_with_password(
+            self.catalog.clone(),
             self.password.as_deref(),
             Settings::default(),
         )
-        .map_err(|e| format!("{}: {e}", self.catalog.shown()))
+        .map_err(|e| format!("{}: {e}", self.catalog.redacted()))
     }
-}
-
-/// Whether several processes may serve one catalog on this database: each must hear of the others' events, so the
-/// database has to announce them to every connection.
-fn shared_by_processes(dialect: Dialect) -> bool {
-    dialect.supports_listen()
 }
 
 /// Holds a lock for as long as the process lives, so a second process never serves a catalog whose database cannot
 /// be shared: its events and play sessions would stay in the process that made them. The lock is `<file>.lock`
 /// beside a catalog file, else `catalog.lock` in the state directory.
-fn hold_alone(catalog: &Catalog, state: &std::path::Path) -> Result<std::fs::File, String> {
-    let path = match catalog {
-        Catalog::File(file) => {
+fn hold_alone(catalog: &Location, state: &std::path::Path) -> Result<std::fs::File, String> {
+    let path = match catalog.file_path() {
+        Some(file) => {
             let mut name = file.as_os_str().to_owned();
             name.push(".lock");
             PathBuf::from(name)
         }
-        Catalog::Location(_) => state.join("catalog.lock"),
+        None => state.join("catalog.lock"),
     };
     let file = std::fs::File::options()
         .create(true)
@@ -197,7 +191,7 @@ fn hold_alone(catalog: &Catalog, state: &std::path::Path) -> Result<std::fs::Fil
         Ok(()) => Ok(file),
         Err(std::fs::TryLockError::WouldBlock) => Err(format!(
             "another areyto serves this catalog ({}); its database does not support several processes at once",
-            catalog.shown()
+            catalog.redacted()
         )),
         Err(std::fs::TryLockError::Error(e)) => Err(format!("{}: {e}", path.display())),
     }
@@ -211,7 +205,7 @@ fn serve(loaded: &Loaded) -> Result<(), String> {
     let state = loaded.state_dir();
     let opener = catalog(loaded)?;
     let mut store = opener.open()?;
-    let shared = shared_by_processes(store.dialect());
+    let shared = store.listens();
     let _lock = if shared {
         None
     } else {
@@ -221,7 +215,7 @@ fn serve(loaded: &Loaded) -> Result<(), String> {
     let ttl = loaded.config.node.lease();
     store
         .put_node(&identity)
-        .map_err(|e| format!("{}: {e}", opener.catalog.shown()))?;
+        .map_err(|e| format!("{}: {e}", opener.catalog.redacted()))?;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let host = PluginHost::scan(&loaded.plugin_path(&exe));
     let summary = host.summary();
@@ -262,7 +256,11 @@ fn serve(loaded: &Loaded) -> Result<(), String> {
         roles::work(Arc::clone(&node), opener.open()?, idle)?;
     }
     if !web {
-        println!("working on {} as {}", opener.catalog.shown(), identity.id);
+        println!(
+            "working on {} as {}",
+            opener.catalog.redacted(),
+            identity.id
+        );
         loop {
             std::thread::park();
         }
@@ -279,7 +277,7 @@ fn serve(loaded: &Loaded) -> Result<(), String> {
 /// does not let it lapse: tried every third of `ttl`, taken when free or lapsed.
 fn hold_leader(
     node: Arc<Node>,
-    mut store: SqlStore,
+    mut store: DbStore,
     id: String,
     ttl: Duration,
 ) -> Result<(), String> {
@@ -454,7 +452,7 @@ fn certificate(
 }
 
 /// `areyto records`: lists or drops providers' own tables.
-fn records(store: &mut SqlStore, command: RecordsCommand) -> Result<(), String> {
+fn records(store: &mut DbStore, command: RecordsCommand) -> Result<(), String> {
     match command {
         RecordsCommand::List => {
             for table in areyto_server::records::kept(&*store).map_err(|e| e.to_string())? {
@@ -491,7 +489,7 @@ fn main() -> ExitCode {
         }
     };
     let done = match cli.command {
-        Command::Check => checked(&loaded).map(|(tls, ldap)| {
+        Command::Check => checked(&loaded).and_then(|(tls, ldap)| {
             let file = loaded
                 .file
                 .as_deref()
@@ -501,8 +499,10 @@ fn main() -> ExitCode {
             println!("tls: {}", if tls { "yes" } else { "no" });
             println!("ldap: {}", if ldap { "yes" } else { "no" });
             println!("state: {}", loaded.state_dir().display());
-            println!("catalog: {}", loaded.catalog().shown());
-            println!("roles: {}", loaded.config.server.roles.join(", "));
+            loaded.catalog().map_err(|e| e.to_string()).map(|catalog| {
+                println!("catalog: {}", catalog.redacted());
+                println!("roles: {}", loaded.config.server.roles.join(", "));
+            })
         }),
         Command::Serve => serve(&loaded),
         Command::Worker => work(&loaded),

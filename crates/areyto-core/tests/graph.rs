@@ -68,7 +68,7 @@ fn a_rerun_replaces_its_relations() {
 
 /// The relations of the items `q` answers, as the hosts they lead to; checked against the graph and the lines of `q`,
 /// whose filters carry the query's own text to the database.
-fn leads_to(s: &areyto_core::SqlStore, q: &Query) -> Vec<String> {
+fn leads_to(s: &areyto_core::DbStore, q: &Query) -> Vec<String> {
     let mut to: Vec<String> = s
         .query(q)
         .expect("a query")

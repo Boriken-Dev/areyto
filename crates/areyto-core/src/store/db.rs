@@ -1,11 +1,10 @@
-//! The store in SQL, on SQLite or PostgreSQL through one [`Database`]: typed columns for facet values, a text index
+//! The store on coqui-db's records, in the database a [`Location`] names: typed columns for facet values, a text index
 //! of their words, a bounds index of places.
 //!
 //! Items, entities, relations, places, links, people's state, stale marks, collections and their members, nodes,
-//! playlists, settings, facet definitions, people's records, entries, the audit, leases, facet values, times and jobs
-//! are kept through coqui-db's records, their models' fields as typed columns, and so are providers' records, each part
-//! of a record in a table of its own, and providers' own tables, each a record schema of its own. Events are kept in
-//! SQL, each whole in Guatiao's wire encoding. A query compiles to one typed set operation of item ids (an
+//! playlists, settings, facet definitions, people's records, entries, the audit, leases, facet values, times, jobs and
+//! events are kept as records, their models' fields as typed columns, and so are providers' records, each part
+//! of a record in a table of its own, and providers' own tables, each a record schema of its own. A query compiles to one typed set operation of item ids (an
 //! intersection for `all`, a union within `any`, a difference for `not`), which the counts, views, clusters,
 //! histogram and graph read through as a subquery, in the same statement. The text and bounds indexes are the record
 //! tables' own, kept by coqui-db with every write.
@@ -13,7 +12,6 @@
 use alloc::collections::{BTreeMap, BTreeSet};
 use core::any::Any;
 use core::time::Duration;
-use std::path::Path;
 
 use areyto_api::facets::{FacetDef, FacetValue, Relation, Selector};
 use areyto_api::guatiao::{Timestamp, Value, Walk};
@@ -24,9 +22,7 @@ use areyto_api::place::PlaceValue;
 use coqui_db::records::{
     self, Area, Expr, Filter, Order, RecordSchema, RecordTx, Retire, Step, Stored, Words,
 };
-use coqui_db::{
-    Database, Dialect, ErrorKind, Location, Row, Schema, Text, Transaction, Value as Sql,
-};
+use coqui_db::{Database, ErrorKind, Location, Value as Sql};
 
 use crate::collections::Collection;
 use crate::entities::Graph;
@@ -44,21 +40,15 @@ use crate::store::joined;
 use crate::store::layers::{self, Owns, Placed};
 use crate::store::own::{self, Change, OwnTable};
 use crate::store::tables::{
-    self, AUDIT_ID, AccessRevision, AccessRow, JOB_ID, LeaseRow, Member, PlaceRow, ROW_ID,
-    RelationRow, Setting, StaleRow, Tables, TimeRow, ValueRow, column, words_of,
+    self, AUDIT_ID, AccessRevision, AccessRow, EVENT_ID, JOB_ID, LeaseRow, Member, OLDEST,
+    PlaceRow, ROW_ID, RelationRow, Setting, StaleRow, Tables, TimeRow, ValueRow, column, words_of,
 };
 use crate::store::{
     AccessChange, AccessRecord, AccessRecords, Declared, EVENTS_CHANNEL, EntryRow, EventRow,
-    FacetCount, LayerWrite, Listener, QueryResult, RecordTable, Store, postgres, sqlite,
+    FacetCount, LayerWrite, Listener, QueryResult, RecordTable, Store,
 };
 use crate::times::{Bucket, histogram, span};
 use crate::{Error, Result, Settings, views, wire};
-
-/// How long a SQLite write waits for another connection's to finish.
-pub(crate) const BUSY: Duration = Duration::from_secs(10);
-
-/// The table that records the SQL schema's version.
-pub(crate) const VERSION_TABLE: &str = "catalog_version";
 
 /// How many times an audit line is numbered again when another connection took its number first.
 const AUDIT_TRIES: usize = 16;
@@ -67,42 +57,24 @@ const AUDIT_TRIES: usize = 16;
 /// limit on a statement's parameters.
 const RESCAN_BATCH: usize = 1_000;
 
-/// The store, in one SQLite file, in memory, or on a PostgreSQL server.
-pub struct SqlStore {
+/// The store, in the database its location names.
+pub struct DbStore {
     // Dropped before `held`: a test's schema outlives the connections to it.
     records: records::Store,
     tables: Tables,
     /// The providers' own tables attached, by record schema name.
     owns: Owns,
-    dialect: Dialect,
     settings: Settings,
     held: Vec<Box<dyn Any + Send>>,
 }
 
-impl core::fmt::Debug for SqlStore {
+impl core::fmt::Debug for DbStore {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("SqlStore")
+        f.debug_struct("DbStore")
             .field("location", &self.records.database().map(Database::location))
             .field("settings", &self.settings)
             .finish_non_exhaustive()
     }
-}
-
-/// Statement parameters from anything a [`Sql`] value is made from.
-macro_rules! params {
-    ($($value:expr),* $(,)?) => { &[$(Sql::from($value)),*] };
-}
-
-fn decode_value(bytes: &[u8]) -> Result<Value> {
-    wire::decode(bytes)
-}
-
-/// The first column of every row, as text.
-fn texts(tx: &mut Transaction<'_>, sql: &str, params: &[Sql]) -> Result<Vec<String>> {
-    tx.query(sql, params)?
-        .iter()
-        .map(|row| Ok(row.text(0)?))
-        .collect()
 }
 
 /// `lease` in milliseconds.
@@ -117,80 +89,17 @@ fn epoch_ms(at: Timestamp) -> i64 {
         .saturating_add(i64::from(at.nanoseconds() / 1_000_000))
 }
 
-/// The database's clock in milliseconds since the Unix epoch: claims and leases are judged on one clock however many
-/// hosts share the catalog.
-fn now_ms(tx: &mut Transaction<'_>) -> Result<i64> {
-    // Truncated to the millisecond, as `lease_until` and `until` are kept.
-    Ok((tx.now()? * 1000.0) as i64)
-}
-
-fn event_row(row: &Row) -> Result<EventRow> {
-    Ok(EventRow {
-        id: row.int(0)?,
-        audience: row.text(1)?,
-        event: decode_value(&row.bytes(2)?)?,
-        at: row.int(3)?,
-    })
-}
-
-/// The store's SQL schema on both databases: the tables records do not keep. Version 7 is the oldest this build
-/// opens, so it has no step: [`refuse_older`] turns an older catalog away before the schema would record 7 in it.
-fn schema() -> Result<Schema> {
-    Ok(Schema::builder(VERSION_TABLE, 7)
-        .label("areyto-core")
-        .objects(
-            Text::new()
-                .sqlite(sqlite::SCHEMA)
-                .postgres(postgres::SCHEMA),
-        )
-        .build()?)
-}
-
 /// What a refusal of an older catalog tells its keeper to do.
 const UPGRADE_WITH: &str = "open it once with an areyto build of main at commit 03c5d7e, the last that upgrades it, \
                             then with this build";
 
-/// Refuses a catalog older than `schema`'s version, or one holding tables of `records` with no version recorded,
-/// before anything is written to it: the SQL schema would record its version over an older one, leaving a catalog
-/// that no build upgrades.
-fn refuse_older(
-    location: &Location,
-    password: Option<&str>,
-    schema: &Schema,
-    records: &RecordSchema,
-) -> Result<()> {
-    let mut builder = Database::builder(location.clone()).busy_timeout(BUSY);
-    if let Some(password) = password {
-        builder = builder.password(password);
-    }
-    let found = builder.open()?.read(|tx| {
-        let present = schema.objects_present(tx)?;
-        if present.contains(&schema.version_table().to_ascii_lowercase()) {
-            return Ok::<_, Error>(Some(schema.stored_version(tx)?));
-        }
-        Ok(records
-            .tables()
-            .any(|table| present.contains(&table.to_ascii_lowercase()))
-            .then_some(0))
-    })?;
-    match found {
-        Some(0) => Err(Error::Invalid(format!(
-            "the catalog records no version, as one made before catalogs were versioned: {UPGRADE_WITH}"
-        ))),
-        Some(version) if version < schema.version() => Err(Error::Invalid(format!(
-            "the catalog is version {version}, older than the version {} this build opens: {UPGRADE_WITH}",
-            schema.version()
-        ))),
-        _ => Ok(()),
-    }
-}
-
 /// `e` from bringing the record tables to `records`' version, said as a refusal of an older catalog when the tables
-/// lack what that version holds, as those of an older version do: this build has no step from one.
+/// are older than the oldest this build opens, or lack what its version holds: this build has no step from one.
 fn older_records(e: coqui_db::Error, records: &RecordSchema) -> Error {
-    if e.kind() == ErrorKind::SchemaLacking {
+    if matches!(e.kind(), ErrorKind::SchemaLacking | ErrorKind::Unsupported) {
         Error::Invalid(format!(
-            "the catalog's records lack what their version {} holds, as older records do ({e}): {UPGRADE_WITH}",
+            "the catalog's records are older than the oldest this build opens (version {OLDEST}, this build's is {}), or \
+             lack what that version holds ({e}): {UPGRADE_WITH}",
             records.version()
         ))
     } else {
@@ -245,7 +154,8 @@ fn last_audit(tx: &mut RecordTx<'_>, t: &Tables) -> Result<i64> {
     })
 }
 
-/// The database's clock in milliseconds since the Unix epoch, as [`now_ms`], read in a records transaction.
+/// The database's clock in milliseconds since the Unix epoch, read in a records transaction: claims and leases are
+/// judged on one clock however many hosts share the catalog.
 fn now_ms_in(tx: &mut RecordTx<'_>) -> Result<i64> {
     Ok(epoch_ms(tx.now()?))
 }
@@ -267,7 +177,7 @@ fn parts_of(parent: &str) -> Filter {
     Filter::eq("parent", parent).and(Filter::not_null(column::PART_LAYER))
 }
 
-/// Why [`SqlStore::update_access`] stopped: the store, or the caller's decision.
+/// Why [`DbStore::update_access`] stopped: the store, or the caller's decision.
 enum Stopped<E> {
     Store(Error),
     Decided(E),
@@ -312,82 +222,57 @@ fn held(tx: &mut RecordTx<'_>, t: &Tables, id: i64, node: &str) -> Result<Option
     }))
 }
 
-impl SqlStore {
-    /// The store at `location`: `sqlite:PATH` (created if missing), `sqlite::memory:`, or `postgres://...`.
+impl DbStore {
+    /// The store in the database `location` names: a file (created if missing) or memory ([`Location::file`],
+    /// [`Location::memory`]), or any other the location can name.
+    ///
+    /// Waits as long on a lock as coqui-db's defaults say (30 s for a busy file, 15 s for a lock).
     ///
     /// # Errors
     ///
-    /// [`Error::Database`] when the location is malformed, its database's feature was not built (`sqlite`,
-    /// `postgres`), it cannot be reached, or its schema cannot be made or is newer than this build's; [`Error::Invalid`]
-    /// for a catalog older than the oldest this build opens (catalog version 7, its records at version 4), left as it
-    /// was.
-    pub fn connect(location: &str, settings: Settings) -> Result<SqlStore> {
-        SqlStore::at(Location::parse(location)?, None, settings)
+    /// [`Error::Database`] when the database cannot be reached or its tables cannot be made or are newer than this
+    /// build's; [`Error::Invalid`] for a catalog older than the oldest this build opens (records version 4), left as
+    /// it was.
+    pub fn open(location: Location, settings: Settings) -> Result<DbStore> {
+        DbStore::at(location, None, settings)
     }
 
-    /// As [`SqlStore::connect`], logging in with `password` when the location names none (a password kept in a file
-    /// of its own rather than in the location).
+    /// As [`DbStore::open`], logging in with `password` when the location names none (a password kept in a file of
+    /// its own rather than in the location).
     ///
     /// # Errors
     ///
-    /// As [`SqlStore::connect`].
-    pub fn connect_with_password(
-        location: &str,
+    /// As [`DbStore::open`].
+    pub fn open_with_password(
+        location: Location,
         password: Option<&str>,
         settings: Settings,
-    ) -> Result<SqlStore> {
-        SqlStore::at(Location::parse(location)?, password, settings)
+    ) -> Result<DbStore> {
+        DbStore::at(location, password, settings)
     }
 
-    /// The store in the SQLite file at `path`, created if missing.
+    /// A store in memory, gone with its last connection.
     ///
     /// # Errors
     ///
-    /// [`Error::Database`] when the file cannot be opened or its schema made; [`Error::Invalid`] for an older catalog,
-    /// as [`SqlStore::connect`].
-    pub fn open(path: &Path, settings: Settings) -> Result<SqlStore> {
-        SqlStore::at(
-            Location::parse(&format!("sqlite://{}", path.display()))?,
-            None,
-            settings,
-        )
+    /// [`Error::Database`] when the database cannot start.
+    pub fn in_memory(settings: Settings) -> Result<DbStore> {
+        DbStore::at(Location::memory(), None, settings)
     }
 
-    /// A SQLite store in memory, gone when dropped.
-    ///
-    /// # Errors
-    ///
-    /// [`Error::Database`] when SQLite cannot start.
-    pub fn in_memory(settings: Settings) -> Result<SqlStore> {
-        SqlStore::at(Location::parse("sqlite::memory:")?, None, settings)
-    }
-
-    fn at(location: Location, password: Option<&str>, settings: Settings) -> Result<SqlStore> {
-        let schema = schema()?;
+    fn at(location: Location, password: Option<&str>, settings: Settings) -> Result<DbStore> {
         let tables = Tables::new();
-        let record_schema = tables.schema()?;
-        // A catalog in memory is new each time.
-        if !location
-            .sqlite_path()
-            .is_some_and(|path| path == ":memory:")
-        {
-            refuse_older(&location, password, &schema, &record_schema)?;
-        }
-        let mut builder = Database::builder(location)
-            .busy_timeout(BUSY)
-            .schema(schema);
+        let schema = tables.schema()?;
+        let mut builder = Database::builder(location);
         if let Some(password) = password {
             builder = builder.password(password);
         }
-        let db = builder.open()?;
-        let dialect = db.dialect();
-        let records = records::Store::with_database(db, &record_schema)
-            .map_err(|e| older_records(e, &record_schema))?;
-        let mut store = SqlStore {
+        let records = records::Store::with_database(builder.open()?, &schema)
+            .map_err(|e| older_records(e, &schema))?;
+        let mut store = DbStore {
             records,
             tables,
             owns: Owns::new(),
-            dialect,
             settings,
             held: Vec::new(),
         };
@@ -532,12 +417,10 @@ impl SqlStore {
             }
             Change::Other => {
                 let items = self.empty_own(&old)?;
-                let dropping = self.indexes_of(&table)?;
-                let dropping: Vec<&str> = dropping.iter().map(String::as_str).collect();
                 let mut next = new;
                 next.row.version = next_version;
                 next.row.generation = row.generation + 1;
-                let step = Step::copy(&old.table, &table, Ok).dropping(&dropping);
+                let step = Step::copy(&old.table, &table, Ok);
                 self.records
                     .attach(&next.schema(vec![(next_version, step)])?)?;
                 stale = items;
@@ -634,21 +517,6 @@ impl SqlStore {
         })
     }
 
-    /// The indexes the database keeps of `table` besides its key's, by their names: what a copy making it again drops.
-    fn indexes_of(&self, table: &str) -> Result<Vec<String>> {
-        self.db()?.read(|tx| {
-            let sql = if tx.dialect() == Dialect::Sqlite {
-                "SELECT name FROM pragma_index_list($1) WHERE origin = 'c'"
-            } else {
-                "SELECT x.relname::text FROM pg_catalog.pg_index i \
-                 JOIN pg_catalog.pg_class x ON x.oid = i.indexrelid JOIN pg_catalog.pg_class t ON t.oid = i.indrelid \
-                 JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace \
-                 WHERE t.relname::text = $1 AND n.nspname = current_schema() AND NOT i.indisprimary"
-            };
-            texts(tx, sql, params![table])
-        })
-    }
-
     /// Clears the stamp of every entry whose item is one of `items`, so the next scan reads each again.
     fn rescan(&self, items: &[String]) -> Result<()> {
         if items.is_empty() {
@@ -656,7 +524,7 @@ impl SqlStore {
         }
         let t = &self.tables;
         self.records.write(|tx| {
-            // A list is one parameter per item: a type's items can pass SQLite's 32 766 and PostgreSQL's 65 535.
+            // A list is one parameter per item: a type's items can pass a database's limit on a statement's parameters.
             for some in items.chunks(RESCAN_BATCH) {
                 let found = rows(tx.find(
                     &t.entries,
@@ -678,50 +546,27 @@ impl SqlStore {
         })
     }
 
-    /// The database, for the tables kept in SQL and the query's statements.
-    fn db(&self) -> Result<&Database> {
-        self.records
-            .database()
-            .ok_or_else(|| Error::Invalid("the catalog's records are kept outside SQL".to_string()))
-    }
-
-    /// The database the store is in.
-    pub fn dialect(&self) -> Dialect {
-        self.dialect
-    }
-
-    /// The options SQLite was compiled with (`ENABLE_FTS5`, `ENABLE_RTREE`, ...); none on PostgreSQL.
-    ///
-    /// # Errors
-    ///
-    /// [`Error::Database`] when the pragma fails.
-    pub fn compile_options(&self) -> Result<Vec<String>> {
-        if self.dialect() != Dialect::Sqlite {
-            return Ok(Vec::new());
-        }
-        self.db()?
-            .read(|tx| texts(tx, "PRAGMA compile_options", &[]))
-    }
-
-    /// Keeps `event`, in the wire encoding, for whoever reads the catalog's events, heard by `audience` (as the
-    /// caller encodes it), and answers its id. On PostgreSQL the id is announced on [`EVENTS_CHANNEL`] in the same
-    /// transaction, so a listener hears it once the row can be read.
+    /// Keeps `event` for whoever reads the catalog's events, heard by `audience` (as the caller encodes it), and
+    /// answers its id. Ids grow with each event and are never given twice, a pruned event's included. Where the
+    /// database listens ([`DbStore::listens`]), the id is announced on [`EVENTS_CHANNEL`] in the same transaction, so a
+    /// listener hears it once, after the row can be read.
     ///
     /// # Errors
     ///
     /// [`Error::Value`] when the event has no Guatiao value, [`Error::Database`] when it cannot be written.
     pub fn put_event<T: Walk + ?Sized>(&mut self, audience: &str, event: &T) -> Result<i64> {
-        let event = wire::encode(event)?;
-        self.db()?.write(|tx| {
-            let at = now_ms(tx)?;
-            let id = tx
-                .query_opt(
-                    "INSERT INTO events (audience, event, at) VALUES ($1, $2, $3) RETURNING id",
-                    &[Sql::from(audience), Sql::Bytes(event), Sql::from(at)],
-                )?
-                .ok_or_else(|| Error::Value("the event was kept without an id".to_string()))?
-                .int(0)?;
-            if tx.dialect().supports_listen() {
+        let event: Value = wire::decode(&wire::encode(event)?)?;
+        let t = &self.tables;
+        let listens = self.records.listens();
+        self.records.write(|tx| {
+            let row = EventRow {
+                id: 0,
+                audience: audience.to_string(),
+                event: event.clone(),
+                at: now_ms_in(tx)?,
+            };
+            let id = tx.insert_assigned(&t.events, &row)?.key;
+            if listens {
                 tx.notify(EVENTS_CHANNEL, &id.to_string())?;
             }
             Ok(id)
@@ -734,13 +579,11 @@ impl SqlStore {
     ///
     /// [`Error::Database`] when it cannot be read.
     pub fn event(&self, id: i64) -> Result<Option<EventRow>> {
-        self.db()?.read(|tx| {
-            tx.query_opt(
-                "SELECT id, audience, event, at FROM events WHERE id = $1",
-                params![id],
-            )?
-            .map(|row| event_row(&row))
-            .transpose()
+        let t = &self.tables;
+        self.records.read(|tx| {
+            Ok(tx
+                .get(&t.events, &[Sql::from(id)])?
+                .map(|stored| stored.row))
         })
     }
 
@@ -750,14 +593,14 @@ impl SqlStore {
     ///
     /// [`Error::Database`] when they cannot be read.
     pub fn events_after(&self, after: i64, limit: usize) -> Result<Vec<EventRow>> {
-        self.db()?.read(|tx| {
-            tx.query(
-                "SELECT id, audience, event, at FROM events WHERE id > $1 ORDER BY id LIMIT $2",
-                params![after, limit],
-            )?
-            .iter()
-            .map(event_row)
-            .collect()
+        let t = &self.tables;
+        self.records.read(|tx| {
+            Ok(rows(tx.find(
+                &t.events,
+                &Filter::gt(EVENT_ID, after),
+                &Order::by_key(),
+                limit,
+            )?))
         })
     }
 
@@ -767,13 +610,10 @@ impl SqlStore {
     ///
     /// [`Error::Database`] when it cannot be read.
     pub fn last_event(&self) -> Result<i64> {
-        self.db()?.read(|tx| {
-            Ok(tx
-                .query_opt("SELECT MAX(id) FROM events", &[])?
-                .map(|row| row.opt_int(0))
-                .transpose()?
-                .flatten()
-                .unwrap_or(0))
+        let t = &self.tables;
+        self.records.read(|tx| {
+            let last = tx.find(&t.events, &Filter::all(), &Order::desc(EVENT_ID), 1)?;
+            Ok(last.first().map_or(0, |stored| stored.row.id))
         })
     }
 
@@ -783,22 +623,30 @@ impl SqlStore {
     ///
     /// [`Error::Database`] when they cannot be removed.
     pub fn prune_events(&mut self, kept: Duration) -> Result<u64> {
-        self.db()?.write(|tx| {
-            let before = now_ms(tx)?.saturating_sub(millis(kept));
-            Ok(tx.execute("DELETE FROM events WHERE at < $1", params![before])?)
+        let t = &self.tables;
+        self.records.write(|tx| {
+            let before = now_ms_in(tx)?.saturating_sub(millis(kept));
+            Ok(tx.delete_where(&t.events, &Filter::lt("at", before))?)
         })
     }
 
-    /// Listens on `channels` on a connection of its own (PostgreSQL only): [`EVENTS_CHANNEL`] hears each event's id
-    /// as it commits. Notifications sent while the connection was down are lost; the listener then answers
-    /// [`Heard::Reconnected`](crate::store::Heard::Reconnected) or `Lagged`, and the reader reads again.
+    /// Whether the database announces to its listeners ([`DbStore::listen`]): several processes may then share the
+    /// catalog, each hearing of the others' events.
+    pub fn listens(&self) -> bool {
+        self.records.listens()
+    }
+
+    /// Listens on `channels` on a connection of its own, where the database [listens](DbStore::listens):
+    /// [`EVENTS_CHANNEL`] hears each event's id as it commits. Notifications sent while the connection was down are
+    /// lost; the listener then answers [`Heard::Reconnected`](crate::store::Heard::Reconnected) or `Lagged`, and the
+    /// reader reads again.
     ///
     /// # Errors
     ///
-    /// [`Error::Database`] on SQLite (`Unsupported`: one process holds a SQLite catalog) or when the server cannot
-    /// be reached.
+    /// [`Error::Database`] where the database does not listen (`Unsupported`: one process holds it) or when the server
+    /// cannot be reached.
     pub fn listen(&self, channels: &[&str]) -> Result<Listener> {
-        Ok(self.db()?.listen(channels)?)
+        Ok(self.records.listen(channels)?)
     }
 
     /// Every record of `kind`, by key, with the kind's revision, read at one moment.
@@ -844,7 +692,7 @@ impl SqlStore {
     /// Reads `kinds` and changes them in one write transaction: `decide` is given each kind's records and revision,
     /// in the order of `kinds`, and answers the changes to make and what to return. While it decides, no other
     /// connection changes any people's records: the transaction writes the kinds' revision rows first, and a write
-    /// holds their table until it commits (on PostgreSQL; SQLite's IMMEDIATE transaction holds the whole database),
+    /// holds their table until it commits (or the whole database, where a write does),
     /// so a record added only when absent is added once however many connections try. Each kind a change alters
     /// moves its revision by one; a put of the record already there or a removal of none alters nothing. An `Err`
     /// from `decide` writes nothing.
@@ -861,7 +709,7 @@ impl SqlStore {
     ) -> core::result::Result<R, E> {
         let locked: BTreeSet<&str> = kinds.iter().copied().collect();
         let t = &self.tables;
-        // Records run a transaction again only when PostgreSQL ends it for a deadlock, which these writes, always in
+        // Records run a transaction again only when the database ends it for a deadlock, which these writes, always in
         // one order, do not meet.
         let mut decide = Some(decide);
         let done = self.records.write(|tx| {
@@ -950,11 +798,11 @@ impl SqlStore {
         })
     }
 
-    /// Keeps `guard` until the store is dropped, after its connections close: what a test's own PostgreSQL schema
+    /// Keeps `guard` until the store is dropped, after its connections close: what a test's own schema
     /// needs.
     #[doc(hidden)]
     #[must_use]
-    pub fn holding(mut self, guard: impl Any + Send) -> SqlStore {
+    pub fn holding(mut self, guard: impl Any + Send) -> DbStore {
         self.held.push(Box::new(guard));
         self
     }
@@ -1107,7 +955,7 @@ fn item_term(column: &str, term: &Term) -> Result<Filter> {
 
 /// The query as one set operation of item ids: the items, intersected with each `all` term's and with the union of
 /// the `any` terms', less each `not` term's. An `all` or `not` term on an item's own column filters the items
-/// instead: each set operation reads its side again and sorts what it merges, and SQLite also sorts the derived
+/// instead: each set operation reads its side again and sorts what it merges, and a database may sort the derived
 /// table an intersection becomes when a difference follows it.
 fn compile(t: &Tables, owns: &Owns, q: &Query) -> Result<records::Query> {
     let mut ids = all_items(t);
@@ -1366,7 +1214,7 @@ fn write_values_in(
     Ok(())
 }
 
-impl Store for SqlStore {
+impl Store for DbStore {
     fn put_item(&mut self, item: &Item) -> Result<()> {
         let t = &self.tables;
         self.records.write(|tx| put_item_in(tx, t, item))
@@ -2291,5 +2139,93 @@ impl Store for SqlStore {
                 .filter(|lease| lease.until >= now)
                 .map(|lease| lease.holder))
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use areyto_api::guatiao::{Bytes, Map};
+    use coqui_db::testing::{Alone, Scratch};
+
+    use super::*;
+    use crate::store::tables::EventBlob;
+
+    /// The variable naming the server the tests run on instead of a file.
+    const SERVER: &str = "AREYTO_TEST_POSTGRES_URL";
+
+    /// How many events the old catalog keeps before the test empties it, or not.
+    const KEPT: i64 = 3;
+
+    /// An event of `n`.
+    fn event(n: i64) -> Value {
+        let mut event = Map::new();
+        event.set("n", n);
+        event.into()
+    }
+
+    /// The catalog as the build before records version 8 left it: the other tables as they are, the events one table
+    /// of each event whole in the wire encoding, keyed by the id the database assigns. `emptied` removes the events
+    /// again, as the pruning of an hour's age does.
+    fn catalog_before_eight(location: &Location, emptied: bool) {
+        let old = Tables::legacy_events();
+        let schema = Tables::new()
+            .builder(OLDEST)
+            .table(&old)
+            .build()
+            .expect("the old schema");
+        let store = records::Store::open(location.clone(), &schema, coqui_db::Settings::default())
+            .expect("the old catalog");
+        store
+            .write(|tx| {
+                for n in 1..=KEPT {
+                    let row = EventBlob {
+                        audience: format!("audience-{n}"),
+                        event: Bytes(wire::encode(&event(n))?),
+                        at: 1_700_000_000_000 + n,
+                    };
+                    tx.insert_assigned(&old, &row)?;
+                }
+                if emptied {
+                    tx.delete_all(&old)?;
+                }
+                Ok::<_, Error>(())
+            })
+            .expect("the old events");
+    }
+
+    /// Opens the old catalog with this build, and keeps one event more.
+    fn upgraded(emptied: bool) -> (Vec<EventRow>, i64) {
+        let scratch =
+            Scratch::new(SERVER, Alone::File("catalog.db")).expect("a database of the test's own");
+        catalog_before_eight(&scratch.location(), emptied);
+        let mut store = DbStore::open(scratch.location(), Settings::default()).expect("upgraded");
+        let kept = store.events_after(0, 100).expect("the events");
+        let next = store
+            .put_event("audience-new", &event(KEPT + 1))
+            .expect("kept");
+        (kept, next)
+    }
+
+    #[test]
+    fn the_events_of_an_older_catalog_keep_their_ids_and_the_next_id_follows_them() {
+        let (kept, next) = upgraded(false);
+        let ids: Vec<i64> = kept.iter().map(|e| e.id).collect();
+        assert_eq!(ids, [1, 2, 3]);
+        for (n, row) in (1..).zip(&kept) {
+            assert_eq!(row.audience, format!("audience-{n}"));
+            assert_eq!(row.event, event(n), "read back as written");
+            assert_eq!(row.at, 1_700_000_000_000 + n);
+        }
+        assert!(next > KEPT, "the next id is {next}, after {KEPT}");
+    }
+
+    #[test]
+    fn an_emptied_older_events_table_never_gives_an_id_again() {
+        let (kept, next) = upgraded(true);
+        assert!(kept.is_empty(), "{kept:?}");
+        assert!(
+            next > KEPT,
+            "the next id is {next}, after the {KEPT} given before"
+        );
     }
 }

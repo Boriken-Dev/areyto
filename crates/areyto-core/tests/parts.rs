@@ -23,7 +23,7 @@ use areyto_core::jobs::{HASH, Scheduler};
 use areyto_core::profile::ComputeProfile;
 use areyto_core::query::{Query, Term, field, op};
 use areyto_core::registry::Providers;
-use areyto_core::{Error, Item, SqlStore, Store, parts};
+use areyto_core::{DbStore, Error, Item, Store, parts};
 use common::index::*;
 use common::{store, text};
 
@@ -128,7 +128,7 @@ impl Enricher for Watcher {
 }
 
 struct World {
-    store: SqlStore,
+    store: DbStore,
     providers: Providers,
     clip: String,
     parts: Arc<Mutex<Vec<Part>>>,
@@ -172,7 +172,7 @@ fn world(cut: Vec<Part>) -> World {
     }
 }
 
-fn ids(store: &SqlStore, query: &Query) -> Vec<String> {
+fn ids(store: &DbStore, query: &Query) -> Vec<String> {
     let mut ids = store.query(query).expect("a query").ids;
     ids.sort();
     ids

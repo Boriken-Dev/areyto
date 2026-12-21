@@ -19,7 +19,7 @@ use areyto_core::library::Library;
 use areyto_core::play::PlayProfile;
 use areyto_core::profile::ComputeProfile;
 use areyto_core::registry::Providers;
-use areyto_core::{SqliteStore, Store};
+use areyto_core::{DbStore, Store};
 use tokio::sync::broadcast;
 
 use crate::access::{Access, Who, rights};
@@ -168,8 +168,8 @@ pub enum Happening {
 /// An event on the event stream: its JSON text, rendered once with its `seq`, and who hears it.
 #[derive(Debug, Clone)]
 pub struct Event {
-    /// Its place in the node's events, from 1; a gap means events were missed. Events shared through a PostgreSQL
-    /// catalog carry their id there, which grows but skips the ids of events a client does not hear.
+    /// Its place in the node's events, from 1; a gap means events were missed. Events shared through a listening
+    /// database carry their id there, which grows but skips the ids of events a client does not hear.
     pub seq: u64,
     /// Who hears it.
     pub audience: Audience,
@@ -260,7 +260,7 @@ pub struct SignIn {
 /// A running node.
 #[derive(Debug)]
 pub struct Node {
-    store: Mutex<SqliteStore>,
+    store: Mutex<DbStore>,
     host: PluginHost,
     built: RwLock<Arc<Built>>,
     built_from: Mutex<Option<Settings>>,
@@ -292,7 +292,7 @@ fn unpoisoned<T>(r: Result<T, PoisonError<T>>) -> T {
 
 impl Node {
     /// A node over `store`, `host`'s plugins and `access`; providers are built at once.
-    pub fn new(store: SqliteStore, host: PluginHost, access: Access) -> Node {
+    pub fn new(store: DbStore, host: PluginHost, access: Access) -> Node {
         let (events, _) = broadcast::channel(256);
         let node = Node {
             store: Mutex::new(store),
@@ -330,7 +330,7 @@ impl Node {
     }
 
     /// The catalog, for one caller at a time.
-    pub fn store(&self) -> MutexGuard<'_, SqliteStore> {
+    pub fn store(&self) -> MutexGuard<'_, DbStore> {
         unpoisoned(self.store.lock())
     }
 
@@ -755,7 +755,7 @@ impl Node {
     }
 
     /// The catalog, when no one else holds it now.
-    pub fn try_store(&self) -> Option<MutexGuard<'_, SqliteStore>> {
+    pub fn try_store(&self) -> Option<MutexGuard<'_, DbStore>> {
         match self.store.try_lock() {
             Ok(guard) => Some(guard),
             Err(std::sync::TryLockError::Poisoned(p)) => Some(p.into_inner()),

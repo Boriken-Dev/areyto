@@ -1,5 +1,5 @@
 //! What one `areyto serve` process does on its catalog: `web` serves the HTTP API, `worker` claims and runs queued
-//! jobs in the background. Several processes on one PostgreSQL catalog split the roles between them; every one holds
+//! jobs in the background. Several processes on one shared catalog split the roles between them; every one holds
 //! a try for the leader lease, and a scan in a process without `worker` only queues its jobs.
 
 extern crate alloc;
@@ -7,7 +7,7 @@ extern crate alloc;
 use alloc::sync::Arc;
 use core::time::Duration;
 
-use areyto_core::SqlStore;
+use areyto_core::DbStore;
 
 use crate::node::Node;
 
@@ -52,7 +52,7 @@ pub fn has(roles: &[String], role: &str) -> bool {
 /// # Errors
 ///
 /// When the thread cannot start.
-pub fn work(node: Arc<Node>, mut store: SqlStore, idle: Duration) -> Result<(), String> {
+pub fn work(node: Arc<Node>, mut store: DbStore, idle: Duration) -> Result<(), String> {
     std::thread::Builder::new()
         .name("areyto-worker".to_string())
         .spawn(move || {

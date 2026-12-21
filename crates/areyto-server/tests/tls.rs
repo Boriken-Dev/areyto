@@ -10,7 +10,7 @@ use std::net::TcpStream;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
-use areyto_core::{Settings, SqliteStore};
+use areyto_core::{DbStore, Settings};
 use areyto_server::access::Access;
 use areyto_server::api::Running;
 use areyto_server::node::Node;
@@ -59,7 +59,7 @@ fn a_tls_client_reaches_the_server_and_a_plain_one_does_not() {
     let (certificate, key) = files(&folder, &identity);
     let tls = Tls::read(&certificate, &key).expect("a listener's certificate");
     let node = Arc::new(Node::new(
-        SqliteStore::in_memory(Settings::default()).expect("a catalog"),
+        DbStore::in_memory(Settings::default()).expect("a catalog"),
         PluginHost::scan(&[]),
         Access::in_memory(),
     ));

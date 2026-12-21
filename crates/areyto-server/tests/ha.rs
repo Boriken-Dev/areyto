@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Instant;
 
-use areyto_core::{Settings, SqlStore, Store as _, lease};
+use areyto_core::{DbStore, Settings, Store as _, lease};
 use coqui_db::testing::TestSchema;
 use tungstenite::Message;
 use tungstenite::client::IntoClientRequest;
@@ -364,8 +364,7 @@ fn frontends_on_one_postgresql_catalog_share_events_tickets_jobs_and_the_leader(
     });
 
     // The worker runs the jobs A's scan queued.
-    let catalog =
-        SqlStore::connect(schema.location().as_str(), Settings::default()).expect("the catalog");
+    let catalog = DbStore::open(schema.location(), Settings::default()).expect("the catalog");
     eventually(
         Duration::from_secs(120),
         "the worker runs the queued jobs",

@@ -1,11 +1,13 @@
 //! The catalog's models kept as typed columns through coqui-db's records: each table's columns are its model's
 //! fields, read from the model's Guatiao schema, a nested field one column in the wire encoding.
 //!
-//! The query and the SQL left beside it read some of these tables by name: [`column`] names each column read whose
+//! The query reads some of these tables by name: [`column`] names each column read whose
 //! name records make, and a test checks every name against the tables' descriptions.
 
 use areyto_api::facets::{Entity, FacetDef, FacetValue, Relation};
-use areyto_api::guatiao::{FromValue, Map, Schema, ToValue, Value};
+use areyto_api::guatiao::{
+    Bytes, FromValue, FromWalk, Map, MapError, Schema, ToValue, TryAsRef, Value,
+};
 use areyto_api::models::{ArtRef, Person};
 use areyto_api::place::PlaceValue;
 use areyto_api::shape::Position;
@@ -14,10 +16,9 @@ use unicode_normalization::UnicodeNormalization;
 use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
 
 use coqui_db::records::{
-    Bounds, ColumnKind, Filter, Query, RecordSchema, Table, TextSearch, Words,
+    Bounds, ColumnKind, Filter, Query, RecordSchema, Step, Table, TextSearch, Words,
 };
 
-use crate::Result;
 use crate::collections::Collection;
 use crate::jobs::Job;
 use crate::model::Item;
@@ -26,15 +27,20 @@ use crate::pair::MetaLink;
 use crate::play::AuditLine;
 use crate::playlists::Playlist;
 use crate::state::UserState;
-use crate::store::{EntryRow, RecordTable};
+use crate::store::{EntryRow, EventRow, RecordTable};
+use crate::{Result, wire};
 
-/// The name the record tables' version is kept under, beside the SQL schema's `catalog_version`.
+/// The name the record tables' version is kept under.
 const NAME: &str = "areyto-catalog";
 
-/// The record tables' version, and the oldest this build opens: it has no step from an older one.
-const VERSION: i64 = 4;
+/// The record tables' version. Version 8 keeps the events as records: the catalog before it kept them in a table of
+/// its own, which the step of this version copies.
+const VERSION: i64 = 8;
 
-/// The names the query's SQL reads that records make of a nested field: `<field>_<field of it>`.
+/// The oldest version this build opens: the records of a catalog older than it have no step here.
+pub(crate) const OLDEST: i64 = 4;
+
+/// The names the query reads that records make of a nested field: `<field>_<field of it>`.
 pub(crate) mod column {
     /// An item's temporality, of its shape.
     pub(crate) const TEMPORALITY: &str = "shape_temporality";
@@ -353,6 +359,8 @@ pub(crate) struct Tables {
     pub layer_children: Table<ChildRow>,
     /// The providers' own tables, by their record schema's name.
     pub record_tables: Table<RecordTable>,
+    /// The events the processes sharing a catalog tell each other: keyed by their own id, which the database assigns.
+    pub events: Table<EventRow>,
     /// Jobs by their own id, which the database assigns: what a job needs a column per field.
     pub jobs: Table<Job>,
 }
@@ -362,6 +370,9 @@ pub(crate) const AUDIT_ID: &str = "id";
 
 /// The jobs' key: the job's own id.
 pub(crate) const JOB_ID: &str = "id";
+
+/// The events' key: the event's own id.
+pub(crate) const EVENT_ID: &str = "id";
 
 /// The key column of relations, places, facet values and times: a number the database assigns, in the order rows are
 /// written.
@@ -455,6 +466,9 @@ impl Tables {
             record_tables: Table::new::<RecordTable>("record_tables")
                 .key(&["name"])
                 .index(&["layer"]),
+            events: Table::new::<EventRow>("events")
+                .assigned_key_field(EVENT_ID)
+                .index(&["at"]),
             // The queue by priority and the claims by when they lapse, as a claim reads them; an item's jobs go
             // with it.
             jobs: Table::new::<Job>("jobs")
@@ -481,10 +495,32 @@ impl Tables {
         )
     }
 
-    /// The record tables' schema. A catalog is made at its version; one whose records are older is refused, as this
-    /// build has no step from one. Every instant column is coqui-db's default `TimeSpec`, exact to the nanosecond.
+    /// The record tables' schema. A catalog is made at its version; one whose records are older than [`OLDEST`] is
+    /// refused, as this build has no step from one. Every instant column is coqui-db's default `TimeSpec`, exact to the
+    /// nanosecond.
     pub(crate) fn schema(&self) -> Result<RecordSchema> {
-        Ok(RecordSchema::builder(NAME, VERSION)
+        Ok(self
+            .builder(VERSION)
+            .oldest(OLDEST)
+            .table(&self.events)
+            // The events table of versions before 8: the copy keeps every id and moves the new table's next id past
+            // the old one's, and drops the index the old table was made with.
+            .step(
+                8,
+                Step::copy(&Self::legacy_events(), "events", events_from_blob)
+                    .dropping(&["events_at"]),
+            )
+            .build()?)
+    }
+
+    /// The events as the table before version 8 kept them: each whole, in the wire encoding.
+    pub(crate) fn legacy_events() -> Table<EventBlob> {
+        Table::new::<EventBlob>("events").assigned_key(EVENT_ID)
+    }
+
+    /// Every table of the catalog but the events, in a schema at `version`.
+    pub(crate) fn builder(&self, version: i64) -> coqui_db::records::RecordSchemaBuilder {
+        RecordSchema::builder(NAME, version)
             .table(&self.nodes)
             .table(&self.playlists)
             .table(&self.settings)
@@ -514,8 +550,52 @@ impl Tables {
             .table(&self.artwork)
             .table(&self.layer_children)
             .table(&self.record_tables)
-            .build()?)
     }
+}
+
+/// An event as the table before version 8 kept it, as far as the copy reads it: its audience, the event whole in the
+/// wire encoding, and when it was kept. Its id is the table's key.
+#[derive(ToValue, Schema)]
+#[map(crate = ::areyto_api::guatiao)]
+pub(crate) struct EventBlob {
+    pub audience: String,
+    pub event: Bytes,
+    pub at: i64,
+}
+
+/// Field `name` of an old row, as `T`.
+fn field<T: FromValue>(old: &Value, name: &str) -> core::result::Result<T, MapError> {
+    let row: &Map = old.try_as_ref().ok_or_else(|| MapError::BadValue {
+        key: String::new(),
+        expected: "a row as a map of its columns".to_string(),
+    })?;
+    let value = row.get(name).ok_or_else(|| MapError::MissingKey {
+        key: name.to_string(),
+    })?;
+    T::from_value(value)
+}
+
+/// The model `T` the blob in field `name` holds, checked by reading it as `T`.
+fn decoded<T: FromWalk>(old: &Value, name: &str) -> core::result::Result<T, MapError> {
+    let blob: Bytes = field(old, name)?;
+    wire::decode(&blob.0).map_err(|e| MapError::BadValue {
+        key: name.to_string(),
+        expected: format!("the wire encoding of the model it keeps ({e})"),
+    })
+}
+
+/// An old event row as the row the events table keeps: its id left out, which the key carries across.
+fn events_from_blob(old: Value) -> core::result::Result<Value, MapError> {
+    let row = EventRow {
+        id: 0,
+        audience: field(&old, "audience")?,
+        event: decoded(&old, "event")?,
+        at: field(&old, "at")?,
+    };
+    row.to_value().map_err(|e| MapError::BadValue {
+        key: "event".to_string(),
+        expected: format!("an event with a Guatiao value ({e:?})"),
+    })
 }
 
 /// What [`ValueRow::words`] holds for `row`: the words of a text a layer wrote; none for a number or a rejection.
@@ -628,7 +708,7 @@ mod tests {
         assert_eq!(names(&t.record_tables)[0], "name");
     }
 
-    /// Every column the query's SQL reads by name is a column of its table as records make it.
+    /// Every column the query reads by name is a column of its table as records make it.
     #[test]
     fn the_columns_the_sql_names_are_the_tables_own() {
         let t = Tables::new();
