@@ -710,7 +710,7 @@ mod tests {
 
     /// Every column the query reads by name is a column of its table as records make it.
     #[test]
-    fn the_columns_the_sql_names_are_the_tables_own() {
+    fn the_columns_the_query_names_are_the_tables_own() {
         let t = Tables::new();
         let items = names(&t.items);
         for name in [

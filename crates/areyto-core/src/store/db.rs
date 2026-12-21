@@ -22,7 +22,7 @@ use areyto_api::place::PlaceValue;
 use coqui_db::records::{
     self, Area, Expr, Filter, Order, RecordSchema, RecordTx, Retire, Step, Stored, Words,
 };
-use coqui_db::{Database, ErrorKind, Location, Value as Sql};
+use coqui_db::{Database, ErrorKind, Location, Value as DbValue};
 
 use crate::collections::Collection;
 use crate::entities::Graph;
@@ -125,7 +125,7 @@ fn revision(kept: i64) -> u64 {
 /// The revision of `kind` as `tx` sees it; 0 when it was never written.
 fn access_revision_in(tx: &mut RecordTx<'_>, t: &Tables, kind: &str) -> Result<u64> {
     Ok(tx
-        .get(&t.access_revisions, &[Sql::from(kind)])?
+        .get(&t.access_revisions, &[DbValue::from(kind)])?
         .map_or(0, |stored| revision(stored.row.revision)))
 }
 
@@ -149,7 +149,7 @@ fn access_records_in(tx: &mut RecordTx<'_>, t: &Tables, kind: &str) -> Result<Ve
 fn last_audit(tx: &mut RecordTx<'_>, t: &Tables) -> Result<i64> {
     let last = tx.find(&t.audit, &Filter::all(), &Order::desc(AUDIT_ID), 1)?;
     Ok(match last.first().and_then(|stored| stored.key.first()) {
-        Some(Sql::Int(id)) => *id,
+        Some(DbValue::Int(id)) => *id,
         _ => 0,
     })
 }
@@ -208,7 +208,7 @@ fn update_job_if(
     stored: &Stored<Job>,
     job: &Job,
 ) -> Result<bool> {
-    match tx.update_if(&t.jobs, &[Sql::from(job.id)], stored.revision, job) {
+    match tx.update_if(&t.jobs, &[DbValue::from(job.id)], stored.revision, job) {
         Ok(_) => Ok(true),
         Err(e) if is_conflict(&e) => Ok(false),
         Err(e) => Err(Error::from(e)),
@@ -217,7 +217,7 @@ fn update_job_if(
 
 /// The job `id` as read, when `node` holds it running.
 fn held(tx: &mut RecordTx<'_>, t: &Tables, id: i64, node: &str) -> Result<Option<Stored<Job>>> {
-    Ok(tx.get(&t.jobs, &[Sql::from(id)])?.filter(|stored| {
+    Ok(tx.get(&t.jobs, &[DbValue::from(id)])?.filter(|stored| {
         stored.row.state == state::RUNNING && stored.row.node.as_deref() == Some(node)
     }))
 }
@@ -293,7 +293,7 @@ impl DbStore {
                     self.records.retire(&name, Retire::EvenWithRows)?;
                     let t = &self.tables;
                     self.records.write(|tx| {
-                        tx.delete(&t.record_tables, &[Sql::from(name.as_str())])?;
+                        tx.delete(&t.record_tables, &[DbValue::from(name.as_str())])?;
                         Ok::<_, Error>(())
                     })?;
                     continue;
@@ -582,7 +582,7 @@ impl DbStore {
         let t = &self.tables;
         self.records.read(|tx| {
             Ok(tx
-                .get(&t.events, &[Sql::from(id)])?
+                .get(&t.events, &[DbValue::from(id)])?
                 .map(|stored| stored.row))
         })
     }
@@ -684,7 +684,10 @@ impl DbStore {
         let t = &self.tables;
         self.records.read(|tx| {
             Ok(tx
-                .get(&t.access_records, &[Sql::from(kind), Sql::from(key)])?
+                .get(
+                    &t.access_records,
+                    &[DbValue::from(kind), DbValue::from(key)],
+                )?
                 .map(|stored| stored.row.record))
         })
     }
@@ -753,7 +756,7 @@ impl DbStore {
                 }
                 let changed = match change {
                     AccessChange::Put { record, .. } => {
-                        let at = [Sql::from(kind.as_str()), Sql::from(key.as_str())];
+                        let at = [DbValue::from(kind.as_str()), DbValue::from(key.as_str())];
                         let had = tx.get(&t.access_records, &at)?;
                         if had.is_some_and(|stored| stored.row.record == record) {
                             false
@@ -771,7 +774,7 @@ impl DbStore {
                     }
                     AccessChange::Remove { .. } => tx.delete(
                         &t.access_records,
-                        &[Sql::from(kind.as_str()), Sql::from(key.as_str())],
+                        &[DbValue::from(kind.as_str()), DbValue::from(key.as_str())],
                     )?,
                 };
                 if changed {
@@ -780,7 +783,7 @@ impl DbStore {
             }
             for kind in altered {
                 let revision = tx
-                    .get(&t.access_revisions, &[Sql::from(kind.as_str())])?
+                    .get(&t.access_revisions, &[DbValue::from(kind.as_str())])?
                     .map_or(0, |stored| stored.row.revision);
                 tx.put(
                     &t.access_revisions,
@@ -868,7 +871,7 @@ fn text_term(t: &Tables, term: &Term) -> records::Query {
     let values = records::Query::table(&t.facet_values).columns(&["item"]);
     // A term without a letter or a digit has no word to look for, and coqui-db refuses such a search.
     let Ok(words) = Words::phrase(&tables::fold(&term.value)) else {
-        return values.filter(Filter::in_list(ROW_ID, Vec::<Sql>::new()));
+        return values.filter(Filter::in_list(ROW_ID, Vec::<DbValue>::new()));
     };
     let mut filter = Filter::matches(column::WORDS, words).and(t.effective());
     if term.facet != field::ANY_TEXT {
@@ -884,7 +887,7 @@ fn during(t: &Tables, term: &Term) -> Result<records::Query> {
     let times = records::Query::table(&t.times).columns(&["item"]);
     let Ok(from) = Timestamp::from_unix(from, 0) else {
         // A span from past the year 9999 holds no time a catalog keeps.
-        return Ok(times.filter(Filter::in_list(ROW_ID, Vec::<Sql>::new())));
+        return Ok(times.filter(Filter::in_list(ROW_ID, Vec::<DbValue>::new())));
     };
     let mut filter = Expr::column(column::TIME_END)
         .coalesce(Expr::column(column::TIME_START))
@@ -908,7 +911,7 @@ fn within(t: &Tables, term: &Term) -> Result<records::Query> {
     // No place lies inside a side that is not a number; an infinite side lies beyond every finite one, and coqui-db
     // takes finite sides only.
     if sides.iter().any(|side| side.is_nan()) {
-        return Ok(places.filter(Filter::in_list(ROW_ID, Vec::<Sql>::new())));
+        return Ok(places.filter(Filter::in_list(ROW_ID, Vec::<DbValue>::new())));
     }
     let [min_x, max_x, min_y, max_y] = sides.map(|side| side.clamp(f64::MIN, f64::MAX));
     let mut filter = Filter::within(Area {
@@ -1017,7 +1020,7 @@ fn remove_in(tx: &mut RecordTx<'_>, t: &Tables, owns: &Owns, id: &str) -> Result
     tx.delete_where(&t.members, &of_item)?;
     tx.delete_where(&t.user_state, &of_item)?;
     tx.delete_where(&t.jobs, &of_item)?;
-    tx.delete(&t.items, &[Sql::from(id)])?;
+    tx.delete(&t.items, &[DbValue::from(id)])?;
     Ok(())
 }
 
@@ -1222,8 +1225,11 @@ impl Store for DbStore {
 
     fn item(&self, id: &str) -> Result<Option<Item>> {
         let t = &self.tables;
-        self.records
-            .read(|tx| Ok(tx.get(&t.items, &[Sql::from(id)])?.map(|stored| stored.row)))
+        self.records.read(|tx| {
+            Ok(tx
+                .get(&t.items, &[DbValue::from(id)])?
+                .map(|stored| stored.row))
+        })
     }
 
     fn declare_facets(&mut self, type_id: &str, defs: &[FacetDef]) -> Result<Vec<Notice>> {
@@ -1232,7 +1238,7 @@ impl Store for DbStore {
             let mut notices = Vec::new();
             for def in defs {
                 let existing = tx
-                    .get(&t.facet_defs, &[Sql::from(def.id.as_str())])?
+                    .get(&t.facet_defs, &[DbValue::from(def.id.as_str())])?
                     .map(|stored| stored.row);
                 let (filed, notice) = filed_as(type_id, def, existing.as_ref());
                 if existing.is_some() && notice.is_none() {
@@ -1255,7 +1261,7 @@ impl Store for DbStore {
         let t = &self.tables;
         self.records.read(|tx| {
             Ok(tx
-                .get(&t.facet_defs, &[Sql::from(id)])?
+                .get(&t.facet_defs, &[DbValue::from(id)])?
                 .map(|stored| stored.row))
         })
     }
@@ -1579,7 +1585,7 @@ impl Store for DbStore {
             let mut nodes = Vec::new();
             for id in ids {
                 nodes.extend(
-                    tx.get(&t.entities, &[Sql::from(id)])?
+                    tx.get(&t.entities, &[DbValue::from(id)])?
                         .map(|stored| stored.row),
                 );
             }
@@ -1599,7 +1605,7 @@ impl Store for DbStore {
         let t = &self.tables;
         self.records.read(|tx| {
             Ok(tx
-                .get(&t.collections, &[Sql::from(id)])?
+                .get(&t.collections, &[DbValue::from(id)])?
                 .map(|stored| stored.row))
         })
     }
@@ -1608,7 +1614,7 @@ impl Store for DbStore {
         let t = &self.tables;
         self.records.write(|tx| {
             let collection = tx
-                .get(&t.collections, &[Sql::from(id)])?
+                .get(&t.collections, &[DbValue::from(id)])?
                 .ok_or_else(|| Error::NotFound(format!("collection '{id}'")))?
                 .row;
             if collection.query.is_some() {
@@ -1748,7 +1754,7 @@ impl Store for DbStore {
                     },
                 )?;
             } else {
-                tx.delete(&t.stale, &[Sql::from(item), Sql::from(source)])?;
+                tx.delete(&t.stale, &[DbValue::from(item), DbValue::from(source)])?;
             }
             Ok(())
         })
@@ -1797,8 +1803,11 @@ impl Store for DbStore {
 
     fn job(&self, id: i64) -> Result<Option<Job>> {
         let t = &self.tables;
-        self.records
-            .read(|tx| Ok(tx.get(&t.jobs, &[Sql::from(id)])?.map(|stored| stored.row)))
+        self.records.read(|tx| {
+            Ok(tx
+                .get(&t.jobs, &[DbValue::from(id)])?
+                .map(|stored| stored.row))
+        })
     }
 
     fn duplicates(&self) -> Result<Vec<Vec<String>>> {
@@ -1841,7 +1850,7 @@ impl Store for DbStore {
         let t = &self.tables;
         self.records.read(|tx| {
             Ok(tx
-                .get(&t.playlists, &[Sql::from(id)])?
+                .get(&t.playlists, &[DbValue::from(id)])?
                 .map(|stored| stored.row))
         })
     }
@@ -1858,7 +1867,7 @@ impl Store for DbStore {
         let t = &self.tables;
         self.records.read(|tx| {
             Ok(tx
-                .get(&t.user_state, &[Sql::from(person), Sql::from(item)])?
+                .get(&t.user_state, &[DbValue::from(person), DbValue::from(item)])?
                 .map(|stored| stored.row))
         })
     }
@@ -1870,7 +1879,7 @@ impl Store for DbStore {
             // the table until it commits, so the number is read again past it.
             for _ in 0..AUDIT_TRIES {
                 let id = last_audit(tx, t)?.saturating_add(1);
-                match tx.insert_at(&t.audit, &[Sql::Int(id)], line) {
+                match tx.insert_at(&t.audit, &[DbValue::Int(id)], line) {
                     Ok(_) => return Ok(()),
                     Err(e) if is_conflict(&e) => {}
                     Err(e) => return Err(e.into()),
@@ -1912,7 +1921,7 @@ impl Store for DbStore {
         let t = &self.tables;
         self.records.read(|tx| {
             Ok(tx
-                .get(&t.settings, &[Sql::from(family), Sql::from(id)])?
+                .get(&t.settings, &[DbValue::from(family), DbValue::from(id)])?
                 .map(|stored| stored.row.value))
         })
     }
@@ -1949,7 +1958,7 @@ impl Store for DbStore {
     fn remove_setting(&mut self, family: &str, id: &str) -> Result<bool> {
         let t = &self.tables;
         self.records
-            .write(|tx| Ok(tx.delete(&t.settings, &[Sql::from(family), Sql::from(id)])?))
+            .write(|tx| Ok(tx.delete(&t.settings, &[DbValue::from(family), DbValue::from(id)])?))
     }
 
     fn put_node(&mut self, node: &Node) -> Result<()> {
@@ -2081,7 +2090,7 @@ impl Store for DbStore {
 
     fn hold_lease(&mut self, name: &str, holder: &str, ttl: Duration, take: bool) -> Result<bool> {
         let t = &self.tables;
-        let key = [Sql::from(name)];
+        let key = [DbValue::from(name)];
         self.records.write(|tx| {
             let now = now_ms_in(tx)?;
             if take {
@@ -2134,7 +2143,7 @@ impl Store for DbStore {
         self.records.read(|tx| {
             let now = now_ms_in(tx)?;
             Ok(tx
-                .get(&t.leases, &[Sql::from(name)])?
+                .get(&t.leases, &[DbValue::from(name)])?
                 .map(|stored| stored.row)
                 .filter(|lease| lease.until >= now)
                 .map(|lease| lease.holder))

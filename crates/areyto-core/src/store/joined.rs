@@ -4,7 +4,7 @@
 //!
 //! [`RecordTable::table`]: crate::store::RecordTable::table
 
-use coqui_db::Value as Sql;
+use coqui_db::Value as DbValue;
 use coqui_db::records::{self, ColumnKind, Expr, Filter};
 
 use crate::query::{Term, field, op};
@@ -92,7 +92,7 @@ pub(crate) fn term(owns: &Owns, t: &Term, items: records::Query) -> Result<Optio
                 .value
                 .split(',')
                 .map(number)
-                .collect::<Result<Vec<Sql>>>()?;
+                .collect::<Result<Vec<DbValue>>>()?;
             matching(Filter::in_list(
                 column,
                 numbers.into_iter().filter_map(|n| fitting(kind, n)),
@@ -133,45 +133,45 @@ fn column_kind(own: &OwnTable, column: &str) -> Result<ColumnKind> {
 }
 
 /// `value` as a number: a whole one when it reads as one, else a real one.
-fn number(value: &str) -> Result<Sql> {
+fn number(value: &str) -> Result<DbValue> {
     let value = value.trim();
     if let Ok(whole) = value.parse::<i64>() {
-        return Ok(Sql::Int(whole));
+        return Ok(DbValue::Int(whole));
     }
     value
         .parse::<f64>()
-        .map(Sql::Real)
+        .map(DbValue::Real)
         .map_err(|_| Error::Invalid(format!("'{value}' is not a number")))
 }
 
 /// `number` as a value a column of `kind` may equal: none for a real number that no integer equals, on an integer
 /// column.
-fn fitting(kind: ColumnKind, number: Sql) -> Option<Sql> {
+fn fitting(kind: ColumnKind, number: DbValue) -> Option<DbValue> {
     match (kind, number) {
-        (ColumnKind::Int, Sql::Real(real)) => {
+        (ColumnKind::Int, DbValue::Real(real)) => {
             // Every whole real below 2^63 in size is an i64 exactly.
             let whole = real.fract() == 0.0 && real.abs() < 9_223_372_036_854_775_808.0;
             #[expect(
                 clippy::cast_possible_truncation,
                 reason = "a whole number below 2^63 in size"
             )]
-            whole.then_some(Sql::Int(real as i64))
+            whole.then_some(DbValue::Int(real as i64))
         }
         (_, number) => Some(number),
     }
 }
 
 /// The rows whose `column` equals `number`: none when no value of the column's kind does.
-fn equal_to(column: &str, kind: ColumnKind, number: Sql) -> Filter {
+fn equal_to(column: &str, kind: ColumnKind, number: DbValue) -> Filter {
     match fitting(kind, number) {
         Some(value) => Filter::eq(column, value),
-        None => Filter::in_list(column, Vec::<Sql>::new()),
+        None => Filter::in_list(column, Vec::<DbValue>::new()),
     }
 }
 
 /// The rows whose `column` compares with `number` by `op`, which is a comparison. A real number against an integer
 /// column is compared by the database as a real one.
-fn compared(column: &str, op: &str, number: Sql) -> Filter {
+fn compared(column: &str, op: &str, number: DbValue) -> Filter {
     let (left, right) = (Expr::column(column), Expr::value(number));
     match op {
         op::LT => left.lt(right),

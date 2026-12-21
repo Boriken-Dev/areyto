@@ -8,7 +8,7 @@ use alloc::collections::BTreeMap;
 use areyto_api::facets::{FacetValue, Part};
 use areyto_api::guatiao::{List, Map, Value};
 use areyto_api::models::{Notice, OwnRows, Record};
-use coqui_db::Value as Sql;
+use coqui_db::Value as DbValue;
 use coqui_db::records::{Filter, Order, RecordTx};
 
 use crate::Result;
@@ -339,7 +339,7 @@ pub(crate) fn record_in(
     item: &str,
     layer: &str,
 ) -> Result<Option<Record>> {
-    let key = [Sql::from(item), Sql::from(layer)];
+    let key = [DbValue::from(item), DbValue::from(layer)];
     if tx.get(&t.record_layers, &key)?.is_none() {
         return Ok(None);
     }

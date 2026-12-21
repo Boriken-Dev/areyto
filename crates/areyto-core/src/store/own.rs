@@ -11,7 +11,7 @@ use alloc::collections::BTreeSet;
 use areyto_api::guatiao::schema::{SchemaDoc, SchemaRef};
 use areyto_api::guatiao::{FromValue, List, Map, Tag, Value};
 use areyto_api::models::{FACET_ANNOTATION, RecordDecl};
-use coqui_db::Value as Sql;
+use coqui_db::Value as DbValue;
 use coqui_db::records::{ColumnKind, RecordSchema, Step, Table};
 use sha2::{Digest, Sha256};
 
@@ -75,8 +75,8 @@ impl OwnTable {
     }
 
     /// The key of `row` for `item`: the item, then each declared key field, as the database keeps it.
-    pub(crate) fn key_of(&self, item: &str, row: &Map) -> Result<Vec<Sql>> {
-        let mut key = vec![Sql::from(item)];
+    pub(crate) fn key_of(&self, item: &str, row: &Map) -> Result<Vec<DbValue>> {
+        let mut key = vec![DbValue::from(item)];
         for field in &self.row.key {
             let value = row.get(field).ok_or_else(|| {
                 Error::Invalid(format!(
@@ -96,11 +96,11 @@ impl OwnTable {
 }
 
 /// A key field's value as the database keeps it: text or a whole number.
-fn key_value(value: &Value) -> Option<Sql> {
+fn key_value(value: &Value) -> Option<DbValue> {
     if let Ok(text) = <&str>::try_from(value) {
-        return Some(Sql::from(text));
+        return Some(DbValue::from(text));
     }
-    i64::from_value(value).ok().map(Sql::from)
+    i64::from_value(value).ok().map(DbValue::from)
 }
 
 /// The record schema name of `layer`'s table `record`.
