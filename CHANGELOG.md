@@ -221,6 +221,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - A forced scan: `scan::scan_with` and `ScanOptions { full }` read every entry again, unchanged ones too, and
   `POST /api/v1/libraries/{id}/scans` takes them as its body (`{"full": true}`; no body is a normal scan, an unknown
   key 400), still under `manage`. `Option<Model<T>>` reads an empty body as `None`.
+- The app in a browser: `[server] site` names a folder holding the app's web build (`flutter build web`), served at
+  every path outside `/api/`, with `index.html` for any path that names no file so the app's own routes load. The
+  web app signs in to the node that served it without asking its address.
 
 ### Changed
 

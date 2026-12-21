@@ -79,6 +79,20 @@ lease within one `lease_s` of its lapsing.
   frontend for these (session affinity on `/api/v1/sessions`, `/api/v1/items/*/play` and `/api/v1/tasks`); the
   events they send reach every frontend.
 
+## The app in a browser
+
+Build the app for the web from `clients/app` (`flutter build web --release --no-web-resources-cdn`, which keeps
+every file on the node rather than fetching CanvasKit from a CDN), copy `build/web` beside the configuration, and
+name it:
+
+```toml
+[server]
+site = "site"                               # relative to the folder areyto.cfg is in
+```
+
+Every path outside `/api/` is then the app: a file of the build when one has that name, else its `index.html`. The
+app signs in to the node that served it.
+
 ## Health checks
 
 `GET /healthz` answers 200 while the process answers; `GET /readyz` answers 200 `{status: "ready", node, roles,
