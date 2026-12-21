@@ -190,6 +190,79 @@ fn the_comparisons_and_in() {
     assert_eq!(ids(term("*", op::TEXT, "bird")), ["d"]);
 }
 
+/// A text term finds the text values holding its words in a row, in order, words being runs of letters and digits,
+/// alike on both stores: accents and case are ignored (a decomposed accent as a composed one, `İ` as `i`), a path, an
+/// address or a number with a point is its words, so a part of one finds it, and a term with no word finds nothing.
+/// A number, a rejected value and a value of another facet are not found.
+#[test]
+fn a_text_term_finds_words_as_runs_of_letters_and_digits() {
+    let mut s = store();
+    let values: [(&str, &str); 12] = [
+        ("a", "Una película de México"),
+        ("b", "una pelicula"),
+        ("c", "AC/DC"),
+        ("d", "/music/A.mp3"),
+        ("e", "user@example.com"),
+        ("f", "pi is 3.14"),
+        ("g", "Blue Velvet"),
+        ("h", "\"or\" near not"),
+        ("i", "red fox"),
+        ("j", "İstanbul"),
+        ("k", "naïve art"),
+        ("l", "Cafe\u{301} Zu\u{308}rich"),
+    ];
+    for (id, value) in values {
+        add(&mut s, &[id]);
+        s.write_layer(
+            id,
+            ENRICHER,
+            &facets(vec![text("title", value), number("year", 1986)]),
+        )
+        .expect("a layer");
+    }
+    s.reject("i", "title", "red fox", PERSON)
+        .expect("a rejection");
+    let ids = |facet: &str, value: &str| {
+        s.query(&Query {
+            all: vec![term(facet, op::TEXT, value)],
+            ..Query::default()
+        })
+        .expect("answers")
+        .ids
+    };
+    assert_eq!(ids("*", "película"), ["a", "b"]);
+    assert_eq!(ids("*", "PELÍCULA"), ["a", "b"]);
+    assert_eq!(ids("*", "pelicula"), ["a", "b"]);
+    assert_eq!(ids("*", "Una Pelicula"), ["a", "b"]);
+    assert_eq!(ids("*", "mexico"), ["a"]);
+    assert_eq!(ids("*", "naive"), ["k"]);
+    assert_eq!(ids("*", "NAÏVE ART"), ["k"]);
+    assert_eq!(ids("*", "café zürich"), ["l"], "composed finds decomposed");
+    assert_eq!(ids("*", "cafe zurich"), ["l"]);
+    assert_eq!(ids("*", "ac/dc"), ["c"]);
+    assert_eq!(ids("*", "dc"), ["c"]);
+    assert_eq!(ids("*", "AC DC"), ["c"]);
+    assert_eq!(ids("*", "/music/a.mp3"), ["d"]);
+    assert_eq!(ids("*", "mp3"), ["d"]);
+    assert_eq!(ids("*", "user@example.com"), ["e"]);
+    assert_eq!(ids("*", "example"), ["e"]);
+    assert_eq!(ids("*", "3.14"), ["f"]);
+    assert_eq!(ids("*", "14"), ["f"]);
+    assert_eq!(ids("*", "blue velvet"), ["g"]);
+    assert_eq!(ids("*", "velvet blue"), Vec::<String>::new());
+    assert_eq!(ids("*", "\"or\""), ["h"]);
+    assert_eq!(ids("*", "near not"), ["h"]);
+    assert_eq!(ids("title", "velvet"), ["g"]);
+    assert_eq!(ids("label", "velvet"), Vec::<String>::new());
+    assert_eq!(ids("*", "fox"), Vec::<String>::new(), "rejected");
+    assert_eq!(ids("*", "1986"), Vec::<String>::new(), "a number");
+    assert_eq!(ids("*", "İstanbul"), ["j"]);
+    assert_eq!(ids("*", "istanbul"), ["j"]);
+    assert_eq!(ids("*", "ISTANBUL"), ["j"]);
+    assert_eq!(ids("*", "!!!"), Vec::<String>::new());
+    assert_eq!(ids("*", ""), Vec::<String>::new());
+}
+
 #[test]
 fn an_unknown_operator_is_refused() {
     let s = catalog();

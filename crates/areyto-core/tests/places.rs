@@ -1,8 +1,11 @@
-//! Places: `within` answers exactly the items inside a box, and the map's clusters count every place once.
+//! Places: `within` answers exactly the items inside a box, its edges included, and the map's clusters count every
+//! place once.
 
 mod common;
 
 use areyto_api::kinds::enricher::Enrichment;
+use areyto_api::names;
+use areyto_api::place::{BBox, Geometry, PlaceValue};
 use areyto_core::query::{Query, Term, op};
 use areyto_core::{SqlStore, Store};
 use common::*;
@@ -63,6 +66,67 @@ fn within_answers_exactly_the_points_inside() {
         ..Query::default()
     };
     assert_eq!(s.query(&q).expect("answers").ids, expected);
+}
+
+/// A place on a box's edge is inside it; an infinite side lies past every place and a side that is not a number
+/// holds none; a place whose box runs west past the antimeridian (its west above its east) is kept and lies in no box.
+#[test]
+fn within_takes_edges_and_infinite_sides() {
+    let mut s = store();
+    let across = PlaceValue {
+        geometry: Geometry {
+            kind: names::geometry::REGION.to_string(),
+            bbox: Some(BBox {
+                west: 170.0,
+                south: -10.0,
+                east: -170.0,
+                north: 10.0,
+            }),
+            ..Geometry::default()
+        },
+        ..point(0.0, 0.0)
+    };
+    for (id, place) in [
+        ("corner", point(18.0, -67.0)),
+        ("edge", point(18.5, -65.0)),
+        ("inside", point(18.5, -66.0)),
+        ("outside", point(19.5, -66.0)),
+        ("across", across),
+    ] {
+        add(&mut s, &[id]);
+        let layer = Enrichment {
+            places: vec![place],
+            ..Enrichment::default()
+        };
+        s.write_layer(id, ENRICHER, &layer).expect("its place");
+    }
+    let within = |b: &str| {
+        s.query(&Query {
+            all: vec![Term::new("place", op::WITHIN, b)],
+            ..Query::default()
+        })
+        .expect("answers")
+        .ids
+    };
+    assert_eq!(within("-67,18,-65,19"), ["corner", "edge", "inside"]);
+    assert_eq!(within("-67,18,-67,18"), ["corner"]);
+    assert_eq!(
+        within("-inf,-inf,inf,inf"),
+        ["corner", "edge", "inside", "outside"]
+    );
+    assert_eq!(
+        within("-180,-90,180,90"),
+        ["corner", "edge", "inside", "outside"]
+    );
+    assert_eq!(within("NaN,18,-65,19"), Vec::<String>::new());
+    assert!(
+        s.query(&Query {
+            all: vec![Term::new("place", op::WITHIN, "170,-10,-170,10")],
+            ..Query::default()
+        })
+        .is_err(),
+        "a box with its west above its east is refused"
+    );
 }
 
 #[test]

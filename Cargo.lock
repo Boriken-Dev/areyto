@@ -210,6 +210,8 @@ dependencies = [
  "coqui-db",
  "guatiao-serde",
  "sha2 0.10.9",
+ "unicode-normalization",
+ "unicode-properties",
 ]
 
 [[package]]

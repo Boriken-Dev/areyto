@@ -1,5 +1,4 @@
-//! The store's SQLite side: the tables kept in SQL (FTS5 for text, an R*Tree over the places' boxes), and what an
-//! older catalog file gains when opened.
+//! The store's SQLite side: the table kept in SQL (events), and what an older catalog file gains when opened.
 
 use coqui_db::{Database, Location, Transaction};
 
@@ -15,12 +14,6 @@ pub(crate) const SCHEMA: &str = r"
 CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY AUTOINCREMENT, audience TEXT NOT NULL, event BLOB NOT NULL, at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS events_at ON events (at);
-CREATE VIRTUAL TABLE IF NOT EXISTS texts USING fts5 (item UNINDEXED, facet UNINDEXED, source UNINDEXED, body);
--- Each row of `texts` by its item and source, which FTS5 finds only by reading every row: a layer's texts are
--- removed by rowid.
-CREATE TABLE IF NOT EXISTS text_rows (id INTEGER PRIMARY KEY, item TEXT NOT NULL, source TEXT NOT NULL);
-CREATE INDEX IF NOT EXISTS text_rows_item ON text_rows (item, source);
-CREATE VIRTUAL TABLE IF NOT EXISTS place_index USING rtree (id, min_lon, max_lon, min_lat, max_lat);
 ";
 
 /// Version 6's step: the tables version 6 keeps as records, in the layout they had before, made where a catalog
@@ -62,15 +55,8 @@ CREATE TABLE events (
     id INTEGER PRIMARY KEY AUTOINCREMENT, audience TEXT NOT NULL, event BLOB NOT NULL, at INTEGER NOT NULL);
 ";
 
-/// `text_rows` made for a catalog's texts written before it, with each text's rowid.
-const TEXT_ROWS: &str = r"
-CREATE TABLE text_rows (id INTEGER PRIMARY KEY, item TEXT NOT NULL, source TEXT NOT NULL);
-INSERT INTO text_rows (id, item, source) SELECT rowid, item, source FROM texts;
-";
-
-/// Adds what a catalog file made before parts, claims or `text_rows` lacks: `CREATE TABLE IF NOT EXISTS` leaves an
-/// existing table as it is, and the schema check refuses a table without a column the schema names. `text_rows` is
-/// filled here rather than by a schema step, since a catalog from before the schema was versioned runs no step.
+/// Adds what a catalog file made before parts or claims lacks: `CREATE TABLE IF NOT EXISTS` leaves an existing table
+/// as it is, and the schema check refuses a table without a column the schema names.
 pub(crate) fn add_missing(location: &Location) -> Result<()> {
     let db = Database::builder(location.clone())
         .busy_timeout(BUSY)
@@ -85,9 +71,6 @@ pub(crate) fn add_missing(location: &Location) -> Result<()> {
             tx.batch(
                 "ALTER TABLE jobs ADD COLUMN node TEXT; ALTER TABLE jobs ADD COLUMN lease_until INTEGER;",
             )?;
-        }
-        if has_table(tx, "texts")? && !has_table(tx, "text_rows")? {
-            tx.batch(TEXT_ROWS)?;
         }
         // An unversioned catalog runs no schema step, so its record tables' copies find their tables here instead.
         if (has_table(tx, "items")? || has_table(tx, "jobs")?) && !has_table(tx, VERSION_TABLE)? {

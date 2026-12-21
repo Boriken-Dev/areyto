@@ -14,8 +14,12 @@ use areyto_api::models::{ArtRef, Person};
 use areyto_api::place::PlaceValue;
 use areyto_api::shape::Position;
 use areyto_api::time::TimeValue;
-use coqui_db::records::{ColumnKind, Filter, Query, RecordSchema, Step, Table};
-use coqui_db::{Dialect, Text};
+use unicode_normalization::UnicodeNormalization;
+use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
+
+use coqui_db::records::{
+    Bounds, ColumnKind, Filter, Query, RecordSchema, Step, Table, TextSearch, Words,
+};
 
 use crate::collections::Collection;
 use crate::jobs::Job;
@@ -35,8 +39,9 @@ const NAME: &str = "areyto-catalog";
 /// people's state, stale marks, collections' members, leases, facet values, times and jobs, and keeps the audit's
 /// time as whole Unix seconds and the nanoseconds after them where version 1 kept Unix seconds in a double; 3 keeps
 /// providers' records in columns (record layers, their fields, external ids, people, positions, artwork, children and
-/// the registry of providers' own tables), and gives a facet value its place in a record.
-const VERSION: i64 = 3;
+/// the registry of providers' own tables), and gives a facet value its place in a record; 4 keeps a text value's
+/// words in a text index, and the values by text and the places by their box in indexes the tables declare.
+const VERSION: i64 = 4;
 
 /// The names the query's SQL reads that records make of a nested field: `<field>_<field of it>`.
 pub(crate) mod column {
@@ -62,18 +67,23 @@ pub(crate) mod column {
     pub(crate) const TIME_REASON: &str = "time_reason";
     /// The layer that wrote a time.
     pub(crate) const TIME_SOURCE: &str = "time_source";
+    /// A text value's words, which the text index keeps.
+    pub(crate) const WORDS: &str = "words";
 }
 
-/// The term that holds for a facet value a person rejected (`yes`) or for one a layer wrote, as each database writes
-/// it: SQLite uses the rejections' partial index only for the very term the index was made with.
-pub(crate) fn rejected(dialect: Dialect, alias: &str, yes: bool) -> String {
-    let value = match (dialect, yes) {
-        (Dialect::Postgres, true) => "TRUE",
-        (Dialect::Postgres, false) => "FALSE",
-        (_, true) => "1",
-        (_, false) => "0",
-    };
-    format!("{alias}.rejected = {value}")
+/// `text` as both sides of a text search compare it: canonically decomposed, its non-spacing marks dropped, then
+/// lower-cased, so neither an accent (composed or not) nor case tells two words apart (`İstanbul` is `istanbul`).
+pub(crate) fn fold(text: &str) -> String {
+    text.nfd()
+        .filter(|c| c.general_category() != GeneralCategory::NonspacingMark)
+        .collect::<String>()
+        .to_lowercase()
+}
+
+/// `text`'s words as the text index keeps and finds them: runs of letters and digits of its [`fold`], joined by a
+/// space.
+pub(crate) fn words(text: &str) -> String {
+    Words::split(&fold(text)).collect::<Vec<_>>().join(" ")
 }
 
 /// A facet value one layer of an item states, or a person's rejection of a value, with what the query finds it by:
@@ -83,7 +93,7 @@ pub(crate) fn rejected(dialect: Dialect, alias: &str, yes: bool) -> String {
 pub(crate) struct ValueRow {
     /// The item the value is about.
     pub item: String,
-    /// The value as text: what `=`, `in`, `under`, the full-text rows and the counts compare.
+    /// The value as text: what `=`, `in`, `under` and the counts compare.
     pub text: String,
     /// The value as a number, when it is one.
     pub num: Option<f64>,
@@ -96,6 +106,8 @@ pub(crate) struct ValueRow {
     pub position: Option<i64>,
     /// For a field of a row of the layer's own table, that table's record name.
     pub own: Option<String>,
+    /// For a text value a layer wrote, its [`words`]: what the text term finds; empty for a number or a rejection.
+    pub words: Option<String>,
 }
 
 /// That one layer of an item holds a record: what [`Store::record`](crate::store::Store::record) finds, an empty
@@ -226,7 +238,7 @@ pub(crate) struct RelationRow {
 }
 
 /// A place one layer of an item states, with the box around it, in the order written: keyed by a number the database
-/// assigns, which SQLite's spatial index keeps beside the box.
+/// assigns. The table's bounds index finds it by its box.
 #[derive(Debug, Clone, PartialEq, ToValue, FromValue, Schema)]
 #[map(crate = ::areyto_api::guatiao)]
 pub(crate) struct PlaceRow {
@@ -364,6 +376,14 @@ pub(crate) const JOB_ID: &str = "id";
 /// written.
 pub(crate) const ROW_ID: &str = "id";
 
+/// A place's box, as its bounds index reads it: longitude is x, latitude y.
+const PLACE_BOX: Bounds<'static> = Bounds {
+    min_x: "min_lon",
+    max_x: "max_lon",
+    min_y: "min_lat",
+    max_y: "max_lat",
+};
+
 impl Tables {
     pub(crate) fn new() -> Tables {
         Tables {
@@ -394,13 +414,13 @@ impl Tables {
             places: Table::new::<PlaceRow>("places")
                 .assigned_key(ROW_ID)
                 .flatten("place")
-                .index(&["item", "source"]),
+                .index(&["item", "source"])
+                .bounds_index(PLACE_BOX),
             links: Table::new::<MetaLink>("links").key(&["item", "provider"]),
             user_state: Table::new::<UserState>("user_state").key(&["person", "item"]),
             stale: Table::new::<StaleRow>("stale").key(&["item", "source"]),
             members: Table::new::<Member>("members").key(&["collection", "position"]),
             leases: Table::new::<LeaseRow>("leases").key(&["name"]),
-            // The values by text are indexed beside the tables, as the databases index long text differently.
             facet_values: Table::new::<ValueRow>("facet_values")
                 .assigned_key(ROW_ID)
                 .flatten("value")
@@ -411,6 +431,13 @@ impl Tables {
                 .index_where(
                     &["item", column::FACET, "text"],
                     &Filter::eq("rejected", true),
+                )
+                // A hash, not an ordered index: an ordered index may refuse an entry as long as a text value.
+                .hash_index("text")
+                .text_index_where(
+                    column::WORDS,
+                    TextSearch::Words,
+                    &Filter::not_null(column::WORDS),
                 ),
             times: Table::new::<TimeRow>("times")
                 .assigned_key(ROW_ID)
@@ -470,10 +497,12 @@ impl Tables {
     /// `leases`, whose columns were already their rows', are copied as they are; and the audit, the one table of
     /// version 1 with an instant, is copied into itself, its time converted from Unix seconds to the nearest
     /// microsecond. Every instant column is coqui-db's default `TimeSpec`, exact to the nanosecond.
-    #[expect(
-        deprecated,
-        reason = "the text index and the view are SQL objects until declared indexes replace them"
-    )]
+    ///
+    /// Version 4 copies the facet values into themselves with each text value's words, which the text index is
+    /// built from, and lets the declared indexes replace what earlier versions made outside the schema: the
+    /// full-text table and its rows, the index by text, the view `effective` and the index of the places' boxes,
+    /// which is taken over as it is where it matches the declared one. A build older than version 4 refuses the
+    /// catalog from then on.
     pub(crate) fn schema(&self) -> Result<RecordSchema> {
         Ok(RecordSchema::builder(NAME, VERSION)
             .table(&self.nodes)
@@ -505,11 +534,6 @@ impl Tables {
             .table(&self.artwork)
             .table(&self.layer_children)
             .table(&self.record_tables)
-            .objects(
-                Text::new()
-                    .sqlite(SQLITE_OBJECTS)
-                    .postgres(POSTGRES_OBJECTS),
-            )
             .existing(
                 0,
                 &[
@@ -656,9 +680,10 @@ impl Tables {
                 )
                 .dropping(&[
                     "facet_values_item",
-                    "facet_values_text",
+                    MADE_TEXT_INDEX,
                     "facet_values_num",
                     "facet_values_rejected",
+                    MADE_VIEW,
                 ]),
             )
             .step(
@@ -688,6 +713,25 @@ impl Tables {
             .step(3, Step::add_table("artwork"))
             .step(3, Step::add_table("layer_children"))
             .step(3, Step::add_table("record_tables"))
+            .step(4, Step::add_column("facet_values", column::WORDS))
+            .step(
+                4,
+                Step::copy(&self.facet_values, "facet_values", with_words)
+                    .dropping(&[MADE_TEXT_INDEX, MADE_VIEW]),
+            )
+            .step(
+                4,
+                Step::add_text_index("facet_values", column::WORDS).replacing(&[
+                    "texts",
+                    "text_rows",
+                    MADE_TEXT_INDEX,
+                    MADE_VIEW,
+                ]),
+            )
+            .step(
+                4,
+                Step::add_bounds_index("places").replacing(&["place_index", "places_bounds"]),
+            )
             .build()?)
     }
 }
@@ -973,7 +1017,7 @@ fn place(old: Value) -> core::result::Result<Value, MapError> {
 
 fn facet_value(old: Value) -> core::result::Result<Value, MapError> {
     let rejected: i64 = field(&old, "rejected")?;
-    let row = ValueRow {
+    let mut row = ValueRow {
         item: field(&old, "item")?,
         text: field(&old, "text")?,
         num: optional(&old, "num")?,
@@ -981,8 +1025,22 @@ fn facet_value(old: Value) -> core::result::Result<Value, MapError> {
         value: decoded(&old, "value")?,
         position: None,
         own: None,
+        words: None,
     };
+    row.words = words_of(&row);
     as_row(&row, "value")
+}
+
+/// A facet value with the words of its text, which version 4 keeps.
+fn with_words(old: Value) -> core::result::Result<Value, MapError> {
+    let mut row = ValueRow::from_value(&old)?;
+    row.words = words_of(&row);
+    as_row(&row, column::WORDS)
+}
+
+/// What [`ValueRow::words`] holds for `row`: the words of a text a layer wrote; none for a number or a rejection.
+pub(crate) fn words_of(row: &ValueRow) -> Option<String> {
+    (row.num.is_none() && !row.rejected).then(|| words(&row.text))
 }
 
 fn time(old: Value) -> core::result::Result<Value, MapError> {
@@ -1003,27 +1061,11 @@ fn job(old: Value) -> core::result::Result<Value, MapError> {
     as_row(&row, "job")
 }
 
-/// The indexes and the view of facet values made beside the record tables on SQLite: values by facet and text, and
-/// `effective`, the values no rejection hides.
-const SQLITE_OBJECTS: &str = r"
-CREATE INDEX IF NOT EXISTS facet_values_text ON facet_values (value_facet, text);
-CREATE VIEW IF NOT EXISTS effective AS
-    SELECT v.* FROM facet_values v WHERE v.rejected = 0 AND NOT EXISTS (
-        SELECT 1 FROM facet_values r
-        WHERE r.rejected = 1 AND r.item = v.item AND r.value_facet = v.value_facet AND r.text = v.text);
-";
+/// The index of facet values by text that version 3 made outside the schema.
+const MADE_TEXT_INDEX: &str = "facet_values_text";
 
-/// As [`SQLITE_OBJECTS`], on PostgreSQL: values hashed by text, as a long text value would not fit a B-tree entry, and
-/// places found by their box through an index of the box made of their columns.
-const POSTGRES_OBJECTS: &str = r"
-CREATE INDEX IF NOT EXISTS facet_values_text ON facet_values USING hash (text);
-CREATE OR REPLACE VIEW effective AS
-    SELECT v.* FROM facet_values v WHERE v.rejected = FALSE AND NOT EXISTS (
-        SELECT 1 FROM facet_values r
-        WHERE r.rejected = TRUE AND r.item = v.item AND r.value_facet = v.value_facet AND r.text = v.text);
-CREATE INDEX IF NOT EXISTS places_bounds ON places
-    USING gist (box(point(min_lon, min_lat), point(max_lon, max_lat)));
-";
+/// The view of the facet values no rejection hides that version 3 made outside the schema; [`Tables::effective`] is its filter.
+const MADE_VIEW: &str = "effective";
 
 /// The version 0 tables a copy reads, made empty where a catalog lacks one (made before nodes or people's records),
 /// so every copy finds its table.

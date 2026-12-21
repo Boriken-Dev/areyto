@@ -19,6 +19,8 @@ postgres = ["coqui-db/postgres"]
 areyto-api = { workspace = true }
 coqui-db = { workspace = true }
 sha2 = { workspace = true }
+unicode-normalization = { workspace = true }
+unicode-properties = { workspace = true }
 
 [dev-dependencies]
 areyto-api = { workspace = true, features = ["testing"] }

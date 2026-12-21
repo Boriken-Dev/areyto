@@ -8,6 +8,7 @@
 
 pub mod v3;
 pub mod v5;
+pub mod v7;
 
 use areyto_api::facets::FacetValue;
 use areyto_api::guatiao::{Timestamp, ToValue, Value};

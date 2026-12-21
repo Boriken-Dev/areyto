@@ -22,8 +22,8 @@ use areyto_core::{Error, LayerWrite, SqlStore, Store, times, views};
 use common::v3::{
     ACCESS_KIND, CUTTER, Catalog, LEASE, PLACE_INDEX, SOURCE, TABLES, VERSION, VERSION_TABLE,
 };
-use common::v5;
 use common::*;
+use common::{v5, v7};
 use coqui_db::{Database, Row, Value as Sql};
 
 /// A catalog of the test's own holding the version 3 fixture, never opened by the store before.
@@ -753,6 +753,155 @@ fn a_catalog_upgraded_from_version_5_has_the_layout_of_a_new_one() {
     has_the_layout_of_a_new_one(&old, "new-layout-5");
 }
 
+/// The layer [`fixture7`] gives the twin: one title, its accents decomposed.
+const ACCENTS: &str = "accents";
+
+/// A catalog as version 7 left it, from the fixture's models and an accented title of the twin's: its full-text rows lack the part's text and hold one of
+/// a value long gone, so a text found or missed after the upgrade shows the index was built from the facet values.
+fn fixture7(name: &str) -> (TempDb, Catalog) {
+    let db = TempDb::new(name);
+    let catalog = Catalog::new();
+    let mut s = db.open();
+    written_by_the_store(&mut s, &catalog);
+    s.write_layer(
+        &catalog.twin.id,
+        ACCENTS,
+        &facets(vec![text("title", "Cafe\u{301} Zu\u{308}rich")]),
+    )
+    .expect("an accented title");
+    drop(s);
+    let raw = db.raw();
+    v7::downgrade(&raw);
+    raw.write(|tx| {
+        if tx.dialect() == Dialect::Sqlite {
+            tx.batch(
+                "DELETE FROM texts WHERE body = 'calm'; DELETE FROM text_rows WHERE id NOT IN (SELECT rowid FROM texts);",
+            )?;
+        } else {
+            tx.batch("DELETE FROM texts WHERE body = 'calm'")?;
+        }
+        tx.execute(
+            "INSERT INTO texts (item, facet, source, body) VALUES ($1, 'labels', $2, 'lone heron')",
+            &[Sql::from(catalog.whole.id.as_str()), Sql::from(ENRICHER)],
+        )
+    })
+    .expect("the stale texts");
+    (db, catalog)
+}
+
+/// The OID of `index` on PostgreSQL; none on SQLite or when there is no such index.
+fn index_oid(db: &Database, index: &str) -> Option<i64> {
+    if db.dialect() != Dialect::Postgres {
+        return None;
+    }
+    db.read_one(
+        "SELECT c.oid::bigint FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
+         WHERE n.nspname = current_schema() AND c.relname::text = $1",
+        &[index.into()],
+    )
+    .expect("the index")
+    .first()
+    .map(|row| row.int(0).expect("an oid"))
+}
+
+/// A version 7 catalog opens and reads back whole, each text found through the text index built from the facet
+/// values rather than the full-text rows it had, each place through the bounds index; the full-text table, SQLite's
+/// R*Tree, the index by text and the view are gone with their records as objects, PostgreSQL's GiST of the places'
+/// box taken over as it was (its OID kept), and the layout is a new catalog's.
+#[test]
+fn a_version_7_catalog_hands_its_texts_and_places_to_the_declared_indexes() {
+    let (db, c) = fixture7("v7-takeover");
+    let gist = index_oid(&db.raw(), "places_bounds");
+    assert_eq!(gist.is_some(), db.raw().dialect() == Dialect::Postgres);
+    let s = db.open();
+    let whole = c.whole.id.as_str();
+    assert_eq!(s.values(whole).expect("values"), standing(&c));
+    assert_eq!(s.places(whole).expect("places"), c.layer.places);
+    let text = |value: &str| ids(&s, one(Term::new(field::ANY_TEXT, op::TEXT, value)));
+    assert_eq!(text("fox"), [whole]);
+    assert_eq!(text("calm"), [c.part.id.as_str()], "built from the values");
+    assert!(text("heron").is_empty(), "not from the full-text rows");
+    assert_eq!(text("café zurich"), [c.twin.id.as_str()], "folded");
+    assert!(text("wolf").is_empty(), "rejected");
+    assert_eq!(text("Red FOX"), [whole]);
+    assert_eq!(
+        ids(&s, one(Term::new("labels", op::EQ, "red fox"))),
+        [whole]
+    );
+    assert_eq!(
+        ids(
+            &s,
+            one(Term::new(field::ANY_PLACE, op::WITHIN, "-67,18,-66,19"))
+        ),
+        [whole]
+    );
+    drop(s);
+    let raw = db.raw();
+    for (table, version) in [
+        (
+            format!("SELECT max(version) FROM {VERSION_TABLE}"),
+            v7::VERSION,
+        ),
+        (
+            "SELECT version FROM coqui_db_schema WHERE name = 'areyto-catalog'".to_string(),
+            4,
+        ),
+    ] {
+        let found = raw.read_one(&table, &[]).expect("the version")[0]
+            .int(0)
+            .expect("a version");
+        assert_eq!(found, version, "{table}");
+    }
+    let objects = raw
+        .read_one("SELECT name FROM coqui_db_objects", &[])
+        .expect("the objects");
+    assert!(objects.is_empty(), "no object is left recorded");
+    let mut old = comparable(&raw);
+    assert!(
+        old.remove("coqui_db_objects").is_some(),
+        "coqui-db's table of objects stays"
+    );
+    for gone in [
+        "texts",
+        "text_rows",
+        "place_index",
+        "facet_values_text",
+        "effective",
+        "places_bounds",
+    ] {
+        assert!(!old.contains_key(gone), "{gone} is gone");
+    }
+    // Opened twice, as the upgraded catalog was: a file catalog opened again gains what `add_missing` adds.
+    let new = TempDb::new("v7-takeover-new");
+    drop(new.open());
+    drop(new.open());
+    let new = comparable(&new.raw());
+    let differing: Vec<&String> = old
+        .keys()
+        .chain(new.keys())
+        .filter(|name| old.get(*name) != new.get(*name))
+        .collect();
+    assert!(
+        differing.is_empty(),
+        "differ from a new catalog: {differing:?}"
+    );
+    if let Some(gist) = gist {
+        let taken: Vec<String> = raw
+            .read_one(
+                "SELECT c.relname::text FROM pg_catalog.pg_class c \
+                 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
+                 WHERE n.nspname = current_schema() AND c.oid = $1::bigint::oid",
+                &[Sql::from(gist)],
+            )
+            .expect("the index")
+            .iter()
+            .map(|row| row.text(0).expect("a name"))
+            .collect();
+        assert_eq!(taken.len(), 1, "the GiST is kept");
+        assert!(taken[0].starts_with("coqui_ix_"), "{taken:?}");
+    }
+}
+
 fn has_the_layout_of_a_new_one(old: &TempDb, new: &str) {
     drop(old.open());
     let new = TempDb::new(new);
@@ -978,11 +1127,12 @@ const BYTES_COLUMNS: &[(&str, &str)] = &[
     ("settings", "value"),
 ];
 
-/// Every column of bytes in `db`'s tables, past those SQLite's full-text and spatial indexes keep for themselves.
+/// Every column of bytes in `db`'s tables, past those SQLite's text and bounds indexes keep for themselves.
 fn bytes_columns(db: &Database) -> Vec<(String, String)> {
     let sql = if db.dialect() == Dialect::Sqlite {
         "SELECT m.name, c.name FROM sqlite_master m, pragma_table_xinfo(m.name) c WHERE m.type = 'table' \
-         AND m.name NOT LIKE 'texts\\_%' ESCAPE '\\' AND m.name NOT LIKE 'place\\_index\\_%' ESCAPE '\\' \
+         AND m.name NOT LIKE 'coqui\\_db\\_text\\_%' ESCAPE '\\' \
+         AND m.name NOT LIKE 'coqui\\_db\\_bounds\\_%' ESCAPE '\\' \
          AND upper(c.type) = 'BLOB' ORDER BY 1, 2"
     } else {
         "SELECT table_name::text, column_name::text FROM information_schema.columns \

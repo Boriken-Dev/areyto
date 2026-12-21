@@ -75,6 +75,9 @@ serde_json = { version = "1", default-features = false, features = ["std"] }
 pnet_datalink = { version = "0.35", default-features = false, features = ["std"] }
 # Content hashes for exact duplicates: SHA-256, pure Rust.
 sha2 = { version = "0.10", default-features = false }
+# Canonical decomposition and general categories, to fold accents and case out of the words text search compares.
+unicode-normalization = { version = "0.1", default-features = false }
+unicode-properties = { version = "0.1", default-features = false, features = ["general-category"] }
 
 # The plugin ABI, pinned by commit. `guatiao` declares `links`, so a build holds one
 # revision of it: every dependency that pins Guatiao (cabuya, coqui-*) must name this one.

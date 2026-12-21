@@ -6,7 +6,7 @@
 //! model for search, filters, smart collections, the map, the timeline and the graph.
 //!
 //! [`SqlStore`] is the store, on SQLite (the `sqlite` feature, the default) or PostgreSQL (the `postgres` feature),
-//! with full-text search for text values and a spatial index for places; [`SqliteStore`] is its name on SQLite.
+//! with a text index of text values' words and a bounds index of places; [`SqliteStore`] is its name on SQLite.
 //!
 //! Items come from [`scan`](scan::scan): a library's sources listed and diffed, each entry recognised by the content
 //! type surest of it, paired with metadata by the library's profile ([`pair`]), and given jobs that a

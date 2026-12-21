@@ -1,5 +1,5 @@
-//! The store in SQL, on SQLite or PostgreSQL through one [`Database`]: typed columns for facet values, full-text
-//! search for text, a spatial index for places.
+//! The store in SQL, on SQLite or PostgreSQL through one [`Database`]: typed columns for facet values, a text index
+//! of their words, a bounds index of places.
 //!
 //! Items, entities, relations, places, links, people's state, stale marks, collections and their members, nodes,
 //! playlists, settings, facet definitions, people's records, entries, the audit, leases, facet values, times and jobs
@@ -7,8 +7,8 @@
 //! of a record in a table of its own, and providers' own tables, each a record schema of its own. Events are kept in
 //! SQL, each whole in Guatiao's wire encoding. A query compiles to one typed set operation of item ids (an
 //! intersection for `all`, a union within `any`, a difference for `not`), which the counts, views, clusters,
-//! histogram and graph read through as a subquery, in the same statement. Text search and the spatial index are read
-//! in each dialect's SQL, inside that query.
+//! histogram and graph read through as a subquery, in the same statement. The text and bounds indexes are the record
+//! tables' own, kept by coqui-db with every write.
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use core::any::Any;
@@ -21,7 +21,7 @@ use areyto_api::kinds::enricher::Enrichment;
 use areyto_api::models::{Notice, OwnRows, Record, RecordDecl};
 use areyto_api::names::{self, place_reason, relation};
 use areyto_api::place::PlaceValue;
-use coqui_db::records::{self, Expr, Filter, Order, RecordTx, Retire, Step, Stored};
+use coqui_db::records::{self, Area, Expr, Filter, Order, RecordTx, Retire, Step, Stored, Words};
 use coqui_db::{
     Database, Dialect, ErrorKind, Location, Row, Schema, Text, Transaction, Value as Sql,
 };
@@ -43,7 +43,7 @@ use crate::store::layers::{self, Owns, Placed};
 use crate::store::own::{self, Change, OwnTable};
 use crate::store::tables::{
     self, AUDIT_ID, AccessRevision, AccessRow, JOB_ID, LeaseRow, Member, PlaceRow, ROW_ID,
-    RelationRow, Setting, StaleRow, Tables, TimeRow, ValueRow, column, rejected,
+    RelationRow, Setting, StaleRow, Tables, TimeRow, ValueRow, column, words_of,
 };
 use crate::store::{
     AccessChange, AccessRecord, AccessRecords, Declared, EVENTS_CHANNEL, EntryRow, EventRow,
@@ -155,8 +155,8 @@ fn schema() -> Result<Schema> {
                 .sqlite(sqlite::EVENTS_AS_BYTES)
                 .postgres(postgres::EVENTS_AS_BYTES),
         )
-        // Version 4 finds SQLite's texts through `text_rows`, which opening makes and fills; the version keeps a build
-        // that writes texts without it from opening the catalog.
+        // Version 4 found SQLite's texts through `text_rows`; the version keeps a build that writes texts without it
+        // from opening the catalog.
         .step(4, Text::new().shared(""))
         // Version 5 keeps nodes, playlists, settings, facet definitions, people's records, entries, the audit and
         // collections as records, which copy each such table of blobs into columns as the catalog opens. A catalog
@@ -1009,7 +1009,7 @@ fn all_items(t: &Tables) -> records::Query {
 }
 
 /// The item ids one term matches.
-fn term_ids(dialect: Dialect, t: &Tables, owns: &Owns, term: &Term) -> Result<records::Query> {
+fn term_ids(t: &Tables, owns: &Owns, term: &Term) -> Result<records::Query> {
     if let Some(query) = joined::term(owns, term, all_items(t))? {
         return Ok(query);
     }
@@ -1039,9 +1039,9 @@ fn term_ids(dialect: Dialect, t: &Tables, owns: &Owns, term: &Term) -> Result<re
         op::IN => values.filter(Filter::in_list("text", value.split(',').map(str::trim))),
         op::UNDER => values
             .filter(Filter::eq("text", value).or(Filter::prefix("text", &format!("{value}/")))),
-        op::TEXT => text_term(dialect, t, term),
+        op::TEXT => text_term(t, term),
         op::DURING => during(t, term)?,
-        op::WITHIN => within(dialect, t, term)?,
+        op::WITHIN => within(t, term)?,
         op::EXISTS => {
             let times = records::Query::table(&t.times).columns(&["item"]);
             let places = records::Query::table(&t.places).columns(&["item"]);
@@ -1057,40 +1057,19 @@ fn term_ids(dialect: Dialect, t: &Tables, owns: &Owns, term: &Term) -> Result<re
     })
 }
 
-/// The items whose text values hold `term`'s words as one phrase, on either database: FTS5 escapes a quote by
-/// doubling it, while `websearch_to_tsquery` has no escape and a quote only ends the phrase.
-#[expect(
-    deprecated,
-    reason = "full-text search reads FTS5 on SQLite and a tsvector on PostgreSQL, which no typed filter reads"
-)]
-fn text_term(dialect: Dialect, t: &Tables, term: &Term) -> records::Query {
-    let (mut sql, mut params) = if dialect == Dialect::Sqlite {
-        (
-            "SELECT item FROM texts WHERE texts MATCH $1".to_string(),
-            vec![Sql::Text(format!(
-                "\"{}\"",
-                term.value.replace('"', "\"\"")
-            ))],
-        )
-    } else {
-        (
-            "SELECT item FROM texts WHERE words @@ websearch_to_tsquery('simple', $1)".to_string(),
-            vec![Sql::Text(format!("\"{}\"", term.value.replace('"', " ")))],
-        )
+/// The items with a text value that stands holding `term`'s words in a row, in order, of its facet unless it is any
+/// text: the term is folded and split into words as the values were ([`tables::words`]).
+fn text_term(t: &Tables, term: &Term) -> records::Query {
+    let values = records::Query::table(&t.facet_values).columns(&["item"]);
+    // A term without a letter or a digit has no word to look for, and coqui-db refuses such a search.
+    let Ok(words) = Words::phrase(&tables::fold(&term.value)) else {
+        return values.filter(Filter::in_list(ROW_ID, Vec::<Sql>::new()));
     };
-    // A text row is written and removed with its layer's value, so it stands unless the value was rejected. Asked of
-    // the values that stand instead, the planner reads every value sharing the facet and text per match.
-    sql.push_str(&format!(
-        " AND NOT EXISTS (SELECT 1 FROM facet_values r WHERE {} \
-         AND r.item = texts.item AND r.{f} = texts.facet AND r.text = texts.body)",
-        rejected(dialect, "r", true),
-        f = column::FACET
-    ));
+    let mut filter = Filter::matches(column::WORDS, words).and(t.effective());
     if term.facet != field::ANY_TEXT {
-        params.push(Sql::from(term.facet.as_str()));
-        sql.push_str(" AND texts.facet = $2");
+        filter = filter.and(Filter::eq(column::FACET, term.facet.as_str()));
     }
-    all_items(t).filter(Filter::in_select("id", &sql, params))
+    values.filter(filter)
 }
 
 /// The items with a time that overlaps `term`'s span, of its reason unless it is any time. An instant is compared
@@ -1115,44 +1094,28 @@ fn during(t: &Tables, term: &Term) -> Result<records::Query> {
     Ok(times.filter(filter))
 }
 
-/// The items with a place wholly inside `term`'s box, of its reason unless it is any place. The spatial index narrows
-/// (SQLite's R*Tree keeps 32-bit bounds rounded outwards), the columns decide.
-fn within(dialect: Dialect, t: &Tables, term: &Term) -> Result<records::Query> {
+/// The items with a place wholly inside `term`'s box, edges included, of its reason unless it is any place: the
+/// places' bounds index narrows, their columns decide.
+fn within(t: &Tables, term: &Term) -> Result<records::Query> {
     let b = Bounds::parse(&term.value)?;
-    let mut filter = overlapping(dialect, &b)
-        .and(Filter::ge("min_lon", b.west))
-        .and(Filter::le("max_lon", b.east))
-        .and(Filter::ge("min_lat", b.south))
-        .and(Filter::le("max_lat", b.north));
+    let places = records::Query::table(&t.places).columns(&["item"]);
+    let sides = [b.west, b.east, b.south, b.north];
+    // No place lies inside a side that is not a number; an infinite side lies beyond every finite one, and coqui-db
+    // takes finite sides only.
+    if sides.iter().any(|side| side.is_nan()) {
+        return Ok(places.filter(Filter::in_list(ROW_ID, Vec::<Sql>::new())));
+    }
+    let [min_x, max_x, min_y, max_y] = sides.map(|side| side.clamp(f64::MIN, f64::MAX));
+    let mut filter = Filter::within(Area {
+        min_x,
+        max_x,
+        min_y,
+        max_y,
+    });
     if term.facet != field::ANY_PLACE {
         filter = filter.and(Filter::eq(column::PLACE_REASON, term.facet.as_str()));
     }
-    Ok(records::Query::table(&t.places)
-        .columns(&["item"])
-        .filter(filter))
-}
-
-/// The places whose box overlaps `b`, as the spatial index finds them: SQLite's R*Tree, PostgreSQL's GiST index of
-/// the box made of the columns.
-#[expect(
-    deprecated,
-    reason = "the spatial index is SQLite's R*Tree or a PostgreSQL GiST expression, which no typed filter reads"
-)]
-fn overlapping(dialect: Dialect, b: &Bounds) -> Filter {
-    if dialect == Dialect::Sqlite {
-        Filter::in_select(
-            ROW_ID,
-            "SELECT id FROM place_index WHERE max_lon >= $1 AND min_lon <= $2 AND max_lat >= $3 AND min_lat <= $4",
-            [b.west, b.east, b.south, b.north],
-        )
-    } else {
-        Filter::in_select(
-            ROW_ID,
-            "SELECT id FROM places WHERE box(point(min_lon, min_lat), point(max_lon, max_lat)) \
-             && box(point($1, $2), point($3, $4))",
-            [b.west, b.south, b.east, b.north],
-        )
-    }
+    Ok(places.filter(filter))
 }
 
 /// The item's own column `term` compares, when its facet names one.
@@ -1189,18 +1152,18 @@ fn item_term(column: &str, term: &Term) -> Result<Filter> {
 /// the `any` terms', less each `not` term's. An `all` or `not` term on an item's own column filters the items
 /// instead: each set operation reads its side again and sorts what it merges, and SQLite also sorts the derived
 /// table an intersection becomes when a difference follows it.
-fn compile(dialect: Dialect, t: &Tables, owns: &Owns, q: &Query) -> Result<records::Query> {
+fn compile(t: &Tables, owns: &Owns, q: &Query) -> Result<records::Query> {
     let mut ids = all_items(t);
     let mut intersected = Vec::new();
     for term in &q.all {
         match item_column(term) {
             Some(column) => ids = ids.filter(item_term(column, term)?),
-            None => intersected.push(term_ids(dialect, t, owns, term)?),
+            None => intersected.push(term_ids(t, owns, term)?),
         }
     }
     let mut any: Option<records::Query> = None;
     for term in &q.any {
-        let next = term_ids(dialect, t, owns, term)?;
+        let next = term_ids(t, owns, term)?;
         any = Some(match any {
             None => next,
             Some(earlier) => earlier.union(next),
@@ -1211,7 +1174,7 @@ fn compile(dialect: Dialect, t: &Tables, owns: &Owns, q: &Query) -> Result<recor
         match item_column(term) {
             // An item whose column is empty is not one the term answers, so it stays.
             Some(column) => ids = ids.filter(item_term(column, term)?.not()),
-            None => excepted.push(term_ids(dialect, t, owns, term)?),
+            None => excepted.push(term_ids(t, owns, term)?),
         }
     }
     for term in intersected {
@@ -1238,22 +1201,6 @@ fn remove_in(tx: &mut RecordTx<'_>, t: &Tables, owns: &Owns, id: &str) -> Result
     for (part,) in &parts {
         remove_in(tx, t, owns, part)?;
     }
-    in_sql(tx, |sql| {
-        if sql.dialect() == Dialect::Sqlite {
-            sql.execute(
-                "DELETE FROM place_index WHERE id IN (SELECT id FROM places WHERE item = $1)",
-                params![id],
-            )?;
-            sql.execute(
-                "DELETE FROM texts WHERE rowid IN (SELECT id FROM text_rows WHERE item = $1)",
-                params![id],
-            )?;
-            sql.execute("DELETE FROM text_rows WHERE item = $1", params![id])?;
-        } else {
-            sql.execute("DELETE FROM texts WHERE item = $1", params![id])?;
-        }
-        Ok(())
-    })?;
     layers::clear_item_in(tx, t, owns, id)?;
     let of_item = Filter::eq("item", id);
     tx.delete_where(&t.facet_values, &of_item)?;
@@ -1280,31 +1227,14 @@ fn items_of_own(tx: &mut RecordTx<'_>, own: &OwnTable) -> Result<Vec<String>> {
     Ok(items.into_iter().map(|(item,)| item).collect())
 }
 
-/// Removes the facet values `own`'s rows held, of every item, with their texts.
+/// Removes the facet values `own`'s rows held, of every item.
 fn drop_own_values_in(tx: &mut RecordTx<'_>, t: &Tables, own: &OwnTable) -> Result<()> {
-    let layer = own.row.layer.as_str();
     tx.delete_where(
         &t.facet_values,
-        &Filter::eq(column::VALUE_SOURCE, layer)
+        &Filter::eq(column::VALUE_SOURCE, own.row.layer.as_str())
             .and(Filter::eq("own", own.row.record.as_str()))
             .and(Filter::eq("rejected", false)),
     )?;
-    for facet in &own.facets {
-        let facet = facet.facet.as_str();
-        in_sql(tx, |sql| {
-            if sql.dialect() == Dialect::Sqlite {
-                sql.execute(
-                    "DELETE FROM text_rows WHERE id IN (SELECT rowid FROM texts WHERE source = $1 AND facet = $2)",
-                    params![layer, facet],
-                )?;
-            }
-            sql.execute(
-                "DELETE FROM texts WHERE source = $1 AND facet = $2",
-                params![layer, facet],
-            )?;
-            Ok(())
-        })?;
-    }
     Ok(())
 }
 
@@ -1364,42 +1294,21 @@ fn write_layer_in(
             },
         )?;
     }
-    let sqlite = tx.sql(|sql| Ok(sql.dialect() == Dialect::Sqlite))?;
-    if sqlite {
-        in_sql(tx, |sql| {
-            sql.execute(
-                "DELETE FROM place_index WHERE id IN (SELECT id FROM places WHERE item = $1 AND source = $2)",
-                params![item, source],
-            )?;
-            Ok(())
-        })?;
-    }
     tx.delete_where(&t.places, &of_layer(item, source))?;
     for place in &layer.places {
         let b = Bounds::of(&place.geometry)?;
-        let id = tx
-            .insert_assigned(
-                &t.places,
-                &PlaceRow {
-                    item: item.to_string(),
-                    source: source.to_string(),
-                    min_lat: b.south,
-                    max_lat: b.north,
-                    min_lon: b.west,
-                    max_lon: b.east,
-                    place: place.clone(),
-                },
-            )?
-            .key;
-        if sqlite {
-            in_sql(tx, |sql| {
-                sql.execute(
-                    "INSERT INTO place_index (id, min_lon, max_lon, min_lat, max_lat) VALUES ($1, $2, $3, $4, $5)",
-                    params![id, b.west, b.east, b.south, b.north],
-                )?;
-                Ok(())
-            })?;
-        }
+        tx.insert_assigned(
+            &t.places,
+            &PlaceRow {
+                item: item.to_string(),
+                source: source.to_string(),
+                min_lat: b.south,
+                max_lat: b.north,
+                min_lon: b.west,
+                max_lon: b.east,
+                place: place.clone(),
+            },
+        )?;
     }
     tx.delete_where(&t.stale, &of_layer(item, source))?;
     let new = match &write.parts {
@@ -1469,7 +1378,7 @@ pub(crate) fn part_order(parts: &mut [Item]) {
     });
 }
 
-/// Replaces `source`'s facet values of `item` with `values`, and their texts, kept in SQL beside them.
+/// Replaces `source`'s facet values of `item` with `values`, a text value's words with it.
 fn write_values_in(
     tx: &mut RecordTx<'_>,
     t: &Tables,
@@ -1478,67 +1387,24 @@ fn write_values_in(
     values: &[Placed],
 ) -> Result<()> {
     tx.delete_where(&t.facet_values, &values_of_layer(item, source))?;
-    in_sql(tx, |sql| {
-        if sql.dialect() == Dialect::Sqlite {
-            // FTS5 finds a row only by its rowid: `text_rows` names each text's item and source.
-            sql.execute(
-                "DELETE FROM texts WHERE rowid IN (SELECT id FROM text_rows WHERE item = $1 AND source = $2)",
-                params![item, source],
-            )?;
-            sql.execute(
-                "DELETE FROM text_rows WHERE item = $1 AND source = $2",
-                params![item, source],
-            )?;
-        } else {
-            sql.execute(
-                "DELETE FROM texts WHERE item = $1 AND source = $2",
-                params![item, source],
-            )?;
-        }
-        Ok(())
-    })?;
     for placed in values {
         let value = &placed.value;
-        let (indexed_text, number) = indexed(&value.value)?;
-        tx.insert_assigned(
-            &t.facet_values,
-            &ValueRow {
-                item: item.to_string(),
-                text: indexed_text.clone(),
-                num: number,
-                rejected: false,
-                value: FacetValue {
-                    source: source.to_string(),
-                    ..value.clone()
-                },
-                position: placed.position,
-                own: placed.own.clone(),
+        let (text, num) = indexed(&value.value)?;
+        let mut row = ValueRow {
+            item: item.to_string(),
+            text,
+            num,
+            rejected: false,
+            value: FacetValue {
+                source: source.to_string(),
+                ..value.clone()
             },
-        )?;
-        if number.is_some() {
-            continue;
-        }
-        in_sql(tx, |sql| {
-            if sql.dialect() == Dialect::Sqlite {
-                let row = sql
-                    .query_opt(
-                        "INSERT INTO text_rows (item, source) VALUES ($1, $2) RETURNING id",
-                        params![item, source],
-                    )?
-                    .ok_or_else(|| Error::Invalid("a text was stored without an id".to_string()))?
-                    .int(0)?;
-                sql.execute(
-                    "INSERT INTO texts (rowid, item, facet, source, body) VALUES ($1, $2, $3, $4, $5)",
-                    params![row, item, value.facet.as_str(), source, indexed_text.as_str()],
-                )?;
-            } else {
-                sql.execute(
-                    "INSERT INTO texts (item, facet, source, body) VALUES ($1, $2, $3, $4)",
-                    params![item, value.facet.as_str(), source, indexed_text.as_str()],
-                )?;
-            }
-            Ok(())
-        })?;
+            position: placed.position,
+            own: placed.own.clone(),
+            words: None,
+        };
+        row.words = words_of(&row);
+        tx.insert_assigned(&t.facet_values, &row)?;
     }
     Ok(())
 }
@@ -1685,6 +1551,7 @@ impl Store for SqlStore {
             value: rejection,
             position: None,
             own: None,
+            words: None,
         };
         let t = &self.tables;
         self.records.write(|tx| {
@@ -1722,7 +1589,7 @@ impl Store for SqlStore {
 
     fn query(&self, query: &Query) -> Result<QueryResult> {
         let t = &self.tables;
-        let ids = compile(self.dialect(), t, &self.owns, query)?;
+        let ids = compile(t, &self.owns, query)?;
         let answered = || Filter::in_query("item", ids.clone());
         self.records.read(|tx| {
             let found: Vec<(String,)> = tx.select(&ids.clone().order(Order::asc("id")))?;
@@ -1764,7 +1631,7 @@ impl Store for SqlStore {
             )));
         }
         let t = &self.tables;
-        let ids = compile(self.dialect(), t, &self.owns, query)?;
+        let ids = compile(t, &self.owns, query)?;
         let (width, height) = cell(zoom);
         let last = i64::from((1u32 << zoom) - 1);
         let col = Expr::column;
@@ -1814,7 +1681,7 @@ impl Store for SqlStore {
 
     fn lines(&self, query: &Query) -> Result<Vec<Line>> {
         let t = &self.tables;
-        let ids = compile(self.dialect(), t, &self.owns, query)?;
+        let ids = compile(t, &self.owns, query)?;
         self.records.read(|tx| {
             let places: Vec<PlaceValue> = rows(
                 tx.find(
@@ -1868,7 +1735,7 @@ impl Store for SqlStore {
 
     fn histogram(&self, query: &Query, unit: &str, reason: Option<&str>) -> Result<Vec<Bucket>> {
         let t = &self.tables;
-        let mut filter = Filter::in_query("item", compile(self.dialect(), t, &self.owns, query)?);
+        let mut filter = Filter::in_query("item", compile(t, &self.owns, query)?);
         if let Some(reason) = reason {
             filter = filter.and(Filter::eq(column::TIME_REASON, reason));
         }
@@ -1889,7 +1756,7 @@ impl Store for SqlStore {
 
     fn graph(&self, query: &Query) -> Result<Graph> {
         let t = &self.tables;
-        let answered = Filter::in_query("item", compile(self.dialect(), t, &self.owns, query)?);
+        let answered = Filter::in_query("item", compile(t, &self.owns, query)?);
         self.records.read(|tx| {
             let edges: Vec<Relation> = rows(tx.find(
                 &t.relations,
