@@ -66,7 +66,8 @@ pub enum Error {
     Database(coqui_db::Error),
     /// A value could not be written or read as a Guatiao value.
     Value(String),
-    /// An argument the store does not accept: an unknown operator, a malformed range, a zoom past the setting.
+    /// An argument the store does not accept: an unknown operator, a malformed range, a zoom past the setting, a
+    /// catalog older than this build opens.
     Invalid(String),
     /// What was asked for does not exist.
     NotFound(String),

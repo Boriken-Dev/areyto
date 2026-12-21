@@ -1,15 +1,11 @@
 //! The catalog's models kept as typed columns through coqui-db's records: each table's columns are its model's
-//! fields, read from the model's Guatiao schema, a nested field one column in the wire encoding. A catalog that kept
-//! these models whole, as wire blobs, has each such table copied into its columns once, when it is opened; a row
-//! that does not decode refuses the upgrade, naming the table and the field, and leaves the catalog as it was.
+//! fields, read from the model's Guatiao schema, a nested field one column in the wire encoding.
 //!
 //! The query and the SQL left beside it read some of these tables by name: [`column`] names each column read whose
 //! name records make, and a test checks every name against the tables' descriptions.
 
 use areyto_api::facets::{Entity, FacetDef, FacetValue, Relation};
-use areyto_api::guatiao::{
-    Bytes, FromValue, FromWalk, Map, MapError, Schema, ToValue, TryAsRef, Value,
-};
+use areyto_api::guatiao::{FromValue, Map, Schema, ToValue, Value};
 use areyto_api::models::{ArtRef, Person};
 use areyto_api::place::PlaceValue;
 use areyto_api::shape::Position;
@@ -18,9 +14,10 @@ use unicode_normalization::UnicodeNormalization;
 use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
 
 use coqui_db::records::{
-    Bounds, ColumnKind, Filter, Query, RecordSchema, Step, Table, TextSearch, Words,
+    Bounds, ColumnKind, Filter, Query, RecordSchema, Table, TextSearch, Words,
 };
 
+use crate::Result;
 use crate::collections::Collection;
 use crate::jobs::Job;
 use crate::model::Item;
@@ -30,17 +27,11 @@ use crate::play::AuditLine;
 use crate::playlists::Playlist;
 use crate::state::UserState;
 use crate::store::{EntryRow, RecordTable};
-use crate::{Result, wire};
 
 /// The name the record tables' version is kept under, beside the SQL schema's `catalog_version`.
 const NAME: &str = "areyto-catalog";
 
-/// The record tables' version: 1 is the first layout in columns; 2 adds items, entities, relations, places, links,
-/// people's state, stale marks, collections' members, leases, facet values, times and jobs, and keeps the audit's
-/// time as whole Unix seconds and the nanoseconds after them where version 1 kept Unix seconds in a double; 3 keeps
-/// providers' records in columns (record layers, their fields, external ids, people, positions, artwork, children and
-/// the registry of providers' own tables), and gives a facet value its place in a record; 4 keeps a text value's
-/// words in a text index, and the values by text and the places by their box in indexes the tables declare.
+/// The record tables' version, and the oldest this build opens: it has no step from an older one.
 const VERSION: i64 = 4;
 
 /// The names the query's SQL reads that records make of a nested field: `<field>_<field of it>`.
@@ -490,19 +481,8 @@ impl Tables {
         )
     }
 
-    /// The record tables' schema. A catalog that holds any of these tables but has never been opened
-    /// with records starts at version 0, the layout of whole-model blobs: each blob table is copied into its columns,
-    /// and `entries` and `access_revisions`, whose columns were already the model's, are taken as they are. Version 2
-    /// copies the tables version 1 left in SQL the same way, jobs keeping their ids; `stale`, `members` and
-    /// `leases`, whose columns were already their rows', are copied as they are; and the audit, the one table of
-    /// version 1 with an instant, is copied into itself, its time converted from Unix seconds to the nearest
-    /// microsecond. Every instant column is coqui-db's default `TimeSpec`, exact to the nanosecond.
-    ///
-    /// Version 4 copies the facet values into themselves with each text value's words, which the text index is
-    /// built from, and lets the declared indexes replace what earlier versions made outside the schema: the
-    /// full-text table and its rows, the index by text, the view `effective` and the index of the places' boxes,
-    /// which is taken over as it is where it matches the declared one. A build older than version 4 refuses the
-    /// catalog from then on.
+    /// The record tables' schema. A catalog is made at its version; one whose records are older is refused, as this
+    /// build has no step from one. Every instant column is coqui-db's default `TimeSpec`, exact to the nanosecond.
     pub(crate) fn schema(&self) -> Result<RecordSchema> {
         Ok(RecordSchema::builder(NAME, VERSION)
             .table(&self.nodes)
@@ -534,576 +514,14 @@ impl Tables {
             .table(&self.artwork)
             .table(&self.layer_children)
             .table(&self.record_tables)
-            .existing(
-                0,
-                &[
-                    "nodes",
-                    "playlists",
-                    "settings",
-                    "facet_defs",
-                    "access_records",
-                    "access_revisions",
-                    "entries",
-                    "audit",
-                    "collections",
-                    "items",
-                    "entities",
-                    "relations",
-                    "places",
-                    "links",
-                    "user_state",
-                    "stale",
-                    "members",
-                    "leases",
-                    "facet_values",
-                    "times",
-                    "jobs",
-                ],
-            )
-            .step(
-                1,
-                Step::copy(
-                    &Table::new::<NodeBlob>("nodes").key(&["id"]),
-                    "nodes",
-                    whole::<Node>("node"),
-                ),
-            )
-            .step(
-                1,
-                Step::copy(
-                    &Table::new::<PlaylistBlob>("playlists").key(&["id"]),
-                    "playlists",
-                    whole::<Playlist>("playlist"),
-                ),
-            )
-            .step(
-                1,
-                Step::copy(
-                    &Table::new::<SettingBlob>("settings").key(&["family", "id"]),
-                    "settings",
-                    setting,
-                ),
-            )
-            .step(
-                1,
-                Step::copy(
-                    &Table::new::<FacetDefBlob>("facet_defs").key(&["id"]),
-                    "facet_defs",
-                    whole::<FacetDef>("def"),
-                ),
-            )
-            .step(
-                1,
-                Step::copy(
-                    &Table::new::<AccessBlob>("access_records").key(&["kind", "key"]),
-                    "access_records",
-                    access,
-                ),
-            )
-            .step(
-                1,
-                Step::copy(
-                    &Table::new::<AuditBlob>("audit").key_column(AUDIT_ID, ColumnKind::Int),
-                    "audit",
-                    whole::<AuditLine>("line"),
-                ),
-            )
-            .step(
-                1,
-                Step::copy(
-                    &Table::new::<CollectionBlob>("collections").key(&["id"]),
-                    "collections",
-                    whole::<Collection>("collection"),
-                ),
-            )
-            .step(
-                2,
-                Step::copy(
-                    &Table::new::<ItemBlob>("items").key(&["id"]),
-                    "items",
-                    whole::<Item>("item"),
-                ),
-            )
-            .step(
-                2,
-                Step::copy(
-                    &Table::new::<EntityBlob>("entities").key(&["id"]),
-                    "entities",
-                    whole::<Entity>("entity"),
-                ),
-            )
-            .step(
-                2,
-                Step::copy(
-                    &Table::new::<RelationBlob>("relations").key_column(ROW_ID, ColumnKind::Int),
-                    "relations",
-                    relation,
-                ),
-            )
-            .step(
-                2,
-                Step::copy(
-                    &Table::new::<PlaceBlob>("places").key_column(ROW_ID, ColumnKind::Int),
-                    "places",
-                    place,
-                )
-                // The box PostgreSQL kept as a column of its own, and its index: the objects index the box of the
-                // columns instead.
-                .dropping(&["bounds", "places_bounds"]),
-            )
-            .step(
-                2,
-                Step::copy(
-                    &Table::new::<LinkBlob>("links").key(&["item", "provider"]),
-                    "links",
-                    whole::<MetaLink>("link"),
-                ),
-            )
-            .step(
-                2,
-                Step::copy(
-                    &Table::new::<UserStateBlob>("user_state").key(&["person", "item"]),
-                    "user_state",
-                    whole::<UserState>("state"),
-                ),
-            )
-            .step(2, Step::copy(&self.audit, "audit", Ok))
-            .step(2, Step::copy(&self.stale, "stale", Ok))
-            .step(2, Step::copy(&self.members, "members", Ok))
-            .step(2, Step::copy(&self.leases, "leases", Ok))
-            .step(
-                2,
-                Step::copy(
-                    &Table::new::<ValueBlob>("facet_values").key_column(ROW_ID, ColumnKind::Int),
-                    "facet_values",
-                    facet_value,
-                )
-                .dropping(&[
-                    "facet_values_item",
-                    MADE_TEXT_INDEX,
-                    "facet_values_num",
-                    "facet_values_rejected",
-                    MADE_VIEW,
-                ]),
-            )
-            .step(
-                2,
-                Step::copy(
-                    &Table::new::<TimeBlob>("times").key_column(ROW_ID, ColumnKind::Int),
-                    "times",
-                    time,
-                )
-                .dropping(&["times_item", "times_start"]),
-            )
-            .step(
-                2,
-                Step::copy(
-                    &Table::new::<JobBlob>("jobs").key_column(JOB_ID, ColumnKind::Int),
-                    "jobs",
-                    job,
-                ),
-            )
-            .step(3, Step::add_column("facet_values", "position"))
-            .step(3, Step::add_column("facet_values", "own"))
-            .step(3, Step::add_table("record_layers"))
-            .step(3, Step::add_table("layer_fields"))
-            .step(3, Step::add_table("external_ids"))
-            .step(3, Step::add_table("people"))
-            .step(3, Step::add_table("layer_positions"))
-            .step(3, Step::add_table("artwork"))
-            .step(3, Step::add_table("layer_children"))
-            .step(3, Step::add_table("record_tables"))
-            .step(4, Step::add_column("facet_values", column::WORDS))
-            .step(
-                4,
-                Step::copy(&self.facet_values, "facet_values", with_words)
-                    .dropping(&[MADE_TEXT_INDEX, MADE_VIEW]),
-            )
-            .step(
-                4,
-                Step::add_text_index("facet_values", column::WORDS).replacing(&[
-                    "texts",
-                    "text_rows",
-                    MADE_TEXT_INDEX,
-                    MADE_VIEW,
-                ]),
-            )
-            .step(
-                4,
-                Step::add_bounds_index("places").replacing(&["place_index", "places_bounds"]),
-            )
             .build()?)
     }
-}
-
-// The tables of version 0, as far as a copy reads them: the key and the model's blob. Columns copied out of the model
-// beside it (`facet_defs`' `type_id` and `value_kind`) are not read; `type_id`, the type that declared the facet, was
-// never read back.
-
-#[expect(
-    dead_code,
-    reason = "declares the columns a copy reads; it reads each row as a map"
-)]
-#[derive(Schema)]
-#[map(crate = ::areyto_api::guatiao)]
-struct NodeBlob {
-    id: String,
-    node: Bytes,
-}
-
-#[expect(
-    dead_code,
-    reason = "declares the columns a copy reads; it reads each row as a map"
-)]
-#[derive(Schema)]
-#[map(crate = ::areyto_api::guatiao)]
-struct PlaylistBlob {
-    id: String,
-    playlist: Bytes,
-}
-
-#[expect(
-    dead_code,
-    reason = "declares the columns a copy reads; it reads each row as a map"
-)]
-#[derive(Schema)]
-#[map(crate = ::areyto_api::guatiao)]
-struct SettingBlob {
-    family: String,
-    id: String,
-    value: Bytes,
-}
-
-#[expect(
-    dead_code,
-    reason = "declares the columns a copy reads; it reads each row as a map"
-)]
-#[derive(Schema)]
-#[map(crate = ::areyto_api::guatiao)]
-struct FacetDefBlob {
-    id: String,
-    def: Bytes,
-}
-
-#[expect(
-    dead_code,
-    reason = "declares the columns a copy reads; it reads each row as a map"
-)]
-#[derive(Schema)]
-#[map(crate = ::areyto_api::guatiao)]
-struct AccessBlob {
-    kind: String,
-    key: String,
-    record: Bytes,
-}
-
-#[expect(
-    dead_code,
-    reason = "declares the columns a copy reads; it reads each row as a map"
-)]
-#[derive(Schema)]
-#[map(crate = ::areyto_api::guatiao)]
-struct AuditBlob {
-    item: String,
-    line: Bytes,
-}
-
-#[expect(
-    dead_code,
-    reason = "declares the columns a copy reads; it reads each row as a map"
-)]
-#[derive(Schema)]
-#[map(crate = ::areyto_api::guatiao)]
-struct CollectionBlob {
-    id: String,
-    collection: Bytes,
-}
-
-// The tables version 2 copies, as version 1 left them in SQL, as far as a copy reads them: the key and the model's
-// blob, and the columns beside it the model does not hold. The columns copied out of the model are not read.
-
-#[expect(
-    dead_code,
-    reason = "declares the columns a copy reads; it reads each row as a map"
-)]
-#[derive(Schema)]
-#[map(crate = ::areyto_api::guatiao)]
-struct ItemBlob {
-    id: String,
-    item: Bytes,
-}
-
-#[expect(
-    dead_code,
-    reason = "declares the columns a copy reads; it reads each row as a map"
-)]
-#[derive(Schema)]
-#[map(crate = ::areyto_api::guatiao)]
-struct EntityBlob {
-    id: String,
-    entity: Bytes,
-}
-
-#[expect(
-    dead_code,
-    reason = "declares the columns a copy reads; it reads each row as a map"
-)]
-#[derive(Schema)]
-#[map(crate = ::areyto_api::guatiao)]
-struct RelationBlob {
-    item: String,
-    source: String,
-    relation: Bytes,
-}
-
-#[expect(
-    dead_code,
-    reason = "declares the columns a copy reads; it reads each row as a map"
-)]
-#[derive(Schema)]
-#[map(crate = ::areyto_api::guatiao)]
-struct PlaceBlob {
-    item: String,
-    source: String,
-    min_lat: f64,
-    max_lat: f64,
-    min_lon: f64,
-    max_lon: f64,
-    value: Bytes,
-}
-
-#[expect(
-    dead_code,
-    reason = "declares the columns a copy reads; it reads each row as a map"
-)]
-#[derive(Schema)]
-#[map(crate = ::areyto_api::guatiao)]
-struct LinkBlob {
-    item: String,
-    provider: String,
-    link: Bytes,
-}
-
-#[expect(
-    dead_code,
-    reason = "declares the columns a copy reads; it reads each row as a map"
-)]
-#[derive(Schema)]
-#[map(crate = ::areyto_api::guatiao)]
-struct UserStateBlob {
-    person: String,
-    item: String,
-    state: Bytes,
-}
-
-#[expect(
-    dead_code,
-    reason = "declares the columns a copy reads; it reads each row as a map"
-)]
-#[derive(Schema)]
-#[map(crate = ::areyto_api::guatiao)]
-struct ValueBlob {
-    item: String,
-    text: String,
-    num: Option<f64>,
-    rejected: i64,
-    value: Bytes,
-}
-
-#[expect(
-    dead_code,
-    reason = "declares the columns a copy reads; it reads each row as a map"
-)]
-#[derive(Schema)]
-#[map(crate = ::areyto_api::guatiao)]
-struct TimeBlob {
-    item: String,
-    value: Bytes,
-}
-
-#[expect(
-    dead_code,
-    reason = "declares the columns a copy reads; it reads each row as a map"
-)]
-#[derive(Schema)]
-#[map(crate = ::areyto_api::guatiao)]
-struct JobBlob {
-    job: Bytes,
-}
-
-/// Field `name` of an old row, as `T`.
-fn field<T: FromValue>(old: &Value, name: &str) -> core::result::Result<T, MapError> {
-    let row: &Map = old.try_as_ref().ok_or_else(|| MapError::BadValue {
-        key: String::new(),
-        expected: "a row as a map of its columns".to_string(),
-    })?;
-    let value = row.get(name).ok_or_else(|| MapError::MissingKey {
-        key: name.to_string(),
-    })?;
-    T::from_value(value)
-}
-
-/// Field `name` of an old row, as `T`; `None` when the row holds no value there, as a copy reads an empty column.
-fn optional<T: FromValue>(old: &Value, name: &str) -> core::result::Result<Option<T>, MapError> {
-    match field::<Value>(old, name) {
-        Ok(value) => Option::<T>::from_value(&value),
-        Err(MapError::MissingKey { .. }) => Ok(None),
-        Err(e) => Err(e),
-    }
-}
-
-/// The model `T` the blob in field `name` holds, checked by reading it as `T`.
-fn decoded<T: FromWalk>(old: &Value, name: &str) -> core::result::Result<T, MapError> {
-    let blob: Bytes = field(old, name)?;
-    wire::decode(&blob.0).map_err(|e| MapError::BadValue {
-        key: name.to_string(),
-        expected: format!("the wire encoding of the model it keeps ({e})"),
-    })
-}
-
-fn as_row<T: ToValue>(model: &T, name: &str) -> core::result::Result<Value, MapError> {
-    model.to_value().map_err(|e| MapError::BadValue {
-        key: name.to_string(),
-        expected: format!("a model with a Guatiao value ({e:?})"),
-    })
-}
-
-/// A copy whose new row is the model the old row's field `name` kept whole.
-fn whole<T: FromWalk + ToValue>(
-    name: &'static str,
-) -> impl Fn(Value) -> core::result::Result<Value, MapError> + Send + Sync + 'static {
-    move |old| as_row(&decoded::<T>(&old, name)?, name)
-}
-
-fn setting(old: Value) -> core::result::Result<Value, MapError> {
-    let row = Setting {
-        family: field(&old, "family")?,
-        id: field(&old, "id")?,
-        value: decoded(&old, "value")?,
-    };
-    as_row(&row, "value")
-}
-
-fn access(old: Value) -> core::result::Result<Value, MapError> {
-    let row = AccessRow {
-        kind: field(&old, "kind")?,
-        key: field(&old, "key")?,
-        record: decoded(&old, "record")?,
-    };
-    as_row(&row, "record")
-}
-
-fn relation(old: Value) -> core::result::Result<Value, MapError> {
-    let row = RelationRow {
-        item: field(&old, "item")?,
-        source: field(&old, "source")?,
-        relation: decoded(&old, "relation")?,
-    };
-    as_row(&row, "relation")
-}
-
-fn place(old: Value) -> core::result::Result<Value, MapError> {
-    let row = PlaceRow {
-        item: field(&old, "item")?,
-        source: field(&old, "source")?,
-        min_lat: field(&old, "min_lat")?,
-        max_lat: field(&old, "max_lat")?,
-        min_lon: field(&old, "min_lon")?,
-        max_lon: field(&old, "max_lon")?,
-        place: decoded(&old, "value")?,
-    };
-    as_row(&row, "value")
-}
-
-fn facet_value(old: Value) -> core::result::Result<Value, MapError> {
-    let rejected: i64 = field(&old, "rejected")?;
-    let mut row = ValueRow {
-        item: field(&old, "item")?,
-        text: field(&old, "text")?,
-        num: optional(&old, "num")?,
-        rejected: rejected != 0,
-        value: decoded(&old, "value")?,
-        position: None,
-        own: None,
-        words: None,
-    };
-    row.words = words_of(&row);
-    as_row(&row, "value")
-}
-
-/// A facet value with the words of its text, which version 4 keeps.
-fn with_words(old: Value) -> core::result::Result<Value, MapError> {
-    let mut row = ValueRow::from_value(&old)?;
-    row.words = words_of(&row);
-    as_row(&row, column::WORDS)
 }
 
 /// What [`ValueRow::words`] holds for `row`: the words of a text a layer wrote; none for a number or a rejection.
 pub(crate) fn words_of(row: &ValueRow) -> Option<String> {
     (row.num.is_none() && !row.rejected).then(|| words(&row.text))
 }
-
-fn time(old: Value) -> core::result::Result<Value, MapError> {
-    let row = TimeRow {
-        item: field(&old, "item")?,
-        time: decoded(&old, "value")?,
-    };
-    as_row(&row, "value")
-}
-
-/// A job as its blob kept it, under the id its row was kept by: the copy carries that id across by position, so
-/// the record leaves it 0.
-fn job(old: Value) -> core::result::Result<Value, MapError> {
-    let row = Job {
-        id: 0,
-        ..decoded(&old, "job")?
-    };
-    as_row(&row, "job")
-}
-
-/// The index of facet values by text that version 3 made outside the schema.
-const MADE_TEXT_INDEX: &str = "facet_values_text";
-
-/// The view of the facet values no rejection hides that version 3 made outside the schema; [`Tables::effective`] is its filter.
-const MADE_VIEW: &str = "effective";
-
-/// The version 0 tables a copy reads, made empty where a catalog lacks one (made before nodes or people's records),
-/// so every copy finds its table.
-pub(crate) const SQLITE_BLOBS: &str = r"
-CREATE TABLE IF NOT EXISTS entries (
-    source TEXT NOT NULL, key TEXT NOT NULL, stamp TEXT NOT NULL, item TEXT, gone INTEGER, PRIMARY KEY (source, key));
-CREATE TABLE IF NOT EXISTS nodes (id TEXT PRIMARY KEY, node BLOB NOT NULL);
-CREATE TABLE IF NOT EXISTS playlists (id TEXT PRIMARY KEY, playlist BLOB NOT NULL);
-CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY, item TEXT NOT NULL, line BLOB NOT NULL);
-CREATE TABLE IF NOT EXISTS settings (family TEXT NOT NULL, id TEXT NOT NULL, value BLOB NOT NULL, PRIMARY KEY (family, id));
-CREATE TABLE IF NOT EXISTS access_records (
-    kind TEXT NOT NULL, key TEXT NOT NULL, record BLOB NOT NULL, PRIMARY KEY (kind, key));
-CREATE TABLE IF NOT EXISTS access_revisions (kind TEXT PRIMARY KEY, revision INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS facet_defs (
-    id TEXT PRIMARY KEY, type_id TEXT NOT NULL, value_kind TEXT NOT NULL, def BLOB NOT NULL);
-CREATE TABLE IF NOT EXISTS collections (id TEXT PRIMARY KEY, collection BLOB NOT NULL);
-";
-
-/// As [`SQLITE_BLOBS`], on PostgreSQL.
-pub(crate) const POSTGRES_BLOBS: &str = r#"
-CREATE TABLE IF NOT EXISTS entries (
-    source TEXT COLLATE "C" NOT NULL, key TEXT COLLATE "C" NOT NULL, stamp TEXT COLLATE "C" NOT NULL,
-    item TEXT COLLATE "C", gone BIGINT, PRIMARY KEY (source, key));
-CREATE TABLE IF NOT EXISTS nodes (id TEXT COLLATE "C" PRIMARY KEY, node BYTEA NOT NULL);
-CREATE TABLE IF NOT EXISTS playlists (id TEXT COLLATE "C" PRIMARY KEY, playlist BYTEA NOT NULL);
-CREATE TABLE IF NOT EXISTS audit (
-    id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY, item TEXT COLLATE "C" NOT NULL, line BYTEA NOT NULL);
-CREATE TABLE IF NOT EXISTS settings (
-    family TEXT COLLATE "C" NOT NULL, id TEXT COLLATE "C" NOT NULL, value BYTEA NOT NULL, PRIMARY KEY (family, id));
-CREATE TABLE IF NOT EXISTS access_records (
-    kind TEXT COLLATE "C" NOT NULL, key TEXT COLLATE "C" NOT NULL, record BYTEA NOT NULL,
-    PRIMARY KEY (kind, key));
-CREATE TABLE IF NOT EXISTS access_revisions (kind TEXT COLLATE "C" PRIMARY KEY, revision BIGINT NOT NULL);
-CREATE TABLE IF NOT EXISTS facet_defs (
-    id TEXT COLLATE "C" PRIMARY KEY, type_id TEXT COLLATE "C" NOT NULL, value_kind TEXT COLLATE "C" NOT NULL,
-    def BYTEA NOT NULL);
-CREATE TABLE IF NOT EXISTS collections (id TEXT COLLATE "C" PRIMARY KEY, collection BYTEA NOT NULL);
-"#;
 
 #[cfg(test)]
 mod tests {
@@ -1131,8 +549,7 @@ mod tests {
             .collect()
     }
 
-    /// The columns that keep an instant, each a `TimeSpec`. Of version 1's tables only the audit has one, which
-    /// version 2 copies to convert it; the others are made at version 2.
+    /// The columns that keep an instant, each a `TimeSpec`.
     #[test]
     fn the_instants_are_these_columns() {
         let t = Tables::new();

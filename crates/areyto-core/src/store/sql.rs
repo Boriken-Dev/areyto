@@ -16,12 +16,14 @@ use core::time::Duration;
 use std::path::Path;
 
 use areyto_api::facets::{FacetDef, FacetValue, Relation, Selector};
-use areyto_api::guatiao::{FromValue, Timestamp, Value, Walk};
+use areyto_api::guatiao::{Timestamp, Value, Walk};
 use areyto_api::kinds::enricher::Enrichment;
 use areyto_api::models::{Notice, OwnRows, Record, RecordDecl};
 use areyto_api::names::{self, place_reason, relation};
 use areyto_api::place::PlaceValue;
-use coqui_db::records::{self, Area, Expr, Filter, Order, RecordTx, Retire, Step, Stored, Words};
+use coqui_db::records::{
+    self, Area, Expr, Filter, Order, RecordSchema, RecordTx, Retire, Step, Stored, Words,
+};
 use coqui_db::{
     Database, Dialect, ErrorKind, Location, Row, Schema, Text, Transaction, Value as Sql,
 };
@@ -91,10 +93,6 @@ macro_rules! params {
     ($($value:expr),* $(,)?) => { &[$(Sql::from($value)),*] };
 }
 
-fn decode<T: FromValue>(bytes: &[u8]) -> Result<T> {
-    Ok(T::from_value(&decode_value(bytes)?)?)
-}
-
 fn decode_value(bytes: &[u8]) -> Result<Value> {
     wire::decode(bytes)
 }
@@ -135,7 +133,8 @@ fn event_row(row: &Row) -> Result<EventRow> {
     })
 }
 
-/// The store's SQL schema on both databases: the tables records do not keep.
+/// The store's SQL schema on both databases: the tables records do not keep. Version 7 is the oldest this build
+/// opens, so it has no step: [`refuse_older`] turns an older catalog away before the schema would record 7 in it.
 fn schema() -> Result<Schema> {
     Ok(Schema::builder(VERSION_TABLE, 7)
         .label("areyto-core")
@@ -144,41 +143,59 @@ fn schema() -> Result<Schema> {
                 .sqlite(sqlite::SCHEMA)
                 .postgres(postgres::SCHEMA),
         )
-        // Version 2 keeps people's records in the catalog (`access_records`, `access_revisions`), which opening
-        // makes as missing tables; the version itself keeps a build that does not know them from opening it.
-        .step(2, Text::new().shared(""))
-        // Version 3 keeps an event as wire bytes. Events are kept an hour at most, so those kept as JSON text are
-        // dropped rather than converted; PostgreSQL keeps the id sequence, which listeners number events by.
-        .step(
-            3,
-            Text::new()
-                .sqlite(sqlite::EVENTS_AS_BYTES)
-                .postgres(postgres::EVENTS_AS_BYTES),
-        )
-        // Version 4 found SQLite's texts through `text_rows`; the version keeps a build that writes texts without it
-        // from opening the catalog.
-        .step(4, Text::new().shared(""))
-        // Version 5 keeps nodes, playlists, settings, facet definitions, people's records, entries, the audit and
-        // collections as records, which copy each such table of blobs into columns as the catalog opens. A catalog
-        // older than one of those tables gains it empty here, so every copy finds its table; the version keeps a
-        // build that reads the blobs from opening the catalog.
-        .step(
-            5,
-            Text::new()
-                .sqlite(tables::SQLITE_BLOBS)
-                .postgres(tables::POSTGRES_BLOBS),
-        )
-        // Version 6 keeps items, entities, relations, places, links, people's state, stale marks, collections'
-        // members, leases, facet values, times and jobs as records, copied into columns the same way; a catalog older
-        // than one of them gains it empty here, and facet values and times gain the number they are copied under.
-        .step(
-            6,
-            Text::new().sqlite(sqlite::MOVED).postgres(postgres::MOVED),
-        )
-        // Version 7 keeps providers' records in columns: opening decodes each row of `records`, the records kept whole,
-        // into their tables once and drops it. The version keeps a build that reads `records` from opening the catalog.
-        .step(7, Text::new().shared(""))
         .build()?)
+}
+
+/// What a refusal of an older catalog tells its keeper to do.
+const UPGRADE_WITH: &str = "open it once with an areyto build of main at commit 7aeb3cb, the last that upgrades it, \
+                            then with this build";
+
+/// Refuses a catalog older than `schema`'s version, or one holding tables of `records` with no version recorded,
+/// before anything is written to it: the SQL schema would record its version over an older one, leaving a catalog
+/// that no build upgrades.
+fn refuse_older(
+    location: &Location,
+    password: Option<&str>,
+    schema: &Schema,
+    records: &RecordSchema,
+) -> Result<()> {
+    let mut builder = Database::builder(location.clone()).busy_timeout(BUSY);
+    if let Some(password) = password {
+        builder = builder.password(password);
+    }
+    let found = builder.open()?.read(|tx| {
+        let present = schema.objects_present(tx)?;
+        if present.contains(&schema.version_table().to_ascii_lowercase()) {
+            return Ok::<_, Error>(Some(schema.stored_version(tx)?));
+        }
+        Ok(records
+            .tables()
+            .any(|table| present.contains(&table.to_ascii_lowercase()))
+            .then_some(0))
+    })?;
+    match found {
+        Some(0) => Err(Error::Invalid(format!(
+            "the catalog records no version, as one made before catalogs were versioned: {UPGRADE_WITH}"
+        ))),
+        Some(version) if version < schema.version() => Err(Error::Invalid(format!(
+            "the catalog is version {version}, older than the version {} this build opens: {UPGRADE_WITH}",
+            schema.version()
+        ))),
+        _ => Ok(()),
+    }
+}
+
+/// `e` from bringing the record tables to `records`' version, said as a refusal of an older catalog when the tables
+/// lack what that version holds, as those of an older version do: this build has no step from one.
+fn older_records(e: coqui_db::Error, records: &RecordSchema) -> Error {
+    if e.kind() == ErrorKind::SchemaLacking {
+        Error::Invalid(format!(
+            "the catalog's records lack what their version {} holds, as older records do ({e}): {UPGRADE_WITH}",
+            records.version()
+        ))
+    } else {
+        Error::Database(e)
+    }
 }
 
 /// The records of `stored`, in order.
@@ -226,29 +243,6 @@ fn last_audit(tx: &mut RecordTx<'_>, t: &Tables) -> Result<i64> {
         Some(Sql::Int(id)) => *id,
         _ => 0,
     })
-}
-
-/// Runs `work` in SQL inside the records' transaction `tx`, so it commits or rolls back with the records: what the
-/// tables kept in SQL are written and read through. A database error goes back through `tx`, so a write the database
-/// asks to run again runs again.
-pub(crate) fn in_sql<T>(
-    tx: &mut RecordTx<'_>,
-    work: impl FnOnce(&mut Transaction<'_>) -> Result<T>,
-) -> Result<T> {
-    let mut stopped = None;
-    let done = tx.sql(|sql| match work(sql) {
-        Ok(answer) => Ok(Some(answer)),
-        Err(Error::Database(e)) => Err(e),
-        Err(e) => {
-            stopped = Some(e);
-            Ok(None)
-        }
-    })?;
-    match (done, stopped) {
-        (Some(answer), _) => Ok(answer),
-        (None, Some(e)) => Err(e),
-        (None, None) => Err(Error::Invalid("SQL work answered nothing".to_string())),
-    }
 }
 
 /// The database's clock in milliseconds since the Unix epoch, as [`now_ms`], read in a records transaction.
@@ -324,7 +318,9 @@ impl SqlStore {
     /// # Errors
     ///
     /// [`Error::Database`] when the location is malformed, its database's feature was not built (`sqlite`,
-    /// `postgres`), it cannot be reached, or its schema cannot be made or is newer than this build's.
+    /// `postgres`), it cannot be reached, or its schema cannot be made or is newer than this build's; [`Error::Invalid`]
+    /// for a catalog older than the oldest this build opens (catalog version 7, its records at version 4), left as it
+    /// was.
     pub fn connect(location: &str, settings: Settings) -> Result<SqlStore> {
         SqlStore::at(Location::parse(location)?, None, settings)
     }
@@ -347,7 +343,8 @@ impl SqlStore {
     ///
     /// # Errors
     ///
-    /// [`Error::Database`] when the file cannot be opened or its schema made.
+    /// [`Error::Database`] when the file cannot be opened or its schema made; [`Error::Invalid`] for an older catalog,
+    /// as [`SqlStore::connect`].
     pub fn open(path: &Path, settings: Settings) -> Result<SqlStore> {
         SqlStore::at(
             Location::parse(&format!("sqlite://{}", path.display()))?,
@@ -366,22 +363,26 @@ impl SqlStore {
     }
 
     fn at(location: Location, password: Option<&str>, settings: Settings) -> Result<SqlStore> {
-        if location
+        let schema = schema()?;
+        let tables = Tables::new();
+        let record_schema = tables.schema()?;
+        // A catalog in memory is new each time.
+        if !location
             .sqlite_path()
-            .is_some_and(|path| path != ":memory:")
+            .is_some_and(|path| path == ":memory:")
         {
-            sqlite::add_missing(&location)?;
+            refuse_older(&location, password, &schema, &record_schema)?;
         }
         let mut builder = Database::builder(location)
             .busy_timeout(BUSY)
-            .schema(schema()?);
+            .schema(schema);
         if let Some(password) = password {
             builder = builder.password(password);
         }
         let db = builder.open()?;
         let dialect = db.dialect();
-        let tables = Tables::new();
-        let records = records::Store::with_database(db, &tables.schema()?)?;
+        let records = records::Store::with_database(db, &record_schema)
+            .map_err(|e| older_records(e, &record_schema))?;
         let mut store = SqlStore {
             records,
             tables,
@@ -390,52 +391,8 @@ impl SqlStore {
             settings,
             held: Vec::new(),
         };
-        store.convert_records()?;
         store.open_owns()?;
         Ok(store)
-    }
-
-    /// Decodes each row of `records`, where a catalog older than version 7 kept providers' records whole, into the
-    /// record tables, the layer's facet values written again at their places, then drops `records`: all in one
-    /// transaction, so a row that does not decode leaves the catalog as it was.
-    fn convert_records(&self) -> Result<()> {
-        let found = self.db()?.read(|tx| {
-            let sql = if tx.dialect() == Dialect::Sqlite {
-                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'records'"
-            } else {
-                "SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = 'records'"
-            };
-            Ok::<_, Error>(tx.query_opt(sql, &[])?.is_some())
-        })?;
-        if !found {
-            return Ok(());
-        }
-        let t = &self.tables;
-        self.records.write(|tx| {
-            let kept = in_sql(tx, |sql| {
-                sql.query(
-                    "SELECT item, layer, record FROM records ORDER BY item, layer",
-                    &[],
-                )?
-                .iter()
-                .map(|row| Ok((row.text(0)?, row.text(1)?, row.bytes(2)?)))
-                .collect::<Result<Vec<(String, String, Vec<u8>)>>>()
-            })?;
-            for (item, layer, bytes) in &kept {
-                let record: Record = decode(bytes).map_err(|e| {
-                    Error::Value(format!(
-                        "the record of item '{item}' in layer '{layer}' does not decode, so the catalog is left as \
-                         it was: {e}"
-                    ))
-                })?;
-                let placed = layers::put_record_in(tx, t, item, layer, &record)?;
-                write_values_in(tx, t, item, layer, &placed)?;
-            }
-            in_sql(tx, |sql| {
-                sql.batch("DROP TABLE records")?;
-                Ok(())
-            })
-        })
     }
 
     /// Attaches every provider's table the registry keeps, so its rows are read and cleared with their items whether
@@ -604,8 +561,8 @@ impl SqlStore {
         Ok(())
     }
 
-    /// The items `layer` has said something about, in order, judged from what every catalog version keeps, not only
-    /// the record layers this one writes: those it holds a record of; those a job of its task finished for, the one
+    /// The items `layer` has said something about, in order, judged from more than the record layers it wrote, which a
+    /// table new to the layer never had: those it holds a record of; those a job of its task finished for, the one
     /// mark an enricher's run leaves on the item it ran on; for a `type:` layer every item of that content type; for a
     /// `metadata:` layer every item linked to that provider, the link being the pairing a read follows.
     fn layer_items(&self, layer: &str) -> Result<Vec<String>> {

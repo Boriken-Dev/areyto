@@ -1,6 +1,6 @@
 //! People's records kept by kind: put, read and removed with a revision that moves only on a change; an update
 //! decides from what it read while no other connection changes those kinds, so of connections adding one key, or one
-//! name across two kinds, exactly one wins; and a catalog of the version before them gains their tables.
+//! name across two kinds, exactly one wins.
 
 mod common;
 
@@ -215,26 +215,4 @@ fn of_connections_taking_one_name_in_two_kinds_at_once_exactly_one_wins() {
             .records
             .len();
     assert_eq!(both, 5);
-}
-
-#[test]
-fn a_catalog_of_the_version_before_access_records_gains_their_tables() {
-    let db = common::TempDb::new("access-version");
-    // Version 3's layout, the last one before records, less the tables version 2 added.
-    common::v3::Catalog::new().write(&db.raw());
-    db.raw()
-        .write(|tx| {
-            tx.batch(
-                "DROP TABLE access_records; DROP TABLE access_revisions; \
-                 UPDATE catalog_version SET version = 1;",
-            )
-        })
-        .expect("the catalog as version 1 left it");
-    let mut store = db.open();
-    assert!(add_if_absent(&mut store, KEYS, &[KEYS], "alice"));
-    let version = db
-        .raw()
-        .read_one("SELECT MAX(version) FROM catalog_version", &[])
-        .expect("the version");
-    assert!(version[0].int(0).expect("a number") >= 2, "past version 1");
 }

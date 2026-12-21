@@ -614,43 +614,6 @@ fn a_type_s_probe_reports_parts_that_scan_with_their_whole() {
 }
 
 #[test]
-fn a_catalog_made_before_parts_opens_and_takes_them() {
-    let dir = std::env::temp_dir().join(format!("areyto-parts-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("a folder");
-    let path = dir.join("old.db");
-    {
-        let location =
-            coqui_db::Location::parse(&format!("sqlite://{}", path.display())).expect("a location");
-        let db = coqui_db::Database::builder(location)
-            .open()
-            .expect("a database");
-        db.write(|tx| {
-            tx.batch(
-                "CREATE TABLE items (id TEXT PRIMARY KEY, content_type TEXT NOT NULL, item_kind TEXT NOT NULL, \
-                 temporality TEXT NOT NULL, structure TEXT NOT NULL, title TEXT, library TEXT, parent TEXT, \
-                 hash TEXT, item BLOB NOT NULL);",
-            )
-        })
-        .expect("the old table");
-    }
-    let mut s = SqlStore::open(&path, areyto_core::Settings::default()).expect("opened");
-    common::add(&mut s, &["whole"]);
-    let part = Item {
-        part_of: Some(areyto_core::PartOf {
-            layer: PERSON.to_string(),
-            key: "1".to_string(),
-            selector: Selector::time(0, None),
-        }),
-        parent: Some("whole".to_string()),
-        ..common::item("whole#person:ana#1")
-    };
-    s.put_item(&part).expect("a part");
-    assert_eq!(keys(&s.parts("whole").expect("parts")), ["1"]);
-    drop(s);
-    std::fs::remove_dir_all(&dir).expect("cleaned");
-}
-
-#[test]
 fn an_enricher_runs_on_a_part_only_when_it_reads_that_kind_of_slice() {
     let w = world(vec![scene("a", 0, 1000, "calm")]);
     let part = w
