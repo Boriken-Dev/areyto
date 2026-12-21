@@ -79,6 +79,10 @@ lease within one `lease_s` of its lapsing.
   frontend for these (session affinity on `/api/v1/sessions`, `/api/v1/items/*/play` and `/api/v1/tasks`); the
   events they send reach every frontend.
 
+- **Sign-in limits are each process's own**: with several frontends, a caller has each one's `[access.throttle]`.
+
+TLS, a proxy in front and signing in from elsewhere have [a page of their own](proxy.md).
+
 ## The app in a browser
 
 Build the app for the web from `clients/app` (`flutter build web --release --no-web-resources-cdn`, which keeps

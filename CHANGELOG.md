@@ -225,9 +225,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   every path outside `/api/`, with `index.html` for any path that names no file so the app's own routes load, under
   a `Content-Security-Policy` that loads nothing from elsewhere. The web app signs in to the node that served it
   without asking its address.
+- `areyto-server` serves TLS itself: `[server] tls = { certificate, key }`; a key file others can open is refused.
+- `areyto-server` takes a client's address and certificate from the headers of a trusted proxy, and from no other peer:
+  `[access] trusted_proxies`, `client_address_header`, `certificate_header`.
+- People of an LDAP directory or Active Directory sign in with their password there: `[access.ldap]`.
+- Client certificates pinned to an account sign in: `POST /api/v1/sign-in/certificate`, `areyto certificate`, and
+  `/api/v1/account/certificates` for a person's own; `GET /api/v1/certificates/waiting` lists those nobody pinned.
+- Sign-in rules by network, person and purpose (`[[access.sign_in_rules]]`), asked before a sign-in, after it and at each
+  request its token makes; `GET /api/v1/sign-in` answers the methods offered to the caller.
+- Every sign-in try is counted and held to limits before an account or a directory is asked (`[access.throttle]`): 429
+  `too_many_tries`.
+- `?cookie=true` on either sign-in keeps it in the `__Host-areyto` cookie for a page of `[server] public_url`; every route
+  and the event stream take it, anything but a read only with that page's `Origin`.
+- The documentation site's "TLS and signing in" page.
 
 ### Changed
 
+- A password signs in from 10.0.0.0/8 and the server's own machine only, unless `[[access.sign_in_rules]]` say otherwise;
+  clients on other networks, 192.168.0.0/16 included, need a rule naming theirs or a certificate. Bearer keys are
+  unaffected.
+- Sign-ins made before this version end: their tokens did not say how they were made. A refused sign-in takes at least two
+  seconds to be answered. The event stream closes when the sign-in that opened it ends.
+- `Node::sign_in` takes how the sign-in was made and `Node::signed_in` answers it; `tickets::SIGN_IN` is
+  `SIGN_IN_PASSWORD` and `SIGN_IN_CERTIFICATE`.
 - A query term on a facet whose name starts with `@` is a provider column: one naming a table or column there is not
   is refused, where it matched nothing before.
 

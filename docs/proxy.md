@@ -1,0 +1,181 @@
+# TLS, proxies and signing in from elsewhere
+
+`areyto serve` speaks plain HTTP on this machine until told otherwise. This page is for a node reached over a network:
+TLS on its own listener, a proxy in front of it, and who may sign in from where.
+
+The hosts below are examples: `media.example.org` is the public name, `media.lan` the node's own name on its network and
+`10.0.0.1` the proxy.
+
+## TLS on the node's own listener
+
+```toml
+[server]
+listen = "0.0.0.0:8650"
+tls = { certificate = "tls/fullchain.pem", key = "tls/key.pem" }
+```
+
+- `certificate` is a PEM file with the server's certificate, then its intermediates; `key` its PEM private key. Both are
+  relative to the folder of `areyto.cfg`.
+- On Unix the key file is refused when its group or others can open it (`chmod 600`). On Windows, set the folder's
+  permissions yourself: they are not checked.
+- TLS 1.2 and 1.3 are spoken, HTTP/1.1 over them. The port answers nothing over plain HTTP.
+- The files are read when the server starts: restart it after renewing the certificate. `areyto check` reads them too,
+  and prints `tls: yes`.
+- The node also answers its item streams, and nothing else, on a free port of 127.0.0.1 without TLS: its own play
+  targets read them there.
+
+Without `tls` the listener is plain HTTP: keep it on this machine, or on a network where nobody else listens.
+
+`areyto worker` trusts the public certificate authorities alone: give a server it works for a certificate from one, or
+reach it through a proxy that has one.
+
+## Behind a proxy
+
+A node behind a proxy sees the proxy's address on every connection. Name the proxy, and the node believes what it says
+of the client:
+
+```toml
+[server]
+public_url = "https://media.example.org"
+
+[access]
+trusted_proxies = ["10.0.0.1"]             # addresses or networks
+client_address_header = "x-forwarded-for"  # the default
+certificate_header = "x-client-cert"       # none unless named
+```
+
+- The headers of any other peer are ignored: its own address is the client's.
+- The client's address is the last one in the header that is no trusted proxy. When the header is missing, malformed, or
+  names trusted proxies only, the address is unknown, and an unknown address is inside no network.
+- `certificate_header` carries the client's certificate chain as base64 DER, the client's certificate first, comma
+  separated: at most eight certificates and 16 KiB. **The proxy must delete the header from every request it receives**
+  before setting its own: whoever can send it through the proxy can present any certificate.
+
+For HAProxy, asking for a client certificate and accepting any, since the node judges them by their fingerprints:
+
+```text
+frontend media
+    bind :443 ssl crt /etc/haproxy/media.pem ca-file /etc/haproxy/clients.pem verify optional crt-ignore-err all ca-ignore-err all
+    http-request del-header X-Client-Cert
+    http-request del-header X-Forwarded-For
+    http-request set-header X-Client-Cert %[ssl_c_der,base64] if { ssl_c_used }
+    http-request set-header X-Forwarded-For %[src]
+    default_backend areyto
+
+backend areyto
+    timeout tunnel 1h
+    server node media.lan:8650 ssl verify required ca-file /etc/haproxy/lan-ca.pem sni str(media.lan) verifyhost media.lan
+```
+
+The event stream is a WebSocket that is pinged every 30 seconds; give it a tunnel timeout above that.
+
+## Who may sign in from where
+
+`[[access.sign_in_rules]]` are tried in order, and the first that applies decides. Without any, these are the rules:
+
+| From | Methods |
+| --- | --- |
+| 10.0.0.0/8 and the node's own machine | password or certificate |
+| anywhere else, or an unknown address | certificate |
+| 10.0.0.0/8 and the node's own machine, to add a certificate | password |
+
+A client on another private network (192.168.0.0/16, say) is anywhere else: name the network to let it use passwords.
+
+```toml
+[[access.sign_in_rules]]
+allow = ["password", "certificate"]
+networks = ["192.168.1.0/24", "127.0.0.0/8", "::1"]
+
+[[access.sign_in_rules]]
+allow = ["certificate"]
+
+[[access.sign_in_rules]]
+purposes = ["enrol"]
+allow = ["password"]
+networks = ["192.168.1.0/24"]
+```
+
+- `allow` lists the methods that sign in, each alone: `password`, `certificate`.
+- `networks` and `subjects` (`account:<name>`, `group:<name>`, `person:<id>`) narrow a rule; left out, it applies to
+  everyone, everywhere. A rule with `subjects` counts once the person is known.
+- `purposes` are `sign_in`, `resume` (each request after it) and `enrol` (adding a certificate); `sign_in` and `resume`
+  when left out.
+- Where no rule applies nobody signs in, and an empty list (`sign_in_rules = []`) lets nobody sign in at all.
+
+The rules are asked again on every request a sign-in's token makes. A sign-in made with a password at home ends the
+first time it is used from outside.
+
+Bearer keys (`areyto key`) are held to none of this: a key opens the node from anywhere it can be reached. Remove those
+you do not need before a node is reachable from outside. The ticket in a stream's URL is a key to that one item for an
+hour, too.
+
+## Certificates
+
+A certificate signs someone in when its fingerprint is pinned to their account; who issued it does not matter, and a
+self-signed one will do. A pin can be added two ways:
+
+- **By the person**, where the rules allow it: signed in, with the certificate presented through the proxy, they give
+  their password again (`PUT /api/v1/account/certificates`). `GET` lists their certificates and `DELETE
+  /api/v1/account/certificates/{fingerprint}` removes one.
+- **By whoever runs the node**: `areyto certificate NAME --pin sha256:HEX`. A certificate presented that nobody pinned
+  is on the waiting list (`areyto certificate --waiting`, or `GET /api/v1/certificates/waiting` with the right
+  `manage`). Compare the fingerprint with the one the person reads you before pinning it: anyone can present a
+  certificate.
+
+An account holds at most four. A certificate past its dates is refused, pinned or not. Removing a pin ends the sign-ins
+made with it, and removing an account removes its pins: an account made again under the same name starts with none.
+
+The waiting list holds sixteen certificates, one for each address, for a week each. When it is full a new one is not
+written down.
+
+## A directory
+
+People in an LDAP directory or Active Directory sign in with their name and password there:
+
+```toml
+[access.ldap]
+url = "ldaps://directory.example.org"
+ca_file = "tls/directory-ca.pem"
+base = "ou=people,dc=example,dc=org"
+bind = "cn=areyto,ou=services,dc=example,dc=org"
+bind_password_file = "ldap.password"
+user_filter = "(&(sAMAccountName={name})(memberOf=cn=media,ou=groups,dc=example,dc=org))"
+```
+
+- The search account (`bind`) finds the person under `base`; their password is then checked by signing in to the
+  directory as them. Its own password is in a file only its owner may open, never in `areyto.cfg`.
+- A plain `ldap://` URL is refused unless `start_tls = true`, except on this machine.
+- `user_filter` limits who signs in, as above. The groups a person has there are their groups here: grant rights to
+  them (`areyto grant group:media read`). A directory group named `admin` holds every right on a new catalog.
+- An account made here comes first: its name is never asked of the directory, and a person in the directory with that name
+  is refused.
+- A person is known by their distinguished name. One moved or renamed there is somebody new here, and one made again
+  under the same distinguished name is the same person: remove their pins (`areyto certificate --remove NAME`) when
+  someone leaves.
+
+## Too many tries
+
+Every try counts as a failure until it succeeds, before an account or the directory is asked. The defaults:
+
+```toml
+[access.throttle]
+window_s = 900      # how long a failure counts
+per_account = 3     # failures from one address at one account
+per_address = 10    # failures from one address, passwords and certificates counted apart
+slow_after = 4      # failures at one account, from anywhere, after which tries wait
+slow_s = 2          # how much longer each waits
+slow_most_s = 30    # the longest wait
+refusal_s = 2       # the least time a refusal takes
+```
+
+Past a limit the answer is 429 and nothing else is asked, so set `per_account` below the directory's own lockout
+threshold. An IPv6 client counts by its /64, and clients whose address is unknown count as one. Each process counts for
+itself: with several frontends the limits add up.
+
+## Browsers
+
+A page served from `public_url` can keep its sign-in in a cookie scripts cannot read: `POST /api/v1/sign-in?cookie=true`,
+or `/api/v1/sign-in/certificate?cookie=true`, sets `__Host-areyto`. It is read when a request has no `Authorization`
+header, by every route and the event stream. A request that changes something, or opens the event stream, must also have
+an `Origin` equal to `public_url`'s, so another site's page can do neither. The cookie works on `public_url` alone, not on
+another name of the same node.

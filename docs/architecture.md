@@ -44,12 +44,14 @@ records in its catalog.
 - **Plugins.** One Guatiao registry lives as long as the process. A library is mapped only when it declares an areyto
   or coqui kind, read from the file before mapping; a copy under another name is reported, never loaded twice; a
   provider that cannot be built is a notice and the others load.
-- **People.** Bearer keys and password accounts come from coqui-access and are kept in the catalog; rights
+- **People.** Bearer keys, password accounts and pinned client certificates come from coqui-access and are kept in the
+  catalog, and people may also be an LDAP directory's; rights
   (`list`, `view`, `play`, `play.replay`, `export`, `manage`, ...) are granted to groups and accounts, in the catalog
   or by `[access] grants` in `areyto.cfg`. Every route needs a key or a sign-in's token, except `/healthz` and
-  `/readyz`, which say nothing of the catalog's contents, and `POST /api/v1/sign-in`, which checks a name and
-  password with coqui-access's password accounts and answers a token signed with the catalog's key, lasting
-  `[access] sign_in_s`; the account is looked up again on each request. The server writes no file but the catalog.
+  `/readyz`, which say nothing of the catalog's contents, and signing in, which checks a password or a forwarded
+  client certificate where the sign-in rules offer it and answers a token signed with the catalog's key, lasting
+  `[access] sign_in_s`; the account and the rules are asked again on each request ([TLS and signing in](proxy.md)). The
+  server writes no file but the catalog.
 - **Nodes and claims.** A node is what one process has: its devices, sources, interfaces, networks and converters
   (`[node]` in `areyto.cfg`). A job records what it needs and the jobs it waits for; a node claims only jobs it can
   run, for a lease it renews while they run, so nodes sharing a catalog never run one job twice and a job whose node

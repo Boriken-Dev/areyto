@@ -54,7 +54,9 @@ catalog behind a load balancer, each in the roles its `[server] roles` names (`w
 Keys, password accounts and grants are kept in the catalog. A fresh catalog grants the `admin` group every right;
 `areyto grant group:staff read` gives others theirs, unless `[access] grants` in `areyto.cfg` sets the grants.
 `areyto password NAME --group staff` makes a password account from a line of standard input; `POST /api/v1/sign-in`
-with its name and password answers a token that every route takes as its bearer until it expires or is signed out.
+with its name and password answers a token that every route takes as its bearer until it expires or is signed out. From
+outside the node's network, `areyto certificate NAME --pin sha256:HEX` lets an account sign in with a client certificate a
+trusted proxy forwards.
 
 ## What it serves
 

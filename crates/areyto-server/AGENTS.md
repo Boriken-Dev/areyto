@@ -7,15 +7,17 @@ inside the package and is self-contained. Development documentation lives with t
 
 Feature `postgres` (off by default): a catalog on PostgreSQL, forwarding to `areyto-core/postgres`; without it a
 `postgres://` location is refused as unsupported when the catalog opens. MSRV: Rust 1.100. Depends on `areyto-api`, `areyto-core`, Guatiao (with its loader),
-`guatiao-serde`, `guatiao-intake`, coqui-access (`coqui-access`, `-acl`, `-key`, `-kit`, `-password`), anycfg, axum 0.8,
+`guatiao-serde`, `guatiao-intake`, coqui-access (`coqui-access`, `-acl`, `-key`, `-kit`,
+`-ldap`, `-mtls`, `-password`, `-signin`), coqui-peer-tls and tokio-rustls (the listener), coqui-net-acl, anycfg, axum 0.8,
 tokio, clap, serde (query strings), serde_json (JSON through guatiao-serde's bridge, the worker's client) and
 base64. No `unsafe`.
 
 ## The binary
 
 ```text
-areyto [--config PATH] check                 # prints the file read, listen, state, catalog (password hidden), roles
-areyto [--config PATH] serve                 # `web`: prints `listening on http://ADDR` once bound, then serves;
+areyto [--config PATH] check                 # prints the file read, listen, tls, ldap (yes|no), state, catalog (password hidden),
+                                             # roles; reads the TLS and directory files, asks the directory nothing
+areyto [--config PATH] serve                 # `web`: prints `listening on http://ADDR` (https with TLS), then serves;
                                              # else prints `working on CATALOG as ID` and runs jobs until stopped
 areyto [--config PATH] worker                # prints `working for URL as ID`, then claims and runs jobs until stopped
 areyto [--config PATH] key NAME [--group G]  # makes a bearer key (`ck_…`) for a new account in the catalog; prints it once
@@ -24,6 +26,10 @@ areyto [--config PATH] key --remove NAME     # removes the account NAME's key (a
 areyto [--config PATH] grant SUBJECT RIGHT…  # in the catalog; SUBJECT: group:<g> | account:<name> | person:<id> | any
 areyto [--config PATH] password NAME [--group G]  # a password account; the password is one line of standard input
 areyto [--config PATH] password --remove NAME     # removes the account NAME (a key's or a password's) and its sign-ins
+areyto [--config PATH] certificate NAME --pin sha256:HEX   # pins a client certificate to an account of any kind
+areyto [--config PATH] certificate --list [NAME]           # `NAME\tsha256:HEX`, one a line
+areyto [--config PATH] certificate --waiting               # presented, pinned by nobody: `sha256:HEX\tADDRESS|unknown`
+areyto [--config PATH] certificate --remove NAME [sha256:HEX]   # one pin, or all; ends the sign-ins made with it
 areyto [--config PATH] records list          # providers' tables: `TABLE\tNAME\tVERSION\tGENERATION`, one a line
 areyto [--config PATH] records drop TABLE    # by its name in the database or its record schema's name
 ```
@@ -34,7 +40,8 @@ the state directory and a catalog file's folder) and write there; a name taken a
 `NAME`"), `--group` with either is refused by the parser, and `grant` is refused while `[access] grants` sets the
 grants. `password` reads the password from standard input, never an argument (other users see those), ends it at
 the line's end (`\n` or `\r\n`), refuses an empty one and a taken name, and prints nothing; `--remove` of an unknown
-name is refused ("there is no account named `NAME`"). `records drop` of a table the catalog does not keep is refused
+name is refused ("there is no account named `NAME`"). `certificate` takes exactly one of its four flags; it refuses an
+unknown account, a pin another account holds, a fifth pin and a removal of what is not pinned. `records drop` of a table the catalog does not keep is refused
 ("there is no record table `TABLE`"); its rows and facet values go at once, the table when the catalog is next
 opened. A rotated or removed key is refused by every process on the catalog from its next request. A fresh catalog
 grants `group:admin` → `full`. The server writes no file but the catalog (and `serve`'s lock beside a SQLite one).
@@ -56,9 +63,19 @@ pub struct Config { pub database: Database, pub server: Server, pub plugins: Plu
 pub struct Database { pub path: Option<String> /* in the state directory */, pub location: Option<String>,
                       pub password_file: Option<String> }
 pub struct Server { pub listen: String, pub state_dir: Option<String>, pub public_url: Option<String>,
-                    pub roles: Vec<String> /* ["web", "worker"] */, pub site: Option<String> }
+                    pub roles: Vec<String> /* ["web", "worker"] */, pub site: Option<String>,
+                    pub tls: Option<Tls> }
+pub struct Tls { pub certificate: String, pub key: String }      // PEM files beside the configuration file
 pub struct Access { pub grants: Option<Vec<access::Grant>>,     // `[access]`; `[[access.grants]]` subject, rights
-                    pub sign_in_s: Option<u64> }                 // how long a sign-in lasts; 12 h when absent
+                    pub sign_in_s: Option<u64>,                  // how long a sign-in lasts; 12 h when absent
+                    pub trusted_proxies: Vec<String>, pub client_address_header: Option<String>,
+                    pub certificate_header: Option<String>, pub sign_in_rules: Option<Vec<gate::Rule>>,
+                    pub throttle: throttle::Limits, pub ldap: Option<Ldap> }
+pub struct Ldap { pub url: String, pub start_tls: bool, pub ca_file: Option<String>, pub base: String,
+                  pub bind: Option<String>, pub bind_password_file: Option<String>, pub user_filter: Option<String>,
+                  pub object_filter: Option<String>, pub name_attribute: Option<String>,
+                  pub group_attribute: Option<String>, pub group_filter: Option<String>,
+                  pub group_base: Option<String>, pub nested_groups: bool, pub timeout_s: Option<u32> /* 10 */ }
 impl Access { pub fn sign_in_lasts(&self) -> Duration; }          // sign_in_s, else node::SIGN_IN_LASTS
 pub enum Catalog { File(PathBuf), Location(String) }
 impl Catalog { pub fn location(&self) -> String; pub fn shown(&self) -> String /* password hidden */; }
@@ -74,6 +91,8 @@ pub fn default_node_id() -> String;   // /etc/hostname, HOSTNAME or COMPUTERNAME
 pub struct Loaded { pub file: Option<PathBuf>, pub config: Config }
 impl Loaded { pub fn state_dir(&self) -> PathBuf; pub fn database(&self) -> PathBuf;
               pub fn catalog(&self) -> Catalog; pub fn database_password(&self) -> Result<Option<String>, ConfigError>;
+              pub fn tls(&self) -> Result<Option<tls::Tls>, ConfigError>;      // reads the files
+              pub fn ldap(&self) -> Result<Option<LdapAccounts>, ConfigError>;   // reads the files, asks nothing
               pub fn worker_key_file(&self) -> Option<PathBuf>;
               pub fn plugin_path(&self, exe: &Path) -> Vec<PathBuf>; }
 pub fn find(explicit: Option<&Path>) -> Result<Option<PathBuf>, ConfigError>;
@@ -103,7 +122,16 @@ pub fn default_state_dir() -> PathBuf;
 - `[access] grants`: absent, the grants are the catalog's; present (an empty list too), they are the grants, and
   `Access::grant` and `areyto grant` refuse. `Config::check` refuses an unknown right or alias, a bad subject or a
   grant naming no right, by name; an unknown key in a grant is refused like any other.
-- `[access] sign_in_s`: how long a token from `POST /api/v1/sign-in` lasts; 0 is refused ("at least 1").
+- `[access] sign_in_s`: how long a sign-in's token lasts; 0 is refused ("at least 1").
+- `[server] tls`: HTTPS on `listen`, which then answers no plain HTTP. A key file others than its owner can open is
+  refused on Unix (Windows modes are not checked); an error names `[server] tls` and the file. Read once, at the start.
+- `[access] trusted_proxies` (addresses, networks; everyone is refused), `client_address_header` (`x-forwarded-for`),
+  `certificate_header` (none: nobody signs in with a certificate; the proxy must delete it from what clients send).
+- `[[access.sign_in_rules]]`: `allow` (`password`, `certificate`, each alone), `networks`, `subjects`, `purposes`; see
+  `gate`. `[access.throttle]`: see `throttle`. `Config::check` refuses what either will not take, naming the key.
+- `[access.ldap]`: a directory asked about names no account in the catalog has. `bind_password_file` is refused like a
+  key file when others can open it; an inline password is an unknown key; `bind` without it is refused; `ldap://` is
+  refused without `start_tls` unless the host is this machine.
 - Relative paths are taken from the file's folder. `plugin_path` with none configured: `exe`'s folder, and its
   `plugins` folder when it exists. Default state directory: `$XDG_DATA_HOME`/`~/.local/share` or `%LOCALAPPDATA%`,
   then `areyto`.
@@ -135,6 +163,54 @@ pub struct Assembled { pub providers: Providers, pub tiles: Vec<(String, Arc<dyn
 - `assemble` builds content types, metadata, enrichers, the geocoder, play targets, tiles and vocabularies (not
   sources); a provider that cannot be built is a notice `<id>: <why>`. The core files each under the id it
   describes (`pcap`, `replay`), not its provider id (`areyto_content_pcap`).
+
+## Who asks, and how they may sign in (`tls`, `caller`, `gate`, `throttle`, `directory`)
+
+```rust
+pub mod tls { pub struct Tls; impl Tls { pub fn read(certificate: &Path, key: &Path) -> Result<Tls, String>; }
+              pub fn read_private(&Path) -> Result<String, String>;   // refused when others can open it (Unix)
+              pub const HANDSHAKE: Duration /* 10 s */; pub const HANDSHAKES: usize /* 512 at once */; }
+pub mod caller {
+    pub struct Peer(pub SocketAddr);                      // the TCP peer, as `ConnectInfo`
+    pub struct Proxies;                                   // Default: none trusted
+    impl Proxies { pub fn new(trusted: &[String], address_header: Option<&str>, certificate_header: Option<&str>)
+                       -> Result<Proxies, String>;
+                   pub fn caller(&self, peer: Option<IpAddr>, headers: &HeaderMap) -> Caller;
+                   pub fn forwards_certificates(&self) -> bool; }
+    pub struct Caller { pub address: Option<IpAddr>, pub certificate: Forwarded }   // an extractor
+    pub enum Forwarded { Absent, Unreadable, Certificate(Box<Presented>) }
+    pub struct Presented { pub chain: Vec<Vec<u8>>, pub leaf: CertificateFields }   // fingerprint(), expired(now)
+    pub const ADDRESS_HEADER: &str; pub const MAX_CHAIN: usize /* 8 */; pub const MAX_HEADER: usize /* 16 KiB */;
+}
+pub mod gate {
+    pub const INSIDE: [&str; 3] = ["10.0.0.0/8", "127.0.0.0/8", "::1"];   pub const METHODS: [&str; 2];
+    pub struct Rule { pub allow: Vec<String>, pub networks: Vec<String>, pub subjects: Vec<String>,
+                      pub purposes: Option<Vec<String>> }
+    pub struct Gate;   // Default: no proxy, the default rules and limits
+    impl Gate { pub fn new(&config::Access) -> Result<Gate, String>; pub fn proxies(&self) -> &Proxies;
+                pub fn throttle(&self) -> &Throttle;
+                pub fn offers(&self, purpose: &str, address: Option<IpAddr>) -> Vec<String>;   // nobody named yet
+                pub fn allows(&self, purpose: &str, method: &str, address: Option<IpAddr>, who: &Who) -> bool; }
+}
+pub mod throttle {
+    pub struct Limits { window_s /* 900 */, per_account /* 3 */, per_address /* 10 */, slow_after /* 4 */,
+                        slow_s /* 2 */, slow_most_s /* 30 */, refusal_s /* 2 */: Option<..> }
+    pub struct Throttle; pub struct Try { pub wait: Duration, .. }
+    impl Throttle { pub fn new(Limits) -> Throttle; pub fn succeeded(&self, &Try);
+                    pub fn begin(&self, address: Option<IpAddr>, account: Option<&str>) -> Option<Try>; }
+}
+pub mod directory { pub fn open(&config::Ldap, ca_file: Option<String>, password: Option<String>)
+                        -> Result<LdapAccounts, String>; }
+```
+
+- A peer that is no trusted proxy is the client, its headers ignored. Behind one, the client is the last hop that is no
+  trusted proxy; a list missing, malformed or all proxies is an unknown address (`None`), which is in no network. The
+  chain is `Unreadable` past the bounds, when any certificate in it does not parse, or when the header came twice.
+- Rules without `[[access.sign_in_rules]]`: inside `INSIDE` a password or a certificate, elsewhere a certificate, and
+  `enrol` with a password inside. The first rule that applies decides; none is nobody. `certificate` is never offered or
+  allowed while no proxy forwards one.
+- `begin` counts the try as a failure until `succeeded`; `account` is `None` for a certificate, counted apart. Names
+  count ignoring case, IPv6 by /64, unknown addresses together. Counts are the process's own (at most 10 000).
 
 ## Roles (`roles`)
 
@@ -182,12 +258,14 @@ pub mod rights { LIST, VIEW, VIEW_SENSITIVE, PLAY, CAST, STREAM, SHARE, REPLAY, 
 pub struct Who { pub person: String, pub name: String, pub groups: Vec<String> }
 pub struct Grant { pub subject: String, pub rights: Vec<String> }   // ToValue, FromValue, Schema; deny unknown keys
 pub struct AccessError(pub String);
-pub mod kinds { KEY = "key", PASSWORD = "password", GRANT = "grant": &str; }
+pub mod kinds { KEY = "key", PASSWORD = "password", CERTIFICATE = "certificate",
+                CERTIFICATE_WAITING = "certificate_waiting", GRANT = "grant": &str; }
 pub fn check_grants(grants: &[Grant]) -> Result<(), String>;
 pub struct Access;   // Send + Sync; Debug shows no secret
 impl Access {
     pub fn open(store: SqlStore, configured: Option<&[Grant]>) -> Result<Access, AccessError>;
     pub fn in_memory() -> Access;   // its own SQLite catalog in memory
+    pub fn with_directory(self, LdapAccounts) -> Access;   // asked about names no account here has
     pub fn add_key(&self, name: &str, groups: &[&str]) -> Result<String, AccessError>;   // the key, once
     pub fn add_password(&self, name: &str, password: &str, groups: &[&str]) -> Result<(), AccessError>;
     pub fn remove(&self, name: &str) -> Result<bool, AccessError>;   // a key's or a password account's
@@ -195,8 +273,15 @@ impl Access {
     pub fn rotate_key(&self, name: &str) -> Result<Option<String>, AccessError>;   // the new key, once; None: no key
     pub fn by_key(&self, key: &str) -> Result<Option<Who>, AccessError>;
     pub fn by_password(&self, name: &str, password: &str) -> Result<Option<Who>, AccessError>;
-    pub fn by_person(&self, person: &str) -> Result<Option<Who>, AccessError>;   // a password account by id; None
-                                                                                 // once removed or disabled
+    pub fn by_person(&self, person: &str) -> Result<Option<Who>, AccessError>;   // any account by id; None once
+                                                                                 // removed or disabled
+    pub fn by_name(&self, name: &str) -> Result<Option<Who>, AccessError>;
+    pub fn by_certificate(&self, &Presented, address: Option<IpAddr>) -> Result<Judged, AccessError>;
+    pub fn pin(&self, name: &str, fingerprint: &str) -> Result<Pinned, PinError>;   // pin_to(&Who, ..) when known
+    pub fn unpin(&self, name: &str, fingerprint: Option<&str>) -> Result<bool, PinError>;   // unpin_own(person, ..)
+    pub fn pins(&self, name: Option<&str>) -> Result<Vec<Pinned>, AccessError>;   // pins_of(person): fingerprints
+    pub fn holds_certificate(&self, person: &str, fingerprint: &str) -> Result<bool, AccessError>;
+    pub fn waiting(&self) -> Result<Vec<coqui_access::Waiting>, AccessError>;   // { shown, peer, seen_unix }
     pub fn grants_configured(&self) -> bool;
     pub fn grant(&self, subject: &str, rights: &[&str]) -> Result<(), AccessError>;   // merges per subject
     pub fn grants(&self) -> Vec<Grant>;   // the configured ones in order, else the catalog's by subject
@@ -205,6 +290,13 @@ impl Access {
 }
 ```
 
+- `Judged::{Expired, Unpinned, Account(Who)}`; `Pinned { name, fingerprint }`; `PinError::{NoAccount, NotAFingerprint,
+  Refused, Failed}`. A pin record carries its account's id: an account removed takes its pins with it, and one made again
+  under the name inherits none even when a record was left behind. Four pins an account, one account a certificate;
+  outside its dates a certificate is `Expired` before any pin is looked for. An unpinned one waits: 16 places, one per
+  address, a week (`WAITS`), the full list taking no more.
+- A directory's person has their distinguished name as id. A name a key or password account here holds is never asked of
+  the directory, and a directory's person of that name is refused. `by_person` asks it again (lookups are kept 5 s).
 - `open` keeps everything in the catalog `store` connects to, through that connection alone (behind a mutex):
   coqui-access-key's `KeyRecord`s under kind `key`, coqui-access-password's `AccountRecord`s under `password`, both
   keyed by account name, and grants under `grant`, keyed by subject; each is its Guatiao value
@@ -245,7 +337,7 @@ impl Access {
   after the try that won it; `serve` keeps it on a connection of its own, tried every third of the lease. `try_store()` the catalog unless someone holds it now. `serve` records the node
   (`put_node`) before it listens.
 - `base()` is where the node reaches itself (loopback for a wildcard bind): play targets' inputs. `public_base()`
-  is `set_public_url`'s, else `base()`: the URLs handed to clients.
+  is `set_public_url`'s, else `set_served`'s, else `base()`: the URLs handed to clients.
 - `send(Audience, &Happening)` numbers an event (`seq`, from 1) and sends it; `Audience::{Everyone, Owner(person),
   Managers}`, `hears(person, rights)`: an owner's events reach the owner and `manage` holders. After
   `share_events(Feed)` (once) it keeps the event in the catalog instead, and every web process delivers it with its
@@ -272,10 +364,14 @@ impl Access {
   which every process checks, and forgets revocations of expired tickets. `issue_lasting(store, item, person,
   lasts)` is `issue` for its own length. `Node::issue_ticket`, `check_ticket` and `revoke_ticket` (logs a failure)
   lock the node's catalog for them. `tickets::random_hex(n)`.
-- Sign-ins are tickets signed for `tickets::SIGN_IN` (`sign-in`) in place of an item: no item id is without a `:`,
-  so a stream ticket never signs anyone in and a sign-in never reads an item. `Node::sign_in(person) -> Result<(token,
-  Duration), ApiError>` issues one lasting `set_sign_in_lasts` (default `node::SIGN_IN_LASTS`, 12 h; `serve` sets
-  `[access] sign_in_s`); `signed_in(token) -> Option<String>` is the account id of one unexpired and not revoked.
+- Sign-ins are tickets signed for `tickets::SIGN_IN_PASSWORD` or `SIGN_IN_CERTIFICATE` in place of an item: no item id is
+  without a `:`, so a stream ticket never signs anyone in and a sign-in never reads an item. `Node::sign_in(person,
+  &Proof, most: Option<Duration>) -> Result<(token, Duration), ApiError>` issues one lasting `set_sign_in_lasts` (default
+  `node::SIGN_IN_LASTS`, 12 h; `serve` sets `[access] sign_in_s`), at most `most`; `signed_in(token) -> Option<SignIn {
+  person, proof }>` is one unexpired and not revoked; `Proof::{Password, Certificate(fingerprint)}`. Whether its account,
+  pin and rules still stand is asked by the API on each request.
+- `set_gate(Gate)`/`gate()`: how requests are judged. `set_served(url)`: a TLS listener's URL. `public_origin()`:
+  `set_public_url`'s scheme, host and port, as an `Origin` header has them.
 - `Node::with_session(id, person, manages, |&mut dyn PlaySession| ..) -> Option<R>`: the session, its owner's or
   any with `manage`, used under the sessions' lock; `None` when there is none the person may use.
 - `ApiError::{BadRequest, Unauthorized, Forbidden(right), NotFound, NotAcceptable, Conflict,
@@ -283,6 +379,8 @@ impl Access {
   `Refusal { error, code, right, supported }` (`ToValue`; `right` on 403, `supported` (the media types) on 406 and
   415; `WWW-Authenticate: Bearer` on 401) in the negotiated format; `code()` is `bad_request`, `unauthorized`,
   `forbidden`, `not_found`, `not_acceptable`, `conflict`, `unsupported_media_type`, `provider_failed`, `internal`.
+  Of signing in: `NoCertificate`, `Unpinned`, `Expired` (401 `no_certificate`, `unpinned`, `expired`),
+  `NotOffered(method)`, `ForeignOrigin` (403 `not_offered`, `foreign_origin`), `TooManyTries` (429 `too_many_tries`).
   `Refusal::of(&ApiError)`, `Refusal::of_status(status, text)` (a refusal no route made). From
   `areyto_core::Error`: `Invalid` 400, `NotFound` 404, `Provider` 502.
 - `forms::Group { section, fields }` is `ToValue`.
@@ -295,8 +393,10 @@ impl Access {
 ## HTTP (`api`)
 
 `api::router(Arc<Node>) -> Router` (`router_with_site(node, Option<PathBuf>)` adds a site's files);
-`api::Running::start(node, listen) -> io::Result<Running>` (`start_with_site(node, listen, site)`) serves on its own
-thread (`addr()`, `url()`, `wait()`; dropping it stops the server) and sets the node's base URL.
+`api::Running::start(node, listen) -> io::Result<Running>` serves on its own thread (`addr()`, `url()`, `wait()`;
+dropping it stops the server) and sets the node's base URL. `Running::start_with_site(node, listen, site)` adds a
+site's files; `Running::start_tls(node, listen, &Tls)` serves HTTPS there, and item streams alone over HTTP on a free
+loopback port, which is then `base()`; `Running::serve(node, listen, Option<&Tls>, site)` does either or both.
 `api::MOST_PIXELS` (4096 × 4096) bounds a rendered page and `api::PIXELS` (`bgrx`) names its pixels.
 `api::item_ref(id)` is an item's ref (base64url of its id, no padding), the only form a path names an item by;
 `item_id(ref)` reverses it; `Referenced { item (flattened), reference ("ref") }` (`ToValue`, `From<Item>`) is an
@@ -334,8 +434,11 @@ Every answer is a model (a `ToValue` type or a Guatiao value) rendered once, and
 (`health::{healthz, readyz, routes}`).
 
 Every other route needs `Authorization: Bearer <token>` (the scheme in any case), except a stream with `?ticket=`
-and `POST /api/v1/sign-in`. The token is a key, or a sign-in's token; a sign-in's account is looked up again on each
-request, so one removed or disabled is refused at once and a change of its groups counts at once. The
+and signing in. The token is a key, held to no sign-in rule, or a sign-in's; a sign-in's account, certificate and rules
+are asked again on each request, so an account removed or disabled, a pin removed or a use from where the rules do not
+allow it ends it, and a change of groups counts at once. With no `Authorization`, a sign-in's token is taken from the
+cookie `__Host-areyto`; anything but a GET, HEAD or OPTIONS, and any upgrade to a WebSocket, then needs an `Origin` equal
+to `[server] public_url`'s, else 403 `foreign_origin`. The
 right each needs is in brackets. `{ref}` is an item's ref. Every refusal, axum's own included and an unknown route,
 is a `Refusal` `{"error", "code"}` in the negotiated format; every answer has `X-Content-Type-Options: nosniff`,
 `Referrer-Policy: no-referrer` and `Cache-Control: no-store` unless the route sets its own.
@@ -370,11 +473,17 @@ is a `Refusal` `{"error", "code"}` in the negotiated format; every answer has `X
 | `DELETE /api/v1/records/{table}` [manage] | 204, else 404; `{table}` is its name in the database or its record schema's name (escaped); its rows and their facet values go at once |
 | `GET /api/v1/sessions/{id}/rows?offset=&count=` [play] | `{offset, rows: [map]}`: a `records` target's rows as it gives them, 100 at most (the default); fewer, or none, at the end so far; a live item's grow |
 | `GET /api/v1/sessions/{id}/pages/{unit}?width=&height=` [play] | `{unit, width, height, format: "bgrx", pixels: bytes}`: a `pages` target's unit rendered, rows from the top; 1 to `api::MOST_PIXELS` (4096 × 4096) pixels, else 400; a JSON answer carries the bytes as a data URI |
-| `POST /api/v1/sign-in` [none] | `{token, seconds, name, rights}`; body `{name, password}`, checked by coqui-access's password accounts; a wrong password, an unknown name and a disabled account alike are 401 |
-| `DELETE /api/v1/sign-in` [a sign-in] | 204: the bearer token is revoked for every process; a key is 400 (rotate or remove it instead) |
+| `GET /api/v1/sign-in` [none] | `{methods, certificate}`: the methods offered from where the caller is (`password`, `certificate`), and whether a client certificate came with the request |
+| `POST /api/v1/sign-in?cookie=` [none] | `{token, seconds, name, rights}`; body `{name, password}`: a password account's, else the directory's. 403 `not_offered` before the body is read or anyone is asked; 429 past the limits; a wrong password, an unknown name, a disabled account and one the rules want more of alike are 401. `cookie=true` (from `public_url`'s `Origin` alone) also sets `__Host-areyto` (`Secure; HttpOnly; SameSite=Strict; Path=/`) |
+| `POST /api/v1/sign-in/certificate?cookie=` [none] | the same answer, by the certificate a trusted proxy forwarded, lasting no longer than it; no body; 401 `no_certificate`, `expired` or `unpinned`; 403 and 429 as above |
+| `GET /api/v1/account/certificates` [signed in] | `{certificates: [{fingerprint, presented}]}`: the caller's own |
+| `PUT /api/v1/account/certificates` [signed in] | `{fingerprint, presented}`: pins the certificate the request came with; body `{password}`, the caller's again; 403 `not_offered` where the rules allow no `enrol`; 409 when it is another account's or four are held |
+| `DELETE /api/v1/account/certificates/{fingerprint}` [signed in] | 204, else 404; the caller's own alone |
+| `GET /api/v1/certificates/waiting` [manage] | `{waiting: [{fingerprint, address, seen_unix}]}`: presented, pinned by nobody |
+| `DELETE /api/v1/sign-in` [a sign-in] | 204: the token is revoked for every process, and the cookie cleared when it came in one; a key is 400 (rotate or remove it instead) |
 | `GET /api/v1/tiles` [list] | `{sets: [{set, id, title, format, min_zoom, max_zoom, attribution, offline}]}` |
 | `GET /api/v1/tiles/{set}/{z}/{x}/{y}` [list] | that set's tile, `Cache-Control: private, max-age=3600` |
-| `GET /api/v1/events` [list] | a WebSocket of JSON text events (whatever `Accept` says), each with `seq`: `item.added`, `item.changed` (`item` a ref); to managers `task.done`; to a session's owner and managers `play.state`, `play.progress`, `play.ended`, `play.failed` (`session`, `item`); `lagged` `{missed}` to one that fell behind; pinged every 30 s |
+| `GET /api/v1/events` [list] | a WebSocket of JSON text events (whatever `Accept` says), each with `seq`: `item.added`, `item.changed` (`item` a ref); to managers `task.done`; to a session's owner and managers `play.state`, `play.progress`, `play.ended`, `play.failed` (`session`, `item`); `lagged` `{missed}` to one that fell behind; pinged every 30 s, when who asked is judged again and a sign-in that ended closes it |
 
 Worker routes, each [node.work]. A job's answer is taken only from the node holding its claim; any other gets 409 and
 the next holder's answer stands.
@@ -422,4 +531,8 @@ pub enum WorkerError { Unreachable(String), Refused { status: u16, error: String
 - A target's reasons are scrubbed of tickets before any client sees them.
 - A session's rows and pages answer its owner and `manage` holders only; anyone else gets 404, as for a session
   that is not there.
-- Sign-in is not throttled here: a frontend before the node limits attempts per address and account name.
+- Sign-in tries are counted per process: several frontends each allow the whole limit.
+- The rules hold a 192.168.0.0/16 client to certificates unless `[[access.sign_in_rules]]` name its network, and a node
+  with no trusted proxy offers it nothing. An account made in a directory again under the same distinguished name keeps
+  the pins of the first.
+- A worker trusts the public authorities alone, so not a server whose certificate a private one issued.
