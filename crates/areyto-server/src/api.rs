@@ -136,13 +136,26 @@ async fn site_or_no_route(
                 .oneshot(request)
                 .await
             {
-                Ok(response) => response.map(Body::new),
+                Ok(response) => {
+                    let mut response = response.map(Body::new);
+                    response.headers_mut().insert(
+                        header::CONTENT_SECURITY_POLICY,
+                        HeaderValue::from_static(SITE_POLICY),
+                    );
+                    response
+                }
                 Err(never) => match never {},
             }
         }
         _ => no_route().await.into_response(),
     }
 }
+
+/// What a page of the site may load: only the node's own files and API. Flutter's CanvasKit compiles WebAssembly
+/// and the engine sets inline styles; a font Flutter would fetch from Google's CDN is refused.
+const SITE_POLICY: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; \
+    style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; \
+    worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
 
 /// Every answer: no sniffing, no referrer (a stream URL carries a ticket), not cached unless the
 /// route says so.
