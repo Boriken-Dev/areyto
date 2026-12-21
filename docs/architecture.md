@@ -86,7 +86,12 @@ records in its catalog.
   no source path reaches a URL.
 - **Settings are forms.** A provider's settings, a library and a source are edited as values; each form comes from its
   schema, so the server never hand-writes a settings screen.
-- **Scans run as tasks**, one at a time; the request answers at once and the report follows.
+- **Scans run as tasks**, one at a time; the request answers at once and the report follows. A scan reads an entry
+  that is new or whose stamp changed; an unchanged one is read again when a content type or metadata provider covering
+  it declares a newer `reader_version` than the one its source's entries were last read with, so a provider's fix
+  reaches the files it failed on or declined. Each source keeps the highest version every scan declared, so a node of
+  an older build in a mixed fleet reads nothing again. An operator reads every entry again with
+  `POST /api/v1/libraries/{id}/scans` and the body `{"full": true}`; no body, or `{}`, is a normal scan.
 - **Events** (an item added or changed, a task done, a play session's state) go out on a WebSocket, numbered so a
   client can tell it missed some; a session's events reach only its owner and managers.
 
