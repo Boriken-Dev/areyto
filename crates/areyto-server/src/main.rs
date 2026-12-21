@@ -85,6 +85,26 @@ enum Command {
         #[arg(long, value_name = "NAME")]
         remove: Option<String>,
     },
+    /// Pins a client certificate to an account, which then signs in with it; or lists or removes pins. Every process on
+    /// the catalog sees the change from its next request.
+    #[command(group = clap::ArgGroup::new("what").required(true).args(["pin", "list", "waiting", "remove"]))]
+    Certificate {
+        /// The account --pin pins to, or the certificate --remove removes (`sha256:HEX`; all of them when absent).
+        #[arg(value_name = "NAME", required_unless_present_any = ["list", "waiting", "remove"], conflicts_with_all = ["list", "waiting"])]
+        name: Option<String>,
+        /// Pins the certificate with this SHA-256 fingerprint (`sha256:HEX`) to the account.
+        #[arg(long, value_name = "FINGERPRINT")]
+        pin: Option<String>,
+        /// Prints the pins of the account NAME, or of every account: a name and a fingerprint a line, separated by a tab.
+        #[arg(long, value_name = "NAME", num_args = 0..=1)]
+        list: Option<Option<String>>,
+        /// Prints the certificates presented that nobody pinned: a fingerprint and the address it came from a line.
+        #[arg(long)]
+        waiting: bool,
+        /// Removes the pins of the account NAME, or the one that follows it.
+        #[arg(long, value_name = "NAME")]
+        remove: Option<String>,
+    },
     /// Providers' own tables in the catalog: list them, or drop one with its rows and facet values.
     Records {
         #[command(subcommand)]
@@ -107,7 +127,13 @@ enum RecordsCommand {
 
 /// People and rights in the catalog, on a connection of their own.
 fn access(loaded: &Loaded, opener: &Opener) -> Result<Access, String> {
-    Access::open(opener.open()?, loaded.config.access.grants.as_deref()).map_err(|e| e.to_string())
+    let directory = loaded.ldap().map_err(|e| e.to_string())?;
+    let access = Access::open(opener.open()?, loaded.config.access.grants.as_deref())
+        .map_err(|e| e.to_string())?;
+    Ok(match directory {
+        Some(directory) => access.with_directory(directory),
+        None => access,
+    })
 }
 
 /// The configured catalog's opener, its state directory and a catalog file's folder made first.
@@ -389,6 +415,44 @@ fn password(
         .map_err(|e| e.to_string())
 }
 
+/// `areyto certificate`: pins, lists or removes; clap allows exactly one of `pin`, `list`, `waiting` and `remove`.
+fn certificate(
+    access: &Access,
+    name: Option<String>,
+    pin: Option<String>,
+    list: Option<Option<String>>,
+    waiting: bool,
+    remove: Option<String>,
+) -> Result<(), String> {
+    if let Some(account) = remove {
+        return if access
+            .unpin(&account, name.as_deref())
+            .map_err(|e| e.to_string())?
+        {
+            Ok(())
+        } else {
+            Err(format!("`{account}` has no such certificate pinned"))
+        };
+    }
+    if let Some(account) = list {
+        for pinned in access.pins(account.as_deref()).map_err(|e| e.to_string())? {
+            println!("{}\t{}", pinned.name, pinned.fingerprint);
+        }
+        return Ok(());
+    }
+    if waiting {
+        for shown in access.waiting().map_err(|e| e.to_string())? {
+            let from = shown.peer.as_deref().unwrap_or("unknown");
+            println!("{}\t{from}", shown.shown);
+        }
+        return Ok(());
+    }
+    let (Some(name), Some(pin)) = (name, pin) else {
+        return Err("name an account and a certificate".to_owned());
+    };
+    access.pin(&name, &pin).map(drop).map_err(|e| e.to_string())
+}
+
 /// `areyto records`: lists or drops providers' own tables.
 fn records(store: &mut SqlStore, command: RecordsCommand) -> Result<(), String> {
     match command {
@@ -410,6 +474,13 @@ fn records(store: &mut SqlStore, command: RecordsCommand) -> Result<(), String> 
     }
 }
 
+/// Reads the files the configuration names; whether the listener speaks TLS and whether there is a directory.
+fn checked(loaded: &Loaded) -> Result<(bool, bool), String> {
+    let tls = loaded.tls().map_err(|e| e.to_string())?.is_some();
+    let ldap = loaded.ldap().map_err(|e| e.to_string())?.is_some();
+    Ok((tls, ldap))
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let loaded = match config::load(cli.config.as_deref()) {
@@ -420,14 +491,15 @@ fn main() -> ExitCode {
         }
     };
     let done = match cli.command {
-        Command::Check => loaded.tls().map_err(|e| e.to_string()).map(|tls| {
+        Command::Check => checked(&loaded).map(|(tls, ldap)| {
             let file = loaded
                 .file
                 .as_deref()
                 .map_or_else(|| "none".to_string(), |f| f.display().to_string());
             println!("config: {file}");
             println!("listen: {}", loaded.config.server.listen);
-            println!("tls: {}", if tls.is_some() { "yes" } else { "no" });
+            println!("tls: {}", if tls { "yes" } else { "no" });
+            println!("ldap: {}", if ldap { "yes" } else { "no" });
             println!("state: {}", loaded.state_dir().display());
             println!("catalog: {}", loaded.catalog().shown());
             println!("roles: {}", loaded.config.server.roles.join(", "));
@@ -449,6 +521,15 @@ fn main() -> ExitCode {
         } => catalog(&loaded)
             .and_then(|opener| access(&loaded, &opener))
             .and_then(|access| password(&access, name, &groups, remove)),
+        Command::Certificate {
+            name,
+            pin,
+            list,
+            waiting,
+            remove,
+        } => catalog(&loaded)
+            .and_then(|opener| access(&loaded, &opener))
+            .and_then(|access| certificate(&access, name, pin, list, waiting, remove)),
         Command::Records { command } => catalog(&loaded)
             .and_then(|opener| opener.open())
             .and_then(|mut store| records(&mut store, command)),

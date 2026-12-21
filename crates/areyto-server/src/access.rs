@@ -1,8 +1,10 @@
 //! People and rights: who a bearer key or a name and password is, and which of areyto's rights
 //! they hold through catalog-wide grants.
 //!
-//! Keys and password accounts are coqui-access providers used as libraries, their records kept in
-//! the catalog (one kind each, [`kinds`]); grants come from `[access] grants` in areyto.cfg, else
+//! Keys, password accounts and pinned certificates are coqui-access providers used as libraries, their records kept in
+//! the catalog (one kind each, [`kinds`]); an LDAP directory's accounts are the directory's
+//! ([`Access::with_directory`]). An account is one name, whichever holds it: a directory account whose name a key or a
+//! password account here has is refused. Grants come from `[access] grants` in areyto.cfg, else
 //! from the catalog, and are evaluated as one deny-overrides ACL. Every process on a catalog sees
 //! the others' changes. Nothing here shows a key, a password or a hash.
 
@@ -25,7 +27,12 @@ use coqui_access::{
 use coqui_access_acl::{Acl, Context, Entry, Mode, Options, Principal};
 use coqui_access_key::{KeyRecord, Keys};
 use coqui_access_kit::table::{Keyed, Revision, Snapshot, SourceError, Table, Update, UpdateOne};
+use coqui_access_ldap::LdapAccounts;
 use coqui_access_password::{AccountRecord, PasswordAccounts};
+
+mod certificates;
+
+pub use certificates::{Judged, PinError, Pinned, WAITS};
 
 /// areyto's rights. A right's bit is its place in [`ALL`](crate::access::rights::ALL): append new
 /// rights, never reorder.
@@ -108,6 +115,10 @@ pub mod kinds {
     pub const KEY: &str = "key";
     /// Password accounts (`coqui_access_password::AccountRecord`), by account name.
     pub const PASSWORD: &str = "password";
+    /// The certificates pinned to accounts (`coqui_access_mtls::PeerRecord`), by account name.
+    pub const CERTIFICATE: &str = "certificate";
+    /// The certificates presented that nobody pinned (`coqui_access_mtls::Unaccepted`), by fingerprint.
+    pub const CERTIFICATE_WAITING: &str = "certificate_waiting";
     /// Grants ([`Grant`](super::Grant)), by subject; unused while areyto.cfg sets them.
     pub const GRANT: &str = "grant";
 }
@@ -149,12 +160,14 @@ impl core::error::Error for AccessError {}
 /// The catalog connection the tables and grants share: [`Access`] is used from many threads.
 type Shared = Arc<Mutex<SqlStore>>;
 
-/// Bearer keys, password accounts and catalog-wide grants.
+/// Bearer keys, password accounts, a directory's accounts, pinned certificates and catalog-wide grants.
 pub struct Access {
     keys: Keys,
     passwords: PasswordAccounts,
     key_table: Arc<CatalogTable<KeyRecord>>,
     password_table: Arc<CatalogTable<AccountRecord>>,
+    certificates: certificates::Certificates,
+    directory: Option<LdapAccounts>,
     grants: Grants,
 }
 
@@ -221,6 +234,7 @@ impl Access {
             .table(passwords_table)
             .build()
             .map_err(|reason| AccessError(format!("password accounts: {reason}")))?;
+        let certificates = certificates::Certificates::open(&store)?;
         let grants = match configured {
             Some(list) => Grants::Configured(Arc::new(Compiled::compile(list.to_vec())?)),
             None => {
@@ -236,8 +250,17 @@ impl Access {
             passwords,
             key_table,
             password_table,
+            certificates,
+            directory: None,
             grants,
         })
+    }
+
+    /// The same, asking `directory` about the names no key or password account here has.
+    #[must_use]
+    pub fn with_directory(mut self, directory: LdapAccounts) -> Access {
+        self.directory = Some(directory);
+        self
     }
 
     /// The same, in a catalog of its own in memory: nothing outlives the value.
@@ -294,8 +317,8 @@ impl Access {
         .map_err(|error| provider_error("password accounts", &error))
     }
 
-    /// Removes the account `name`, a key's or a password account's; whether there was one. Every process on the
-    /// catalog refuses it from its next sign-in.
+    /// Removes the account `name`, a key's or a password account's, and the certificates pinned to it; whether there
+    /// was one. Every process on the catalog refuses it from its next sign-in.
     ///
     /// # Errors
     ///
@@ -309,18 +332,25 @@ impl Access {
             .password_table
             .remove(name)
             .map_err(|reason| AccessError(format!("password accounts: {reason}")))?;
+        if key || password {
+            self.certificates.forget(name)?;
+        }
         Ok(key || password)
     }
 
-    /// Removes the bearer key of the account `name`, and with it the account; whether it had one. A password account
-    /// of that name is left alone. Every process on the catalog refuses the key from its next sign-in.
+    /// Removes the bearer key of the account `name`, and with it the account and its pinned certificates; whether it
+    /// had one. A password account of that name is left alone. Every process on the catalog refuses the key from its
+    /// next sign-in.
     ///
     /// # Errors
     ///
     /// When the keys cannot be changed.
     pub fn remove_key(&self, name: &str) -> Result<bool, AccessError> {
         match self.keys.remove(name.to_owned()) {
-            Ok(()) => Ok(true),
+            Ok(()) => {
+                self.certificates.forget(name)?;
+                Ok(true)
+            }
             Err(error) if error.status == Status::GUATIAO_ERR_NOT_FOUND => Ok(false),
             Err(error) => Err(provider_error("bearer keys", &error)),
         }
@@ -365,41 +395,127 @@ impl Access {
         signed_in(&self.keys, attempt).map_err(|error| provider_error("bearer keys", &error))
     }
 
-    /// Who a name and password are: `Ok(None)` when refused.
+    /// Who a name and password are: `Ok(None)` when refused. A password account here answers for its name; any other
+    /// name is the directory's to judge, where a wrong password may count toward that account's lockout.
     ///
     /// # Errors
     ///
     /// When the accounts cannot be read: "could not find out", never a refusal.
     pub fn by_password(&self, name: &str, password: &str) -> Result<Option<Who>, AccessError> {
-        let attempt = Attempt {
+        let attempt = || Attempt {
             name: Some(name.to_owned()),
             secret: Some(password.to_owned()),
             ..Attempt::default()
         };
-        signed_in(&self.passwords, attempt)
-            .map_err(|error| provider_error("password accounts", &error))
+        let own = |error| provider_error("password accounts", &error);
+        match self.passwords.authenticate(attempt()).map_err(own)? {
+            Verdict::Valid(lookup) => Ok(self.passwords.lookup(lookup).map_err(own)?.map(who)),
+            Verdict::Invalid => Ok(None),
+            Verdict::Unknown => {
+                let Some(directory) = &self.directory else {
+                    return Ok(None);
+                };
+                if self.held_here(name)? {
+                    return Ok(None);
+                }
+                let found = signed_in(directory, attempt())
+                    .map_err(|error| provider_error("the directory", &error))?;
+                self.only_theirs(found)
+            }
+        }
     }
 
-    /// Who the password account with id `person` is now: `Ok(None)` once it is removed or disabled. A sign-in is
-    /// judged as its account stands at each request, its groups included.
+    /// Whether a key or a password account in the catalog has `name`, disabled ones included.
+    fn held_here(&self, name: &str) -> Result<bool, AccessError> {
+        let unread = |e| AccessError(format!("the accounts: {e}"));
+        Ok(self.password_table.get(name).map_err(unread)?.is_some()
+            || self.key_table.get(name).map_err(unread)?.is_some())
+    }
+
+    /// `found` in the directory, unless an account here has the name the directory gives it: two people would hold
+    /// one name's grants.
+    fn only_theirs(&self, found: Option<Who>) -> Result<Option<Who>, AccessError> {
+        match found {
+            Some(who) if self.held_here(&who.name)? => {
+                eprintln!(
+                    "areyto: the directory's account `{}` is refused: an account here has that name",
+                    who.name.escape_debug()
+                );
+                Ok(None)
+            }
+            found => Ok(found),
+        }
+    }
+
+    /// The password or key account in the catalog whose `by` (`id` or `name`) is `value`, enabled.
+    fn own(&self, by: &str, value: &str) -> Result<Option<Who>, AccessError> {
+        let lookup = || Lookup {
+            by: by.to_owned(),
+            value: value.to_owned(),
+            ..Lookup::default()
+        };
+        if let Some(person) = self
+            .passwords
+            .lookup(lookup())
+            .map_err(|error| provider_error("password accounts", &error))?
+        {
+            return Ok(Some(who(person)));
+        }
+        self.keys
+            .lookup(lookup())
+            .map(|found| found.map(who))
+            .map_err(|error| provider_error("bearer keys", &error))
+    }
+
+    /// The directory's account whose `by` is `value`.
+    fn theirs(&self, by: &str, value: &str) -> Result<Option<Who>, AccessError> {
+        let Some(directory) = &self.directory else {
+            return Ok(None);
+        };
+        directory
+            .lookup(Lookup {
+                by: by.to_owned(),
+                value: value.to_owned(),
+                ..Lookup::default()
+            })
+            .map(|found| found.map(who))
+            .map_err(|error| provider_error("the directory", &error))
+    }
+
+    /// The account `name`, whatever kind it is: `Ok(None)` when there is none, or it is disabled.
+    ///
+    /// # Errors
+    ///
+    /// When the accounts cannot be read.
+    pub fn by_name(&self, name: &str) -> Result<Option<Who>, AccessError> {
+        match self.own("name", name)? {
+            Some(who) => Ok(Some(who)),
+            None => self.only_theirs(self.theirs("name", name)?),
+        }
+    }
+
+    /// Who the account with id `person` is now, a password or key account here or one of the directory's: `Ok(None)`
+    /// once it is removed or disabled. A sign-in is judged as its account stands at each request, its groups included.
     ///
     /// # Errors
     ///
     /// When the accounts cannot be read: "could not find out", never a refusal.
     pub fn by_person(&self, person: &str) -> Result<Option<Who>, AccessError> {
+        if let Some(who) = self.own("id", person)? {
+            return Ok(Some(who));
+        }
+        // A directory's id is a distinguished name, which no id made here is.
+        if !person.contains('=') {
+            return Ok(None);
+        }
+        let Some(found) = self.theirs("id", person)? else {
+            return Ok(None);
+        };
+        // Looked up by its name too, since that is the lookup `user_filter` narrows.
         let found = self
-            .passwords
-            .lookup(Lookup {
-                by: "id".to_owned(),
-                value: person.to_owned(),
-                ..Lookup::default()
-            })
-            .map_err(|error| provider_error("password accounts", &error))?;
-        Ok(found.map(|person| Who {
-            person: person.id,
-            name: person.name,
-            groups: person.groups,
-        }))
+            .theirs("name", &found.name)?
+            .filter(|named| named.person == found.person);
+        self.only_theirs(found)
     }
 
     /// Whether the grants are areyto.cfg's `[access] grants`, which [`Access::grant`] does not change.
@@ -655,11 +771,15 @@ fn signed_in<P: Authenticator + Directory>(
     let Verdict::Valid(lookup) = provider.authenticate(attempt)? else {
         return Ok(None);
     };
-    Ok(provider.lookup(lookup)?.map(|person| Who {
+    Ok(provider.lookup(lookup)?.map(who))
+}
+
+fn who(person: Person) -> Who {
+    Who {
         person: person.id,
         name: person.name,
         groups: person.groups,
-    }))
+    }
 }
 
 fn person(who: &Who) -> Person {

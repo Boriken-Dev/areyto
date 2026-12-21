@@ -1,19 +1,23 @@
 //! People and rights: bearer keys and password accounts sign in, grants give rights through
 //! aliases, the catalog keeps both, every `Access` on one catalog sees another's keys, removals and
 //! grants, a name is one account even when two connections make it at once, grants from the
-//! configuration cannot be changed, and nothing shown holds a secret.
+//! configuration cannot be changed, a pinned certificate is its account's alone and no other's of that name, and nothing
+//! shown holds a secret.
 //!
 //! The catalog is a SQLite file, or a schema of the test's own on the PostgreSQL server
 //! `AREYTO_TEST_POSTGRES_URL` names (with the `postgres` feature).
 
+use core::net::IpAddr;
 use std::path::PathBuf;
 use std::sync::Barrier;
 
 use areyto_api::guatiao::Value;
 use areyto_core::store::AccessChange;
 use areyto_core::{Settings, SqlStore};
-use areyto_server::access::{Access, Grant, Who, kinds, rights};
+use areyto_server::access::{Access, Grant, Judged, PinError, Who, kinds, rights};
+use areyto_server::caller::Presented;
 use coqui_db::testing::TestSchema;
+use coqui_peer_tls::{CertificateFields, Identity};
 
 /// One catalog for a test, connected to again by each `open`.
 struct Catalog {
@@ -515,4 +519,196 @@ fn nothing_shown_holds_a_key_or_a_password() {
         assert!(!shown.contains(&key), "{shown}");
         assert!(!shown.contains(password), "{shown}");
     }
+}
+
+/// A certificate as a trusted proxy forwards it.
+fn presented(identity: &Identity) -> Presented {
+    let der = identity.certificate_der().to_vec();
+    Presented {
+        leaf: CertificateFields::parse(&der).expect("a certificate"),
+        chain: vec![der],
+    }
+}
+
+fn certificate() -> Presented {
+    presented(&Identity::generate().expect("a certificate"))
+}
+
+fn from(address: &str) -> Option<IpAddr> {
+    Some(address.parse().expect("an address"))
+}
+
+#[test]
+fn a_pinned_certificate_signs_in_to_its_account_in_every_process_and_an_unpinned_one_waits() {
+    let catalog = Catalog::new("certificates");
+    let (one, two) = (catalog.access(), catalog.access());
+    one.add_password("ana", "a long phrase", &["staff"])
+        .expect("an account");
+    let shown = certificate();
+    let judged = two.by_certificate(&shown, from("203.0.113.9"));
+    assert_eq!(judged, Ok(Judged::Unpinned));
+    let waiting = one.waiting().expect("the list");
+    assert_eq!(waiting.len(), 1);
+    assert_eq!(waiting[0].shown, shown.fingerprint());
+    assert_eq!(waiting[0].peer.as_deref(), Some("203.0.113.9"));
+
+    let pinned = one.pin("ana", &shown.fingerprint()).expect("pinned");
+    assert_eq!(pinned.fingerprint, shown.fingerprint());
+    assert_eq!(one.pin("ana", &shown.fingerprint()), Ok(pinned.clone()));
+    assert_eq!(two.pins(None).expect("the pins"), [pinned]);
+    assert_eq!(two.waiting().expect("the list"), [], "it waits no more");
+    let Ok(Judged::Account(who)) = two.by_certificate(&shown, from("203.0.113.9")) else {
+        panic!("the pinned certificate signs in");
+    };
+    assert_eq!(
+        (who.name.as_str(), &who.groups[..]),
+        ("ana", &["staff".to_owned()][..])
+    );
+    assert_eq!(
+        two.holds_certificate(&who.person, &shown.fingerprint()),
+        Ok(true)
+    );
+    assert_eq!(
+        two.holds_certificate("another", &shown.fingerprint()),
+        Ok(false)
+    );
+
+    assert_eq!(one.unpin("ana", Some(&shown.fingerprint())), Ok(true));
+    assert_eq!(one.unpin("ana", Some(&shown.fingerprint())), Ok(false));
+    assert_eq!(
+        two.by_certificate(&shown, from("203.0.113.9")),
+        Ok(Judged::Unpinned)
+    );
+    assert_eq!(
+        two.holds_certificate(&who.person, &shown.fingerprint()),
+        Ok(false)
+    );
+}
+
+#[test]
+fn an_account_made_again_inherits_no_certificate() {
+    let catalog = Catalog::new("certificates-again");
+    let access = catalog.access();
+    access
+        .add_password("ana", "one phrase", &[])
+        .expect("an account");
+    let shown = certificate();
+    access.pin("ana", &shown.fingerprint()).expect("pinned");
+    let kept = catalog
+        .open()
+        .access_records(kinds::CERTIFICATE)
+        .expect("the records")
+        .records;
+    assert_eq!(kept.len(), 1);
+
+    assert!(access.remove("ana").expect("removed"));
+    assert_eq!(
+        access.pins(None).expect("the pins"),
+        [],
+        "its pins went with it"
+    );
+    access
+        .add_password("ana", "another phrase", &[])
+        .expect("an account");
+    // A pin left behind, as by a process stopped between the two removals.
+    catalog
+        .open()
+        .update_access(&[kinds::CERTIFICATE], |_| {
+            Ok::<_, areyto_core::Error>((
+                vec![AccessChange::Put {
+                    kind: kinds::CERTIFICATE.to_owned(),
+                    key: "ana".to_owned(),
+                    record: kept[0].record.clone(),
+                }],
+                (),
+            ))
+        })
+        .expect("written");
+    assert_eq!(access.pins(None).expect("the pins").len(), 1);
+    assert_eq!(access.by_certificate(&shown, None), Ok(Judged::Unpinned));
+
+    let own = certificate();
+    access.pin("ana", &own.fingerprint()).expect("pinned");
+    assert_eq!(access.by_certificate(&shown, None), Ok(Judged::Unpinned));
+    assert!(matches!(
+        access.by_certificate(&own, None),
+        Ok(Judged::Account(_))
+    ));
+    assert_eq!(
+        access.pins(Some("ana")).expect("the pins").len(),
+        1,
+        "the left pin is gone"
+    );
+
+    let key = access.add_key("robot", &[]).expect("a key");
+    access.pin("robot", &shown.fingerprint()).expect("pinned");
+    assert!(
+        matches!(access.by_certificate(&shown, None), Ok(Judged::Account(who)) if who.name == "robot")
+    );
+    assert!(access.remove_key("robot").expect("removed"));
+    assert_eq!(access.pins(Some("robot")).expect("the pins"), []);
+    assert_eq!(access.by_key(&key).expect("read"), None);
+}
+
+#[test]
+fn a_certificate_is_one_accounts_and_an_account_holds_a_few() {
+    let catalog = Catalog::new("certificates-few");
+    let access = catalog.access();
+    access
+        .add_password("ana", "one phrase", &[])
+        .expect("an account");
+    access
+        .add_password("ben", "two phrases", &[])
+        .expect("an account");
+    let shown = certificate().fingerprint();
+    assert_eq!(
+        access.pin("eva", &shown),
+        Err(PinError::NoAccount("eva".to_owned()))
+    );
+    for bad in ["", "sha256:12", "not a pin"] {
+        assert_eq!(access.pin("ana", bad), Err(PinError::NotAFingerprint));
+    }
+    access.pin("ana", &shown).expect("pinned");
+    assert!(
+        matches!(access.pin("ben", &shown), Err(PinError::Refused(why)) if why.contains("another account"))
+    );
+    let more: Vec<_> = (0..3).map(|_| certificate().fingerprint()).collect();
+    for fingerprint in &more {
+        access.pin("ana", fingerprint).expect("pinned");
+    }
+    let fifth = certificate().fingerprint();
+    assert!(
+        matches!(access.pin("ana", &fifth), Err(PinError::Refused(why)) if why.contains("at most 4"))
+    );
+    assert_eq!(access.unpin("ana", Some(&shown)), Ok(true));
+    access.pin("ana", &fifth).expect("there is room");
+    let who = access.by_name("ana").expect("read").expect("ana");
+    let mut held = access.pins_of(&who.person).expect("the pins");
+    held.sort();
+    let mut wanted = [&more[..], &[fifth]].concat();
+    wanted.sort();
+    assert_eq!(held, wanted);
+    assert_eq!(access.unpin("ana", None), Ok(true));
+    assert_eq!(access.pins(None).expect("the pins"), []);
+}
+
+#[test]
+fn a_certificate_outside_its_dates_is_refused_even_when_pinned() {
+    let access = Access::in_memory();
+    access
+        .add_password("ana", "one phrase", &[])
+        .expect("an account");
+    let now = std::time::SystemTime::now();
+    let day = core::time::Duration::from_secs(24 * 60 * 60);
+    for (from, to) in [(now - day * 3, now - day), (now + day, now + day * 3)] {
+        let identity = Identity::builder()
+            .not_before(from)
+            .not_after(to)
+            .generate()
+            .expect("a certificate");
+        let shown = presented(&identity);
+        access.pin("ana", &shown.fingerprint()).expect("pinned");
+        assert_eq!(access.by_certificate(&shown, None), Ok(Judged::Expired));
+    }
+    assert_eq!(access.waiting().expect("the list"), []);
 }

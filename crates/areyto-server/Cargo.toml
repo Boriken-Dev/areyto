@@ -27,6 +27,8 @@ coqui-access = { workspace = true }
 coqui-access-acl = { workspace = true }
 coqui-access-key = { workspace = true }
 coqui-access-kit = { workspace = true }
+coqui-access-ldap = { workspace = true }
+coqui-access-mtls = { workspace = true }
 coqui-access-password = { workspace = true }
 coqui-net-acl = { workspace = true }
 coqui-peer-tls = { workspace = true }
@@ -34,6 +36,7 @@ base64 = { workspace = true }
 getrandom = { workspace = true }
 # The loader: the plugin host maps provider libraries.
 guatiao = { workspace = true, features = ["load"] }
+guatiao-builder = { workspace = true }
 guatiao-intake = { workspace = true }
 guatiao-serde = { workspace = true, features = ["json", "toml", "yaml"] }
 serde = { workspace = true }

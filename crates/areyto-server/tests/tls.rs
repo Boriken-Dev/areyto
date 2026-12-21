@@ -7,7 +7,7 @@ mod support;
 use alloc::sync::Arc;
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::net::TcpStream;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 use areyto_core::{Settings, SqliteStore};
@@ -28,18 +28,8 @@ fn files(folder: &support::Folder, identity: &Identity) -> (PathBuf, PathBuf) {
         .expect("a key after the certificate");
     let certificate = folder.file("server.pem", &pem.as_bytes()[..at]);
     let key = folder.file("server.key", &pem.as_bytes()[at..]);
-    mode(&key, 0o600);
+    support::mode(&key, 0o600);
     (certificate, key)
-}
-
-fn mode(path: &Path, mode: u32) {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).expect("a mode");
-    }
-    #[cfg(not(unix))]
-    let _ = (path, mode);
 }
 
 /// `GET path` from `address` by a client that trusts `identity`'s certificate alone; the whole answer.
@@ -163,7 +153,7 @@ fn a_wrong_key_path_or_a_key_others_can_read_is_a_configuration_error_naming_it(
     let why = refusal(&folder, "{ certificate = \"server.pem\" }", "check");
     assert!(why.contains("key"), "{why}");
     if cfg!(unix) {
-        mode(&key, 0o640);
+        support::mode(&key, 0o640);
         let why = refusal(
             &folder,
             "{ certificate = \"server.pem\", key = \"server.key\" }",

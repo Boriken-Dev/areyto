@@ -16,6 +16,7 @@ pub mod access;
 pub mod api;
 pub mod caller;
 pub mod config;
+pub mod directory;
 pub mod error;
 pub mod events;
 pub mod forms;

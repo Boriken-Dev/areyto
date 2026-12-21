@@ -4,6 +4,8 @@
 
 use std::path::{Path, PathBuf};
 
+pub mod ldap;
+
 /// A fresh folder under the system's temporary folder, removed when dropped.
 #[derive(Debug)]
 pub struct Folder(pub PathBuf);
@@ -31,6 +33,17 @@ impl Drop for Folder {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
+}
+
+/// Gives `path` the permissions `mode` on Unix; nothing on Windows.
+pub fn mode(path: &Path, mode: u32) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).expect("a mode");
+    }
+    #[cfg(not(unix))]
+    let _ = (path, mode);
 }
 
 fn is_library(name: &str) -> bool {

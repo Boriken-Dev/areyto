@@ -68,6 +68,48 @@ pub struct Access {
     /// The header those proxies forward the client's certificate in (base64 DER, comma separated, the client's
     /// first), which they must remove from what clients send. Absent, nobody signs in with a certificate.
     pub certificate_header: Option<String>,
+    /// A directory whose people sign in with their name and password there; none when absent.
+    pub ldap: Option<Ldap>,
+}
+
+/// `[access.ldap]`: a directory asked about the names no account in the catalog has. A person is found under `base` with
+/// the search account (`bind`), then bound as with the password they gave.
+#[derive(Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(crate = ::areyto_api::guatiao, deny_unknown_fields)]
+pub struct Ldap {
+    /// `ldaps://directory.example.org`; a plain `ldap://` URL needs `start_tls`, except on this machine.
+    pub url: String,
+    /// Start TLS on a plain `ldap://` connection before anything is sent.
+    #[map(default)]
+    pub start_tls: bool,
+    /// A PEM file with the only roots the directory's certificate may chain to, relative to the configuration file's
+    /// folder; the public roots when absent.
+    pub ca_file: Option<String>,
+    /// The distinguished name people are searched under.
+    pub base: String,
+    /// The search account's distinguished name; an anonymous search when absent.
+    pub bind: Option<String>,
+    /// A file holding the search account's password, read and trimmed, which only its owner may read; relative to the
+    /// configuration file's folder.
+    pub bind_password_file: Option<String>,
+    /// The filter finding a person, `{name}` standing for what they typed; `(sAMAccountName={name})` when absent. A
+    /// group it asks for limits who signs in.
+    pub user_filter: Option<String>,
+    /// The filter every account must also match when looked up by its id; people, not computers, when absent.
+    pub object_filter: Option<String>,
+    /// The attribute holding the account's name; `sAMAccountName` when absent.
+    pub name_attribute: Option<String>,
+    /// The attribute listing the account's groups; `memberOf` when absent, empty for none.
+    pub group_attribute: Option<String>,
+    /// A filter, `{dn}` standing for the account, finding more groups that hold it.
+    pub group_filter: Option<String>,
+    /// Where `group_filter` searches; `base` when absent.
+    pub group_base: Option<String>,
+    /// Count groups inside groups (Active Directory).
+    #[map(default)]
+    pub nested_groups: bool,
+    /// How long each step of asking the directory may take, in seconds; ten when absent.
+    pub timeout_s: Option<u32>,
 }
 
 impl Access {
@@ -333,6 +375,32 @@ impl Loaded {
                     .map_err(|why| ConfigError(format!("`[server] tls`: {why}")))
             })
             .transpose()
+    }
+
+    /// The directory `[access.ldap]` names, not yet asked anything; `None` when it names none.
+    ///
+    /// # Errors
+    ///
+    /// A [`ConfigError`] naming the key or the file, never a password.
+    pub fn ldap(&self) -> Result<Option<coqui_access_ldap::LdapAccounts>, ConfigError> {
+        let Some(settings) = &self.config.access.ldap else {
+            return Ok(None);
+        };
+        let refused = |why: String| ConfigError(format!("`[access.ldap]`: {why}"));
+        let password = settings
+            .bind_password_file
+            .as_deref()
+            .map(|file| crate::tls::read_private(&self.resolve(file)))
+            .transpose()
+            .map_err(refused)?
+            .map(|text| text.trim().to_owned());
+        let ca_file = settings
+            .ca_file
+            .as_deref()
+            .map(|file| self.resolve(file).display().to_string());
+        crate::directory::open(settings, ca_file, password)
+            .map(Some)
+            .map_err(refused)
     }
 
     /// The state directory: the file's, else the user's data directory's `areyto`.
