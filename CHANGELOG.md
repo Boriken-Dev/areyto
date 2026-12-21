@@ -344,7 +344,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - Upgrades of catalogs older than 7: the oldest catalog `areyto-core` opens is catalog version 7 with its records at
   version 4. An older one, or one recording no version, is refused (`Error::Invalid`) and left as it was; an areyto
-  build of main at commit 7aeb3cb upgrades it.
+  build of main at commit 03c5d7e upgrades it.
 
 ### Fixed
 

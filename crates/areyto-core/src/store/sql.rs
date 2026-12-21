@@ -147,7 +147,7 @@ fn schema() -> Result<Schema> {
 }
 
 /// What a refusal of an older catalog tells its keeper to do.
-const UPGRADE_WITH: &str = "open it once with an areyto build of main at commit 7aeb3cb, the last that upgrades it, \
+const UPGRADE_WITH: &str = "open it once with an areyto build of main at commit 03c5d7e, the last that upgrades it, \
                             then with this build";
 
 /// Refuses a catalog older than `schema`'s version, or one holding tables of `records` with no version recorded,

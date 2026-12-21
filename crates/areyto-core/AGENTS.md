@@ -166,7 +166,7 @@ pub trait Store: Send {
 - A file catalog uses WAL, writes in IMMEDIATE transactions, and waits up to 10 s for a lock held by another
   connection (opening included). The schema is version 7 (`catalog_version`) and its records version 4, the oldest
   this build opens: a catalog older than either, or one holding the catalog's tables with no version recorded, is
-  refused as it opens (`Error::Invalid`, saying to open it once with an areyto build of main at commit 7aeb3cb, the
+  refused as it opens (`Error::Invalid`, saying to open it once with an areyto build of main at commit 03c5d7e, the
   last that upgrades it, then with this one) and left as it was. A newer build's catalog is `Error::Database`
   (`SchemaNewer`).
 - Layout: `items`, `entities`, `relations`, `places`, `facet_values`, `times`, `links`, `user_state`, `stale`,

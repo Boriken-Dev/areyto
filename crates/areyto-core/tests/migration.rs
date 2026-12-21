@@ -10,7 +10,7 @@ use common::*;
 use coqui_db::Database;
 
 /// The build a refusal names, the last that upgrades an older catalog.
-const UPGRADES: &str = "7aeb3cb";
+const UPGRADES: &str = "03c5d7e";
 
 /// The first number `sql` answers.
 fn number(db: &Database, sql: &str) -> i64 {
