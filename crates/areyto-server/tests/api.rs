@@ -30,6 +30,47 @@ fn a_scanned_library_lists_its_items_with_types_shapes_and_icons() {
 }
 
 #[test]
+fn a_full_scan_reads_every_entry_again_and_the_next_reads_none() {
+    let lab = Lab::with(
+        "full-scan",
+        &[
+            ("lab/one.pcap", &support::capture(true)),
+            ("lab/two.pcap", &support::capture(false)),
+        ],
+    );
+    let path = "/api/v1/libraries/lab/scans";
+    let json = [("Content-Type", "application/json")];
+    let count = |report: &serde_json::Value, key: &str| {
+        report[key].as_array().map_or_else(
+            || report[key].as_u64().expect("a count"),
+            |a| a.len() as u64,
+        )
+    };
+    // No body is a scan with the defaults: nothing changed, so nothing is read.
+    let plain = lab.scan_posting(&[], b"");
+    assert_eq!(count(&plain, "unchanged"), 2, "{plain}");
+    assert_eq!(count(&plain, "changed"), 0, "{plain}");
+
+    let full = lab.scan_posting(&json, br#"{"full": true}"#);
+    assert_eq!(count(&full, "unchanged"), 0, "{full}");
+    assert_eq!(count(&full, "changed"), 2, "{full}");
+
+    let after = lab.scan();
+    assert_eq!(count(&after, "unchanged"), 2, "{after}");
+    assert_eq!(count(&after, "changed"), 0, "{after}");
+
+    let misspelled = lab.send_bytes("POST", path, &json, br#"{"ful": true}"#);
+    assert_eq!(misspelled.status, 400, "{}", misspelled.text());
+    let guest = lab.node.access.add_key("guest", &["staff"]).expect("a key");
+    lab.node
+        .access
+        .grant("group:staff", &["read"])
+        .expect("a grant");
+    let refused = lab.send_as("POST", path, &guest, &json!({ "full": true }));
+    assert_eq!(refused.status, 403, "{}", refused.text());
+}
+
+#[test]
 fn a_misspelled_settings_key_answers_400_naming_it() {
     let lab = Lab::empty("misspelled");
     let answer = lab.put(

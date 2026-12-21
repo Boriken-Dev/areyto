@@ -294,6 +294,17 @@ impl Lab {
     /// Scans the library `lab` and waits for the task; its report.
     pub fn scan(&self) -> serde_json::Value {
         let scan = self.post("/api/v1/libraries/lab/scans", &serde_json::json!({}));
+        self.scanned(&scan)
+    }
+
+    /// Scans the library `lab`, posting `body` as it is with `headers`, and waits for the task; its report.
+    pub fn scan_posting(&self, headers: &[(&str, &str)], body: &[u8]) -> serde_json::Value {
+        let scan = self.send_bytes("POST", "/api/v1/libraries/lab/scans", headers, body);
+        self.scanned(&scan)
+    }
+
+    /// The report of the scan `scan` started, once it is done.
+    fn scanned(&self, scan: &Answer) -> serde_json::Value {
         assert_eq!(scan.status, 202, "{}", scan.text());
         let location = scan.header("location").expect("a location").to_string();
         let started = std::time::Instant::now();

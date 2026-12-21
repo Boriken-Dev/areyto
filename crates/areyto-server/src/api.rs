@@ -20,6 +20,7 @@ use areyto_core::library::Library;
 use areyto_core::places::{Cluster, Line};
 use areyto_core::play::{self, Offer, Opening};
 use areyto_core::query::{Query, Term, text};
+use areyto_core::scan::ScanOptions;
 use areyto_core::{FacetCount, Item, Store};
 use axum::Router;
 use axum::body::Body;
@@ -530,8 +531,15 @@ struct Started {
     task: String,
 }
 
-async fn scan(State(node): State<Shared>, person: Person, Path(id): Path<String>) -> Answer {
+/// The body is a [`ScanOptions`], or nothing for its defaults: `{"full": true}` reads every entry again.
+async fn scan(
+    State(node): State<Shared>,
+    person: Person,
+    Path(id): Path<String>,
+    body: Result<Option<Model<ScanOptions>>, ApiError>,
+) -> Answer {
     person.needs(rights::MANAGE)?;
+    let options = body?.map(|Model(options)| options).unwrap_or_default();
     let task = blocking({
         let node = Arc::clone(&node);
         move || {
@@ -539,13 +547,14 @@ async fn scan(State(node): State<Shared>, person: Person, Path(id): Path<String>
             let task = node.new_id()?;
             let mut about = Map::new();
             about.set("library", id.as_str());
+            about.set("full", options.full);
             node.task_started(&task, "scan", about);
             let worker = Arc::clone(&node);
             let named = task.clone();
             std::thread::Builder::new()
                 .name("areyto-scan".to_string())
                 .spawn(move || {
-                    let outcome = run_scan(&worker, &library).map_err(|e| e.to_string());
+                    let outcome = run_scan(&worker, &library, &options).map_err(|e| e.to_string());
                     worker.task_finished(&named, outcome);
                 })
                 .map_err(|e| ApiError::Internal(e.to_string()))?;
@@ -587,13 +596,13 @@ struct JobCounts {
 /// Scans `library` and queues the enrichment jobs of its new and changed items, running them when this process
 /// works ([`Node::works`]); one scan at a time. The report: `{new, changed, unchanged, gone, unrecognised, notices,
 /// jobs: {queued, done, failed, blocked}}`.
-fn run_scan(node: &Node, library: &Library) -> Result<Value, ApiError> {
+fn run_scan(node: &Node, library: &Library, options: &ScanOptions) -> Result<Value, ApiError> {
     let _one = node.scanning();
     let built = node.built();
     let providers = built.providers();
     let (report, run) = {
         let mut store = node.store();
-        let report = areyto_core::scan::scan(&mut *store, providers, library)?;
+        let report = areyto_core::scan::scan_with(&mut *store, providers, library, options)?;
         let scheduler = node.scheduler();
         let mut queued: Vec<String> = report.new.clone();
         queued.extend(report.changed.iter().cloned());

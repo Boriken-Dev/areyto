@@ -19,7 +19,7 @@ use areyto_api::testing::mocks::{MemorySource, MockContentType, MockMetadata, Mo
 use areyto_api::{ByteStream, names};
 use areyto_core::Store;
 use areyto_core::registry::Providers;
-use areyto_core::scan::{self, Readers, ScanReport};
+use areyto_core::scan::{self, Readers, ScanOptions, ScanReport};
 use common::index::*;
 use common::store;
 
@@ -481,6 +481,43 @@ fn a_newer_metadata_reader_reads_again_the_entries_of_the_types_it_covers() {
     items.sort();
     assert_eq!(changed, items, "{report:?}");
     assert_eq!(report.unchanged, 1, "b.txt has no item to pair: {report:?}");
+}
+
+#[test]
+fn a_full_scan_reads_every_entry_once_and_the_next_reads_none() {
+    let src = source(&FILES);
+    let mut providers = Providers::default();
+    providers
+        .add_source(SOURCE, Arc::new(src.clone()))
+        .expect("the source");
+    let counted = TestType::new("mock");
+    let calls = counted.calls.clone();
+    providers
+        .add_content_type(Arc::new(counted), 0)
+        .expect("the type");
+    let mut s = store();
+    run_scan(&mut s, &providers, &library());
+    let first = calls.load(Ordering::SeqCst);
+
+    let full = scan::scan_with(&mut s, &providers, &library(), &ScanOptions { full: true })
+        .expect("a full scan");
+    assert_eq!(full.unchanged, 0, "{full:?}");
+    assert_eq!(full.changed.len(), 2, "{full:?}");
+    assert_eq!(full.unrecognised, 1, "{full:?}");
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        2 * first,
+        "each entry recognised once more"
+    );
+
+    let next = run_scan(&mut s, &providers, &library());
+    assert_eq!(next.unchanged, 3, "{next:?}");
+    assert!(quiet(&next), "{next:?}");
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        2 * first,
+        "the next scan read nothing again"
+    );
 }
 
 /// The readers recorded for the memory source.

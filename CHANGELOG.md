@@ -217,6 +217,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   whose item is of a type it covers. Each source keeps the highest version every scan declared, in the setting
   `scan_readers` (`scan::Readers`), never lowered, so a node of an older build sharing the catalog reads nothing
   again. Adding the fields leaves every kind's table hash as it was.
+- A forced scan: `scan::scan_with` and `ScanOptions { full }` read every entry again, unchanged ones too, and
+  `POST /api/v1/libraries/{id}/scans` takes them as its body (`{"full": true}`; no body is a normal scan, an unknown
+  key 400), still under `manage`. `Option<Model<T>>` reads an empty body as `None`.
 
 ### Changed
 

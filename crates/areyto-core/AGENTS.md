@@ -388,13 +388,15 @@ pub struct DeviceLimit { pub device: String, pub concurrency: u32 }
 
 ## Scanning (`scan`)
 
-`scan(store: &mut dyn Store, providers: &Providers, library: &Library) -> Result<ScanReport>`; `ScanReport { new,
-changed: Vec<String>, unchanged, gone, unrecognised: usize, containers: Vec<String>, notices: Vec<Notice> }`.
+`scan(store: &mut dyn Store, providers: &Providers, library: &Library) -> Result<ScanReport>`, which is
+`scan_with(store, providers, library, &ScanOptions::default())`; `ScanOptions { full: bool }` (`#[map(default)]`,
+unknown keys refused); `ScanReport { new, changed: Vec<String>, unchanged, gone, unrecognised: usize, containers:
+Vec<String>, notices: Vec<Notice> }`.
 
 - Each source is walked whole and diffed with `entries` by key and stamp. An unchanged entry is skipped: no type is
   asked again, recognised or not. An entry no longer listed is marked gone; its item stays.
 - An unchanged entry is read again, as a changed one (its item in `changed`, or in `new` when it now has one), when
-  a reader covering it moved: a type or metadata provider declaring a `reader_version`
+  the scan is `full`, or when a reader covering it moved: a type or metadata provider declaring a `reader_version`
   above the one the source's entries were last read with. A type covers the entries its `name_hints` match (all,
   with none) and those whose item is of its type, so the entries it declined or failed on are read again; a metadata
   provider covers the entries whose item is of a type it covers. Only the library's enabled types and the metadata

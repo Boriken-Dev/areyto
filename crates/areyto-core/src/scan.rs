@@ -3,7 +3,7 @@
 //! provider's failure is a notice on the report, never the end of the scan.
 //!
 //! An unchanged entry is read again when a provider covering it declares a newer `reader_version` than the source's
-//! entries were last read with ([`READERS`]).
+//! entries were last read with ([`READERS`]), or when the scan is [`full`](ScanOptions::full).
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use core::cmp::Reverse;
@@ -43,6 +43,15 @@ pub struct ScanReport {
     pub containers: Vec<String>,
     /// What went wrong or was decided on the way.
     pub notices: Vec<Notice>,
+}
+
+/// How a scan reads, as an operator asks for it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(crate = ::areyto_api::guatiao, deny_unknown_fields)]
+pub struct ScanOptions {
+    /// Reads every entry again, unchanged ones included, as if each had changed.
+    #[map(default)]
+    pub full: bool,
 }
 
 /// The settings family a scan keeps, under each source's id, the reader versions its entries were last read with
@@ -204,15 +213,29 @@ fn info(subject: &str, text: String) -> Notice {
 
 type TypeEntry = Registered<dyn ContentType, ContentTypeInfo>;
 
-/// Scans `library`'s sources into `store`. A new, changed or returning entry is read; so is an unchanged one when a
-/// type or metadata provider covering it declares a `reader_version` above the one the source's entries were last
-/// read with. A source listed whole has the versions of its readers recorded ([`READERS`]), each raised and never
-/// lowered: a node declaring an older reader reads nothing again.
+/// Scans `library`'s sources into `store`: [`scan_with`] and the default options.
 ///
 /// # Errors
 ///
 /// When the store fails, or the library names a source not registered.
 pub fn scan(store: &mut dyn Store, providers: &Providers, library: &Library) -> Result<ScanReport> {
+    scan_with(store, providers, library, &ScanOptions::default())
+}
+
+/// Scans `library`'s sources into `store`. A new, changed or returning entry is read; so is an unchanged one when the
+/// scan is `full`, or when a type or metadata provider covering it declares a `reader_version` above the one the
+/// source's entries were last read with. A source listed whole has the versions of its readers recorded
+/// ([`READERS`]), each raised and never lowered: a node declaring an older reader reads nothing again.
+///
+/// # Errors
+///
+/// When the store fails, or the library names a source not registered.
+pub fn scan_with(
+    store: &mut dyn Store,
+    providers: &Providers,
+    library: &Library,
+    options: &ScanOptions,
+) -> Result<ScanReport> {
     let mut report = ScanReport::default();
     let current = readers(providers, library);
     for source_id in &library.sources {
@@ -276,6 +299,7 @@ pub fn scan(store: &mut dyn Store, providers: &Providers, library: &Library) -> 
             if let Some(p) = previous
                 && p.stamp == entry.stamp
                 && p.gone.is_none()
+                && !options.full
                 && !read_again(&*store, &moved, entry, p.item.as_deref())?
             {
                 report.unchanged += 1;

@@ -15,7 +15,7 @@ use alloc::sync::Arc;
 
 use areyto_api::guatiao::{FromWalk, Walk};
 use axum::body::{Body, Bytes};
-use axum::extract::{FromRequest, Request};
+use axum::extract::{FromRequest, OptionalFromRequest, Request};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
@@ -163,7 +163,7 @@ pub fn answer_with<T: Walk + Send + Sync + 'static>(status: StatusCode, model: T
 }
 
 /// A request body read as `T` from the format its `Content-Type` names: JSON when it names none, `415` for a type
-/// the API does not read, `400` for a body that is not a `T`.
+/// the API does not read, `400` for a body that is not a `T`. Taken as `Option<Model<T>>`, an empty body is `None`.
 #[derive(Debug)]
 pub struct Model<T>(pub T);
 
@@ -171,19 +171,40 @@ impl<S: Send + Sync, T: FromWalk> FromRequest<S> for Model<T> {
     type Rejection = ApiError;
 
     async fn from_request(request: Request, state: &S) -> Result<Self, ApiError> {
-        let format = match request.headers().get(header::CONTENT_TYPE) {
-            None => Format::Json,
-            Some(named) => {
-                let named = named.to_str().unwrap_or_default();
-                Format::named(named)
-                    .ok_or_else(|| ApiError::UnsupportedMediaType(named.to_string()))?
-            }
-        };
-        let bytes = Bytes::from_request(request, state)
-            .await
-            .map_err(|e| ApiError::BadRequest(e.body_text()))?;
+        let (format, bytes) = body_of(request, state).await?;
         format.read(&bytes).map(Model).map_err(ApiError::BadRequest)
     }
+}
+
+/// An empty body is no model: a route taking `Option<Model<T>>` uses its defaults then.
+impl<S: Send + Sync, T: FromWalk> OptionalFromRequest<S> for Model<T> {
+    type Rejection = ApiError;
+
+    async fn from_request(request: Request, state: &S) -> Result<Option<Self>, ApiError> {
+        let (format, bytes) = body_of(request, state).await?;
+        if bytes.is_empty() {
+            return Ok(None);
+        }
+        format
+            .read(&bytes)
+            .map(|model| Some(Model(model)))
+            .map_err(ApiError::BadRequest)
+    }
+}
+
+/// A request's body and the format its `Content-Type` names.
+async fn body_of<S: Send + Sync>(request: Request, state: &S) -> Result<(Format, Bytes), ApiError> {
+    let format = match request.headers().get(header::CONTENT_TYPE) {
+        None => Format::Json,
+        Some(named) => {
+            let named = named.to_str().unwrap_or_default();
+            Format::named(named).ok_or_else(|| ApiError::UnsupportedMediaType(named.to_string()))?
+        }
+    };
+    let bytes = Bytes::from_request(request, state)
+        .await
+        .map_err(|e| ApiError::BadRequest(e.body_text()))?;
+    Ok((format, bytes))
 }
 
 /// Refuses with `406`, before the route runs, a request whose `Accept` names no format the API writes: for the

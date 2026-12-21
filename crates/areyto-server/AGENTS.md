@@ -320,8 +320,8 @@ Every answer is a model (a `ToValue` type or a Guatiao value) rendered once, and
   spelling). A map's keys come in the model's order, not sorted.
 - `negotiate::{Format::{Json, Wire, Yaml}, Format::ALL, media_type(), named(media), supported(), render(&T: Walk),
   read::<T: FromWalk>(bytes)}`, `chosen(&HeaderMap) -> Option<Format>`, `answer(model)`, `answer_with(status,
-  model)`, the extractor `Model<T: FromWalk>(pub T)`, and the middleware `acceptable` (406 before a route) and
-  `render` (writes the model).
+  model)`, the extractor `Model<T: FromWalk>(pub T)` (as `Option<Model<T>>`, an empty body is `None`), and the
+  middleware `acceptable` (406 before a route) and `render` (writes the model).
 
 `GET /healthz` answers 200 `{"status": "ok"}` while the process answers. `GET /readyz` answers 200 `{status:
 "ready", node, roles, leader, busy}` when the catalog reads (`busy` while a scan holds it), else 503 `{status:
@@ -345,7 +345,7 @@ is a `Refusal` `{"error", "code"}` in the negotiated format; every answer has `X
 | `GET /api/v1/libraries` [list], `GET`/`PUT /api/v1/libraries/{id}` [list/manage] | a `Library` value |
 | `POST /api/v1/keys/{name}/rotate` [manage] | `{key}`, the account's new key, once (its groups kept); 404 when it has no key |
 | `DELETE /api/v1/keys/{name}` [manage] | 204; 404 when the account has no key; the key is refused from the next request |
-| `POST /api/v1/libraries/{id}/scans` [manage] | 202 `{task}`, `Location: /api/v1/tasks/{task}`; scans run one at a time, with their enrichers when the process has `worker` |
+| `POST /api/v1/libraries/{id}/scans` [manage] | body: a `ScanOptions` (`{"full": true}` reads every entry again, unchanged ones too, their items reported `changed` and their `ingest` jobs queued again), or none for its defaults; an unknown key is 400. 202 `{task}` (the task's `about`: `library`, `full`), `Location: /api/v1/tasks/{task}`; scans run one at a time, with their enrichers when the process has `worker` |
 | `GET /api/v1/tasks/{task}` [manage] | `{task, kind, state: running\|done\|failed, report \| error, ...}`; a scan's report: `{new, changed, unchanged, gone, unrecognised, notices, jobs: {queued, done, failed, blocked}}`, items as refs; only on the process that runs the scan |
 | `GET /api/v1/items?q=&offset=&limit=` [list] | `{total, items, counts: [{facet, value, count}], views}`; each item with its `ref`, `values` (its values of the facets its kind lists as columns, none for a kind with none) and `state` (the asking person's, null when none); at most 100 a page |
 | `GET /api/v1/items/{ref}` [view] | `{item, values, parts: [{id, ref}]}` |
