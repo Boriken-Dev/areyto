@@ -1013,16 +1013,8 @@ fn term_ids(dialect: Dialect, t: &Tables, owns: &Owns, term: &Term) -> Result<re
     if let Some(query) = joined::term(owns, term, all_items(t))? {
         return Ok(query);
     }
-    let column = match term.facet.as_str() {
-        field::TYPE => Some("content_type"),
-        field::KIND => Some("item_kind"),
-        field::TEMPORALITY => Some(column::TEMPORALITY),
-        field::STRUCTURE => Some(column::STRUCTURE),
-        field::PART => Some(column::PART_LAYER),
-        _ => None,
-    };
-    if let Some(column) = column {
-        return item_term(t, column, term);
+    if let Some(column) = item_column(term) {
+        return Ok(all_items(t).filter(item_term(column, term)?));
     }
     let facet = term.facet.as_str();
     let value = term.value.as_str();
@@ -1163,8 +1155,20 @@ fn overlapping(dialect: Dialect, b: &Bounds) -> Filter {
     }
 }
 
-/// A term on one of the item's own columns.
-fn item_term(t: &Tables, column: &str, term: &Term) -> Result<records::Query> {
+/// The item's own column `term` compares, when its facet names one.
+fn item_column(term: &Term) -> Option<&'static str> {
+    match term.facet.as_str() {
+        field::TYPE => Some("content_type"),
+        field::KIND => Some("item_kind"),
+        field::TEMPORALITY => Some(column::TEMPORALITY),
+        field::STRUCTURE => Some(column::STRUCTURE),
+        field::PART => Some(column::PART_LAYER),
+        _ => None,
+    }
+}
+
+/// A term on one of the item's own columns, as a filter of the items.
+fn item_term(column: &str, term: &Term) -> Result<Filter> {
     let value = term.value.as_str();
     let filter = match term.op.as_str() {
         op::EQ => Filter::eq(column, value),
@@ -1178,15 +1182,21 @@ fn item_term(t: &Tables, column: &str, term: &Term) -> Result<records::Query> {
             )));
         }
     };
-    Ok(all_items(t).filter(filter))
+    Ok(filter)
 }
 
 /// The query as one set operation of item ids: the items, intersected with each `all` term's and with the union of
-/// the `any` terms', less each `not` term's.
+/// the `any` terms', less each `not` term's. An `all` or `not` term on an item's own column filters the items
+/// instead: each set operation reads its side again and sorts what it merges, and SQLite also sorts the derived
+/// table an intersection becomes when a difference follows it.
 fn compile(dialect: Dialect, t: &Tables, owns: &Owns, q: &Query) -> Result<records::Query> {
     let mut ids = all_items(t);
+    let mut intersected = Vec::new();
     for term in &q.all {
-        ids = ids.intersect(term_ids(dialect, t, owns, term)?);
+        match item_column(term) {
+            Some(column) => ids = ids.filter(item_term(column, term)?),
+            None => intersected.push(term_ids(dialect, t, owns, term)?),
+        }
     }
     let mut any: Option<records::Query> = None;
     for term in &q.any {
@@ -1196,11 +1206,22 @@ fn compile(dialect: Dialect, t: &Tables, owns: &Owns, q: &Query) -> Result<recor
             Some(earlier) => earlier.union(next),
         });
     }
+    let mut excepted = Vec::new();
+    for term in &q.not {
+        match item_column(term) {
+            // An item whose column is empty is not one the term answers, so it stays.
+            Some(column) => ids = ids.filter(item_term(column, term)?.not()),
+            None => excepted.push(term_ids(dialect, t, owns, term)?),
+        }
+    }
+    for term in intersected {
+        ids = ids.intersect(term);
+    }
     if let Some(any) = any {
         ids = ids.intersect(any);
     }
-    for term in &q.not {
-        ids = ids.except(term_ids(dialect, t, owns, term)?);
+    for term in excepted {
+        ids = ids.except(term);
     }
     Ok(ids)
 }

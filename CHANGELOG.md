@@ -310,6 +310,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   each database's SQL. An `under` term compares bytes on both databases: on SQLite it matched ignoring ASCII case.
   A whole real number (`width=1200.0`) compared for equality with a provider's integer column matches on
   PostgreSQL too, where it matched nothing.
+- A query's terms on an item's own columns (`type`, `kind`, `temporality`, `structure`, `part`), in `all` or `not`,
+  filter the items in one read rather than each joining the query as a set operation: `type:video -kind:episode`
+  reads the items once instead of three times.
 
 ### Fixed
 

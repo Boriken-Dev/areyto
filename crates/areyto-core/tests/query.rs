@@ -75,6 +75,47 @@ fn all_and_not_narrow_by_type_number_and_label() {
 }
 
 #[test]
+fn not_on_an_item_column_keeps_items_whose_column_is_empty() {
+    let s = catalog();
+    let ids = |all: Vec<Term>, not: Vec<Term>| {
+        s.query(&Query {
+            all,
+            not,
+            ..Query::default()
+        })
+        .expect("answers")
+        .ids
+    };
+    assert_eq!(
+        ids(vec![], vec![term("type", op::EQ, "other")]),
+        ["a", "b", "c", "d"]
+    );
+    assert_eq!(
+        ids(
+            vec![term("label", op::EQ, "dog")],
+            vec![term("kind", op::EQ, "otherthing")]
+        ),
+        ["a", "c"]
+    );
+    assert_eq!(ids(vec![], vec![term("type", op::IN, "mock, none")]), ["x"]);
+    // No item here is a part: its part column is empty, so no item is one of a part's layer, nor any part at all.
+    let every = ["a", "b", "c", "d", "x"];
+    assert_eq!(
+        ids(vec![], vec![term("part", op::EQ, "enricher:cutter")]),
+        every
+    );
+    assert_eq!(ids(vec![], vec![term("part", op::EXISTS, "")]), every);
+    assert!(ids(vec![term("part", op::EXISTS, "")], vec![]).is_empty());
+    assert_eq!(
+        ids(
+            vec![term("type", op::EQ, "mock"), term("year", op::LT, "2015")],
+            vec![term("part", op::EXISTS, ""), term("label", op::EQ, "cat")]
+        ),
+        ["a", "c"]
+    );
+}
+
+#[test]
 fn any_widens() {
     let s = catalog();
     let q = Query {
