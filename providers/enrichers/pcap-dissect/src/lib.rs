@@ -362,7 +362,7 @@ fn def(
 
 /// The IANA service of a port, through the vocabulary.
 fn service(port: u16, transport: &str) -> Option<String> {
-    Basic
+    Basic::default()
         .lookup(IANA_SERVICES, &format!("{port}/{transport}"))
         .ok()?
         .into_iter()

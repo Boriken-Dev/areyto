@@ -64,7 +64,7 @@ pub fn declarations() -> Result<Vec<RecordDecl>, ProviderError>;   // `protocol`
   the network, the transport and the application. 802.11 frames are counted under `wlan` and not sliced.
 - The server of a flow is where its first SYN went; without one, the end with a port under 1024 facing one above;
   else the first frame's destination.
-- The service is IANA's name for the server's `port/transport`.
+- The service is the name the system's services file gives the server's `port/transport` (`areyto-vocabulary-basic`'s `iana.services`).
 - `progress` is reported every 4096 frames as the fraction of the capture's bytes read (0 when its size is unknown),
   and 1 at the end. A `false` answer stops the walk: `enrich` answers `gone`. An error from `progress` is answered.
 - Errors: no frame read and not a capture or malformed → `bad_value`; a block over `walk::BUFFER` → `refused`; a
