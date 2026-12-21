@@ -100,6 +100,9 @@ axum = { version = "0.8", default-features = false, features = ["http1", "json",
 tokio = { version = "1", default-features = false, features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }
 tokio-stream = { version = "0.1", default-features = false }
+# The web app's files, beside the API.
+tower = { version = "0.5", default-features = false, features = ["util"] }
+tower-http = { version = "0.6", default-features = false, features = ["fs"] }
 base64 = { version = "0.22", default-features = false, features = ["alloc"] }
 getrandom = { version = "0.3", default-features = false }
 

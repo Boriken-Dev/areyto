@@ -66,6 +66,12 @@ pub const PING: Duration = Duration::from_secs(30);
 /// The API's routes over `node`. The routes answering models refuse an `Accept` they cannot meet before they run;
 /// the byte routes (a stream, a tile, the event stream) answer bytes whatever it says.
 pub fn router(node: Shared) -> Router {
+    router_with_site(node, None)
+}
+
+/// [`router`], and at every path outside `/api/` the files of `site`, its `index.html` answering a path it lacks so
+/// a web app's own routes load it.
+pub fn router_with_site(node: Shared, site: Option<std::path::PathBuf>) -> Router {
     Router::new()
         .route("/api/v1/plugins", get(plugins))
         .route(
@@ -106,7 +112,7 @@ pub fn router(node: Shared) -> Router {
         .route("/api/v1/items/{id}/stream", get(stream))
         .route("/api/v1/tiles/{set}/{z}/{x}/{y}", get(tile))
         .route("/api/v1/events", get(events))
-        .fallback(no_route)
+        .fallback(move |request: axum::extract::Request| site_or_no_route(site.clone(), request))
         .layer(axum::middleware::from_fn(crate::negotiate::render))
         .layer(axum::middleware::map_response(guarded))
         .with_state(node)
@@ -114,6 +120,28 @@ pub fn router(node: Shared) -> Router {
 
 async fn no_route() -> ApiError {
     ApiError::NotFound("such route".to_string())
+}
+
+/// A file of the site for a path outside `/api/`; an unknown API path stays the API's own refusal.
+async fn site_or_no_route(
+    site: Option<std::path::PathBuf>,
+    request: axum::extract::Request,
+) -> Response {
+    use tower::ServiceExt as _;
+    match site {
+        Some(site) if !request.uri().path().starts_with("/api/") => {
+            let index = tower_http::services::ServeFile::new(site.join("index.html"));
+            match tower_http::services::ServeDir::new(&site)
+                .fallback(index)
+                .oneshot(request)
+                .await
+            {
+                Ok(response) => response.map(Body::new),
+                Err(never) => match never {},
+            }
+        }
+        _ => no_route().await.into_response(),
+    }
 }
 
 /// Every answer: no sniffing, no referrer (a stream URL carries a ticket), not cached unless the
@@ -1442,6 +1470,19 @@ impl Running {
     ///
     /// When the runtime cannot start or the address cannot be bound.
     pub fn start(node: Shared, listen: &str) -> std::io::Result<Running> {
+        Running::start_with_site(node, listen, None)
+    }
+
+    /// [`Running::start`], serving the files of `site` beside the API ([`router_with_site`]).
+    ///
+    /// # Errors
+    ///
+    /// When the runtime cannot start or the address cannot be bound.
+    pub fn start_with_site(
+        node: Shared,
+        listen: &str,
+        site: Option<std::path::PathBuf>,
+    ) -> std::io::Result<Running> {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()?;
@@ -1459,7 +1500,7 @@ impl Running {
         };
         node.set_base(&format!("http://{reach}"));
         let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
-        let app = router(node);
+        let app = router_with_site(node, site);
         let thread = std::thread::spawn(move || {
             runtime.block_on(async move {
                 let _ = axum::serve(listener, app)

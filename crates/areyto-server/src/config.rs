@@ -99,6 +99,10 @@ pub struct Server {
     pub public_url: Option<String>,
     /// What `areyto serve` does ([`crate::roles`]): `web` serves the API, `worker` runs queued jobs. Default both.
     pub roles: Vec<String>,
+    /// A folder of static files served at every path outside `/api/` (a web build of the app),
+    /// `index.html` answering any path it lacks; relative to the configuration file's folder.
+    /// Default: none, and only the API answers.
+    pub site: Option<String>,
 }
 
 impl Default for Server {
@@ -108,6 +112,7 @@ impl Default for Server {
             state_dir: None,
             public_url: None,
             roles: crate::roles::ALL.iter().map(ToString::to_string).collect(),
+            site: None,
         }
     }
 }
@@ -282,6 +287,15 @@ impl Loaded {
             .key_file
             .as_deref()
             .map(|f| self.resolve(f))
+    }
+
+    /// The folder of the web app's files, when `[server] site` names one.
+    pub fn site(&self) -> Option<PathBuf> {
+        self.config
+            .server
+            .site
+            .as_deref()
+            .map(|dir| self.resolve(dir))
     }
 
     /// The state directory: the file's, else the user's data directory's `areyto`.

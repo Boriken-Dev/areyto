@@ -238,7 +238,7 @@ fn serve(loaded: &Loaded) -> Result<(), String> {
             std::thread::park();
         }
     }
-    let running = Running::start(node, &loaded.config.server.listen)
+    let running = Running::start_with_site(node, &loaded.config.server.listen, loaded.site())
         .map_err(|e| format!("{}: {e}", loaded.config.server.listen))?;
     println!("listening on {}", running.url());
     running.wait();

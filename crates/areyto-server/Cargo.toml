@@ -39,6 +39,8 @@ serde_json = { workspace = true }
 sha2 = { workspace = true }
 tokio = { workspace = true }
 tokio-stream = { workspace = true }
+tower = { workspace = true }
+tower-http = { workspace = true }
 # `areyto worker`: the server's API and its streams.
 ureq = { workspace = true }
 
