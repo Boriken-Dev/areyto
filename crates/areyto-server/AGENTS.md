@@ -56,7 +56,7 @@ pub struct Config { pub database: Database, pub server: Server, pub plugins: Plu
 pub struct Database { pub path: Option<String> /* in the state directory */, pub location: Option<String>,
                       pub password_file: Option<String> }
 pub struct Server { pub listen: String, pub state_dir: Option<String>, pub public_url: Option<String>,
-                    pub roles: Vec<String> /* ["web", "worker"] */ }
+                    pub roles: Vec<String> /* ["web", "worker"] */, pub site: Option<String> }
 pub struct Access { pub grants: Option<Vec<access::Grant>>,     // `[access]`; `[[access.grants]]` subject, rights
                     pub sign_in_s: Option<u64> }                 // how long a sign-in lasts; 12 h when absent
 impl Access { pub fn sign_in_lasts(&self) -> Duration; }          // sign_in_s, else node::SIGN_IN_LASTS
@@ -89,6 +89,8 @@ pub fn default_state_dir() -> PathBuf;
   `EXTENSIONS`. Every section and `Config` deny unknown keys; a refusal names the key or position, never a value.
 - `public_url`: what the stream URLs handed to clients start with (behind a proxy, the proxy's); default the
   address it listens on.
+- `site`: a folder of static files (a web build of the app) served at every path outside `/api/`, its `index.html`
+  answering a path it lacks; relative to the file's folder (`Loaded::site()`). Without it only the API answers.
 - `[database]`: `path` (SQLite, in the state directory; `database()`) or `location` (`sqlite:PATH`, a relative path
   from the state directory, or `postgres://...`), never both (refused naming both); `catalog()` is
   `File(database())` without a location. `password_file` (relative to the file's folder) is read and trimmed by
@@ -290,7 +292,8 @@ impl Access {
 
 ## HTTP (`api`)
 
-`api::router(Arc<Node>) -> Router`; `api::Running::start(node, listen) -> io::Result<Running>` serves on its own
+`api::router(Arc<Node>) -> Router` (`router_with_site(node, Option<PathBuf>)` adds a site's files);
+`api::Running::start(node, listen) -> io::Result<Running>` (`start_with_site(node, listen, site)`) serves on its own
 thread (`addr()`, `url()`, `wait()`; dropping it stops the server) and sets the node's base URL.
 `api::MOST_PIXELS` (4096 × 4096) bounds a rendered page and `api::PIXELS` (`bgrx`) names its pixels.
 `api::item_ref(id)` is an item's ref (base64url of its id, no padding), the only form a path names an item by;
