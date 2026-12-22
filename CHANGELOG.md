@@ -438,6 +438,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The web app served under a mount prefix: it takes the document's base (`<base href>`, the origin and the prefix) as its
+  node, not the page's origin, and every request, address the node answers as a bare path (`url`, `path`) and tile or
+  picture address stays under that prefix; without a base tag the origin is used.
 - The server answers while a library is scanned: a scan has a catalog connection of its own (`Node::set_scan_store`).
   Every request that read the catalog waited until the scan ended.
 - An episode whose name gives no title is called by its number, not by a label found in the file; a container shows a

@@ -9,8 +9,31 @@ import 'wire.dart';
 /// The media type of Guatiao's wire encoding, which the node answers in when asked.
 const String wireMediaType = 'application/vnd.guatiao.wire';
 
-Uri _at(Uri base, String path, [Map<String, String>? query]) =>
-    base.replace(path: '${base.path}$path', queryParameters: query == null || query.isEmpty ? null : query);
+/// [path] under [base]'s own path (the prefix the node is mounted under), whatever slashes [base] ends in.
+Uri _at(Uri base, String path, [Map<String, String>? query]) => base.replace(
+  path: '${_prefix(base)}$path',
+  queryParameters: query == null || query.isEmpty ? null : query,
+);
+
+String _prefix(Uri base) => base.path.replaceAll(RegExp(r'/+$'), '');
+
+/// [answer] with each address the node answers as a bare path (`url` or `path` under `/api/`) put under [base]'s
+/// prefix: the node does not know where a proxy mounts it.
+Object? _mounted(Uri base, Object? answer) {
+  final prefix = _prefix(base);
+  if (prefix.isEmpty) return answer;
+  Object? walk(Object? v) => switch (v) {
+    final Map m => {
+      for (final e in m.entries)
+        e.key: (e.key == 'url' || e.key == 'path') && e.value is String && (e.value as String).startsWith('/api/')
+            ? '$prefix${e.value}'
+            : walk(e.value),
+    },
+    final List l => [for (final x in l) walk(x)],
+    _ => v,
+  };
+  return walk(answer);
+}
 
 /// Sends [request] asking for the wire encoding, and answers the model it carries; a status outside 2xx throws the
 /// node's refusal, and a node that cannot be reached throws status 0.
@@ -82,7 +105,7 @@ class HttpAreytoApi implements AreytoApi {
   Future<Object?> _send(String method, String path, {Map<String, String>? query, Object? body}) async {
     final request = http.Request(method, _uri(path, query))..headers.addAll(headers);
     try {
-      return await _exchange(_client, request, body: body);
+      return _mounted(base, await _exchange(_client, request, body: body));
     } on ApiRefusal catch (e) {
       if (e.unauthorized) onUnauthorized?.call();
       rethrow;

@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'api/api.dart';
 import 'api/http_api.dart';
 import 'api/models.dart';
+import 'document_base.dart';
 import 'strings.dart';
 
 /// Makes the client for a node at [base] sending [token] (a key, or a sign-in's token) as its bearer; it calls
@@ -57,7 +58,7 @@ class NodeSignIn extends StatefulWidget {
   final ApiFactory makeApi;
   final PasswordSignIn signIn;
 
-  /// The node's address; the screen starts at the sign-in when given. On the web the page's own origin is taken.
+  /// The node's address; the screen starts at the sign-in when given. On the web the document's base is taken (the origin and the prefix the app is mounted under).
   final Uri? node;
 
   /// Why sign-in is asked again (a sign-in that lapsed), shown above the button.
@@ -68,8 +69,8 @@ class NodeSignIn extends StatefulWidget {
 }
 
 class _NodeSignInState extends State<NodeSignIn> {
-  // A web build is served by its node, so the page's origin is that node.
-  late final Uri? _given = widget.node ?? (kIsWeb ? Uri.parse(Uri.base.origin) : null);
+  // A web build is served by its node, so its base is that node.
+  late final Uri? _given = widget.node ?? (kIsWeb ? documentNode() : null);
   late final TextEditingController _address = TextEditingController(text: _given?.toString() ?? '');
   late Uri? _base = _given;
   NodeSession? _signedIn;
