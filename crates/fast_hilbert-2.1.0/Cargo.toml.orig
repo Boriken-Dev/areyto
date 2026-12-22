@@ -1,0 +1,46 @@
+[package]
+name = "fast_hilbert"
+version = "2.1.0"
+authors = ["Armin <becherarmin@gmail.com>"]
+edition = "2021"
+description = "Fast Hilbert 2D curve computation using an efficient Lookup Table (LUT)."
+keywords = [
+    "space-filling-curve",
+    "hilbert",
+    "peano-curves",
+    "mapping",
+    "algorithm",
+]
+readme = "README.md"
+license = "MIT"
+categories = ["algorithms", "science::geo"]
+repository = "https://github.com/becheran/fast-hilbert"
+rust-version = "1.80"
+
+[dev-dependencies]
+image = "0.25.8"
+criterion = "0.7.0"
+hilbert_2d = "1.1.0"
+hilbert_curve = "0.2.0"
+
+[features]
+checked = []
+
+[[bench]]
+name = "benchmark"
+harness = false
+
+[[bench]]
+name = "checked"
+harness = false
+required-features = ["checked"]
+
+[lints.rust]
+unsafe_code = "forbid"
+unused_qualifications = "warn"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+cast_possible_truncation = "allow"
+cast_possible_wrap = "allow"
+cast_sign_loss = "allow"

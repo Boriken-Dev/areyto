@@ -1,0 +1,42 @@
+[advisories]
+ignore = [
+    # rustls-webpki 0.101.7 vulnerabilities transitively pulled in via aws-sdk-s3.
+    # This version of rustls-webpki is pulled in via a legacy feature flag, which we're not actually using.
+    # See https://github.com/awslabs/aws-sdk-rust/issues/1339
+    "RUSTSEC-2026-0098",
+    "RUSTSEC-2026-0099",
+    "RUSTSEC-2026-0104",
+    # rustls 0.21 (via hyper-rustls 0.24) is pulled in by the same legacy aws-sdk-s3 feature flag; only fixed in rustls 0.23.
+    "RUSTSEC-2026-0346",
+    "RUSTSEC-2026-0349",
+    # h2 0.3 (via hyper 0.14) is pulled in by the same legacy aws-sdk-s3 feature flag; only fixed in h2 0.4.
+    "RUSTSEC-2026-0258",
+    # quick-xml 0.38 advisories, transitively pulled in via rust-s3/aws-creds, which pin `quick-xml = "0.38"`.
+    "RUSTSEC-2026-0194",
+    "RUSTSEC-2026-0195",
+]
+
+[bans]
+# We have tons of these, not certain if this should be a goal to fix them all.
+# For now, just allow multiple versions of the same crate.
+multiple-versions = "allow"
+
+# This section is considered when running `cargo deny check licenses`
+# More documentation for the licenses section can be found here:
+# https://embarkstudios.github.io/cargo-deny/checks/licenses/cfg.html
+[licenses]
+# List of explicitly allowed licenses
+# See https://spdx.org/licenses/ for list of possible licenses
+# [possible values: any SPDX 3.11 short identifier (+ optional exception)].
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "BSD-3-Clause",
+    "CC0-1.0",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Zlib",
+]

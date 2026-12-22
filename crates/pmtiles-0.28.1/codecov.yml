@@ -1,0 +1,10 @@
+codecov:
+  require_ci_to_pass: false
+
+coverage:
+  status:
+    # Report the project coverage change, but never fail the check because of it
+    project:
+      default:
+        informational: true
+    patch: off

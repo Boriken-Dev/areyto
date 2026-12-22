@@ -1,0 +1,11 @@
+# Country code patterns.
+# Uses case-sensitive matching because 2-letter codes are highly ambiguous.
+property = "country"
+
+[exact_sensitive]
+US = "US"
+UK = "GB"
+GB = "GB"
+CA = "CA"
+AU = "AU"
+NZ = "NZ"
