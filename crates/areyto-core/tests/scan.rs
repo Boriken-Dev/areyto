@@ -164,7 +164,10 @@ fn a_library_term_holds_that_librarys_items_alone() {
         };
         s.query(&q).expect("a query").ids.len()
     };
-    assert_eq!(of(&library().id), s.query(&Query::default()).expect("all").ids.len());
+    assert_eq!(
+        of(&library().id),
+        s.query(&Query::default()).expect("all").ids.len()
+    );
     assert_eq!(of("another"), 0);
 }
 

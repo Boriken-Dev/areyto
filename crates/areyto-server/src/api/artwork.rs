@@ -1,7 +1,7 @@
 //! Items' pictures: `GET /api/v1/items/{ref}/artwork/{role}?edge=N`, and the roles an answered item lists in `art`.
 //!
 //! A role's picture is its metadata's (the most preferred layer naming one), else, for `thumb`, its content type's
-//! thumbnail. It is fitted to the edge asked, rounded up to one of [`EDGES`], and kept under the node's artwork
+//! thumbnail, a container's being one of its members'. It is fitted to the edge asked, rounded up to one of [`EDGES`], and kept under the node's artwork
 //! folder as `<k>/<key>.jpg` or `.png` (`<k>` the key's first two characters). The key digests the item, the role, the
 //! edge and what the picture is made from (the item's source stamp, the provider and its key for the picture, or the
 //! content type), so a changed entry makes a new one; it is also the picture's `ETag`. A thumbnail its type cannot make
@@ -11,13 +11,15 @@ use core::sync::atomic::{AtomicU64, Ordering};
 use std::path::{Path, PathBuf};
 
 use areyto_api::error;
+use areyto_api::formats;
 use areyto_api::guatiao::Status;
 use areyto_api::guatiao::library::ProviderError;
 use areyto_api::models::Image;
 use areyto_api::names::art::THUMB;
-use areyto_core::Item;
+use areyto_api::shape::structure::CONTAINER;
 use areyto_core::art::{self, Named};
 use areyto_core::registry::Providers;
+use areyto_core::{Item, Store as _};
 use axum::body::Body;
 use axum::extract::rejection::{PathRejection, QueryRejection};
 use axum::extract::{Path as Segments, Query as Params, State};
@@ -38,6 +40,9 @@ pub const DEFAULT_EDGE: u32 = 512;
 
 /// How long a client may keep a picture before asking again, in seconds.
 pub const KEPT_FOR: u64 = 3600;
+
+/// How many of a container's members are tried for a picture to stand for it.
+pub const MOST_TRIED: usize = 4;
 
 /// Raised when pictures are made differently, so those kept are made again.
 const MAKING: &str = "1";
@@ -114,10 +119,38 @@ fn thumbnail_kept(providers: &Providers, dir: Option<&Path>, item: &Item) -> boo
     art::thumbnails(providers, item) && !dir.is_some_and(|dir| failed_mark(dir, item).exists())
 }
 
-/// `item` as the API answers it: `art` its metadata's roles, and `thumb` when its type may make one.
+/// Whether `item` may show a member's thumbnail as its own: a container whose type makes them. Which member has one is
+/// looked at when the picture is asked for.
+fn stands_in(providers: &Providers, item: &Item) -> bool {
+    item.source.is_none()
+        && item.shape.structure == CONTAINER
+        && providers
+            .content_type(&item.content_type)
+            .is_some_and(|t| t.info.thumbnails)
+}
+
+/// The members of a container whose thumbnail may stand for it, at most [`MOST_TRIED`], those in a format every
+/// browser draws first: such a one is the quickest to fit, and a raw beside it may not be readable at all.
+fn standing_in(providers: &Providers, dir: Option<&Path>, members: Vec<Item>) -> Vec<Item> {
+    let mut able: Vec<Item> = members
+        .into_iter()
+        .filter(|m| thumbnail_kept(providers, dir, m))
+        .collect();
+    able.sort_by_key(|m| {
+        !m.format
+            .as_deref()
+            .is_some_and(|f| [formats::JPEG, formats::PNG].contains(&f))
+    });
+    able.truncate(MOST_TRIED);
+    able
+}
+
+/// `item` as the API answers it: `art` its metadata's roles, and `thumb` when its type may make one, or one of a
+/// container's members.
 pub(super) fn answered(node: &Node, providers: &Providers, mut item: Item) -> Item {
     if !item.art.iter().any(|r| r == THUMB)
-        && thumbnail_kept(providers, node.artwork_dir().as_deref(), &item)
+        && (thumbnail_kept(providers, node.artwork_dir().as_deref(), &item)
+            || stands_in(providers, &item))
     {
         item.art.push(THUMB.to_string());
     }
@@ -228,45 +261,81 @@ pub(super) async fn artwork(
         };
         let dir = node.artwork_dir();
         let lacks = || ApiError::NotFound(format!("a {role} of item {id}"));
-        let origin = match named {
-            Some(named) => Origin::Metadata(named),
-            None if role == THUMB && thumbnail_kept(providers, dir.as_deref(), &item) => {
-                Origin::Type
+        let tries: Vec<(Item, Origin)> = match named {
+            Some(named) => vec![(item, Origin::Metadata(named))],
+            None if role != THUMB => Vec::new(),
+            None if thumbnail_kept(providers, dir.as_deref(), &item) => {
+                vec![(item, Origin::Type)]
             }
-            None => return Err(lacks()),
+            None if stands_in(providers, &item) => {
+                standing_in(providers, dir.as_deref(), node.store().members(&id)?)
+                    .into_iter()
+                    .map(|member| (member, Origin::Type))
+                    .collect()
+            }
+            None => Vec::new(),
         };
-        let key = key(&item, &role, edge, &origin);
-        let etag = format!("\"{key}\"");
-        if matches(&headers, &etag) {
-            return Ok(picture(StatusCode::NOT_MODIFIED, None, &etag, Vec::new()));
-        }
-        if let Some((mime, bytes)) = dir.as_deref().and_then(|dir| kept_picture(dir, &key)) {
-            return Ok(picture(StatusCode::OK, Some(mime), &etag, bytes));
-        }
-        match made(providers, &item, &origin, edge) {
-            Ok(image) => {
-                let bytes = image.bytes.0;
-                if let Some(dir) = dir.as_deref() {
-                    let extension = if image.mime == "image/png" {
-                        "png"
-                    } else {
-                        "jpg"
-                    };
-                    // A picture not kept is made again next time.
-                    let _ = keep(&kept(dir, &key, extension), &bytes);
-                }
-                Ok(picture(StatusCode::OK, Some(&image.mime), &etag, bytes))
-            }
-            Err(e) => {
-                if matches!(origin, Origin::Type)
-                    && e.status != Status::GUATIAO_ERR_BUSY
-                    && let Some(dir) = dir.as_deref()
-                {
-                    let _ = keep(&failed_mark(dir, &item), b"");
-                }
-                Err(ApiError::NotFound(format!("a {role} of item {id}: {e}")))
+        let mut why = lacks();
+        for (item, origin) in tries {
+            match answer(
+                providers,
+                dir.as_deref(),
+                &headers,
+                &item,
+                &role,
+                edge,
+                &origin,
+            ) {
+                Ok(found) => return Ok(found),
+                Err(e) => why = ApiError::NotFound(format!("a {role} of item {id}: {e}")),
             }
         }
+        Err(why)
     })
     .await
+}
+
+/// The picture of `item` in `role` made from `origin`: 304 when the client has it, the one kept, or one made now and
+/// kept. A thumbnail its type cannot make is marked, unless it was only busy.
+fn answer(
+    providers: &Providers,
+    dir: Option<&Path>,
+    headers: &HeaderMap,
+    item: &Item,
+    role: &str,
+    edge: u32,
+    origin: &Origin,
+) -> Result<Response, ProviderError> {
+    let key = key(item, role, edge, origin);
+    let etag = format!("\"{key}\"");
+    if matches(headers, &etag) {
+        return Ok(picture(StatusCode::NOT_MODIFIED, None, &etag, Vec::new()));
+    }
+    if let Some((mime, bytes)) = dir.and_then(|dir| kept_picture(dir, &key)) {
+        return Ok(picture(StatusCode::OK, Some(mime), &etag, bytes));
+    }
+    match made(providers, item, origin, edge) {
+        Ok(image) => {
+            let bytes = image.bytes.0;
+            if let Some(dir) = dir {
+                let extension = if image.mime == "image/png" {
+                    "png"
+                } else {
+                    "jpg"
+                };
+                // A picture not kept is made again next time.
+                let _ = keep(&kept(dir, &key, extension), &bytes);
+            }
+            Ok(picture(StatusCode::OK, Some(&image.mime), &etag, bytes))
+        }
+        Err(e) => {
+            if matches!(origin, Origin::Type)
+                && e.status != Status::GUATIAO_ERR_BUSY
+                && let Some(dir) = dir
+            {
+                let _ = keep(&failed_mark(dir, item), b"");
+            }
+            Err(e)
+        }
+    }
 }

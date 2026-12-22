@@ -207,3 +207,22 @@ fn a_thumbnail_its_type_cannot_make_is_marked_and_no_longer_listed() {
     assert!(roles(&listed(&lab, "song.mp3")).is_empty());
     assert_eq!(lab.get(&artwork_path(&song, "thumb", None)).status, 404);
 }
+
+#[test]
+fn a_container_shows_the_first_of_its_members_that_can_be_drawn() {
+    let lab = Lab::with(
+        "artwork-stack",
+        &[
+            (
+                "shot.heic",
+                b"\0\0\0\x18ftypheic\0\0\0\0mif1heic not a picture",
+            ),
+            ("shot.jpg", &picture(400, 200, image::ImageFormat::Jpeg)),
+        ],
+    );
+    let stack = lab.get("/api/v1/items?q=kind:photo_stack").json()["items"][0].clone();
+    assert_eq!(roles(&stack), ["thumb"], "{stack}");
+    let answer = lab.get(&artwork_path(&stack, "thumb", Some(128)));
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    assert_eq!(size(&answer), (128, 64));
+}
