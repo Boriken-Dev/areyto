@@ -153,6 +153,22 @@ fn a_container_has_its_members_and_the_top_of_the_catalog_leaves_them_out() {
 }
 
 #[test]
+fn a_library_term_holds_that_librarys_items_alone() {
+    let src = source(&FILES);
+    let mut s = store();
+    run_scan(&mut s, &providers(&src), &library());
+    let of = |id: &str| {
+        let q = Query {
+            all: vec![Term::new(field::LIBRARY, op::EQ, id)],
+            ..Query::default()
+        };
+        s.query(&q).expect("a query").ids.len()
+    };
+    assert_eq!(of(&library().id), s.query(&Query::default()).expect("all").ids.len());
+    assert_eq!(of("another"), 0);
+}
+
+#[test]
 fn an_unchanged_rescan_recognises_nothing() {
     let src = source(&FILES);
     let mut providers = areyto_core::registry::Providers::default();

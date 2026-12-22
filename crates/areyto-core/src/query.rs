@@ -66,6 +66,8 @@ pub mod field {
     /// The id of the item it is in, a container or a whole: `parent exists` matches members and parts, a `not` of it
     /// the top of the catalog.
     pub const PARENT: &str = "parent";
+    /// The id of the library it belongs to: `library:<id>` holds one library's items.
+    pub const LIBRARY: &str = "library";
     /// Any text value.
     pub const ANY_TEXT: &str = "*";
     /// A time of any reason.

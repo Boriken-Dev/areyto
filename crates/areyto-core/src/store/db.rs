@@ -935,6 +935,7 @@ fn item_column(term: &Term) -> Option<&'static str> {
         field::STRUCTURE => Some(column::STRUCTURE),
         field::PART => Some(column::PART_LAYER),
         field::PARENT => Some("parent"),
+        field::LIBRARY => Some("library"),
         _ => None,
     }
 }
