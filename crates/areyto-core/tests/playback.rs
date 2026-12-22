@@ -214,10 +214,13 @@ fn codecs_and_formats_are_matched_by_table() {
     }
 }
 
+/// A row of the table: what it is, the item, what is asked, and the choices expected as (how, format, taken).
+type Row = (&'static str, Item, PlaybackAsk, Vec<(String, String, bool)>);
+
 #[test]
 fn the_original_is_always_a_choice_and_what_fits_comes_first() {
     let browser = takes(&BROWSER);
-    let table: Vec<(&str, Item, PlaybackAsk, Vec<(String, String, bool)>)> = vec![
+    let table: Vec<Row> = vec![
         (
             "a Matroska film with AC-3 sound: nothing taken",
             film(),

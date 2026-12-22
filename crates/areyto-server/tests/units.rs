@@ -1,8 +1,11 @@
 //! Units and members for a browser: a comic's page as a picture an `<img>` draws, a book's section in a frame with
 //! its relative links working, by the sign-in cookie or the item's ticket alone, and nothing that runs a script.
 
+extern crate alloc;
+
 mod support;
 
+use alloc::sync::Arc;
 use std::io::{Cursor, Write as _};
 
 use areyto_server::config;
@@ -321,7 +324,7 @@ fn the_site_may_frame_the_node_and_play_its_streams_and_buffers() {
     let site = support::Folder::new("units-site-files");
     site.file("index.html", b"<html></html>");
     let server = areyto_server::api::Running::start_with_site(
-        std::sync::Arc::clone(&lab.node),
+        Arc::clone(&lab.node),
         "127.0.0.1:0",
         Some(site.0.clone()),
     )
