@@ -10,7 +10,7 @@ type of its own. The full reference, with every signature and model, is the
 | kind | what it is | required slots |
 | --- | --- | --- |
 | `areyto_content_type` | what an item is: its item kinds and their shape, recognising entries by name, its icon | `describe`, `recognise`, `icon` |
-| `areyto_metadata` | reading and writing what is said about an item, at one location: embedded, a sidecar, extended attributes, online | `describe`, `find`, `read` |
+| `areyto_metadata` | reading and writing what is said about an item, at one location: embedded, a sidecar, extended attributes, another catalog (remote), online | `describe`, `find`, `read` |
 | `areyto_source` | where bytes live: a disk, an object store, a share, another server | `describe`, `list`, `open` |
 | `areyto_vocabulary` | the terms a facet takes, when several types share them or there are too many to describe | `describe`, `terms` |
 | `areyto_enricher` | facets added as a job: labels, faces, text, protocols, places | `describe`, `enrich` |

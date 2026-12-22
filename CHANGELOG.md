@@ -257,6 +257,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   full-screen player whose bars a tap in the middle toggles, a still view that steps through its set and retries a
   picture that failed. Reaching the end counts an item played; every saved place records when it was last played.
   Layout choices outlast a reload in the browser's local storage.
+- Lookups: a metadata provider at location `online` or `remote` is asked by jobs off the scan, not inside it
+  (`areyto_core::lookup`). Each provider's jobs are claimed only by a node asking its service, at the pace it states
+  (`MetadataInfo::pace`); a service asking to wait (`429`, `503`, `Retry-After`) is waited out, a failure retried
+  after 1 min, 10 min, 1 h and 6 h, then given up. A match at or above `auto_accept` is linked, read and merged as a
+  paired record (titles and the item's `art` included); one below waits as `pending` with its candidates. A match is
+  kept with the provider's `reader_version`: a linked item is read again by its key, never searched again, unless a
+  newer reader or a person asks. Containers are looked up before their members, and members that found nothing are
+  asked again when their container links.
+- Choosing a match: `GET /api/v1/items/{id}/matches` answers each lookup's link with its candidates; `POST` with
+  `provider` and one of `key`, `none` or `again` picks a candidate, declines them all (the provider's record is
+  cleared and the name's title comes back) or searches again; it needs `edit_metadata`. A candidate's picture is at
+  `…/matches/{provider}/candidates/{n}/picture?edge=N`. `GET /api/v1/notices` lists what providers' terms ask to be
+  shown.
+- The item detail answers `people` (the most preferred record naming any) and `notices` (those of the providers its
+  records came from). An item with no backdrop shows its nearest container's (an episode its series').
+- `GroupKey::within` (`Outer`): the group a group sits in. The video type puts a season in its series, so episodes
+  are in a season container inside a series container, each looked up and pictured on its own.
+- The app shows a `still` (an episode's frame from a catalog) on wide cards and behind a page with no backdrop.
+- `areyto-metadata-emby`: an Emby or Jellyfin server as a source of what it knows of the same files, matched by file
+  through path pairs it can discover, with people, ratings, ids and pictures fetched at the size asked; it only reads,
+  and its key is read from a file only its owner may read.
+- `areyto-metadata-tmdb`: films and series from TMDB by their ids, else by name and year scored as Jellyfin does
+  (exact title or original title, first words, a year apart at most), seasons and episodes through their series'
+  match, pictures by reference; off until a key file is set, and carrying TMDB's notice.
+- `areyto_kit::web` (feature `web`): an HTTPS client for a provider's service: the system's trust, a CA file, or one
+  certificate pinned by its SHA-256 (names and dates not asked); no redirect followed; a key sent only in headers and
+  never shown; `Retry-After` read; `read_private` for key files.
+- `MetadataInfo::pace` and `notices`; `Candidate::artwork`; `ItemRef` carries `title`, `year`, `ids`, `indexes`,
+  `parents` and `members` for a lookup; `ArtRef::edge`, the size a picture is asked at; `names::art::STILL`;
+  `error::busy_for` and `retry_after`.
+- The app: an item's page shows its people, its rating and age rating among its facts, the notices its metadata
+  carries, and a lookup's waiting candidates with their year and picture, to pick one or none of them (with the right
+  to change metadata); a match made can be searched again.
 
 - Chapters in the API: `GET /api/v1/items/{ref}` answers `chapters` (each a title and the `time` or `units` slice it
   spans); `POST /api/v1/items/{ref}/parts` makes a person's part from a run of chapters (`first`, `last`) or a
@@ -424,6 +457,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - `areyto-server`: `[database] location` is read as a coqui-db location, a relative file taken from the configuration
   file's folder rather than the state directory (`path` stays in the state directory); `Loaded::catalog()` answers a
   `Location` or a `ConfigError`, `Catalog` is gone, and `serve` shares a catalog by `DbStore::listens()`.
+- Breaking: `MetaLink` has `version` and `candidates` and is no longer `Eq`; `Job` has `not_before`; `Node` has
+  `services` and `Needs` has `service` (a job naming a service is claimed only by a node asking it, and a node asking
+  one takes only those); the catalog's schema is version 10.
+- The default metadata profile ranks `remote` (a catalog that already paired the item) before `online`.
+- Pairing at scan asks only providers at `embedded`, `sidecar` and `xattr`; `online` and `remote` are asked by lookups.
+- An artwork request passes its edge to the provider (`ArtRef::edge`), and a container with no source has its
+  pictures fetched from a provider that needs none.
 
 - **Breaking** (a minor version, before 1.0): chapters are navigation inside an item, not entries of the catalog. A
   video's, an M4B's and an EPUB's chapters are the shape's table of contents instead of parts; `TocEntry` gained

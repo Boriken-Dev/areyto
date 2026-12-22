@@ -62,6 +62,13 @@ its kind shows first, the overview, then Play (Resume when begun). Its chapters 
 parts (tracks, episodes, issues) a list, and every facet value is listed with where it came from. "Make an entry" picks
 the first and last of a run of chapters and a name, and makes the person an entry spanning them.
 
+Its facts include the audience's rating and the age rating when its metadata gives them, and the people its metadata
+names (cast with whom they played, directors, writers) are a strip under the overview. An item with no backdrop of its
+own shows its container's: an episode its series'. When a lookup found several things the item may be and none sure
+enough, "Is this it?" shows them with their year and picture; a person who may change metadata picks one, or says
+none of these. A match already made says so at the foot of the page, with a search again. What a service's terms ask
+to be shown with what it says is at the foot too.
+
 A container's page shows its members as cards, and its Play starts the first member not finished (else the first). A
 container of pictures opens straight to their grid. When nothing here can play an item, its page says what it is and
 why in one line, and has no Play.

@@ -48,7 +48,8 @@ folder, and a location is printed with its password hidden.
 
 - **`web`** serves the HTTP API, the event stream and the health routes, and runs the scans it is asked for.
 - **`worker`** claims queued jobs (hashes, enrichers) and runs them on this host's `[node] devices`, asking again
-  every `[worker] idle_s` seconds (default 5) when none is left. Idle-priority jobs wait for the compute profile's
+  every `[worker] idle_s` seconds (default 5) when none is left. It also runs the lookups of the metadata providers
+  that reach a service or another catalog, each at its own pace ([Metadata from other catalogs](metadata.md)). Idle-priority jobs wait for the compute profile's
   idle hours, counted in UTC.
 
 The default is both. A process with neither is refused. A scan in a process without `worker` enters its items and
