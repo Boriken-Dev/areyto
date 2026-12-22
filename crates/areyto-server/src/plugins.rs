@@ -14,7 +14,7 @@ use areyto_api::guatiao::library::{
 };
 use areyto_api::guatiao::{FromValue, Map, Schema, ToValue, Value};
 use areyto_api::{
-    ContentType, Enricher, Geocoder, Metadata, PlayTarget, Source, Tiles, Vocabulary,
+    ContentType, Converter, Enricher, Geocoder, Metadata, PlayTarget, Source, Tiles, Vocabulary,
 };
 use areyto_core::registry::Providers;
 
@@ -162,6 +162,7 @@ impl PluginHost {
         }
         any_builds!(
             dyn ContentType,
+            dyn Converter,
             dyn Metadata,
             dyn Enricher,
             dyn Geocoder,
@@ -283,6 +284,10 @@ impl PluginHost {
                         .build::<dyn PlayTarget>(id, config)
                         .map_err(|e| e.to_string())
                         .and_then(|p| out.providers.add_target(p).map_err(|e| e.to_string())),
+                    "areyto_converter" => self
+                        .build::<dyn Converter>(id, config)
+                        .map_err(|e| e.to_string())
+                        .and_then(|p| out.providers.add_converter(p).map_err(|e| e.to_string())),
                     "areyto_tiles" => self
                         .build::<dyn Tiles>(id, config)
                         .map(|p| out.tiles.push((id.to_string(), p)))

@@ -108,6 +108,37 @@ pub mod track {
     pub const EVENTS: &str = "events";
 }
 
+/// Keys of a [`Track`]'s `detail` that more than one extension writes and the core reads.
+pub mod detail {
+    /// Its language, a BCP 47 tag.
+    pub const LANGUAGE: &str = "language";
+    /// Its name, as the file gives it.
+    pub const NAME: &str = "name";
+    /// Whether it is played unless another is chosen.
+    pub const DEFAULT: &str = "default";
+    /// A picture's width in pixels.
+    pub const WIDTH: &str = "width";
+    /// A picture's height in pixels.
+    pub const HEIGHT: &str = "height";
+    /// A picture's frames a second.
+    pub const FRAME_RATE: &str = "frame_rate";
+    /// Whether a picture is interlaced.
+    pub const INTERLACED: &str = "interlaced";
+    /// Bits per sample of a picture or a sound.
+    pub const BIT_DEPTH: &str = "bit_depth";
+    /// Sound channels.
+    pub const CHANNELS: &str = "channels";
+    /// Sound samples a second.
+    pub const SAMPLE_RATE: &str = "sample_rate";
+    /// The codec as a `codecs` parameter names it (RFC 6381): `avc1.640028`, `hvc1.2.4.L153.B0`, `mp4a.40.2`,
+    /// `ac-3`, `opus`.
+    pub const CODECS: &str = "codecs";
+    /// The codec's profile, as its specification names it: `High`, `Main 10`, `LC`.
+    pub const PROFILE: &str = "profile";
+    /// The codec's level, as its specification writes it: `4.0`, `5.1`.
+    pub const LEVEL: &str = "level";
+}
+
 /// The clock a stream runs on.
 pub mod clock {
     /// Its own media time, from zero.

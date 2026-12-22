@@ -220,7 +220,23 @@ fn mp4_chaptered(media: usize, chapters: &[(u64, &str)]) -> Vec<u8> {
             sample_size: 16,
             sample_rate: FixedPoint::from(48_000),
         },
-        esds: Esds::default(),
+        // AAC LC, 48 kHz, stereo.
+        esds: Esds {
+            es_desc: mp4_atom::esds::EsDescriptor {
+                dec_config: mp4_atom::esds::DecoderConfig {
+                    object_type_indication: 0x40,
+                    stream_type: 5,
+                    dec_specific: Some(mp4_atom::esds::DecoderSpecific {
+                        profile: 2,
+                        freq_index: 3,
+                        chan_conf: 2,
+                        raw: Vec::new(),
+                    }),
+                    ..mp4_atom::esds::DecoderConfig::default()
+                },
+                ..mp4_atom::esds::EsDescriptor::default()
+            },
+        },
         btrt: None,
         taic: None,
     });
@@ -712,4 +728,280 @@ fn a_video_is_cut_by_time_and_no_chapter_kind_is_declared() {
         let refused = check(kind, selector).expect_err("refused");
         assert_eq!(refused.status, Status::GUATIAO_ERR_BAD_VALUE);
     }
+}
+
+/// A Matroska file holding `tracks`, as [`track`] writes them.
+fn mkv_of(tracks: &[Vec<u8>]) -> Vec<u8> {
+    let header = el(
+        &[0x1a, 0x45, 0xdf, 0xa3],
+        &[
+            uint(&[0x42, 0x86], 1),
+            uint(&[0x42, 0xf7], 1),
+            uint(&[0x42, 0xf2], 4),
+            uint(&[0x42, 0xf3], 8),
+            text(&[0x42, 0x82], "matroska"),
+            uint(&[0x42, 0x87], 4),
+            uint(&[0x42, 0x85], 2),
+        ]
+        .concat(),
+    );
+    let info = el(
+        &[0x15, 0x49, 0xa9, 0x66],
+        &[
+            uint(&[0x2a, 0xd7, 0xb1], 1_000_000),
+            float(&[0x44, 0x89], 1000.0),
+            text(&[0x4d, 0x80], "test"),
+            text(&[0x57, 0x41], "test"),
+        ]
+        .concat(),
+    );
+    let tracks = el(&[0x16, 0x54, 0xae, 0x6b], &tracks.concat());
+    let cluster = el(&[0x1f, 0x43, 0xb6, 0x75], &uint(&[0xe7], 0));
+    [
+        header,
+        el(&[0x18, 0x53, 0x80, 0x67], &[info, tracks, cluster].concat()),
+    ]
+    .concat()
+}
+
+/// An `avcC` body: one parameter set of each kind, then, for a high profile, the bit depth.
+fn avcc(profile: u8, level: u8, depth: u8) -> Vec<u8> {
+    vec![
+        1,
+        profile,
+        0,
+        level,
+        0xff,
+        0xe1,
+        0,
+        2,
+        0x67,
+        profile,
+        1,
+        0,
+        1,
+        0x68,
+        0xfc | 1,
+        0xf8 | (depth - 8),
+        0xf8,
+        0,
+    ]
+}
+
+/// An `hvcC` body for Main 10, level 5.1, holding its parameter sets or not.
+fn hvcc(with_sets: bool) -> Vec<u8> {
+    let mut out = vec![
+        1,
+        0x02,
+        0x20,
+        0,
+        0,
+        0,
+        0xb0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        153,
+        0xf0,
+        0,
+        0xfc,
+        0xfd,
+        0xf8 | 2,
+        0xf8 | 2,
+        0,
+        0,
+        0x0f,
+    ];
+    if with_sets {
+        out.push(3);
+        for kind in [32_u8, 33, 34] {
+            out.extend([0x80 | kind, 0, 1, 0, 1, 0x40]);
+        }
+    } else {
+        out.push(0);
+    }
+    out
+}
+
+fn detail_text(detail: &areyto_api::guatiao::Map, key: &str) -> Option<String> {
+    detail.get(key).and_then(|v| String::from_value(v).ok())
+}
+
+#[test]
+fn codec_private_data_reads_as_the_codec_strings_a_client_compares() {
+    use areyto_content_video::codecs;
+    let high = codecs::avc_config(&avcc(100, 40, 8)).expect("avcC");
+    assert_eq!(high.codecs.as_deref(), Some("avc1.640028"));
+    assert_eq!(high.profile.as_deref(), Some("High"));
+    assert_eq!(high.level.as_deref(), Some("4.0"));
+    assert_eq!(high.bit_depth, Some(8));
+    let ten = codecs::avc_config(&avcc(110, 51, 10)).expect("avcC");
+    assert_eq!(ten.codecs.as_deref(), Some("avc1.6e0033"));
+    assert_eq!(
+        (ten.profile.as_deref(), ten.bit_depth),
+        (Some("High 10"), Some(10))
+    );
+
+    let held = codecs::hevc_config(&hvcc(true)).expect("hvcC");
+    assert_eq!(held.codecs.as_deref(), Some("hvc1.2.4.L153.B0"));
+    assert_eq!(held.profile.as_deref(), Some("Main 10"));
+    assert_eq!(
+        (held.level.as_deref(), held.bit_depth),
+        (Some("5.1"), Some(10))
+    );
+    let in_band = codecs::hevc_config(&hvcc(false)).expect("hvcC");
+    assert_eq!(in_band.codecs.as_deref(), Some("hev1.2.4.L153.B0"));
+
+    let av1 = codecs::av1_config(&[0x81, 0x08, 0x40, 0]).expect("av1C");
+    assert_eq!(av1.codecs.as_deref(), Some("av01.0.08M.10"));
+    let vp9 = codecs::vp9_private(Some(&[1, 1, 2, 2, 1, 31, 3, 1, 10]));
+    assert_eq!(vp9.codecs.as_deref(), Some("vp09.02.31.10"));
+
+    let mut sequence = vec![0, 0, 1, 0xb3, 0x2d, 0x01, 0xe0, 0x24];
+    sequence.extend([0, 0, 1, 0xb5, 0x14, 0x80, 0x00, 0x01]);
+    let mpeg2 = codecs::mpeg2_private(Some(&sequence));
+    assert_eq!(mpeg2.interlaced, Some(true));
+    assert_eq!(
+        (mpeg2.profile.as_deref(), mpeg2.level.as_deref()),
+        (Some("Main"), Some("Main"))
+    );
+    sequence[13] = 0x88;
+    assert_eq!(
+        codecs::mpeg2_private(Some(&sequence)).interlaced,
+        Some(false)
+    );
+
+    let mut bitmap = vec![0_u8; 40];
+    bitmap[16..20].copy_from_slice(b"WVC1");
+    let vc1 = codecs::bitmap_info(Some(&bitmap));
+    assert_eq!(
+        (vc1.name.as_str(), vc1.codecs.as_deref()),
+        ("vc1", Some("vc-1"))
+    );
+    assert_eq!(vc1.tag.as_deref(), Some("WVC1"));
+
+    let mut wave = vec![0_u8; 18];
+    wave[..2].copy_from_slice(&0x2000_u16.to_le_bytes());
+    let ac3 = codecs::wave_format(Some(&wave));
+    assert_eq!(
+        (ac3.name.as_str(), ac3.codecs.as_deref()),
+        ("ac3", Some("ac-3"))
+    );
+    let mut extensible = vec![0_u8; 40];
+    extensible[..2].copy_from_slice(&0xfffe_u16.to_le_bytes());
+    extensible[14..16].copy_from_slice(&24_u16.to_le_bytes());
+    extensible[24..26].copy_from_slice(&1_u16.to_le_bytes());
+    let pcm = codecs::wave_format(Some(&extensible));
+    assert_eq!((pcm.name.as_str(), pcm.bit_depth), ("pcm", Some(24)));
+
+    assert_eq!(
+        codecs::aac_config(Some(&[0x12, 0x10]), "A_AAC")
+            .codecs
+            .as_deref(),
+        Some("mp4a.40.2")
+    );
+    assert_eq!(
+        codecs::aac_config(Some(&[0x2b, 0x92]), "A_AAC")
+            .codecs
+            .as_deref(),
+        Some("mp4a.40.5")
+    );
+    assert_eq!(
+        codecs::aac_config(None, "A_AAC/MPEG4/LC").codecs.as_deref(),
+        Some("mp4a.40.2")
+    );
+    assert_eq!(
+        codecs::matroska("A_DTS", None).codecs.as_deref(),
+        Some("dtsc")
+    );
+    assert_eq!(
+        codecs::matroska("A_TRUEHD", None).codecs.as_deref(),
+        Some("mlpa")
+    );
+}
+
+#[test]
+fn a_matroska_probe_names_each_track_s_codec_and_an_interlaced_picture() {
+    let video = el(
+        &[0xe0],
+        &[uint(&[0xb0], 1920), uint(&[0xba], 1080), uint(&[0x9a], 1)].concat(),
+    );
+    let mut bitmap = vec![0_u8; 40];
+    bitmap[16..20].copy_from_slice(b"WVC1");
+    let mut wave = vec![0_u8; 18];
+    wave[..2].copy_from_slice(&0x2001_u16.to_le_bytes());
+    let bytes = mkv_of(&[
+        track(
+            1,
+            1,
+            "V_MPEG4/ISO/AVC",
+            &[
+                el(&[0x63, 0xa2], &avcc(100, 40, 8)),
+                uint(&[0x23, 0xe3, 0x83], 41_708_333),
+                video,
+            ],
+        ),
+        track(2, 2, "A_AC3", &[]),
+        track(3, 1, "V_MS/VFW/FOURCC", &[el(&[0x63, 0xa2], &bitmap)]),
+        track(4, 2, "A_MS/ACM", &[el(&[0x63, 0xa2], &wave)]),
+    ]);
+    let probed = Video.probe(&mut MockStream::new(bytes)).unwrap();
+    let shape = probed.shape.expect("a shape");
+    let tracks = &shape.stream.as_ref().expect("a stream").tracks;
+    let codecs: Vec<(Option<String>, Option<String>)> = tracks
+        .iter()
+        .map(|t| (t.codec.clone(), detail_text(&t.detail, "codecs")))
+        .collect();
+    assert_eq!(
+        codecs,
+        [
+            (Some("h264".into()), Some("avc1.640028".into())),
+            (Some("ac3".into()), Some("ac-3".into())),
+            (Some("vc1".into()), Some("vc-1".into())),
+            (Some("dts".into()), Some("dtsc".into())),
+        ]
+    );
+    let picture = &tracks[0].detail;
+    assert_eq!(detail_text(picture, "profile").as_deref(), Some("High"));
+    assert_eq!(detail_text(picture, "level").as_deref(), Some("4.0"));
+    assert_eq!(
+        picture
+            .get("bit_depth")
+            .and_then(|v| u64::from_value(v).ok()),
+        Some(8)
+    );
+    assert_eq!(
+        picture
+            .get("interlaced")
+            .and_then(|v| bool::from_value(v).ok()),
+        Some(true)
+    );
+    let rate = picture
+        .get("frame_rate")
+        .and_then(|v| f64::from_value(v).ok())
+        .expect("a rate");
+    assert!((rate - 23.976).abs() < 0.001, "{rate}");
+    assert_eq!(
+        detail_text(&tracks[2].detail, "tag").as_deref(),
+        Some("WVC1")
+    );
+    assert_eq!(Video.describe().unwrap().reader_version, Some(4));
+}
+
+#[test]
+fn an_mp4_probe_names_its_aac_profile() {
+    let probed = Video.probe(&mut MockStream::new(mp4(0))).unwrap();
+    let shape = probed.shape.expect("a shape");
+    let tracks = &shape.stream.as_ref().expect("a stream").tracks;
+    let codecs: Vec<Option<String>> = tracks
+        .iter()
+        .map(|t| detail_text(&t.detail, "codecs"))
+        .collect();
+    assert_eq!(codecs[1].as_deref(), Some("mp4a.40.2"), "{codecs:?}");
+    assert!(
+        codecs[0].as_deref().is_some_and(|c| c.starts_with("hvc1.")),
+        "{codecs:?}"
+    );
 }

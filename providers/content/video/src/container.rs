@@ -7,10 +7,12 @@ use std::io::{Read, Seek, SeekFrom};
 use areyto_api::error;
 use areyto_api::formats;
 use areyto_api::guatiao::library::ProviderError;
-use areyto_api::guatiao::{Map, ToValue};
+use areyto_api::guatiao::{Map, Number, ToValue};
 use areyto_api::shape::{self, Track};
 use areyto_kit::from_io;
-use matroska_demuxer::{MatroskaFile, TrackType};
+use matroska_demuxer::{FlagInterlaced, MatroskaFile, TrackType};
+
+use crate::codecs::{self, HevcConfig};
 use mp4_atom::{Atom, Codec, Header, Moov, ReadAtom, ReadFrom};
 
 /// The largest `moov` box read: a movie's index of samples, held in memory while it is read.
@@ -130,38 +132,6 @@ fn language(detail: &mut Map, language: Option<&str>) {
     }
 }
 
-/// A Matroska codec id as a short codec name; an unknown id lowercased.
-fn matroska_codec(id: &str) -> String {
-    let known = [
-        ("V_MPEG4/ISO/AVC", "h264"),
-        ("V_MPEGH/ISO/HEVC", "hevc"),
-        ("V_AV1", "av1"),
-        ("V_VP8", "vp8"),
-        ("V_VP9", "vp9"),
-        ("V_MPEG2", "mpeg2"),
-        ("V_MPEG4/ISO/ASP", "mpeg4"),
-        ("A_AAC", "aac"),
-        ("A_OPUS", "opus"),
-        ("A_VORBIS", "vorbis"),
-        ("A_FLAC", "flac"),
-        ("A_AC3", "ac3"),
-        ("A_EAC3", "eac3"),
-        ("A_DTS", "dts"),
-        ("A_TRUEHD", "truehd"),
-        ("A_MPEG/L3", "mp3"),
-        ("S_TEXT/UTF8", "subrip"),
-        ("S_TEXT/ASS", "ass"),
-        ("S_TEXT/SSA", "ssa"),
-        ("S_TEXT/WEBVTT", "webvtt"),
-        ("S_HDMV/PGS", "pgs"),
-        ("S_VOBSUB", "vobsub"),
-    ];
-    known
-        .iter()
-        .find(|(k, _)| id == *k || id.starts_with(&format!("{k}/")))
-        .map_or_else(|| id.to_ascii_lowercase(), |(_, v)| (*v).to_string())
-}
-
 fn demux_error(e: matroska_demuxer::DemuxError) -> ProviderError {
     match e {
         matroska_demuxer::DemuxError::IoError(io) => from_io(&io),
@@ -214,21 +184,33 @@ pub fn matroska<R: Read + Seek>(reader: R) -> Result<Streams, ProviderError> {
         }
         detail.set("default", entry.flag_default());
         detail.set("forced", entry.flag_forced());
+        let mut codec = codecs::matroska(entry.codec_id(), entry.codec_private());
         if let Some(video) = entry.video() {
             let size = (video.pixel_width().get(), video.pixel_height().get());
             detail.set("width", size.0);
             detail.set("height", size.1);
             streams.size = streams.size.or(Some(size));
+            codec.interlaced = match video.flag_interlaced() {
+                FlagInterlaced::Interlaced => Some(true),
+                FlagInterlaced::Progressive => Some(false),
+                FlagInterlaced::Unknown => codec.interlaced,
+            };
+            if let Some(per_frame) = entry.default_duration() {
+                let rate = 1e9 / per_frame.get() as f64;
+                // Frames a second to a thousandth: 23.976, not 23.976023976.
+                if let Ok(rate) = Number::new(&((rate * 1000.0).round() / 1000.0).to_string()) {
+                    detail.set(shape::detail::FRAME_RATE, rate);
+                }
+            }
         }
+        codec.fill(&mut detail);
         if let Some(audio) = entry.audio() {
             detail.set("channels", audio.channels().get());
             if let Ok(rate) = audio.sampling_frequency().to_value() {
                 detail.set("sample_rate", rate);
             }
         }
-        streams
-            .tracks
-            .push(track(kind, Some(&matroska_codec(entry.codec_id())), detail));
+        streams.tracks.push(track(kind, Some(&codec.name), detail));
     }
     Ok(streams)
 }
@@ -257,6 +239,91 @@ fn mp4_codec(codec: &Codec) -> Option<&'static str> {
         Codec::Eac3(_) => "eac3",
         Codec::Tx3g(_) => "tx3g",
         Codec::Wvtt(_) => "webvtt",
+        _ => return None,
+    })
+}
+
+/// What an MP4 sample entry says of its codec exactly; `None` for one this does not read.
+fn mp4_detail(codec: &Codec) -> Option<codecs::Codec> {
+    let hevc = |hvcc: &mp4_atom::Hvcc, entry: &str| {
+        let config = HevcConfig {
+            profile_space: hvcc.general_profile_space,
+            high_tier: hvcc.general_tier_flag,
+            profile: hvcc.general_profile_idc,
+            compatibility: hvcc.general_profile_compatibility_flags,
+            constraints: hvcc.general_constraint_indicator_flags,
+            level: hvcc.general_level_idc,
+            bit_depth: hvcc.bit_depth_luma_minus8 + 8,
+            holds_parameter_sets: true,
+        };
+        codecs::hevc(&config, Some(entry))
+    };
+    let interlaced = |fiel: &Option<mp4_atom::Fiel>| fiel.as_ref().map(|f| f.field_count == 2);
+    Some(match codec {
+        Codec::Avc1(v) => {
+            let c = &v.avcc;
+            let depth = c.ext.as_ref().map(|e| e.bit_depth_luma);
+            codecs::Codec {
+                interlaced: interlaced(&v.fiel),
+                ..codecs::avc(
+                    "avc1",
+                    c.avc_profile_indication,
+                    c.profile_compatibility,
+                    c.avc_level_indication,
+                    depth,
+                )
+            }
+        }
+        Codec::Avc3(v) => {
+            let c = &v.avcc;
+            let depth = c.ext.as_ref().map(|e| e.bit_depth_luma);
+            codecs::Codec {
+                interlaced: interlaced(&v.fiel),
+                ..codecs::avc(
+                    "avc3",
+                    c.avc_profile_indication,
+                    c.profile_compatibility,
+                    c.avc_level_indication,
+                    depth,
+                )
+            }
+        }
+        Codec::Hvc1(v) => codecs::Codec {
+            interlaced: interlaced(&v.fiel),
+            ..hevc(&v.hvcc, "hvc1")
+        },
+        Codec::Hev1(v) => codecs::Codec {
+            interlaced: interlaced(&v.fiel),
+            ..hevc(&v.hvcc, "hev1")
+        },
+        Codec::Av01(v) => {
+            let c = &v.av1c;
+            codecs::av1(
+                c.seq_profile,
+                c.seq_level_idx_0,
+                c.seq_tier_0,
+                c.high_bitdepth,
+                c.twelve_bit,
+            )
+        }
+        Codec::Vp09(v) => codecs::vp9(v.vpcc.profile, v.vpcc.level, v.vpcc.bit_depth),
+        Codec::Mp4a(a) => {
+            let config = &a.esds.es_desc.dec_config;
+            match config.object_type_indication {
+                0x40 | 0x66..=0x68 => match &config.dec_specific {
+                    Some(specific) if specific.profile > 0 => codecs::aac(specific.profile),
+                    _ => codecs::aac(2),
+                },
+                0x69 | 0x6b => codecs::matroska("A_MPEG/L3", None),
+                _ => return None,
+            }
+        }
+        Codec::Mp3(_) => codecs::matroska("A_MPEG/L3", None),
+        Codec::Opus(_) => codecs::matroska("A_OPUS", None),
+        Codec::Flac(_) => codecs::matroska("A_FLAC", None),
+        Codec::Ac3(_) => codecs::matroska("A_AC3", None),
+        Codec::Eac3(_) => codecs::matroska("A_EAC3", None),
+        Codec::Vp08(_) => codecs::matroska("V_VP8", None),
         _ => return None,
     })
 }
@@ -356,6 +423,9 @@ pub fn mp4<R: Read + Seek>(mut reader: R) -> Result<Streams, ProviderError> {
         }
         if let Some(Codec::Mp4a(a)) = entry {
             detail.set("channels", u64::from(a.audio.channel_count));
+        }
+        if let Some(codec) = entry.and_then(mp4_detail) {
+            codec.fill(&mut detail);
         }
         streams
             .tracks

@@ -289,3 +289,26 @@ async fn ticketed_file(
     let Path((id, ticket, path)) = path?;
     member(node, id, Some(ticket), path, asked, headers).await
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{MAX_PATH, plain_path};
+
+    #[test]
+    fn a_member_path_is_relative_and_never_steps_out() {
+        assert!(plain_path("OEBPS/Text/one.xhtml"));
+        for path in [
+            "",
+            "/OEBPS/one.xhtml",
+            "OEBPS/../secret",
+            "..",
+            "OEBPS/./one.xhtml",
+            "OEBPS//one.xhtml",
+            "OEBPS\\one.xhtml",
+            "OEBPS/one\0.xhtml",
+        ] {
+            assert!(!plain_path(path), "{path:?}");
+        }
+        assert!(!plain_path(&"a".repeat(MAX_PATH + 1)));
+    }
+}

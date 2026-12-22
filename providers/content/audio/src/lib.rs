@@ -293,7 +293,7 @@ impl ContentType for Audio {
             name_hints: EXTENSIONS.iter().map(|e| format!("*.{e}")).collect(),
             records: vec![AudioFile::declaration()?],
             // Raised whenever recognising or probing reads a file differently, so the next scan reads its files again.
-            reader_version: Some(3),
+            reader_version: Some(4),
             thumbnails: true,
             ..ContentTypeInfo::default()
         })
@@ -336,6 +336,11 @@ impl ContentType for Audio {
             _ => Vec::new(),
         };
         reader.seek(SeekFrom::Start(0)).map_err(|e| from_io(&e))?;
+        let mut head = [0; 64];
+        let got = read_head(&mut reader, &mut head)?;
+        reader.seek(SeekFrom::Start(0)).map_err(|e| from_io(&e))?;
+        let codec = codec_of(found, &head[..got], &mut reader)?;
+        reader.seek(SeekFrom::Start(0)).map_err(|e| from_io(&e))?;
         let tagged = tagged_of(reader, found, false)?;
         let properties = tagged.properties();
         let duration_ms = u64::try_from(properties.duration().as_millis())
@@ -363,10 +368,16 @@ impl ContentType for Audio {
         }
         let own = OwnRows::of(FILE_RECORD, &[file])
             .map_err(|e| error::bad_value(&format!("a file row: {e:?}")))?;
+        if let Some(depth) = properties.bit_depth() {
+            detail.set(shape::detail::BIT_DEPTH, u64::from(depth));
+        }
+        if let Some((_, Some(codecs))) = &codec {
+            detail.set(shape::detail::CODECS, *codecs);
+        }
         let track = Track {
             kind: shape::track::AUDIO.to_string(),
             format: None,
-            codec: None,
+            codec: codec.map(|(name, _)| name.to_string()),
             detail,
         };
         Ok(Probed {
@@ -433,6 +444,61 @@ fn tagged_of(
         }
         read => read,
     }
+}
+
+/// A track's codec as a short name and as a `codecs` parameter names it (RFC 6381), by its container: an MP4's by
+/// its sample entry, a WAVE's by its format tag (in `head`), the rest by what the container holds.
+fn codec_of(
+    found: Container,
+    head: &[u8],
+    reader: &mut (impl Read + Seek),
+) -> Result<Option<(&'static str, Option<&'static str>)>, ProviderError> {
+    Ok(Some(match found {
+        Container::Flac => ("flac", Some("flac")),
+        Container::Mpeg => ("mp3", Some("mp3")),
+        Container::Vorbis => ("vorbis", Some("vorbis")),
+        Container::Opus => ("opus", Some("opus")),
+        Container::Wav => {
+            let word = |at: usize| {
+                head.get(at..at + 2)
+                    .map(|b| u16::from_le_bytes([b[0], b[1]]))
+            };
+            // `fmt ` is the first chunk a writer puts after `WAVE`; an extensible format names its own.
+            let tag = match (head.get(12..16), word(20)) {
+                (Some(b"fmt "), Some(0xfffe)) => word(44),
+                (Some(b"fmt "), tag) => tag,
+                _ => None,
+            };
+            match tag {
+                Some(1) => ("pcm", Some("1")),
+                Some(3) => ("pcm_float", Some("3")),
+                Some(0x55) => ("mp3", Some("mp3")),
+                _ => return Ok(None),
+            }
+        }
+        Container::Mp4 { .. } => {
+            use lofty::mp4::{AudioObjectType, Mp4Codec, Mp4File};
+            let options = lofty::config::ParseOptions::new().read_cover_art(false);
+            let Ok(file) = Mp4File::read_from(reader, options) else {
+                return Ok(None);
+            };
+            let properties = file.properties();
+            match (properties.codec(), properties.audio_object_type()) {
+                (Some(Mp4Codec::AAC), Some(AudioObjectType::AacMain)) => ("aac", Some("mp4a.40.1")),
+                (Some(Mp4Codec::AAC), Some(AudioObjectType::SpectralBandReplication)) => {
+                    ("aac", Some("mp4a.40.5"))
+                }
+                (Some(Mp4Codec::AAC), Some(AudioObjectType::ParametricStereo)) => {
+                    ("aac", Some("mp4a.40.29"))
+                }
+                (Some(Mp4Codec::AAC), _) => ("aac", Some("mp4a.40.2")),
+                (Some(Mp4Codec::ALAC), _) => ("alac", Some("alac")),
+                (Some(Mp4Codec::MP3), _) => ("mp3", Some("mp3")),
+                (Some(Mp4Codec::FLAC), _) => ("flac", Some("flac")),
+                _ => return Ok(None),
+            }
+        }
+    }))
 }
 
 /// The tags and properties lofty reads from `reader`, as `file_type` or as it guesses, the pictures only when

@@ -55,10 +55,11 @@ mod cookie;
 mod nodes;
 mod parts;
 mod personal;
+mod playback;
 mod records;
 mod sessions;
 mod sign_in;
-mod units;
+pub mod units;
 mod views;
 
 pub use artwork::{DEFAULT_EDGE, EDGES, KEPT_FOR, edge};
@@ -123,6 +124,7 @@ pub fn router_with_site(node: Shared, site: Option<std::path::PathBuf>) -> Route
         .merge(sessions::routes())
         .merge(sign_in::routes())
         .merge(certificates::routes())
+        .merge(playback::routes())
         .route_layer(axum::middleware::from_fn(crate::negotiate::acceptable))
         .route("/api/v1/items/{id}/stream", get(stream))
         .merge(units::routes())

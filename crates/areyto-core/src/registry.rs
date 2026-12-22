@@ -3,13 +3,14 @@
 use alloc::sync::Arc;
 
 use areyto_api::kinds::content_type::ContentTypeInfo;
+use areyto_api::kinds::converter::ConverterInfo;
 use areyto_api::kinds::enricher::EnricherInfo;
 use areyto_api::kinds::geocoder::GeocoderInfo;
 use areyto_api::kinds::metadata::MetadataInfo;
 use areyto_api::kinds::play_target::TargetInfo;
 use areyto_api::kinds::source::SourceInfo;
 use areyto_api::models::Notice;
-use areyto_api::{ContentType, Enricher, Geocoder, Metadata, PlayTarget, Source};
+use areyto_api::{ContentType, Converter, Enricher, Geocoder, Metadata, PlayTarget, Source};
 
 use crate::{Error, Result};
 
@@ -50,6 +51,8 @@ pub struct Providers {
     pub geocoder: Option<Registered<dyn Geocoder, GeocoderInfo>>,
     /// Play targets, in the order added.
     pub targets: Vec<Registered<dyn PlayTarget, TargetInfo>>,
+    /// Converters, in the order added: the conversions a node offers come from their edges.
+    pub converters: Vec<Registered<dyn Converter, ConverterInfo>>,
 }
 
 fn described<I>(
@@ -156,6 +159,24 @@ impl Providers {
             )));
         }
         self.targets.push(Registered {
+            provider,
+            info,
+            priority: 0,
+        });
+        Ok(())
+    }
+
+    /// Adds a converter.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Provider`] when it cannot describe itself; [`Error::Invalid`] when its id is taken.
+    pub fn add_converter(&mut self, provider: Arc<dyn Converter>) -> Result<()> {
+        let info = described("a converter", provider.describe())?;
+        if self.converters.iter().any(|c| c.info.id == info.id) {
+            return Err(Error::Invalid(format!("converter '{}' is taken", info.id)));
+        }
+        self.converters.push(Registered {
             provider,
             info,
             priority: 0,

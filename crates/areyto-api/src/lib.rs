@@ -14,6 +14,7 @@ pub mod models;
 pub mod names;
 pub mod needs;
 pub mod place;
+pub mod playback;
 pub mod selector;
 pub mod shape;
 pub mod time;

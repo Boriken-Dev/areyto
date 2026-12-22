@@ -839,3 +839,38 @@ fn a_file_without_a_picture_has_no_thumbnail() {
             .is_err()
     );
 }
+
+/// A WAVE file of a tenth of a second of silence, 16-bit stereo PCM at 8 kHz.
+fn wav() -> Vec<u8> {
+    let data = vec![0_u8; 3200];
+    let mut out = b"RIFF".to_vec();
+    out.extend_from_slice(&(36 + data.len() as u32).to_le_bytes());
+    out.extend_from_slice(b"WAVEfmt ");
+    out.extend_from_slice(&16_u32.to_le_bytes());
+    for (value, width) in [(1_u32, 2), (2, 2), (8000, 4), (32_000, 4), (4, 2), (16, 2)] {
+        out.extend_from_slice(&value.to_le_bytes()[..width]);
+    }
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    out.extend_from_slice(&data);
+    out
+}
+
+#[test]
+fn the_probe_names_each_file_s_codec() {
+    let codec = |bytes: &[u8]| {
+        let probed = probed(bytes);
+        let shape = probed.shape.expect("a shape");
+        let track = shape.stream.expect("a stream").tracks.remove(0);
+        let codecs = track
+            .detail
+            .get("codecs")
+            .and_then(|v| String::from_value(v).ok());
+        (track.codec, codecs)
+    };
+    let pair = |name: &str, codecs: &str| (Some(name.to_string()), Some(codecs.to_string()));
+    assert_eq!(codec(&mp3_after(&[])), pair("mp3", "mp3"));
+    assert_eq!(codec(&flac(&["TITLE=One"], None)), pair("flac", "flac"));
+    assert_eq!(codec(&wav()), pair("pcm", "1"));
+    assert_eq!(Audio.describe().unwrap().reader_version, Some(4));
+}

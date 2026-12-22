@@ -4,11 +4,13 @@
 //! (`Film Title (2010)`, `Show S01E02`, `Show.1x02`), with a few rules guarding what it gets wrong,
 //! and the result is a kind, a title and year, and positions in a season and series. Subtitles
 //! and further discs beside a video are its parts. Its probe reads the container (Matroska and
-//! WebM, MP4 and QuickTime) for its tracks, codecs, languages and length, and keeps the file's
+//! WebM, MP4 and QuickTime) for its tracks, codecs (exactly, as a client compares them: [`codecs`]),
+//! languages and length, and keeps the file's
 //! format, size and length as a row of its own table ([`VideoFile`]).
 
 #![forbid(unsafe_code)]
 
+pub mod codecs;
 mod container;
 mod names;
 
@@ -285,7 +287,7 @@ impl ContentType for Video {
             name_hints: EXTENSIONS.iter().map(|e| format!("*.{e}")).collect(),
             records: vec![VideoFile::declaration()?],
             // Raised whenever recognising or probing reads a file differently, so the next scan reads its files again.
-            reader_version: Some(3),
+            reader_version: Some(4),
             ..ContentTypeInfo::default()
         })
     }
