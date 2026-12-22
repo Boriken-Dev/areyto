@@ -8,6 +8,7 @@
 use alloc::collections::{BTreeMap, BTreeSet};
 use core::cmp::Reverse;
 
+use areyto_api::facets::id as facet_id;
 use areyto_api::guatiao::{Alloc, FromValue, Map, MergeMode, Schema, ToValue};
 use areyto_api::kinds::content_type::{ContentTypeInfo, Probe, Recognition};
 use areyto_api::kinds::enricher::Enrichment;
@@ -23,7 +24,7 @@ use crate::library::Library;
 use crate::model::{Item, SourceRef};
 use crate::pair::{self, link_state};
 use crate::registry::{Providers, Registered, RegisteredSource};
-use crate::store::{EntryRow, LayerWrite, Store};
+use crate::store::{EntryRow, LayerWrite, Store, facets_given};
 use crate::{Error, Result};
 
 /// What a scan did.
@@ -480,6 +481,14 @@ fn recognise<'p>(
     answers.into_iter().next()
 }
 
+/// A file name without its extension, or whole when there is nothing else.
+fn stem(name: &str) -> &str {
+    match name.rsplit_once('.') {
+        Some((stem, _)) if !stem.is_empty() => stem,
+        _ => name,
+    }
+}
+
 /// Indexes one new or changed entry, answering its item's id, or `None` when nothing recognises it.
 #[allow(clippy::too_many_arguments)]
 fn index(
@@ -549,17 +558,31 @@ fn index(
                 .push(Notice::warning(&entry.key, format!("probing failed: {e}")));
         }
     }
+    // What the name says: its title is a person's word for the file, so it stands over one in the bytes.
+    let named = recognition.hints.get(facet_id::TITLE).cloned();
+    let given = facets_given(&t.info.records, &facts.own);
+    for hint in recognition.hints.iter() {
+        let facet = hint.key();
+        let read = facts.fields.get(facet).is_some() || given.contains(facet);
+        if !read || (facet == facet_id::TITLE && !given.contains(facet)) {
+            facts.fields.set(facet, hint.value().clone());
+        }
+    }
     let parent = match &recognition.group {
         Some(group) => Some(container(store, library, t, group, report)?),
         None => None,
     };
-    let previous = store.item(&id)?;
-    let item = Item {
+    let mut item = Item {
         id: id.clone(),
         content_type: t.info.id.clone(),
         item_kind: kind.id.clone(),
         shape,
-        title: previous.and_then(|p| p.title),
+        title: named
+            .as_ref()
+            .and_then(|v| <&str>::try_from(v).ok())
+            .filter(|t| !t.is_empty())
+            .map(str::to_string)
+            .or_else(|| Some(stem(&entry.name).to_string())),
         library: Some(library.id.clone()),
         parent,
         part_of: None,
@@ -568,10 +591,13 @@ fn index(
             key: entry.key.clone(),
             stamp: entry.stamp.clone(),
         }),
-        format: entry
-            .mime
-            .clone()
-            .or_else(|| t.info.formats.first().cloned()),
+        format: recognition
+            .format
+            .or_else(|| entry.mime.clone())
+            .or_else(|| match t.info.formats.as_slice() {
+                [only] => Some(only.clone()),
+                _ => None,
+            }),
         hash: None,
         icon: None,
         positions: recognition.positions,
@@ -589,6 +615,17 @@ fn index(
         report
             .notices
             .extend(store.write_record(&id, &layer, &write)?.1);
+    }
+    if named.is_none()
+        && let Some(read) = store
+            .values(&id)?
+            .into_iter()
+            .find(|v| v.facet == facet_id::TITLE && v.source == layer)
+        && let Ok(title) = <&str>::try_from(&read.value)
+        && !title.is_empty()
+    {
+        item.title = Some(title.to_string());
+        store.put_item(&item)?;
     }
     report
         .notices

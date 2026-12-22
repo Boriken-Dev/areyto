@@ -7,6 +7,7 @@
 //! | --- | --- |
 //! | [`field::TYPE`], [`field::KIND`] | the item's content type, item kind |
 //! | [`field::TEMPORALITY`], [`field::STRUCTURE`] | its shape's words |
+//! | [`field::PARENT`], [`field::PART`] | the item it is in, the layer that cut it from a whole |
 //! | [`field::ANY_TEXT`] (`*`) | any text value, with [`op::TEXT`] |
 //! | a time's reason (`captured`, `taken`), or [`field::ANY_TIME`] | its times, with [`op::DURING`] or [`op::EXISTS`] |
 //! | a place's reason (`taken_at`), or [`field::ANY_PLACE`] | its places, with [`op::WITHIN`] or [`op::EXISTS`] |
@@ -62,6 +63,9 @@ pub mod field {
     /// The layer that made a part (`enricher:pcap-dissect`, `person:<id>`): `part exists` matches parts, a `not` of it
     /// the wholes.
     pub const PART: &str = "part";
+    /// The id of the item it is in, a container or a whole: `parent exists` matches members and parts, a `not` of it
+    /// the top of the catalog.
+    pub const PARENT: &str = "parent";
     /// Any text value.
     pub const ANY_TEXT: &str = "*";
     /// A time of any reason.

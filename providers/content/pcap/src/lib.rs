@@ -232,12 +232,14 @@ impl ContentType for Pcap {
                 .map(String::from)
                 .to_vec(),
             records: vec![CaptureFile::declaration()?],
+            // Raised whenever recognising or probing reads a file differently, so the next scan reads its files again.
+            reader_version: Some(1),
             ..ContentTypeInfo::default()
         })
     }
 
     fn recognise(&self, probe: Probe) -> Result<Recognition, ProviderError> {
-        let Some(_format) = probe
+        let Some(format) = probe
             .head
             .as_ref()
             .and_then(|head| walk::magic(head.as_ref()))
@@ -247,6 +249,14 @@ impl ContentType for Pcap {
         let mut recognition = Recognition {
             item_kind: kind::CAPTURE.to_string(),
             confidence: 95,
+            format: Some(
+                if format == "pcapng" {
+                    formats::PCAPNG
+                } else {
+                    formats::PCAP
+                }
+                .to_string(),
+            ),
             ..Recognition::default()
         };
         if let Some((prefix, number)) = ring_file(&probe.name) {

@@ -934,6 +934,7 @@ fn item_column(term: &Term) -> Option<&'static str> {
         field::TEMPORALITY => Some(column::TEMPORALITY),
         field::STRUCTURE => Some(column::STRUCTURE),
         field::PART => Some(column::PART_LAYER),
+        field::PARENT => Some("parent"),
         _ => None,
     }
 }
@@ -1340,6 +1341,20 @@ impl Store for DbStore {
         })?;
         part_order(&mut parts);
         Ok(parts)
+    }
+
+    fn members(&self, item: &str) -> Result<Vec<Item>> {
+        let t = &self.tables;
+        let mut members: Vec<Item> = self.records.read(|tx| -> Result<Vec<Item>> {
+            Ok(rows(tx.find(
+                &t.items,
+                &Filter::eq("parent", item),
+                &Order::by_key(),
+                usize::MAX,
+            )?))
+        })?;
+        part_order(&mut members);
+        Ok(members)
     }
 
     fn remove_item(&mut self, id: &str) -> Result<()> {

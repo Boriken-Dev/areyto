@@ -5,6 +5,7 @@ use areyto_kit::chapters::Chapter;
 use std::io::{Read, Seek, SeekFrom};
 
 use areyto_api::error;
+use areyto_api::formats;
 use areyto_api::guatiao::library::ProviderError;
 use areyto_api::guatiao::{Map, ToValue};
 use areyto_api::shape::{self, Track};
@@ -45,6 +46,18 @@ impl Container {
             Container::QuickTime => "quicktime",
             Container::Avi => "avi",
             Container::MpegTs => "mpegts",
+        }
+    }
+
+    /// Its MIME type.
+    pub fn mime(self) -> &'static str {
+        match self {
+            Container::Matroska => formats::MKV,
+            Container::WebM => "video/webm",
+            Container::Mp4 => formats::MP4,
+            Container::QuickTime => "video/quicktime",
+            Container::Avi => "video/x-msvideo",
+            Container::MpegTs => "video/mp2t",
         }
     }
 }

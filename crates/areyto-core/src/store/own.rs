@@ -10,7 +10,7 @@ use alloc::collections::BTreeSet;
 
 use areyto_api::guatiao::schema::{SchemaDoc, SchemaRef};
 use areyto_api::guatiao::{FromValue, List, Map, Tag, Value};
-use areyto_api::models::{FACET_ANNOTATION, RecordDecl};
+use areyto_api::models::{FACET_ANNOTATION, OwnRows, RecordDecl};
 use coqui_db::Value as DbValue;
 use coqui_db::records::{ColumnKind, RecordSchema, Step, Table};
 use sha2::{Digest, Sha256};
@@ -149,6 +149,31 @@ fn is_list(doc: &SchemaDoc) -> bool {
         || doc
             .any_of()
             .is_some_and(|arms| arms.iter().any(|arm| arm.items().is_some()))
+}
+
+/// The facets `rows` give a value, through the fields their declarations mark; a declaration that cannot be read gives
+/// none.
+pub(crate) fn facets_given(declared: &[RecordDecl], rows: &[OwnRows]) -> BTreeSet<String> {
+    let mut given = BTreeSet::new();
+    for own in rows {
+        let Some(split) = declared
+            .iter()
+            .find(|d| d.name == own.record)
+            .and_then(|d| split(&d.schema, &d.key).ok())
+        else {
+            continue;
+        };
+        for row in own.rows.iter().filter_map(|r| <&Map>::try_from(r).ok()) {
+            for field in &split.facets {
+                if row.get(&field.field).is_some_and(|v| {
+ matches!(v.tag(), Ok(tag) if tag != Tag::GUATIAO_NULL && tag != Tag::GUATIAO_ABSENT)
+ }) {
+                    given.insert(field.facet.clone());
+                }
+            }
+        }
+    }
+    given
 }
 
 /// `schema` split: a facet field is refused in a table keyed by more than the item, as a facet value has no place but

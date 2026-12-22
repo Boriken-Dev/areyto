@@ -254,6 +254,16 @@ impl Format {
             Format::Cbz | Format::Cbr => kind::COMIC,
         }
     }
+
+    /// Its MIME type.
+    pub fn mime(self) -> &'static str {
+        match self {
+            Format::Epub => formats::EPUB,
+            Format::Cbz => formats::CBZ,
+            Format::Cbr => formats::CBR,
+            Format::Pdf => formats::PDF,
+        }
+    }
 }
 
 fn extension(name: &str) -> String {
@@ -789,7 +799,7 @@ impl ContentType for Books {
                 .to_vec(),
             records: vec![BookFile::declaration()?],
             // Raised whenever recognising or probing reads a file differently, so the next scan reads its files again.
-            reader_version: Some(1),
+            reader_version: Some(2),
             ..ContentTypeInfo::default()
         })
     }
@@ -805,6 +815,7 @@ impl ContentType for Books {
         Ok(Recognition {
             item_kind: format.kind().to_string(),
             confidence,
+            format: Some(format.mime().to_string()),
             ..Recognition::default()
         })
     }

@@ -269,23 +269,21 @@ impl ContentType for Pictures {
             .to_vec(),
             name_hints: EXTENSIONS.iter().map(|e| format!("*.{e}")).collect(),
             records: vec![Photo::declaration()?],
+            // Raised whenever recognising or probing reads a file differently, so the next scan reads its files again.
+            reader_version: Some(1),
             ..ContentTypeInfo::default()
         })
     }
 
     fn recognise(&self, probe: Probe) -> Result<Recognition, ProviderError> {
-        if probe
-            .head
-            .as_ref()
-            .and_then(|head| sniff(head.as_ref()))
-            .is_none()
-        {
+        let Some(format) = probe.head.as_ref().and_then(|head| sniff(head.as_ref())) else {
             return Ok(Recognition::not_mine());
-        }
+        };
         let mut recognition = Recognition {
             item_kind: kind::PHOTO.to_string(),
             confidence: 90,
             shape: Some(photo_shape()),
+            format: Some(format.to_string()),
             ..Recognition::default()
         };
         // Another picture beside it with the same name: the files of one shot.

@@ -52,6 +52,37 @@ fn a_page_lists_the_values_of_its_kinds_columns_and_no_other() {
 }
 
 #[test]
+fn a_container_opens_to_its_members_and_every_item_listed_has_a_title() {
+    let capture = support::capture(true);
+    let lab = Lab::with(
+        "members",
+        &[
+            ("night_00002_20260101000100.pcap", &capture),
+            ("night_00001_20260101000000.pcap", &capture),
+        ],
+    );
+    let session = lab.ids("kind:capture_session").remove(0);
+    let path = format!("/api/v1/items/{}", support::item_ref(&session));
+    let opened = both_formats(&lab, &path, &lab.admin, 200);
+    let members = both_formats(&lab, &format!("{path}/parts"), &lab.admin, 200);
+    let titles: Vec<&str> = members["parts"]
+        .as_array()
+        .expect("parts")
+        .iter()
+        .filter_map(|p| p["title"].as_str())
+        .collect();
+    assert_eq!(
+        titles,
+        ["night_00001_20260101000000", "night_00002_20260101000100"]
+    );
+    assert_eq!(opened["parts"][0]["ref"], members["parts"][0]["ref"]);
+    assert_eq!(opened["parts"].as_array().map(Vec::len), Some(2));
+    let top = lab.get("/api/v1/items?q=-parent:exists").json();
+    assert_eq!(top["total"], 1, "{top}");
+    assert_eq!(top["items"][0]["id"], session.as_str());
+}
+
+#[test]
 fn a_persons_state_is_their_own_to_read_and_write() {
     let lab = Lab::with("state", &[("one.pcap", &support::capture(true))]);
     let id = lab.ids("kind:capture").remove(0);

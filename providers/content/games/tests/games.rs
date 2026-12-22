@@ -428,10 +428,12 @@ fn a_scanned_game_s_row_reads_back_from_its_table_each_value_kept_once() {
         .record(&item, "type:games")
         .expect("a read")
         .expect("the type's record");
-    assert!(
-        record.fields.is_empty(),
-        "nothing of the probe's is a field of the layer"
-    );
+    for facet in [facet::PLATFORM, facet::INTERNAL_TITLE, facet::CODE] {
+        assert!(
+            record.fields.get(facet).is_none(),
+            "{facet} is the header's, not a field of the layer too"
+        );
+    }
     let rows = record
         .own
         .iter()
@@ -454,10 +456,14 @@ fn a_scanned_game_s_row_reads_back_from_its_table_each_value_kept_once() {
         values,
         [
             ("code", "BPRE"),
+            ("generation", "6"),
             ("internal_title", "POKEMON FIRE"),
+            ("launched", "2001"),
             ("platform", "nintendo/gba"),
+            ("region", "usa"),
+            ("title", "Pokemon"),
         ]
         .map(|(f, v)| (f.to_string(), v.to_string())),
-        "the header's facets once each, its other fields columns"
+        "the header's facets and the name's once each, the header's other fields columns"
     );
 }

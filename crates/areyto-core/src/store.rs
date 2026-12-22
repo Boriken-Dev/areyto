@@ -4,6 +4,7 @@ pub mod db;
 mod joined;
 mod layers;
 mod own;
+pub(crate) use own::facets_given;
 mod tables;
 
 /// Where a catalog is: coqui-db's location, made by `Location::file` or `Location::memory` or read from text.
@@ -260,6 +261,9 @@ pub trait Store: Send {
 
     /// The parts of `item`, in order: by their first position, then where their selector starts, then by key.
     fn parts(&self, item: &str) -> Result<Vec<Item>>;
+
+    /// Every item whose parent is `item`: a container's members and a whole's parts, ordered as [`Store::parts`] is.
+    fn members(&self, item: &str) -> Result<Vec<Item>>;
 
     /// Removes an item, all that was said about it, its jobs and its parts.
     fn remove_item(&mut self, id: &str) -> Result<()>;

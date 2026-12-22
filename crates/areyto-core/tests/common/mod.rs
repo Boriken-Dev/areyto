@@ -201,6 +201,8 @@ pub mod index {
         pub id: &'static str,
         pub calls: Arc<AtomicUsize>,
         pub ltr_books: bool,
+        /// The title and the format it reads in a name, for every entry.
+        pub says: Option<(&'static str, &'static str)>,
     }
 
     impl TestType {
@@ -209,6 +211,7 @@ pub mod index {
                 id,
                 calls: Arc::default(),
                 ltr_books: false,
+                says: None,
             }
         }
     }
@@ -223,6 +226,10 @@ pub mod index {
         fn recognise(&self, probe: Probe) -> Result<Recognition, ProviderError> {
             self.calls.fetch_add(1, Ordering::SeqCst);
             let mut recognition = MockContentType.recognise(probe)?;
+            if let Some((title, format)) = self.says {
+                recognition.hints.set(areyto_api::facets::id::TITLE, title);
+                recognition.format = Some(format.to_string());
+            }
             if self.ltr_books && recognition.item_kind == "mockbook" {
                 recognition.shape = Some(Shape {
                     sequence: Some(SequenceShape {

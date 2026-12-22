@@ -280,6 +280,8 @@ impl ContentType for Video {
             formats: [formats::MKV, formats::MP4].map(String::from).to_vec(),
             name_hints: EXTENSIONS.iter().map(|e| format!("*.{e}")).collect(),
             records: vec![VideoFile::declaration()?],
+            // Raised whenever recognising or probing reads a file differently, so the next scan reads its files again.
+            reader_version: Some(1),
             ..ContentTypeInfo::default()
         })
     }
@@ -313,6 +315,7 @@ impl ContentType for Video {
             positions,
             parts: parts(file, &probe.siblings),
             shape: None,
+            format: sniffed.map(|c| c.mime().to_string()),
             hints: hints(&name),
         })
     }

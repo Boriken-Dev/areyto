@@ -293,7 +293,7 @@ impl ContentType for Audio {
             name_hints: EXTENSIONS.iter().map(|e| format!("*.{e}")).collect(),
             records: vec![AudioFile::declaration()?],
             // Raised whenever recognising or probing reads a file differently, so the next scan reads its files again.
-            reader_version: Some(1),
+            reader_version: Some(2),
             ..ContentTypeInfo::default()
         })
     }
@@ -309,6 +309,7 @@ impl ContentType for Audio {
         Ok(Recognition {
             item_kind: kind_of(name, head, &probe.siblings, found).to_string(),
             confidence: if found.is_some() { 90 } else { 60 },
+            format: found.map(|c| c.format().to_string()),
             ..Recognition::default()
         })
     }

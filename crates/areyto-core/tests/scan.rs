@@ -18,6 +18,7 @@ use areyto_api::shape::{direction, structure};
 use areyto_api::testing::mocks::{MemorySource, MockContentType, MockMetadata, MockStream};
 use areyto_api::{ByteStream, names};
 use areyto_core::Store;
+use areyto_core::query::{Query, Term, field, op};
 use areyto_core::registry::Providers;
 use areyto_core::scan::{self, Readers, ScanOptions, ScanReport};
 use common::index::*;
@@ -52,6 +53,103 @@ fn two_items_one_container_and_one_unrecognised() {
         .expect("the episode");
     assert_eq!(episode.parent.as_deref(), Some(container.id.as_str()));
     assert_eq!(episode.positions.len(), 1);
+}
+
+/// What each of `keys` is called after a scan by `kind`.
+fn titles(kind: TestType, files: &[(&str, &str)]) -> Vec<Option<String>> {
+    let src = source(files);
+    let mut providers = Providers::default();
+    providers
+        .add_source(SOURCE, Arc::new(src.clone()))
+        .expect("the source");
+    providers
+        .add_content_type(Arc::new(kind), 0)
+        .expect("the type");
+    let mut s = store();
+    run_scan(&mut s, &providers, &library());
+    files
+        .iter()
+        .map(|(key, _)| s.item(&id_of(&s, key)).expect("read").expect("it").title)
+        .collect()
+}
+
+#[test]
+fn an_item_is_titled_by_its_name_then_its_bytes_then_its_file() {
+    let files = [
+        ("a.b.mock", "#title In the bytes"),
+        ("plain.v2.mock", "no title"),
+    ];
+    assert_eq!(
+        titles(TestType::new("mock"), &files),
+        [
+            Some("In the bytes".to_string()),
+            Some("plain.v2".to_string())
+        ]
+    );
+    let named = TestType {
+        says: Some(("In the name", "text/x-other")),
+        ..TestType::new("mock")
+    };
+    assert_eq!(
+        titles(named, &files[..1]),
+        [Some("In the name".to_string())]
+    );
+}
+
+#[test]
+fn an_items_format_is_what_its_type_recognised() {
+    let src = source(&FILES);
+    let mut providers = Providers::default();
+    providers
+        .add_source(SOURCE, Arc::new(src.clone()))
+        .expect("the source");
+    let named = TestType {
+        says: Some(("A", "text/x-other")),
+        ..TestType::new("mock")
+    };
+    providers
+        .add_content_type(Arc::new(named), 0)
+        .expect("the type");
+    let mut s = store();
+    run_scan(&mut s, &providers, &library());
+    let a = s.item(&id_of(&s, "a.mock")).expect("read").expect("a");
+    assert_eq!(a.format.as_deref(), Some("text/x-other"));
+}
+
+#[test]
+fn a_container_has_its_members_and_the_top_of_the_catalog_leaves_them_out() {
+    let files = [
+        ("a.mock", "body"),
+        ("show/s01e10.mock", "ten"),
+        ("show/s01e02.mock", "two"),
+    ];
+    let src = source(&files);
+    let mut s = store();
+    let report = run_scan(&mut s, &providers(&src), &library());
+    let container = report.containers[0].as_str();
+    let members: Vec<String> = s
+        .members(container)
+        .expect("read")
+        .into_iter()
+        .map(|i| i.id)
+        .collect();
+    assert_eq!(
+        members,
+        [id_of(&s, "show/s01e02.mock"), id_of(&s, "show/s01e10.mock")]
+    );
+    assert!(
+        s.parts(container).expect("read").is_empty(),
+        "no slice of it"
+    );
+    let top = Query {
+        not: vec![Term::new(field::PARENT, op::EXISTS, "")],
+        ..Query::default()
+    };
+    let mut found = s.query(&top).expect("the top").ids;
+    found.sort();
+    let mut wanted = vec![id_of(&s, "a.mock"), container.to_string()];
+    wanted.sort();
+    assert_eq!(found, wanted);
 }
 
 #[test]

@@ -179,7 +179,10 @@ pub struct Recognition {
     pub parts: Vec<String>,
     /// Its shape, when not its item kind's default.
     pub shape: Option<Shape>,
-    /// Facet values parsed from its name, keyed by facet id.
+    /// Its format, as the bytes say; the source's word for it is used when `None`.
+    pub format: Option<String>,
+    /// Facet values parsed from its name, keyed by facet id: kept as the type's own values. A `title` here names the
+    /// item before one the probe reads in the bytes; for any other facet the probe's value stands.
     #[map(default)]
     pub hints: Map,
 }

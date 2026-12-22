@@ -871,7 +871,7 @@ async fn item(State(node): State<Shared>, person: Person, Path(id): Path<String>
         let store = node.store();
         let values = store.values(&id)?;
         let parts = store
-            .parts(&id)?
+            .members(&id)?
             .into_iter()
             .map(|p| PartRef {
                 reference: item_ref(&p.id),
@@ -887,7 +887,7 @@ async fn item(State(node): State<Shared>, person: Person, Path(id): Path<String>
     .await
 }
 
-/// `GET /api/v1/items/{id}/parts`.
+/// `GET /api/v1/items/{id}/parts`: what is in it, a container's members or the parts cut from a whole.
 #[derive(Debug, ToValue)]
 #[map(crate = ::areyto_api::guatiao)]
 struct PartList {
@@ -899,7 +899,7 @@ async fn parts(State(node): State<Shared>, person: Person, Path(id): Path<String
     let id = item_id(&id)?;
     blocking(move || {
         known(&node, &id)?;
-        let parts = node.store().parts(&id)?;
+        let parts = node.store().members(&id)?;
         Ok(answer(PartList {
             parts: parts.into_iter().map(Referenced::from).collect(),
         }))
