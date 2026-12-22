@@ -4,7 +4,7 @@
 //! comic archives and PDF apart by their first bytes and name, and probes an EPUB (package
 //! document, spine, navigation) or a CBZ (pages, `ComicInfo.xml`) for the shape a reader needs:
 //! sections or pages, layout, direction, spreads, double pages and the table of contents, with
-//! the type facets each carries. [`BookInfo`] is the embedded metadata provider that answers the
+//! the type facets each carries; its thumbnail is an EPUB's cover picture or a CBZ's first page. [`BookInfo`] is the embedded metadata provider that answers the
 //! same as a record, with the book's place in its series, or the comic's in its series, volume and
 //! story arc, read through the source the core lends.
 
@@ -25,12 +25,12 @@ use areyto_api::kinds::content_type::{
 };
 use areyto_api::kinds::metadata::{Candidate, MetadataInfo};
 use areyto_api::models::{
-    GroupKey, IconRef, ItemRecord, ItemRef, OwnRows, Person, Record, RecordDecl,
+    GroupKey, IconRef, Image, ItemRecord, ItemRef, OwnRows, Person, Record, RecordDecl,
 };
 use areyto_api::shape::{self, Position, SequenceShape, SetRef, Shape, TocEntry, UnitFlags};
 use areyto_api::time::TimeValue;
 use areyto_api::{ByteStream, ContentType, Metadata, SourceAccess, error, formats, names};
-use areyto_kit::{KeyReader, Reader, dates, from_io};
+use areyto_kit::{KeyReader, Reader, dates, from_io, thumbnail};
 
 pub use archive::MAX_ENTRY;
 pub use comic::{PAGE_EXTENSIONS, reading_order};
@@ -800,6 +800,7 @@ impl ContentType for Books {
             records: vec![BookFile::declaration()?],
             // Raised whenever recognising or probing reads a file differently, so the next scan reads its files again.
             reader_version: Some(2),
+            thumbnails: true,
             ..ContentTypeInfo::default()
         })
     }
@@ -865,6 +866,39 @@ impl ContentType for Books {
         }
         areyto_api::selector::normalise(&selector)
     }
+
+    /// The cover fitted to `edge`: an EPUB's cover picture, a CBZ's first page. A PDF and a CBR are `unsupported`; an
+    /// EPUB naming no cover and a CBZ without pages, `not_found`.
+    fn thumbnail(&self, stream: &mut dyn ByteStream, edge: u32) -> Result<Image, ProviderError> {
+        thumbnail::fit(&cover(Reader::new(stream))?, edge)
+    }
+}
+
+/// The bytes of the picture on a book's or comic's cover, read from its archive.
+fn cover<R: Read + Seek>(mut reader: R) -> Result<Vec<u8>, ProviderError> {
+    let mut head = Vec::new();
+    (&mut reader)
+        .take(4)
+        .read_to_end(&mut head)
+        .map_err(|e| from_io(&e))?;
+    if head != b"PK\x03\x04" {
+        return Err(error::unsupported(
+            "only an EPUB's or a comic archive's cover is drawn",
+        ));
+    }
+    reader.seek(SeekFrom::Start(0)).map_err(|e| from_io(&e))?;
+    let mut zip = archive::Archive::open(reader)?;
+    let name = if zip.find("META-INF/container.xml").is_some() {
+        epub::read(&mut zip)?
+            .cover
+            .ok_or_else(|| error::not_found("an EPUB that names no cover"))?
+    } else {
+        comic::reading_order(zip.names())
+            .into_iter()
+            .next()
+            .ok_or_else(|| error::not_found("a comic archive without pages"))?
+    };
+    zip.bytes(&name, thumbnail::MAX_BYTES)
 }
 
 /// A book's or comic's own metadata: its EPUB package document or its `ComicInfo.xml`.

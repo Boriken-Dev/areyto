@@ -184,6 +184,7 @@ fn full_item(id: &str, parent: &str, layer: &str) -> Item {
         hash: Some("sha256:00ff".to_string()),
         icon: Some(full_icon()),
         positions: vec![full_position(), Position::default()],
+        art: vec!["poster".to_string(), AWKWARD.to_string()],
     }
 }
 

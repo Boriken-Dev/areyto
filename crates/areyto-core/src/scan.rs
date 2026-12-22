@@ -601,6 +601,7 @@ fn index(
         hash: None,
         icon: None,
         positions: recognition.positions,
+        art: Vec::new(),
     };
     store.put_item(&item)?;
     let layer = names::source::of(names::source::TYPE, &t.info.id);

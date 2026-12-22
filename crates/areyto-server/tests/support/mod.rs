@@ -221,6 +221,8 @@ pub struct Lab {
     pub admin: String,
     pub plugins: Folder,
     pub media: Folder,
+    /// The node's state folder: its pictures under `artwork`.
+    pub state: Folder,
     agent: ureq::Agent,
     /// Where the catalog's file is, when it is one; last, so it goes after what has it open.
     catalog: Option<Folder>,
@@ -290,10 +292,13 @@ impl Lab {
     fn on(name: &str, store: DbStore, access: Access, link: fn(&mut PluginHost)) -> Lab {
         let plugins = plugins(&format!("{name}-plugins"));
         let media = Folder::new(&format!("{name}-media"));
+        let state = Folder::new(&format!("{name}-state"));
         let mut host = PluginHost::scan(core::slice::from_ref(&plugins.0));
         link(&mut host);
         let admin = access.add_key("admin", &["admin"]).expect("an admin key");
-        let node = Arc::new(Node::new(store, host, access));
+        let node = Node::new(store, host, access);
+        node.set_artwork_dir(&state.0.join("artwork"));
+        let node = Arc::new(node);
         let server = Running::start(Arc::clone(&node), "127.0.0.1:0").expect("a server");
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .http_status_as_error(false)
@@ -305,6 +310,7 @@ impl Lab {
             admin,
             plugins,
             media,
+            state,
             agent,
             catalog: None,
         }

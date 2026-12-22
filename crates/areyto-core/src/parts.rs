@@ -48,6 +48,7 @@ pub fn item(providers: &Providers, parent: &Item, layer: &str, part: &Part) -> (
         hash: None,
         icon: None,
         positions: part.positions.clone(),
+        art: Vec::new(),
     };
     let values = Enrichment {
         facets: part.facets.clone(),

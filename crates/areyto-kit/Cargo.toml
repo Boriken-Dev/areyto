@@ -14,12 +14,15 @@ exclude = [".*", "*.local.*"]
 capture = ["dep:pcap-parser"]
 # `fetch`: pinned data files downloaded and checked (an HTTP client and SHA-256).
 fetch = ["dep:ureq", "dep:sha2"]
+# `thumbnail`: a picture decoded, fitted to an edge and encoded as JPEG or PNG.
+thumbnail = ["dep:image"]
 
 [dependencies]
 areyto-api = { workspace = true }
 ureq = { workspace = true, optional = true }
 pcap-parser = { workspace = true, optional = true }
 sha2 = { workspace = true, optional = true }
+image = { workspace = true, optional = true }
 
 [dev-dependencies]
 areyto-api = { workspace = true, features = ["testing"] }

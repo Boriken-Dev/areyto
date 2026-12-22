@@ -266,3 +266,45 @@ fn what_is_not_a_picture_is_said_so() {
         .unwrap_err();
     assert_eq!(e.status, areyto_api::error::bad_value("x").status);
 }
+
+/// A picture of `width` by `height` in `format`.
+fn picture(width: u32, height: u32, format: image::ImageFormat) -> Vec<u8> {
+    let picture = image::RgbImage::from_fn(width, height, |x, y| {
+        image::Rgb([(x % 256) as u8, (y % 256) as u8, 40])
+    });
+    let mut out = Vec::new();
+    image::DynamicImage::ImageRgb8(picture)
+        .write_to(&mut Cursor::new(&mut out), format)
+        .expect("a picture");
+    out
+}
+
+#[test]
+fn the_type_makes_thumbnails_no_larger_than_the_edge() {
+    assert!(Pictures.describe().expect("described").thumbnails);
+    for format in [image::ImageFormat::Png, image::ImageFormat::Jpeg] {
+        let mut stream = MockStream::new(picture(300, 120, format));
+        let thumb = Pictures.thumbnail(&mut stream, 100).expect("a thumbnail");
+        assert_eq!(thumb.mime, "image/jpeg");
+        let back = image::load_from_memory(thumb.bytes.as_ref()).expect("decoded");
+        assert_eq!((back.width(), back.height()), (100, 40), "{format:?}");
+    }
+    let mut small = MockStream::new(picture(20, 30, image::ImageFormat::Png));
+    let thumb = Pictures.thumbnail(&mut small, 100).expect("a thumbnail");
+    let back = image::load_from_memory(thumb.bytes.as_ref()).expect("decoded");
+    assert_eq!((back.width(), back.height()), (20, 30), "not enlarged");
+}
+
+#[test]
+fn a_picture_that_does_not_decode_has_no_thumbnail() {
+    let mut stream = MockStream::new(jpeg());
+    let refused = Pictures
+        .thumbnail(&mut stream, 64)
+        .expect_err("no image data");
+    assert_eq!(
+        refused.status,
+        areyto_api::guatiao::Status::GUATIAO_ERR_BAD_VALUE
+    );
+    let mut tiff = MockStream::new(b"II*\0 not decoded here".to_vec());
+    assert!(Pictures.thumbnail(&mut tiff, 64).is_err());
+}

@@ -2215,6 +2215,36 @@ mod tests {
                 Ok::<_, Error>(())
             })
             .expect("the old events");
+        without_art(location);
+    }
+
+    /// Drops `items.art`, which version 9 added: a catalog made by an older build has no such column.
+    fn without_art(location: &Location) {
+        Database::builder(location.clone())
+            .open()
+            .expect("the old catalog")
+            .write(|tx| tx.batch("ALTER TABLE items DROP COLUMN art"))
+            .expect("the items as an older build made them");
+    }
+
+    /// The catalog as the build before records version 9 left it, holding one item.
+    fn catalog_before_nine(location: &Location, item: &Item) {
+        let tables = Tables::new();
+        let schema = tables
+            .builder(8)
+            .table(&tables.events)
+            .build()
+            .expect("the old schema");
+        let store = records::Store::open(location.clone(), &schema, coqui_db::Settings::default())
+            .expect("the old catalog");
+        store
+            .write(|tx| {
+                tx.put(&tables.items, item)?;
+                Ok::<_, Error>(())
+            })
+            .expect("the old item");
+        drop(store);
+        without_art(location);
     }
 
     /// Opens the old catalog with this build, and keeps one event more.
@@ -2241,6 +2271,30 @@ mod tests {
             assert_eq!(row.at, 1_700_000_000_000 + n);
         }
         assert!(next > KEPT, "the next id is {next}, after {KEPT}");
+    }
+
+    #[test]
+    fn the_items_of_an_older_catalog_name_no_pictures_until_written_again() {
+        let scratch =
+            Scratch::new(SERVER, Alone::File("catalog.db")).expect("a database of the test's own");
+        let item = Item {
+            title: Some("Kept".to_string()),
+            ..Item::new(
+                "lib:src:kept.mock",
+                "mock",
+                "mockstill",
+                areyto_api::shape::Shape::default(),
+            )
+        };
+        catalog_before_nine(&scratch.location(), &item);
+        let mut store = DbStore::open(scratch.location(), Settings::default()).expect("upgraded");
+        assert_eq!(store.item(&item.id).expect("read"), Some(item.clone()));
+        let named = Item {
+            art: vec![names::art::POSTER.to_string()],
+            ..item
+        };
+        store.put_item(&named).expect("written");
+        assert_eq!(store.item(&named.id).expect("read"), Some(named));
     }
 
     #[test]

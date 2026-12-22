@@ -4,7 +4,7 @@ use std::io::{Read, Seek};
 
 use areyto_api::error;
 use areyto_api::guatiao::library::ProviderError;
-use areyto_kit::from_io;
+use areyto_kit::{from_io, thumbnail};
 use zip::ZipArchive;
 use zip::result::ZipError;
 
@@ -63,6 +63,17 @@ impl<R: Read + Seek> Archive<R> {
             return Err(error::refused("an archive entry larger than 4 MiB"));
         }
         String::from_utf8(bytes).map_err(|_| error::bad_value("an archive entry that is not UTF-8"))
+    }
+
+    /// An entry's bytes; `refused` over `max` bytes.
+    pub fn bytes(&mut self, name: &str, max: u64) -> Result<Vec<u8>, ProviderError> {
+        let entry = self.zip.by_name(name).map_err(zip_error)?;
+        if entry.size() > max {
+            return Err(error::refused(&format!(
+                "an archive entry larger than {max} bytes"
+            )));
+        }
+        thumbnail::read_capped(entry, max)
     }
 }
 

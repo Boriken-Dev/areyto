@@ -37,6 +37,10 @@ pub struct Item {
     /// Where it sits in its sets (an episode of a season).
     #[map(default)]
     pub positions: Vec<Position>,
+    /// The roles of the pictures its metadata names ([`names::art`](areyto_api::names::art)), each once, set when it
+    /// is paired ([`crate::art::roles`]).
+    #[map(default)]
+    pub art: Vec<String>,
 }
 
 /// What makes an item a part: its bytes are its parent's, sliced by its selector.

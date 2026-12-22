@@ -34,8 +34,8 @@ use crate::{Result, wire};
 const NAME: &str = "areyto-catalog";
 
 /// The record tables' version. Version 8 keeps the events as records: the catalog before it kept them in a table of
-/// its own, which the step of this version copies.
-const VERSION: i64 = 8;
+/// its own, which the step of this version copies. Version 9 adds the roles of an item's pictures (`items.art`).
+const VERSION: i64 = 9;
 
 /// The oldest version this build opens: the records of a catalog older than it have no step here.
 pub(crate) const OLDEST: i64 = 4;
@@ -510,6 +510,8 @@ impl Tables {
                 Step::copy(&Self::legacy_events(), "events", events_from_blob)
                     .dropping(&["events_at"]),
             )
+            // Every item kept before has no pictures named until it is paired again.
+            .step(9, Step::add_column("items", "art"))
             .build()?)
     }
 

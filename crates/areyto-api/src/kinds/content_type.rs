@@ -100,6 +100,9 @@ pub struct ContentTypeInfo {
     /// The version of how it recognises and probes, `None` being 0. Raising it makes the next scan read again every
     /// entry it covers (its name hints match, or it made the item), those it failed on or declined included.
     pub reader_version: Option<u32>,
+    /// Whether it makes thumbnails of its items ([`ContentType::thumbnail`]).
+    #[map(default)]
+    pub thumbnails: bool,
 }
 
 /// One kind of item of a content type.

@@ -5,7 +5,8 @@
 //! titles, plot, year, genres, tags, studios, ids, cast and crew, dates, and an episode's season and
 //! number, and writes a record back into the same file. A write changes only the elements the record
 //! speaks for: artwork, stream details, comments and everything else it does not know stay as they
-//! were. Everything goes through the `SourceAccess` the core lends.
+//! were. The pictures beside the item (`poster.jpg`, `<name>-fanart.jpg`) are its artwork, with or
+//! without an NFO. Everything goes through the `SourceAccess` the core lends.
 
 #![forbid(unsafe_code)]
 
@@ -13,9 +14,9 @@ mod tree;
 
 use areyto_api::facets::id;
 use areyto_api::guatiao::library::ProviderError;
-use areyto_api::guatiao::{FromValue, List, Map, Provider, Status, Value};
+use areyto_api::guatiao::{Bytes, FromValue, List, Map, Provider, Status, Value};
 use areyto_api::kinds::metadata::{Candidate, MetadataInfo, Written};
-use areyto_api::models::{GroupKey, ItemRef, Notice, Person, Record};
+use areyto_api::models::{ArtRef, GroupKey, Image, ItemRef, Notice, Person, Record};
 use areyto_api::shape::{Position, SetRef};
 use areyto_api::time::TimeValue;
 use areyto_api::{Metadata, SourceAccess, error, names};
@@ -27,8 +28,39 @@ use tree::{Document, Element};
 /// This provider's id.
 pub const ID: &str = "nfo";
 
+/// The content type it covers, by id.
+pub const CONTENT_TYPE: &str = "video";
+
 /// The largest NFO read, in bytes.
 pub const MAX_SIZE: u64 = 1024 * 1024;
+
+/// The largest picture read, in bytes.
+pub const MAX_ART: u64 = 32 * 1024 * 1024;
+
+/// How sure pictures alone, with no NFO, are to be the item's.
+pub const ART_ONLY: u8 = 80;
+
+/// The extensions of the pictures beside an item, in the order they are looked for, with their formats.
+pub const ART_EXTENSIONS: &[(&str, &str)] = &[
+    ("jpg", "image/jpeg"),
+    ("jpeg", "image/jpeg"),
+    ("png", "image/png"),
+    ("webp", "image/webp"),
+];
+
+/// The pictures beside an item, by role: each role's names in the order they are looked for. `<stem>-<name>` beside
+/// a file is its own and comes first; a bare name is the folder's, for a film or inside a series' folder.
+const ART: &[(&str, &[&str], &[&str])] = &[
+    (names::art::POSTER, &["poster"], &["poster", "folder"]),
+    (names::art::COVER, &["cover"], &["cover"]),
+    (
+        names::art::BACKDROP,
+        &["fanart", "backdrop"],
+        &["fanart", "backdrop"],
+    ),
+    (names::art::THUMB, &["thumb"], &[]),
+    (names::art::LOGO, &["logo"], &["logo"]),
+];
 
 /// The item kinds an NFO describes, as the video content type names them.
 pub mod kind {
@@ -157,16 +189,19 @@ fn places(item: &ItemRef, dir: bool) -> Result<Vec<(String, u8)>, ProviderError>
     Ok(places)
 }
 
-fn load(key: &str, at: &mut dyn SourceAccess) -> Result<Document, ProviderError> {
-    if !key.ends_with(".nfo") {
-        return Err(error::bad_value("an NFO's key ends in .nfo"));
-    }
+/// The bytes of `key`, refused with `too_large` past `max`.
+fn read_whole(
+    key: &str,
+    at: &mut dyn SourceAccess,
+    max: u64,
+    too_large: &str,
+) -> Result<Vec<u8>, ProviderError> {
     let mut bytes = Vec::new();
     let mut buffer = vec![0; 64 * 1024];
     loop {
         let offset = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-        if offset > MAX_SIZE {
-            return Err(error::refused("an NFO larger than 1 MiB"));
+        if offset > max {
+            return Err(error::refused(too_large));
         }
         let n = usize::try_from(at.read(key, offset, &mut buffer)?).unwrap_or(0);
         if n == 0 {
@@ -174,6 +209,14 @@ fn load(key: &str, at: &mut dyn SourceAccess) -> Result<Document, ProviderError>
         }
         bytes.extend_from_slice(&buffer[..n.min(buffer.len())]);
     }
+    Ok(bytes)
+}
+
+fn load(key: &str, at: &mut dyn SourceAccess) -> Result<Document, ProviderError> {
+    if !key.ends_with(".nfo") {
+        return Err(error::bad_value("an NFO's key ends in .nfo"));
+    }
+    let bytes = read_whole(key, at, MAX_SIZE, "an NFO larger than 1 MiB")?;
     let text =
         String::from_utf8(bytes).map_err(|_| error::bad_value("an NFO that is not UTF-8"))?;
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
@@ -485,12 +528,33 @@ fn apply(root: &mut Element, record: &Record) -> Vec<Notice> {
     notices
 }
 
+/// The format of a picture beside an item, by its key's extension.
+fn art_format(key: &str) -> Option<&'static str> {
+    let (_, extension) = key.rsplit_once('.')?;
+    ART_EXTENSIONS
+        .iter()
+        .find(|(e, _)| e.eq_ignore_ascii_case(extension))
+        .map(|(_, format)| *format)
+}
+
+/// Whether `key` is an entry `at` has.
+fn exists(key: &str, at: &mut dyn SourceAccess) -> Result<bool, ProviderError> {
+    match at.stat(key) {
+        Ok(_) => Ok(true),
+        Err(e) if is_not_found(&e) => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
 /// An NFO that exists: its key, how sure it is to describe the item, and its document when it parses.
 type Found = (String, u8, Result<Document, ProviderError>);
 
 impl Nfo {
-    /// The NFOs that exist for `item`, most specific first.
-    fn existing(item: &ItemRef, at: &mut dyn SourceAccess) -> Result<Vec<Found>, ProviderError> {
+    /// The key of `item` and whether it is a folder.
+    fn located<'i>(
+        item: &'i ItemRef,
+        at: &mut dyn SourceAccess,
+    ) -> Result<(&'i str, bool), ProviderError> {
         let key = item
             .key
             .as_deref()
@@ -500,6 +564,60 @@ impl Nfo {
             Err(e) if is_not_found(&e) => false,
             Err(e) => return Err(e),
         };
+        Ok((key, dir))
+    }
+
+    /// The pictures beside `item`, one for each role found: `<stem>-<name>` beside a file, then a bare name in its
+    /// folder (not for an episode, whose folder is its season's); a bare name inside a series' folder.
+    fn art(item: &ItemRef, at: &mut dyn SourceAccess) -> Result<Vec<ArtRef>, ProviderError> {
+        let (key, dir) = Nfo::located(item, at)?;
+        let item_kind = item.item_kind.as_deref();
+        let folder_wide = dir || item_kind == Some(kind::SERIES);
+        let (folder, stem) = if folder_wide {
+            (key, None)
+        } else {
+            let (folder, name) = key.rsplit_once('/').map_or(("", key), |(f, n)| (f, n));
+            (
+                folder,
+                Some(name.rsplit_once('.').map_or(name, |(stem, _)| stem)),
+            )
+        };
+        let join = |file: &str| {
+            if folder.is_empty() {
+                file.to_string()
+            } else {
+                format!("{folder}/{file}")
+            }
+        };
+        let mut found = Vec::new();
+        for (role, own, shared) in ART {
+            let mut names: Vec<String> = Vec::new();
+            if let Some(stem) = stem {
+                names.extend(own.iter().map(|n| format!("{stem}-{n}")));
+            }
+            if folder_wide || item_kind != Some(kind::EPISODE) {
+                names.extend(shared.iter().map(|n| (*n).to_string()));
+            }
+            'role: for name in &names {
+                for (extension, _) in ART_EXTENSIONS {
+                    let candidate = join(&format!("{name}.{extension}"));
+                    if exists(&candidate, at)? {
+                        found.push(ArtRef {
+                            kind: (*role).to_string(),
+                            key: candidate,
+                            ..ArtRef::default()
+                        });
+                        break 'role;
+                    }
+                }
+            }
+        }
+        Ok(found)
+    }
+
+    /// The NFOs that exist for `item`, most specific first.
+    fn existing(item: &ItemRef, at: &mut dyn SourceAccess) -> Result<Vec<Found>, ProviderError> {
+        let (_, dir) = Nfo::located(item, at)?;
         let mut found = Vec::new();
         for (place, confidence) in places(item, dir)? {
             match at.stat(&place) {
@@ -519,10 +637,11 @@ impl Metadata for Nfo {
     fn describe(&self) -> Result<MetadataInfo, ProviderError> {
         Ok(MetadataInfo {
             records: Vec::new(),
-            reader_version: None,
+            // 1: the pictures beside an item are its artwork.
+            reader_version: Some(1),
             id: ID.to_string(),
             title: "NFO files".to_string(),
-            content_types: vec!["video/*".to_string()],
+            content_types: vec![CONTENT_TYPE.to_string()],
             location: names::location::SIDECAR.to_string(),
             facets: TEXTS
                 .iter()
@@ -532,7 +651,7 @@ impl Metadata for Nfo {
                 .map(String::from)
                 .collect(),
             writes: true,
-            artwork: false,
+            artwork: true,
             sends_content: false,
         })
     }
@@ -564,16 +683,64 @@ impl Metadata for Nfo {
                 detail,
             });
         }
+        // With no NFO, pictures alone are named, by the first one's key.
+        if candidates.is_empty() {
+            let art = Nfo::art(&item, at)?;
+            if let Some(first) = art.first() {
+                let mut detail = Map::new();
+                let mut roles = List::new();
+                for a in &art {
+                    roles.push(a.kind.as_str());
+                }
+                detail.set("art", roles);
+                candidates.push(Candidate {
+                    key: first.key.clone(),
+                    title: String::new(),
+                    year: None,
+                    confidence: ART_ONLY,
+                    detail,
+                });
+            }
+        }
         Ok(candidates)
     }
 
     fn read(
         &self,
-        _item: ItemRef,
+        item: ItemRef,
         key: &str,
         at: &mut dyn SourceAccess,
     ) -> Result<Record, ProviderError> {
-        Ok(record_of(&load(key, at)?.root))
+        if art_format(key).is_some() {
+            let artwork = Nfo::art(&item, at)?;
+            if artwork.is_empty() {
+                return Err(error::not_found("no picture beside the item"));
+            }
+            return Ok(Record {
+                artwork,
+                ..Record::default()
+            });
+        }
+        let mut record = record_of(&load(key, at)?.root);
+        record.artwork = Nfo::art(&item, at)?;
+        Ok(record)
+    }
+
+    /// The picture beside the item that `art` names, read whole.
+    fn artwork(
+        &self,
+        item: ItemRef,
+        art: ArtRef,
+        at: &mut dyn SourceAccess,
+    ) -> Result<Image, ProviderError> {
+        let _ = item;
+        let format = art_format(&art.key)
+            .ok_or_else(|| error::bad_value("not a picture this provider names"))?;
+        let bytes = read_whole(&art.key, at, MAX_ART, "a picture larger than 32 MiB")?;
+        Ok(Image {
+            mime: format.to_string(),
+            bytes: Bytes(bytes),
+        })
     }
 
     fn write(

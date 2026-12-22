@@ -1,0 +1,272 @@
+//! Items' pictures: `GET /api/v1/items/{ref}/artwork/{role}?edge=N`, and the roles an answered item lists in `art`.
+//!
+//! A role's picture is its metadata's (the most preferred layer naming one), else, for `thumb`, its content type's
+//! thumbnail. It is fitted to the edge asked, rounded up to one of [`EDGES`], and kept under the node's artwork
+//! folder as `<k>/<key>.jpg` or `.png` (`<k>` the key's first two characters). The key digests the item, the role, the
+//! edge and what the picture is made from (the item's source stamp, the provider and its key for the picture, or the
+//! content type), so a changed entry makes a new one; it is also the picture's `ETag`. A thumbnail its type cannot make
+//! leaves `<key>.none` under a key without the edge, and is not tried again until the entry changes.
+
+use core::sync::atomic::{AtomicU64, Ordering};
+use std::path::{Path, PathBuf};
+
+use areyto_api::error;
+use areyto_api::guatiao::Status;
+use areyto_api::guatiao::library::ProviderError;
+use areyto_api::models::Image;
+use areyto_api::names::art::THUMB;
+use areyto_core::Item;
+use areyto_core::art::{self, Named};
+use areyto_core::registry::Providers;
+use axum::body::Body;
+use axum::extract::rejection::{PathRejection, QueryRejection};
+use axum::extract::{Path as Segments, Query as Params, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::response::Response;
+use sha2::{Digest as _, Sha256};
+
+use super::{Answer, Person, Shared, blocking, item_id, known, rights};
+use crate::error::ApiError;
+use crate::node::Node;
+
+/// The edges a picture is made at, in pixels on its longer side: an edge asked is rounded up to the next, and one past
+/// the last is the last.
+pub const EDGES: [u32; 6] = [64, 128, 256, 512, 1024, 2048];
+
+/// The edge when none is asked.
+pub const DEFAULT_EDGE: u32 = 512;
+
+/// How long a client may keep a picture before asking again, in seconds.
+pub const KEPT_FOR: u64 = 3600;
+
+/// Raised when pictures are made differently, so those kept are made again.
+const MAKING: &str = "1";
+
+/// The edge a picture is made at for `asked`: [`DEFAULT_EDGE`] when not given, else the first of [`EDGES`] at least
+/// as large, at most the last.
+pub fn edge(asked: Option<u32>) -> u32 {
+    let asked = asked.unwrap_or(DEFAULT_EDGE);
+    EDGES
+        .iter()
+        .copied()
+        .find(|e| *e >= asked)
+        .unwrap_or(EDGES[EDGES.len() - 1])
+}
+
+/// What a role's picture is made from.
+enum Origin {
+    /// The picture a metadata layer names.
+    Metadata(Named),
+    /// The item's content type's thumbnail.
+    Type,
+}
+
+/// Lowercase hex of the first half of the SHA-256 of `parts`, each ended by a zero byte.
+fn digest(parts: &[&str]) -> String {
+    let mut hasher = Sha256::new();
+    for part in parts {
+        hasher.update(part.as_bytes());
+        hasher.update([0]);
+    }
+    hasher.finalize()[..16]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+fn stamp(item: &Item) -> &str {
+    item.source.as_ref().map_or("", |s| s.stamp.as_str())
+}
+
+/// The key a picture of `item` in `role` at `edge` made from `origin` is kept under.
+fn key(item: &Item, role: &str, edge: u32, origin: &Origin) -> String {
+    let edge = edge.to_string();
+    let mut parts = vec![MAKING, &item.id, role, &edge, stamp(item)];
+    match origin {
+        Origin::Metadata(named) => {
+            parts.extend(["metadata", named.provider.as_str(), named.art.key.as_str()]);
+        }
+        Origin::Type => parts.extend(["type", item.content_type.as_str()]),
+    }
+    digest(&parts)
+}
+
+/// Where the mark that `item`'s type could not make its thumbnail is kept.
+fn failed_mark(dir: &Path, item: &Item) -> PathBuf {
+    let key = digest(&[
+        MAKING,
+        &item.id,
+        THUMB,
+        stamp(item),
+        "type",
+        &item.content_type,
+    ]);
+    kept(dir, &key, "none")
+}
+
+fn kept(dir: &Path, key: &str, extension: &str) -> PathBuf {
+    dir.join(&key[..2]).join(format!("{key}.{extension}"))
+}
+
+/// Whether `item` may show a thumbnail its type makes: the type makes them, the item has bytes, and its type did not
+/// fail to make one from them.
+fn thumbnail_kept(providers: &Providers, dir: Option<&Path>, item: &Item) -> bool {
+    art::thumbnails(providers, item) && !dir.is_some_and(|dir| failed_mark(dir, item).exists())
+}
+
+/// `item` as the API answers it: `art` its metadata's roles, and `thumb` when its type may make one.
+pub(super) fn answered(node: &Node, providers: &Providers, mut item: Item) -> Item {
+    if !item.art.iter().any(|r| r == THUMB)
+        && thumbnail_kept(providers, node.artwork_dir().as_deref(), &item)
+    {
+        item.art.push(THUMB.to_string());
+    }
+    item
+}
+
+/// Pictures written by this process, naming each partial file apart.
+static WRITES: AtomicU64 = AtomicU64::new(0);
+
+/// Writes `bytes` to `path` whole: into a file beside it, then renamed, so a reader never sees half.
+fn keep(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let n = WRITES.fetch_add(1, Ordering::Relaxed);
+    let partial = path.with_extension(format!("{}-{n}.part", std::process::id()));
+    std::fs::write(&partial, bytes)?;
+    std::fs::rename(&partial, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&partial);
+    })
+}
+
+/// `edge` in the query: the longer side wanted, in pixels.
+#[derive(Debug, Default, serde::Deserialize)]
+pub(super) struct EdgeParam {
+    edge: Option<u32>,
+}
+
+/// Whether `If-None-Match` names `etag`.
+fn matches(headers: &HeaderMap, etag: &str) -> bool {
+    headers
+        .get_all(header::IF_NONE_MATCH)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .map(|tag| tag.trim().trim_start_matches("W/"))
+        .any(|tag| tag == etag || tag == "*")
+}
+
+fn picture(status: StatusCode, mime: Option<&str>, etag: &str, bytes: Vec<u8>) -> Response {
+    let mut response = Response::new(Body::from(bytes));
+    *response.status_mut() = status;
+    let headers = response.headers_mut();
+    if let Some(mime) = mime.and_then(|m| HeaderValue::from_str(m).ok()) {
+        headers.insert(header::CONTENT_TYPE, mime);
+    }
+    if let Ok(etag) = HeaderValue::from_str(etag) {
+        headers.insert(header::ETAG, etag);
+    }
+    if let Ok(lasts) = HeaderValue::from_str(&format!("private, max-age={KEPT_FOR}")) {
+        headers.insert(header::CACHE_CONTROL, lasts);
+    }
+    response
+}
+
+/// The picture already kept under `key`, with its format.
+fn kept_picture(dir: &Path, key: &str) -> Option<(&'static str, Vec<u8>)> {
+    [("jpg", "image/jpeg"), ("png", "image/png")]
+        .into_iter()
+        .find_map(|(extension, mime)| {
+            std::fs::read(kept(dir, key, extension))
+                .ok()
+                .map(|bytes| (mime, bytes))
+        })
+}
+
+/// The picture `origin` names, made from what its provider or type answers and fitted to `edge`.
+fn made(
+    providers: &Providers,
+    item: &Item,
+    origin: &Origin,
+    edge: u32,
+) -> Result<Image, ProviderError> {
+    let image = match origin {
+        Origin::Metadata(named) => art::picture(providers, item, named)?,
+        Origin::Type => art::thumbnail(providers, item, edge)?,
+    };
+    if image.bytes.as_ref().is_empty() {
+        return Err(error::bad_value("an empty picture"));
+    }
+    areyto_kit::thumbnail::fit(image.bytes.as_ref(), edge)
+}
+
+/// `GET /api/v1/items/{ref}/artwork/{role}?edge=N`: the picture, `ETag` and `Cache-Control` set; 304 when
+/// `If-None-Match` names it; 404 when the item has no picture in that role or it cannot be made.
+pub(super) async fn artwork(
+    State(node): State<Shared>,
+    person: Person,
+    path: Result<Segments<(String, String)>, PathRejection>,
+    param: Result<Params<EdgeParam>, QueryRejection>,
+    headers: HeaderMap,
+) -> Answer {
+    person.needs(rights::VIEW)?;
+    let Segments((reference, role)) = path?;
+    let Params(param) = param?;
+    let id = item_id(&reference)?;
+    let edge = edge(param.edge);
+    blocking(move || {
+        let item = known(&node, &id)?;
+        let built = node.built();
+        let providers = built.providers();
+        let named = match &item.library {
+            Some(library) => {
+                let library = node.library(library)?;
+                art::named(&*node.store(), providers, &library, &id, &role)?
+            }
+            None => None,
+        };
+        let dir = node.artwork_dir();
+        let lacks = || ApiError::NotFound(format!("a {role} of item {id}"));
+        let origin = match named {
+            Some(named) => Origin::Metadata(named),
+            None if role == THUMB && thumbnail_kept(providers, dir.as_deref(), &item) => {
+                Origin::Type
+            }
+            None => return Err(lacks()),
+        };
+        let key = key(&item, &role, edge, &origin);
+        let etag = format!("\"{key}\"");
+        if matches(&headers, &etag) {
+            return Ok(picture(StatusCode::NOT_MODIFIED, None, &etag, Vec::new()));
+        }
+        if let Some((mime, bytes)) = dir.as_deref().and_then(|dir| kept_picture(dir, &key)) {
+            return Ok(picture(StatusCode::OK, Some(mime), &etag, bytes));
+        }
+        match made(providers, &item, &origin, edge) {
+            Ok(image) => {
+                let bytes = image.bytes.0;
+                if let Some(dir) = dir.as_deref() {
+                    let extension = if image.mime == "image/png" {
+                        "png"
+                    } else {
+                        "jpg"
+                    };
+                    // A picture not kept is made again next time.
+                    let _ = keep(&kept(dir, &key, extension), &bytes);
+                }
+                Ok(picture(StatusCode::OK, Some(&image.mime), &etag, bytes))
+            }
+            Err(e) => {
+                if matches!(origin, Origin::Type)
+                    && e.status != Status::GUATIAO_ERR_BUSY
+                    && let Some(dir) = dir.as_deref()
+                {
+                    let _ = keep(&failed_mark(dir, &item), b"");
+                }
+                Err(ApiError::NotFound(format!("a {role} of item {id}: {e}")))
+            }
+        }
+    })
+    .await
+}

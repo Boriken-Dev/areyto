@@ -770,3 +770,112 @@ fn a_scanned_comic_s_row_reads_back_from_its_table_each_value_kept_once() {
         "each facet value once; the format a column, the page count the shape's"
     );
 }
+
+/// A ZIP of `(name, bytes)` entries; the first is stored, as an EPUB's `mimetype` must be.
+fn zip_bytes(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut w = ZipWriter::new(Cursor::new(Vec::new()));
+    for (i, (name, bytes)) in entries.iter().enumerate() {
+        let method = if i == 0 {
+            CompressionMethod::Stored
+        } else {
+            CompressionMethod::Deflated
+        };
+        w.start_file(
+            *name,
+            SimpleFileOptions::default().compression_method(method),
+        )
+        .expect("an entry");
+        w.write_all(bytes).expect("its bytes");
+    }
+    w.finish().expect("an archive").into_inner()
+}
+
+/// A PNG of `width` by `height`, one colour.
+fn png(width: u32, height: u32) -> Vec<u8> {
+    let mut out = Vec::new();
+    image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
+        width,
+        height,
+        image::Rgb([200, 40, 40]),
+    ))
+    .write_to(&mut Cursor::new(&mut out), image::ImageFormat::Png)
+    .expect("a picture");
+    out
+}
+
+/// An EPUB whose package names its cover by `cover`: an item's `properties`, or a `meta` naming the item.
+fn epub_with_cover(by_meta: bool, picture: &[u8]) -> Vec<u8> {
+    let (meta, properties) = if by_meta {
+        (r#"<meta name="cover" content="art"/>"#, "")
+    } else {
+        ("", r#" properties="cover-image""#)
+    };
+    let opf = format!(
+        r#"<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Covered</dc:title>{meta}</metadata>
+  <manifest><item id="art" href="images/front.png" media-type="image/png"{properties}/>
+    <item id="a" href="a.xhtml" media-type="application/xhtml+xml"/></manifest>
+  <spine><itemref idref="a"/></spine></package>"#
+    );
+    zip_bytes(&[
+        ("mimetype", b"application/epub+zip"),
+        ("META-INF/container.xml", CONTAINER.as_bytes()),
+        ("OEBPS/content.opf", opf.as_bytes()),
+        ("OEBPS/a.xhtml", b"<html/>"),
+        ("OEBPS/images/front.png", picture),
+    ])
+}
+
+/// The thumbnail's size, decoded.
+fn thumbnail_size(bytes: &[u8], edge: u32) -> (u32, u32) {
+    let image = Books
+        .thumbnail(&mut MockStream::new(bytes.to_vec()), edge)
+        .expect("a thumbnail");
+    let back = image::load_from_memory(image.bytes.as_ref()).expect("decoded");
+    (back.width(), back.height())
+}
+
+#[test]
+fn an_epub_s_thumbnail_is_its_cover_picture() {
+    assert!(Books.describe().unwrap().thumbnails);
+    let picture = png(300, 450);
+    assert_eq!(
+        thumbnail_size(&epub_with_cover(false, &picture), 150),
+        (100, 150)
+    );
+    assert_eq!(
+        thumbnail_size(&epub_with_cover(true, &picture), 600),
+        (300, 450)
+    );
+    let none = Books
+        .thumbnail(&mut MockStream::new(epub("en")), 150)
+        .expect_err("no cover");
+    assert_eq!(none.status, Status::GUATIAO_ERR_NOT_FOUND);
+}
+
+#[test]
+fn a_cbz_s_thumbnail_is_its_first_page() {
+    let (first, second, tenth) = (png(80, 120), png(120, 80), png(50, 50));
+    let cbz = zip_bytes(&[
+        ("ComicInfo.xml", comic_info("No").as_bytes()),
+        ("Issue/p10.png", &tenth),
+        ("Issue/p2.png", &second),
+        ("Issue/p1.png", &first),
+    ]);
+    assert_eq!(thumbnail_size(&cbz, 60), (40, 60));
+    let empty = zip_bytes(&[("ComicInfo.xml", comic_info("No").as_bytes())]);
+    let none = Books
+        .thumbnail(&mut MockStream::new(empty), 60)
+        .expect_err("no pages");
+    assert_eq!(none.status, Status::GUATIAO_ERR_NOT_FOUND);
+}
+
+#[test]
+fn a_pdf_and_a_rar_have_no_thumbnail() {
+    for bytes in [&b"%PDF-1.7 ..."[..], b"Rar!\x1a\x07\x01\x00"] {
+        let refused = Books
+            .thumbnail(&mut MockStream::new(bytes.to_vec()), 60)
+            .expect_err("not drawn");
+        assert_eq!(refused.status, Status::GUATIAO_ERR_UNSUPPORTED);
+    }
+}

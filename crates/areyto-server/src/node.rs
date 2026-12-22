@@ -8,6 +8,7 @@ use alloc::collections::{BTreeMap, VecDeque};
 use alloc::sync::Arc;
 use core::sync::atomic::{AtomicU64, Ordering};
 use core::time::Duration;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError, RwLock};
 
 use areyto_api::guatiao::library::Object;
@@ -284,6 +285,7 @@ pub struct Node {
     feed: OnceLock<Feed>,
     sign_in_lasts: Mutex<Duration>,
     gate: RwLock<Arc<Gate>>,
+    artwork: OnceLock<PathBuf>,
 }
 
 fn unpoisoned<T>(r: Result<T, PoisonError<T>>) -> T {
@@ -323,10 +325,22 @@ impl Node {
             feed: OnceLock::new(),
             sign_in_lasts: Mutex::new(SIGN_IN_LASTS),
             gate: RwLock::new(Arc::new(Gate::default())),
+            artwork: OnceLock::new(),
         };
         // A catalog whose records cannot be read builds nothing; every route then says why.
         let _ = node.rebuild();
         node
+    }
+
+    /// Keeps items' pictures, as the API makes them, under `dir`; the first call wins. A node without one makes each
+    /// picture again on every request and tries a thumbnail its type cannot make again.
+    pub fn set_artwork_dir(&self, dir: &Path) {
+        let _ = self.artwork.set(dir.to_path_buf());
+    }
+
+    /// Where items' pictures are kept, when set.
+    pub fn artwork_dir(&self) -> Option<PathBuf> {
+        self.artwork.get().cloned()
     }
 
     /// The catalog, for one caller at a time.

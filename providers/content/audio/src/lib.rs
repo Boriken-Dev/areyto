@@ -4,8 +4,8 @@
 //! by their first bytes. A file with a cue sheet (beside it, or in a FLAC as a `CUESHEET` comment
 //! or block) is an `album` whose tracks are parts; an M4B is an `audiobook` whose chapters are
 //! parts; any other file is a `track`. Its probe reads the tags and stream properties through
-//! `lofty`, and the embedded sheet or chapter list itself. A part is played by its time: the type
-//! checks a `time` selector, and cuts no bytes.
+//! `lofty`, and the embedded sheet or chapter list itself; its thumbnail is the cover its tags hold.
+//! A part is played by its time: the type checks a `time` selector, and cuts no bytes.
 
 #![forbid(unsafe_code)]
 
@@ -20,11 +20,12 @@ use areyto_api::guatiao::{FromValue, Map, Provider, Schema, ToValue};
 use areyto_api::kinds::content_type::{
     ContentTypeInfo, ItemKindInfo, Probe, Probed, Recognition, SelectorDef,
 };
-use areyto_api::models::{IconRef, ItemRecord, OwnRows, RecordDecl};
+use areyto_api::models::{IconRef, Image, ItemRecord, OwnRows, RecordDecl};
 use areyto_api::shape::{self, Shape, StreamShape, Track};
 use areyto_api::{ByteStream, ContentType, error, names, selector};
-use areyto_kit::{Reader, chapters, cue, from_io};
+use areyto_kit::{Reader, chapters, cue, from_io, thumbnail};
 use lofty::file::{AudioFile as _, FileType, TaggedFile, TaggedFileExt};
+use lofty::picture::PictureType;
 use lofty::tag::Accessor;
 
 /// The content type's id.
@@ -294,6 +295,7 @@ impl ContentType for Audio {
             records: vec![AudioFile::declaration()?],
             // Raised whenever recognising or probing reads a file differently, so the next scan reads its files again.
             reader_version: Some(2),
+            thumbnails: true,
             ..ContentTypeInfo::default()
         })
     }
@@ -322,11 +324,7 @@ impl ContentType for Audio {
 
     fn probe(&self, stream: &mut dyn ByteStream) -> Result<Probed, ProviderError> {
         let mut reader = Reader::new(stream);
-        let mut head = [0; 64];
-        let got = read_head(&mut reader, &mut head)?;
-        let found =
-            sniff(&head[..got]).ok_or_else(|| error::bad_value("not audio this type reads"))?;
-        reader.seek(SeekFrom::Start(0)).map_err(|e| from_io(&e))?;
+        let found = container_of(&mut reader)?;
         let parts = match found {
             Container::Flac => {
                 let tracks = flac::read(&mut reader)?.tracks();
@@ -338,16 +336,7 @@ impl ContentType for Audio {
             _ => Vec::new(),
         };
         reader.seek(SeekFrom::Start(0)).map_err(|e| from_io(&e))?;
-        let mut reader = BufReader::new(reader);
-        let tagged = match read_tagged(&mut reader, None) {
-            // lofty's guess looks for a frame only 1 KiB past an ID3 tag, and takes a stray sync in
-            // padding there for AAC; read as MPEG, it searches on and checks each frame by the next.
-            Err(_) if found == Container::Mpeg => {
-                reader.seek(SeekFrom::Start(0)).map_err(|e| from_io(&e))?;
-                read_tagged(&mut reader, Some(FileType::Mpeg))
-            }
-            read => read,
-        }?;
+        let tagged = tagged_of(reader, found, false)?;
         let properties = tagged.properties();
         let duration_ms = u64::try_from(properties.duration().as_millis())
             .ok()
@@ -402,14 +391,58 @@ impl ContentType for Audio {
         }
         selector::normalise(&selector)
     }
+
+    /// The picture its tags hold, fitted to `edge`: the front cover, else the first picture. `not_found` when its tags
+    /// hold none.
+    fn thumbnail(&self, stream: &mut dyn ByteStream, edge: u32) -> Result<Image, ProviderError> {
+        let mut reader = Reader::new(stream);
+        let found = container_of(&mut reader)?;
+        let tagged = tagged_of(reader, found, true)?;
+        let pictures = || tagged.tags().iter().flat_map(|tag| tag.pictures());
+        let cover = pictures()
+            .find(|p| p.pic_type() == PictureType::CoverFront)
+            .or_else(|| pictures().next())
+            .ok_or_else(|| error::not_found("no picture in its tags"))?;
+        thumbnail::fit(cover.data(), edge)
+    }
 }
 
-/// The tags and properties lofty reads from `reader`, as `file_type` or as it guesses.
+/// The container of the file `reader` reads, by its first bytes; the reader is left at its start.
+fn container_of(reader: &mut Reader<'_>) -> Result<Container, ProviderError> {
+    let mut head = [0; 64];
+    let got = read_head(reader, &mut head)?;
+    let found = sniff(&head[..got]).ok_or_else(|| error::bad_value("not audio this type reads"))?;
+    reader.seek(SeekFrom::Start(0)).map_err(|e| from_io(&e))?;
+    Ok(found)
+}
+
+/// The tags and properties of the file `reader` reads from its start, a `found` container, with its pictures when
+/// `pictures`.
+fn tagged_of(
+    reader: Reader<'_>,
+    found: Container,
+    pictures: bool,
+) -> Result<TaggedFile, ProviderError> {
+    let mut reader = BufReader::new(reader);
+    match read_tagged(&mut reader, None, pictures) {
+        // lofty's guess looks for a frame only 1 KiB past an ID3 tag, and takes a stray sync in
+        // padding there for AAC; read as MPEG, it searches on and checks each frame by the next.
+        Err(_) if found == Container::Mpeg => {
+            reader.seek(SeekFrom::Start(0)).map_err(|e| from_io(&e))?;
+            read_tagged(&mut reader, Some(FileType::Mpeg), pictures)
+        }
+        read => read,
+    }
+}
+
+/// The tags and properties lofty reads from `reader`, as `file_type` or as it guesses, the pictures only when
+/// `pictures`.
 fn read_tagged(
     reader: impl Read + Seek,
     file_type: Option<FileType>,
+    pictures: bool,
 ) -> Result<TaggedFile, ProviderError> {
-    let options = lofty::config::ParseOptions::new().read_cover_art(false);
+    let options = lofty::config::ParseOptions::new().read_cover_art(pictures);
     let probe = match file_type {
         Some(t) => lofty::probe::Probe::with_file_type(reader, t).options(options),
         None => lofty::probe::Probe::new(reader)

@@ -11,11 +11,13 @@ exclude = [".*", "*.local.*"]
 
 [dependencies]
 areyto-api = { workspace = true }
-areyto-kit = { workspace = true }
+areyto-kit = { workspace = true, features = ["thumbnail"] }
 lofty = { workspace = true }
 
 [dev-dependencies]
 areyto-api = { workspace = true, features = ["testing"] }
+# Pictures made and read back by the tests.
+image = { workspace = true }
 areyto-core = { workspace = true }
 areyto-metadata-cue = { workspace = true }
 mp4-atom = { workspace = true }

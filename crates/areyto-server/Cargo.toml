@@ -17,6 +17,8 @@ path = "src/main.rs"
 anycfg = { workspace = true }
 areyto-api = { workspace = true }
 areyto-core = { workspace = true }
+# Items' pictures fitted to the edge a client asks.
+areyto-kit = { workspace = true, features = ["thumbnail"] }
 axum = { workspace = true }
 clap = { workspace = true }
 coqui-access = { workspace = true }
@@ -53,7 +55,9 @@ areyto-api = { workspace = true, features = ["testing"] }
 coqui-db = { workspace = true, features = ["testing"] }
 # Certificates and keys made by the tests.
 coqui-peer-tls = { workspace = true, features = ["generate"] }
-areyto-kit = { workspace = true, features = ["capture"] }
+areyto-kit = { workspace = true, features = ["capture", "thumbnail"] }
+# Pictures made and read back by the tests.
+image = { workspace = true }
 etherparse = { workspace = true }
 pmtiles = { workspace = true, features = ["write"] }
 simple-dns = { workspace = true }

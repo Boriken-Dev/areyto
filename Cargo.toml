@@ -37,6 +37,8 @@ xattr = { version = "1.7", default-features = false }
 quick-xml = { version = "0.42", default-features = false }
 # EXIF from JPEG, TIFF and RAW, PNG, WebP and HEIF, in pure Rust.
 kamadak-exif = { version = "0.6", default-features = false }
+# Pictures decoded, fitted to an edge and encoded again: JPEG, PNG, WebP, GIF and BMP read, JPEG and PNG written.
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp"] }
 # ZIP archives (EPUB, CBZ), deflate only, through zlib-rs: no C.
 zip = { version = "9.10", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 # Release names of movies and episodes (`Show S01E02`), without its command line.

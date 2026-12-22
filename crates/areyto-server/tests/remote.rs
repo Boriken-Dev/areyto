@@ -515,3 +515,25 @@ fn the_event_socket_takes_the_cookie_from_the_nodes_own_page_alone() {
     assert!(!open(None));
     assert!(!open(Some("https://evil.example.org")));
 }
+
+#[test]
+fn a_page_signed_in_by_its_cookie_draws_an_items_picture() {
+    let lab = lab("remote-cookie-artwork");
+    lab.node.set_public_url(SITE);
+    let mut png = Vec::new();
+    image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(80, 40, image::Rgb([9, 9, 9])))
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .expect("a picture");
+    lab.library(&[("photo.png", &png)]);
+    lab.scan();
+    let id = lab.ids("").remove(0);
+    let path = format!(
+        "/api/v1/items/{}/artwork/thumb?edge=64",
+        support::item_ref(&id)
+    );
+    let cookie = signed_page(&lab);
+    let headers = [("X-Forwarded-For", INSIDE), ("Cookie", &*cookie)];
+    let drawn = lab.request("GET", &path, None, &headers, &Value::Null);
+    assert_eq!(drawn.status, 200, "{}", drawn.text());
+    assert_eq!(drawn.header("content-type"), Some("image/jpeg"));
+}

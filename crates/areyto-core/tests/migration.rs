@@ -70,6 +70,7 @@ const BYTES_COLUMNS: &[(&str, &str)] = &[
     ("facet_values", "value_anchor"),
     // The value itself, of the kind its facet declares.
     ("facet_values", "value_value"),
+    ("items", "art"),
     ("items", "icon"),
     ("items", "positions"),
     ("items", "shape_live"),

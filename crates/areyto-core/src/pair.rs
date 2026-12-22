@@ -80,7 +80,7 @@ fn ranked<'p>(
     found
 }
 
-fn access(providers: &Providers, item: &Item, writable: bool) -> Result<Access> {
+pub(crate) fn access(providers: &Providers, item: &Item, writable: bool) -> Result<Access> {
     let reference = item.source.as_ref().ok_or_else(|| {
         Error::Invalid(format!("'{}' has no source to read metadata from", item.id))
     })?;
@@ -128,7 +128,8 @@ fn write(
     Ok(notices)
 }
 
-/// Finds, links and reads `item`'s metadata, then merges it. A provider that fails is a notice; the rest go on.
+/// Finds, links and reads `item`'s metadata, then merges it and names its pictures' roles. A provider that fails is a
+/// notice; the rest go on.
 ///
 /// # Errors
 ///
@@ -204,6 +205,7 @@ pub fn pair(
         }
     }
     retitle(store, providers, library, &item.id)?;
+    crate::art::refresh(store, providers, library, &item.id)?;
     Ok(notices)
 }
 

@@ -17,6 +17,7 @@
 extern crate alloc;
 
 pub mod access;
+pub mod art;
 pub mod collections;
 pub mod entities;
 pub mod facets;

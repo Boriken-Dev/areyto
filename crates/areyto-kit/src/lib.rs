@@ -14,6 +14,8 @@
 //!   `2010:07:16 12:30:00`) as the span of time it names.
 //! - `fetch` (feature `fetch`): a data file downloaded once from a pinned address, kept only
 //!   when its SHA-256 and size are the pinned ones.
+//! - `thumbnail` (feature `thumbnail`): a picture fitted to an edge, for a type's thumbnails and the
+//!   server's artwork.
 //!
 //! A provider depends on this crate and on `areyto-api`, never on the core.
 
@@ -26,6 +28,8 @@ pub mod cue;
 pub mod dates;
 #[cfg(feature = "fetch")]
 pub mod fetch;
+#[cfg(feature = "thumbnail")]
+pub mod thumbnail;
 
 use std::io::{self, Read, Seek, SeekFrom};
 

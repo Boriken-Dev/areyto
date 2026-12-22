@@ -31,6 +31,9 @@ pub struct Epub {
     pub fixed: bool,
     /// Table of contents: label and the spine index it opens.
     pub toc: Vec<(String, u32)>,
+    /// The cover picture, as an archive path: the manifest item marked `cover-image`, else the one the `cover` meta
+    /// names; only when the archive holds it.
+    pub cover: Option<String>,
 }
 
 fn parse(text: &str, what: &str) -> Result<Node, ProviderError> {
@@ -159,6 +162,16 @@ pub fn read<R: Read + Seek>(archive: &mut Archive<R>) -> Result<Epub, ProviderEr
         .next()
         .unwrap_or("")
         .to_ascii_lowercase();
+    epub.cover = manifest
+        .iter()
+        .find(|i| {
+            i.attr("properties")
+                .is_some_and(|p| p.split_whitespace().any(|p| p == "cover-image"))
+        })
+        .and_then(|i| i.attr("href"))
+        .map(|h| resolve(&opf_path, h))
+        .or_else(|| named("cover").and_then(href_of))
+        .filter(|path| held.contains(path));
     epub.rtl = match spine.attr("page-progression-direction") {
         Some("rtl") => true,
         Some("ltr") => false,

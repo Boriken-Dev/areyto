@@ -49,6 +49,7 @@ use crate::tls::{Tls, TlsListener};
 
 extern crate alloc;
 
+mod artwork;
 mod certificates;
 mod cookie;
 mod nodes;
@@ -58,6 +59,7 @@ mod sessions;
 mod sign_in;
 mod views;
 
+pub use artwork::{DEFAULT_EDGE, EDGES, KEPT_FOR, edge};
 pub use sessions::{MOST_PIXELS, PIXELS};
 
 type Shared = Arc<Node>;
@@ -71,7 +73,7 @@ pub const CHUNK: usize = 64 * 1024;
 pub const PING: Duration = Duration::from_secs(30);
 
 /// The API's routes over `node`. The routes answering models refuse an `Accept` they cannot meet before they run;
-/// the byte routes (a stream, a tile, the event stream) answer bytes whatever it says.
+/// the byte routes (a stream, a tile, an item's picture, the event stream) answer bytes whatever it says.
 pub fn router(node: Shared) -> Router {
     router_with_site(node, None)
 }
@@ -119,6 +121,7 @@ pub fn router_with_site(node: Shared, site: Option<std::path::PathBuf>) -> Route
         .route_layer(axum::middleware::from_fn(crate::negotiate::acceptable))
         .route("/api/v1/items/{id}/stream", get(stream))
         .route("/api/v1/tiles/{set}/{z}/{x}/{y}", get(tile))
+        .route("/api/v1/items/{id}/artwork/{role}", get(artwork::artwork))
         .route("/api/v1/events", get(events))
         .fallback(move |request: axum::extract::Request| site_or_no_route(site.clone(), request))
         .layer(axum::middleware::from_fn(crate::negotiate::render))
@@ -816,6 +819,7 @@ async fn items(
     blocking(move || {
         let query = parsed(page.q.as_deref())?;
         let columns = list_columns(&node);
+        let built = node.built();
         let store = node.store();
         let result = store.query(&query)?;
         let offset = page.offset.unwrap_or(0);
@@ -840,7 +844,7 @@ async fn items(
             let state = store.user_state(&person_key, id)?;
             items.push(Listed {
                 reference: item_ref(&item.id),
-                item,
+                item: artwork::answered(&node, built.providers(), item),
                 values,
                 state,
             });
@@ -894,6 +898,7 @@ async fn item(State(node): State<Shared>, person: Person, Path(id): Path<String>
                 id: p.id,
             })
             .collect();
+        let item = artwork::answered(&node, node.built().providers(), item);
         Ok(answer(ItemAnswer {
             item: Referenced::from(item),
             values,
@@ -916,8 +921,12 @@ async fn parts(State(node): State<Shared>, person: Person, Path(id): Path<String
     blocking(move || {
         known(&node, &id)?;
         let parts = node.store().members(&id)?;
+        let built = node.built();
         Ok(answer(PartList {
-            parts: parts.into_iter().map(Referenced::from).collect(),
+            parts: parts
+                .into_iter()
+                .map(|p| Referenced::from(artwork::answered(&node, built.providers(), p)))
+                .collect(),
         }))
     })
     .await

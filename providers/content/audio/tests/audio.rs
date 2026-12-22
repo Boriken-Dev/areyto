@@ -1,5 +1,5 @@
-//! Audio recognised by its first bytes and probed for its tags and parts, from files made here: a
-//! FLAC with its cue sheet beside it, in a comment or in a block, and an M4B with chapters.
+//! Audio recognised by its first bytes, probed for its tags and parts and drawn by its cover, from files made here: a
+//! FLAC with its cue sheet beside it, in a comment or in a block, an M4B with chapters, and covers in tags.
 
 extern crate alloc;
 
@@ -723,4 +723,124 @@ fn the_same_sheet_inside_the_flac_gives_the_same_tracks_from_the_type() {
     let (both, album) = scanned(&[("Album.flac", &bytes), ("Album.cue", SHEET.as_bytes())]);
     assert_eq!(both.parts(&album).expect("parts").len(), 3);
     let _ = names::selector::TIME;
+}
+
+/// A PNG of `width` by `height`, one colour.
+fn png(width: u32, height: u32) -> Vec<u8> {
+    let mut out = Vec::new();
+    image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
+        width,
+        height,
+        image::Rgb([10, 120, 200]),
+    ))
+    .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
+    .expect("a picture");
+    out
+}
+
+/// An ID3v2.3 `APIC` frame holding `picture` (a PNG) of `kind` (3 is the front cover).
+fn apic(kind: u8, picture: &[u8]) -> Vec<u8> {
+    let mut body = vec![0];
+    body.extend_from_slice(b"image/png\0");
+    body.push(kind);
+    body.push(0);
+    body.extend_from_slice(picture);
+    let mut frame = b"APIC".to_vec();
+    frame.extend_from_slice(&u32::try_from(body.len()).unwrap().to_be_bytes());
+    frame.extend_from_slice(&[0, 0]);
+    frame.extend_from_slice(&body);
+    frame
+}
+
+/// An MP3 whose ID3v2.3 tag holds `frames`, then MPEG-1 Layer III frames.
+fn mp3_with(frames: &[Vec<u8>]) -> Vec<u8> {
+    let tag = frames.concat();
+    let size = u32::try_from(tag.len()).unwrap();
+    // The tag's size is synchsafe: seven bits a byte.
+    let synchsafe = [21, 14, 7, 0].map(|shift| u8::try_from((size >> shift) & 0x7f).unwrap());
+    let mut out = b"ID3\x03\x00\x00".to_vec();
+    out.extend_from_slice(&synchsafe);
+    out.extend_from_slice(&tag);
+    for _ in 0..40 {
+        let mut audio = vec![0u8; 417];
+        audio[..4].copy_from_slice(&[0xFF, 0xFB, 0x90, 0x64]);
+        out.extend_from_slice(&audio);
+    }
+    out
+}
+
+/// A FLAC of [`flac`] with a `PICTURE` block of `kind` holding `picture` (a PNG) after its comments.
+fn flac_with_picture(kind: u32, picture: &[u8]) -> Vec<u8> {
+    let mut out = flac(&["TITLE=Song"], None);
+    // The comments block, after the marker and STREAMINFO, is no longer the last.
+    out[4 + 4 + 34] &= 0x7f;
+    let mut body = kind.to_be_bytes().to_vec();
+    for text in [&b"image/png"[..], b""] {
+        body.extend_from_slice(&u32::try_from(text.len()).unwrap().to_be_bytes());
+        body.extend_from_slice(text);
+    }
+    body.extend_from_slice(&[0; 16]);
+    body.extend_from_slice(&u32::try_from(picture.len()).unwrap().to_be_bytes());
+    body.extend_from_slice(picture);
+    let frame_at = out.len() - 12;
+    out.splice(frame_at..frame_at, block(6, true, &body));
+    out
+}
+
+/// The thumbnail's size, decoded.
+fn thumbnail_size(bytes: &[u8], edge: u32) -> (u32, u32) {
+    let image = Audio
+        .thumbnail(&mut MockStream::new(bytes.to_vec()), edge)
+        .expect("a thumbnail");
+    let back = image::load_from_memory(image.bytes.as_ref()).expect("decoded");
+    (back.width(), back.height())
+}
+
+#[test]
+fn the_thumbnail_is_the_front_cover_else_the_first_picture() {
+    assert!(Audio.describe().unwrap().thumbnails);
+    let mp3 = mp3_with(&[apic(0, &png(40, 40)), apic(3, &png(200, 100))]);
+    assert_eq!(thumbnail_size(&mp3, 64), (64, 32), "the front cover");
+    let mp3 = mp3_with(&[apic(4, &png(30, 60))]);
+    assert_eq!(
+        thumbnail_size(&mp3, 64),
+        (30, 60),
+        "the only picture, not enlarged"
+    );
+    let flac = flac_with_picture(0, &png(300, 300));
+    assert_eq!(thumbnail_size(&flac, 128), (128, 128));
+}
+
+#[test]
+fn an_m4a_s_cover_is_its_thumbnail() {
+    use lofty::config::WriteOptions;
+    use lofty::picture::{MimeType, Picture, PictureType};
+    use lofty::tag::{Tag, TagExt, TagType};
+
+    let mut file = std::io::Cursor::new(m4b(&[(0, "Opening")]));
+    let mut tag = Tag::new(TagType::Mp4Ilst);
+    tag.push_picture(
+        Picture::unchecked(png(90, 45))
+            .pic_type(PictureType::CoverFront)
+            .mime_type(MimeType::Png)
+            .build(),
+    );
+    tag.save_to(&mut file, WriteOptions::default())
+        .expect("the cover written");
+    assert_eq!(thumbnail_size(&file.into_inner(), 64), (64, 32));
+}
+
+#[test]
+fn a_file_without_a_picture_has_no_thumbnail() {
+    let none = Audio
+        .thumbnail(&mut MockStream::new(mp3_after(&[])), 64)
+        .expect_err("no picture");
+    assert_eq!(none.status, Status::GUATIAO_ERR_NOT_FOUND);
+    let flac = flac(&["TITLE=Song"], None);
+    assert!(Audio.thumbnail(&mut MockStream::new(flac), 64).is_err());
+    assert!(
+        Audio
+            .thumbnail(&mut MockStream::new(b"not audio".to_vec()), 64)
+            .is_err()
+    );
 }

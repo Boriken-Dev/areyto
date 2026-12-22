@@ -4,7 +4,7 @@
 //! TIFF and the RAW formats built on it, WebP, HEIF and AVIF, and GIF by their first bytes, groups
 //! files of one shot that differ only in extension, and probes a picture's EXIF for when it was
 //! taken, its size, and with what camera, lens, focal length, aperture and ISO, kept as a row of
-//! its own table ([`Photo`]). [`Exif`] is the embedded
+//! its own table ([`Photo`]); its thumbnail is the picture fitted to the edge asked. [`Exif`] is the embedded
 //! metadata provider that answers the same EXIF as a record, with the place the picture was taken
 //! from its GPS fields, read through the source the core lends.
 
@@ -17,12 +17,14 @@ use areyto_api::guatiao::library::ProviderError;
 use areyto_api::guatiao::{FromValue, Map, Provider, Schema, ToValue, Value};
 use areyto_api::kinds::content_type::{ContentTypeInfo, ItemKindInfo, Probe, Probed, Recognition};
 use areyto_api::kinds::metadata::{Candidate, MetadataInfo};
-use areyto_api::models::{GroupKey, IconRef, ItemRecord, ItemRef, OwnRows, Record, RecordDecl};
+use areyto_api::models::{
+    GroupKey, IconRef, Image, ItemRecord, ItemRef, OwnRows, Record, RecordDecl,
+};
 use areyto_api::place::{Geometry, PlaceValue, Point};
 use areyto_api::shape::{self, Shape};
 use areyto_api::time::TimeValue;
 use areyto_api::{ByteStream, ContentType, Metadata, SourceAccess, error, formats, names};
-use areyto_kit::{KeyReader, Reader};
+use areyto_kit::{KeyReader, Reader, thumbnail};
 
 pub use shot::Shot;
 
@@ -271,6 +273,7 @@ impl ContentType for Pictures {
             records: vec![Photo::declaration()?],
             // Raised whenever recognising or probing reads a file differently, so the next scan reads its files again.
             reader_version: Some(1),
+            thumbnails: true,
             ..ContentTypeInfo::default()
         })
     }
@@ -331,6 +334,12 @@ impl ContentType for Pictures {
             own,
             ..Probed::default()
         })
+    }
+
+    /// The picture itself, made no larger than `edge`: JPEG, PNG, WebP, GIF and BMP decode; TIFF, RAW, HEIF and AVIF
+    /// do not, and answer `bad_value`.
+    fn thumbnail(&self, stream: &mut dyn ByteStream, edge: u32) -> Result<Image, ProviderError> {
+        thumbnail::fit_stream(stream, edge)
     }
 }
 

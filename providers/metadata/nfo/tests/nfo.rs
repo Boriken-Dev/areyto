@@ -307,3 +307,154 @@ fn what_is_not_an_nfo_is_said_so() {
     assert_eq!(status("b.nfo"), Status::GUATIAO_ERR_REFUSED);
     assert_eq!(status("c.txt"), Status::GUATIAO_ERR_BAD_VALUE);
 }
+
+/// The roles and keys of a record's artwork.
+fn art(record: &Record) -> Vec<(String, String)> {
+    record
+        .artwork
+        .iter()
+        .map(|a| (a.kind.clone(), a.key.clone()))
+        .collect()
+}
+
+fn pair(role: &str, key: &str) -> (String, String) {
+    (role.to_string(), key.to_string())
+}
+
+#[test]
+fn pictures_beside_a_film_are_its_artwork_its_own_before_the_folder_s() {
+    let source = MemorySource::with_files([
+        ("Film/Film.mkv", b"x".as_slice()),
+        ("Film/movie.nfo", MOVIE.as_bytes()),
+        ("Film/Film-poster.png", b"own poster".as_slice()),
+        ("Film/poster.jpg", b"folder poster".as_slice()),
+        ("Film/folder.jpg", b"folder".as_slice()),
+        ("Film/fanart.webp", b"fanart".as_slice()),
+        ("Film/Film-thumb.jpg", b"thumb".as_slice()),
+        ("Film/cover.txt", b"not a picture".as_slice()),
+    ]);
+    let mut at = source.access(false);
+    assert!(Nfo.describe().unwrap().artwork);
+    let item = ItemRef::for_key("Film/Film.mkv");
+    let found = Nfo.find(item.clone(), &mut at).unwrap();
+    assert_eq!(found.len(), 1, "the NFO alone: {found:?}");
+    let record = Nfo.read(item.clone(), &found[0].key, &mut at).unwrap();
+    assert_eq!(text(&record, "title").as_deref(), Some("Film Title"));
+    assert_eq!(
+        art(&record),
+        [
+            pair(names::art::POSTER, "Film/Film-poster.png"),
+            pair(names::art::BACKDROP, "Film/fanart.webp"),
+            pair(names::art::THUMB, "Film/Film-thumb.jpg"),
+        ]
+    );
+    let poster = Nfo
+        .artwork(item.clone(), record.artwork[0].clone(), &mut at)
+        .unwrap();
+    assert_eq!(
+        (poster.mime.as_str(), poster.bytes.as_ref()),
+        ("image/png", b"own poster".as_slice())
+    );
+    let backdrop = Nfo
+        .artwork(item, record.artwork[1].clone(), &mut at)
+        .unwrap();
+    assert_eq!(backdrop.mime, "image/webp");
+}
+
+#[test]
+fn pictures_alone_are_a_candidate_whose_record_is_its_artwork() {
+    let source = MemorySource::with_files([
+        ("Film/Film.mkv", b"x".as_slice()),
+        ("Film/folder.jpg", b"folder".as_slice()),
+        ("Film/backdrop.jpeg", b"wide".as_slice()),
+    ]);
+    let mut at = source.access(false);
+    let item = ItemRef::for_key("Film/Film.mkv");
+    let found = Nfo.find(item.clone(), &mut at).unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(
+        (found[0].key.as_str(), found[0].confidence),
+        ("Film/folder.jpg", 80)
+    );
+    let record = Nfo.read(item.clone(), &found[0].key, &mut at).unwrap();
+    assert!(record.fields.is_empty());
+    assert_eq!(
+        art(&record),
+        [
+            pair(names::art::POSTER, "Film/folder.jpg"),
+            pair(names::art::BACKDROP, "Film/backdrop.jpeg"),
+        ]
+    );
+    suites::metadata(&Nfo, &item, &mut source.access(true)).assert_ok();
+
+    let bare = MemorySource::with_files([("Film/Film.mkv", b"x".as_slice())]);
+    assert!(
+        Nfo.find(item.clone(), &mut bare.access(false))
+            .unwrap()
+            .is_empty()
+    );
+    let gone = Nfo
+        .read(item, "Film/folder.jpg", &mut bare.access(false))
+        .unwrap_err();
+    assert_eq!(gone.status, Status::GUATIAO_ERR_NOT_FOUND);
+}
+
+#[test]
+fn an_episode_has_only_its_own_pictures_and_a_series_those_in_its_folder() {
+    let source = MemorySource::with_files([
+        ("Show/poster.jpg", b"series poster".as_slice()),
+        ("Show/fanart.jpg", b"series fanart".as_slice()),
+        ("Show/Season 1/poster.jpg", b"season poster".as_slice()),
+        ("Show/Season 1/Show S01E02.mkv", b"x".as_slice()),
+        ("Show/Season 1/Show S01E02-thumb.jpg", b"still".as_slice()),
+    ]);
+    let mut at = source.access(false);
+    let episode = episode_item("Show/Season 1/Show S01E02.mkv");
+    let found = Nfo.find(episode.clone(), &mut at).unwrap();
+    let record = Nfo.read(episode, &found[0].key, &mut at).unwrap();
+    assert_eq!(
+        art(&record),
+        [pair(
+            names::art::THUMB,
+            "Show/Season 1/Show S01E02-thumb.jpg"
+        )]
+    );
+    let series = ItemRef {
+        item_kind: Some(kind::SERIES.to_string()),
+        ..ItemRef::for_key("Show")
+    };
+    let found = Nfo.find(series.clone(), &mut at).unwrap();
+    let record = Nfo.read(series, &found[0].key, &mut at).unwrap();
+    assert_eq!(
+        art(&record),
+        [
+            pair(names::art::POSTER, "Show/poster.jpg"),
+            pair(names::art::BACKDROP, "Show/fanart.jpg"),
+        ]
+    );
+}
+
+#[test]
+fn only_a_picture_is_fetched_as_artwork() {
+    let big = vec![0u8; 33 * 1024 * 1024];
+    let source = MemorySource::with_files([
+        ("a.mkv.nfo", b"<movie/>".as_slice()),
+        ("huge.jpg", big.as_slice()),
+    ]);
+    let fetch = |key: &str| {
+        Nfo.artwork(
+            ItemRef::for_key("a.mkv"),
+            areyto_api::models::ArtRef {
+                kind: names::art::POSTER.to_string(),
+                key: key.to_string(),
+                ..areyto_api::models::ArtRef::default()
+            },
+            &mut source.access(false),
+        )
+        .unwrap_err()
+        .status
+    };
+    assert_eq!(fetch("a.mkv.nfo"), Status::GUATIAO_ERR_BAD_VALUE);
+    assert_eq!(fetch("huge.jpg"), Status::GUATIAO_ERR_REFUSED);
+    assert_eq!(fetch("missing.png"), Status::GUATIAO_ERR_NOT_FOUND);
+}
