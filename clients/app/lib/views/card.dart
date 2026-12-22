@@ -1,8 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../api/api.dart';
 import '../api/models.dart';
+import '../shell/scaffold_shell.dart';
 import '../strings.dart';
-import 'icon.dart';
+import 'artwork.dart';
 
 /// Width over height of a card's picture, by the card shape an item kind names; square when it names none.
 double cardAspect(String? card) => switch (card) {
@@ -12,80 +14,234 @@ double cardAspect(String? card) => switch (card) {
   _ => 1.0,
 };
 
-/// The items as cards: each in its kind's shape, its icon or picture, its title and one line under it.
-class CardView extends StatelessWidget {
-  const CardView({super.key, required this.items, required this.catalog, this.onOpen, this.headers = const {}});
+/// One item as a card: its picture in its kind's shape, the person's progress over its foot, its title and one line
+/// under it. [width] fixes its width; its height follows its shape.
+class MediaCard extends StatefulWidget {
+  const MediaCard({
+    super.key,
+    required this.item,
+    required this.api,
+    required this.aspect,
+    this.subtitle,
+    this.onOpen,
+    this.width,
+    this.showText = true,
+  });
 
-  final List<Item> items;
-  final Catalog catalog;
+  final Item item;
+  final AreytoApi api;
+  final double aspect;
+  final String? subtitle;
   final ValueChanged<Item>? onOpen;
-  final Map<String, String> headers;
+  final double? width;
+  final bool showText;
 
-  /// The height every card's picture is drawn at; its width follows its shape.
-  static const double pictureHeight = 180;
+  @override
+  State<MediaCard> createState() => _MediaCardState();
+}
+
+class _MediaCardState extends State<MediaCard> {
+  bool _hovered = false;
 
   @override
   Widget build(BuildContext context) {
-    if (items.isEmpty) return Center(child: Text(strings.empty));
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(12),
-      child: Wrap(spacing: 12, runSpacing: 12, children: [for (final item in items) _card(context, item)]),
-    );
-  }
-
-  Widget _card(BuildContext context, Item item) {
-    final kind = catalog.kindOf(item);
-    final aspect = cardAspect(kind?.card);
+    final item = widget.item;
     final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     final progress = item.progress;
+    final title = item.title ?? strings.untitled;
+    final picture = AspectRatio(
+      key: ValueKey('card-picture:${item.ref}'),
+      aspectRatio: widget.aspect,
+      child: AnimatedScale(
+        scale: _hovered ? 1.03 : 1,
+        duration: const Duration(milliseconds: 140),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(10),
+            boxShadow: [
+              BoxShadow(color: scheme.shadow.withValues(alpha: 0.4), blurRadius: 10, offset: const Offset(0, 4)),
+            ],
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(10),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                ItemArt(
+                  item: item,
+                  api: widget.api,
+                  roles: ArtUse.forAspect(widget.aspect),
+                  fallback: KindTile(item: item, label: item.art.isEmpty && widget.aspect < 1 ? title : null),
+                ),
+                if (progress != null)
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    child: LinearProgressIndicator(
+                      key: ValueKey('card-progress:${item.ref}'),
+                      value: progress,
+                      minHeight: 4,
+                      backgroundColor: scheme.surface.withValues(alpha: 0.6),
+                    ),
+                  ),
+                if (_hovered)
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      border: Border.all(color: scheme.primary, width: 2),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
     return SizedBox(
       key: ValueKey('card:${item.ref}'),
-      width: pictureHeight * aspect,
-      child: InkWell(
-        onTap: onOpen == null ? null : () => onOpen!(item),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            AspectRatio(
-              key: ValueKey('card-picture:${item.ref}'),
-              aspectRatio: aspect,
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(8),
-                child: ColoredBox(
-                  color: theme.colorScheme.surfaceContainerHighest,
-                  child: Stack(
-                    children: [
-                      Center(
-                        child: ItemIcon(icon: item.icon, size: 40, headers: headers),
-                      ),
-                      if (progress != null)
-                        Positioned(
-                          left: 0,
-                          right: 0,
-                          bottom: 0,
-                          child: LinearProgressIndicator(key: ValueKey('card-progress:${item.ref}'), value: progress),
-                        ),
-                    ],
-                  ),
-                ),
-              ),
+      width: widget.width,
+      child: Semantics(
+        button: widget.onOpen != null,
+        label: title,
+        child: MouseRegion(
+          onEnter: (_) => setState(() => _hovered = true),
+          onExit: (_) => setState(() => _hovered = false),
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: widget.onOpen == null ? null : () => widget.onOpen!(item),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                picture,
+                if (widget.showText) ...[
+                  const SizedBox(height: 6),
+                  Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.titleSmall),
+                  if (widget.subtitle != null && widget.subtitle!.isNotEmpty)
+                    Text(
+                      widget.subtitle!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+                    ),
+                ],
+              ],
             ),
-            const SizedBox(height: 4),
-            Text(
-              item.title ?? strings.untitled,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.titleSmall,
-            ),
-            Text(
-              kind?.title ?? item.itemKind,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.bodySmall,
-            ),
-          ],
+          ),
         ),
       ),
     );
   }
+}
+
+/// How many columns a grid of tall cards has across [width], by the window's [LayoutClass].
+int gridColumns(LayoutClass layout, double width) {
+  final (least, cardWidth) = switch (layout) {
+    LayoutClass.compact => (3, 120.0),
+    LayoutClass.medium => (4, 140.0),
+    LayoutClass.expanded => (5, 150.0),
+  };
+  return (width / cardWidth).floor().clamp(least, 12);
+}
+
+/// The line under a card: its kind, and its year when it has one.
+String cardSubtitle(Item item, Catalog catalog) {
+  final year = item.valueOf('year');
+  final kind = catalog.kindOf(item)?.title ?? item.itemKind;
+  return year.isEmpty ? kind : '$year · $kind';
+}
+
+/// The items as a grid of cards, each in its kind's shape. A column holds a tall or square card; a wide card spans two.
+class CardView extends StatelessWidget {
+  const CardView({
+    super.key,
+    required this.items,
+    required this.catalog,
+    required this.api,
+    this.onOpen,
+    this.padding = const EdgeInsets.all(16),
+    this.footer,
+  });
+
+  final List<Item> items;
+  final Catalog catalog;
+  final AreytoApi api;
+  final ValueChanged<Item>? onOpen;
+  final EdgeInsets padding;
+
+  /// What follows the last card: a way to show more.
+  final Widget? footer;
+
+  static const double gap = 12;
+
+  @override
+  Widget build(BuildContext context) {
+    if (items.isEmpty) return Center(child: Text(strings.empty));
+    return LayoutBuilder(
+      builder: (context, box) {
+        final inner = box.maxWidth - padding.horizontal;
+        final columns = gridColumns(LayoutClass.at(context), inner);
+        final column = (inner - gap * (columns - 1)) / columns;
+        final bottom = MediaQuery.paddingOf(context).bottom;
+        return SingleChildScrollView(
+          padding: padding.copyWith(bottom: padding.bottom + bottom),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Wrap(spacing: gap, runSpacing: 18, children: [for (final item in items) _card(item, column, columns)]),
+              ?footer,
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _card(Item item, double column, int columns) {
+    final aspect = cardAspect(catalog.kindOf(item)?.card);
+    final span = aspect > 1.2 && columns > 1 ? 2 : 1;
+    return MediaCard(
+      item: item,
+      api: api,
+      aspect: aspect,
+      width: column * span + gap * (span - 1),
+      subtitle: cardSubtitle(item, catalog),
+      onOpen: onOpen,
+    );
+  }
+}
+
+/// A grid of card-shaped placeholders, shown while a page of items loads.
+class CardGridSkeleton extends StatelessWidget {
+  const CardGridSkeleton({super.key, this.aspect = 2 / 3, this.count = 12, this.padding = const EdgeInsets.all(16)});
+
+  final double aspect;
+  final int count;
+  final EdgeInsets padding;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) {
+      final inner = box.maxWidth - padding.horizontal;
+      final columns = gridColumns(LayoutClass.at(context), inner);
+      final column = (inner - CardView.gap * (columns - 1)) / columns;
+      return SingleChildScrollView(
+        physics: const NeverScrollableScrollPhysics(),
+        padding: padding,
+        child: Wrap(
+          spacing: CardView.gap,
+          runSpacing: 18,
+          children: [
+            for (var i = 0; i < count; i++)
+              SizedBox(
+                width: column,
+                child: CardSkeleton(aspect: aspect),
+              ),
+          ],
+        ),
+      );
+    },
+  );
 }

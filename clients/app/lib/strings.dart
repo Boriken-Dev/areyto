@@ -57,6 +57,44 @@ class AppStrings {
   String get followClock => 'Follow';
   String get needsConversion => 'Converted first';
   String needs(List<String> needs) => 'Needs: ${needs.join(', ')}';
+  String get resume => 'Resume';
+  String get more => 'More';
+  String get moreWays => 'More ways to play';
+
+  // The home and the library.
+  String get home => 'Home';
+  String get continueRow => 'Continue';
+  String get seeAll => 'See all';
+  String get searchHint => 'Search everything';
+  String get noResults => 'Nothing matches.';
+  String get sortAndFilter => 'Sort and filter';
+  String get sort => 'Sort';
+  String get sortNode => 'As the node lists them';
+  String get sortTitle => 'Title';
+  String sortBy(String what, {required bool ascending}) => ascending ? '$what, ascending' : '$what, descending';
+  String get view => 'View';
+
+  // An item's page.
+  String get chapters => 'Chapters';
+  String get parts => 'Parts';
+  String get details => 'Details';
+  String get makeEntry => 'Make an entry';
+  String get entryName => 'Name';
+  String get firstChapter => 'From';
+  String get lastChapter => 'To';
+  String get create => 'Create';
+  String get cancel => 'Cancel';
+  String entryMade(String name) => '"$name" made';
+  String get notAllowed => 'You may not do that here.';
+  String chapterNumber(int n) => 'Chapter $n';
+  String from(String source) => 'from $source';
+  String partsCount(int n) => n == 1 ? '1 part' : '$n parts';
+
+  // The player.
+  String get pause => 'Pause';
+  String get back => 'Back';
+  String back10() => 'Back 10 seconds';
+  String forward30() => 'Forward 30 seconds';
 }
 
 /// The strings the app shows, English.

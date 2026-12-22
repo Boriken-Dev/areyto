@@ -6,12 +6,15 @@ import 'api/api.dart';
 import 'api/http_api.dart';
 import 'api/models.dart';
 import 'layout_store.dart';
+import 'sections/home.dart';
 import 'sections/item.dart';
 import 'sections/library.dart';
+import 'sections/search.dart';
 import 'shell/scaffold_shell.dart';
 import 'sign_in.dart';
 import 'strings.dart';
 import 'targets/registry.dart';
+import 'theme.dart';
 
 /// The app: sign in to a node, then its catalog by section.
 class AreytoApp extends StatefulWidget {
@@ -88,8 +91,9 @@ class _AreytoAppState extends State<AreytoApp> {
     final session = _session;
     return MaterialApp(
       title: strings.appName,
-      theme: ThemeData(colorSchemeSeed: Colors.teal),
-      darkTheme: ThemeData(colorSchemeSeed: Colors.teal, brightness: Brightness.dark),
+      debugShowCheckedModeBanner: false,
+      theme: mediaTheme(),
+      themeMode: ThemeMode.dark,
       home: session == null
           ? NodeSignIn(
               key: ValueKey(_notice),
@@ -111,7 +115,7 @@ class _AreytoAppState extends State<AreytoApp> {
   }
 }
 
-/// The node's catalog: everything, then a section per library.
+/// The node's catalog: the home, everything, then a section per library; search one tap away from each.
 class CatalogHome extends StatefulWidget {
   const CatalogHome({super.key, required this.api, required this.layout, required this.registry, this.onSignOut});
 
@@ -126,6 +130,8 @@ class CatalogHome extends StatefulWidget {
 
 class _CatalogHomeState extends State<CatalogHome> {
   List<LibraryInfo> _libraries = const [];
+  bool _listed = false;
+  final GlobalKey<State<ScaffoldShell>> _shell = GlobalKey();
 
   /// The node's types, asked once for the session (this widget lives as long as one) and shared by every section.
   late final Future<Catalog> _types = describedTypes(widget.api);
@@ -134,9 +140,19 @@ class _CatalogHomeState extends State<CatalogHome> {
   @override
   void initState() {
     super.initState();
-    widget.api.libraries().then((l) {
-      if (mounted) setState(() => _libraries = l);
-    }, onError: (Object _) {});
+    widget.api.libraries().then(
+      (l) {
+        if (mounted) {
+          setState(() {
+            _libraries = l;
+            _listed = true;
+          });
+        }
+      },
+      onError: (Object _) {
+        if (mounted) setState(() => _listed = true);
+      },
+    );
     _types.then((c) {
       if (mounted) setState(() => _catalog = c);
     }, onError: (Object _) {});
@@ -148,24 +164,55 @@ class _CatalogHomeState extends State<CatalogHome> {
     ),
   );
 
+  void _search() => Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      builder: (_) => SearchPage(api: widget.api, types: _types, onOpen: _open),
+    ),
+  );
+
   ShellSection _section(String id, String title, IconData icon, String query) => ShellSection(
     id: id,
     title: title,
     icon: icon,
-    builder: (_) =>
-        LibrarySection(api: widget.api, layout: widget.layout, section: id, query: query, types: _types, onOpen: _open),
+    builder: (_) => LibrarySection(
+      api: widget.api,
+      layout: widget.layout,
+      section: id,
+      title: title,
+      query: query,
+      types: _types,
+      onOpen: _open,
+    ),
   );
 
   @override
   Widget build(BuildContext context) => ScaffoldShell(
+    key: _shell,
     title: strings.appName,
+    primary: ShellAction(key: const ValueKey('search'), title: strings.search, icon: Icons.search, onPressed: _search),
     actions: [
       if (widget.onSignOut != null)
-        IconButton(tooltip: strings.signOut, icon: const Icon(Icons.logout), onPressed: widget.onSignOut),
+        ShellAction(title: strings.signOut, icon: Icons.logout, onPressed: widget.onSignOut!),
     ],
     sections: [
+      ShellSection(
+        id: 'home',
+        title: strings.home,
+        icon: Icons.home_outlined,
+        selectedIcon: Icons.home_rounded,
+        builder: (_) => _listed
+            ? HomeSection(
+                key: ValueKey(_libraries),
+                api: widget.api,
+                libraries: _libraries,
+                types: _types,
+                onOpen: _open,
+                onPlay: _open,
+              )
+            : const SizedBox(),
+      ),
       _section('all', strings.everything, Icons.apps, ''),
-      for (final l in _libraries) _section('library:${l.id}', l.name, Icons.collections_bookmark_outlined, l.query),
+      for (final l in _libraries) _section('library:${l.id}', l.name, Icons.video_library_outlined, l.query),
     ],
   );
 }

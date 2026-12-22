@@ -42,7 +42,7 @@ String facetTerm(String facet, String value, {required bool hierarchical}) {
   return hierarchical ? '$facet:under:$quoted' : '$facet:$quoted';
 }
 
-/// The result's facet counts, a group per facet, each value a filter.
+/// The result's facet counts, a group per facet, each value a filter; it does not scroll itself.
 class FacetFilters extends StatelessWidget {
   const FacetFilters({
     super.key,
@@ -68,26 +68,30 @@ class FacetFilters extends StatelessWidget {
       byFacet.putIfAbsent(c.facet, () => []).add(c);
     }
     final theme = Theme.of(context);
-    return ListView(
+    return Padding(
       padding: const EdgeInsets.all(8),
-      children: [
-        Row(
-          children: [
-            Expanded(child: Text(strings.filters, style: theme.textTheme.titleSmall)),
-            if (picked.isNotEmpty && onClear != null) TextButton(onPressed: onClear, child: Text(strings.clearFilters)),
-          ],
-        ),
-        for (final MapEntry(key: facet, value: values) in byFacet.entries) ...[
-          Padding(
-            padding: const EdgeInsets.only(top: 8, bottom: 2),
-            child: Text(catalog.facetTitle(facet), style: theme.textTheme.labelLarge),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(child: Text(strings.filters, style: theme.textTheme.titleMedium)),
+              if (picked.isNotEmpty && onClear != null)
+                TextButton(onPressed: onClear, child: Text(strings.clearFilters)),
+            ],
           ),
-          if (catalog.hierarchical(facet))
-            for (final root in facetTree(values)) ..._tree(facet, root, 0)
-          else
-            for (final v in values) _value(facet, v.value, v.value, v.count, 0, hierarchical: false),
+          for (final MapEntry(key: facet, value: values) in byFacet.entries) ...[
+            Padding(
+              padding: const EdgeInsets.only(top: 8, bottom: 2),
+              child: Text(catalog.facetTitle(facet), style: theme.textTheme.labelLarge),
+            ),
+            if (catalog.hierarchical(facet))
+              for (final root in facetTree(values)) ..._tree(facet, root, 0)
+            else
+              for (final v in values) _value(facet, v.value, v.value, v.count, 0, hierarchical: false),
+          ],
         ],
-      ],
+      ),
     );
   }
 
@@ -104,18 +108,23 @@ class FacetFilters extends StatelessWidget {
       key: ValueKey('facet:$facet:$value'),
       onTap: () => onPick(term),
       child: Padding(
-        padding: EdgeInsets.only(left: 8.0 + depth * 14, top: 3, bottom: 3, right: 4),
-        child: Row(
-          children: [
-            Expanded(
-              child: Text(
-                shown,
-                overflow: TextOverflow.ellipsis,
-                style: picked.contains(term) ? const TextStyle(fontWeight: FontWeight.bold) : null,
+        padding: EdgeInsets.only(left: 8.0 + depth * 14, right: 8),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 44),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  shown,
+                  overflow: TextOverflow.ellipsis,
+                  style: picked.contains(term) ? const TextStyle(fontWeight: FontWeight.bold) : null,
+                ),
               ),
-            ),
-            if (count > 0) Text('$count'),
-          ],
+              if (picked.contains(term))
+                const Padding(padding: EdgeInsets.only(right: 8), child: Icon(Icons.check, size: 18)),
+              if (count > 0) Text('$count'),
+            ],
+          ),
         ),
       ),
     );

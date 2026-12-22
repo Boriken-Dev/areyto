@@ -2,6 +2,7 @@ import 'package:areyto_app/api/models.dart';
 import 'package:areyto_app/app.dart';
 import 'package:areyto_app/layout_store.dart';
 import 'package:areyto_app/sections/library.dart';
+import 'package:areyto_app/shell/scaffold_shell.dart';
 import 'package:areyto_app/strings.dart';
 import 'package:areyto_app/targets/registry.dart';
 import 'package:material_ui/material_ui.dart';
@@ -25,7 +26,7 @@ void main() {
     expect(aspectOf(tester, 'a'), closeTo(2 / 3, 1e-9));
     expect(aspectOf(tester, 'b'), closeTo(1.0, 1e-9));
     expect(aspectOf(tester, 'c'), closeTo(16 / 9, 1e-9));
-    expect(find.text('a'), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const ValueKey('card:a')), matching: find.text('a')), findsWidgets);
   });
 
   testWidgets('the list view shows each item kind\'s list columns with their values', (tester) async {
@@ -93,9 +94,10 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('One'));
+    Finder inRail(String text) => find.descendant(of: find.byKey(ShellKeys.rail), matching: find.text(text));
+    await tester.tap(inRail('One'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text(strings.everything));
+    await tester.tap(inRail(strings.everything));
     await tester.pumpAndSettle();
 
     expect(api.asked.where((a) => a == 'types'), hasLength(1));
@@ -143,6 +145,9 @@ void main() {
     );
     await tester.pumpWidget(host(LibrarySection(api: api, layout: MemoryLayoutStore(), section: 'all')));
     await tester.pumpAndSettle();
+    expect(find.text('Layer'), findsNothing, reason: 'under the sort and filter button on a window this narrow');
+    await tester.tap(find.byKey(const ValueKey('sort-filter')));
+    await tester.pumpAndSettle();
 
     expect(find.text('Layer'), findsOneWidget);
     expect(find.byKey(const ValueKey('facet:layer:net/web')), findsOneWidget);
@@ -158,6 +163,6 @@ void fallbackTests() {
     await tester.pumpWidget(host(LibrarySection(api: api, layout: MemoryLayoutStore(), section: 'all')));
     await tester.pumpAndSettle();
     expect(aspectOf(tester, 'a'), closeTo(1.0, 1e-9));
-    expect(find.text('a'), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const ValueKey('card:a')), matching: find.text('a')), findsWidgets);
   });
 }

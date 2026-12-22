@@ -1,23 +1,86 @@
 import 'package:material_ui/material_ui.dart';
 
-/// One section of the app: its name, its icon and what it shows.
+/// How much room a window gives, by its width: a phone held upright, a tablet or a phone on its side, a desktop.
+enum LayoutClass {
+  /// Under 600: a bottom bar, two or three columns.
+  compact,
+
+  /// 600 to 840: a rail.
+  medium,
+
+  /// 840 and over: an extended rail, more columns.
+  expanded;
+
+  /// The class of a window [width] logical pixels wide.
+  static LayoutClass of(double width) => width < 600
+      ? LayoutClass.compact
+      : width < 840
+      ? LayoutClass.medium
+      : LayoutClass.expanded;
+
+  /// The class of the window [context] is drawn in.
+  static LayoutClass at(BuildContext context) => of(MediaQuery.sizeOf(context).width);
+}
+
+/// One section of the app: its name, its icons and what it shows.
 class ShellSection {
-  const ShellSection({required this.id, required this.title, required this.icon, required this.builder});
+  const ShellSection({
+    required this.id,
+    required this.title,
+    required this.icon,
+    required this.builder,
+    this.selectedIcon,
+  });
 
   final String id;
   final String title;
   final IconData icon;
+  final IconData? selectedIcon;
   final WidgetBuilder builder;
 }
 
-/// A plain frame with a switch between sections: a rail when wide, a bar when narrow. It stands in for caney's shell
-/// (`ShellFrame`, `SectionRail`), which replaces this file when caney ships it; nothing else depends on its insides.
+/// An action the frame offers from every section: search, signing out.
+class ShellAction {
+  const ShellAction({required this.title, required this.icon, required this.onPressed, this.key});
+
+  final Key? key;
+  final String title;
+  final IconData icon;
+  final VoidCallback onPressed;
+}
+
+/// The keys the frame's parts are found by.
+abstract final class ShellKeys {
+  static const Key bar = ValueKey('shell-bar');
+  static const Key rail = ValueKey('shell-rail');
+  static const Key more = ValueKey('shell-more');
+}
+
+/// An adaptive frame with a switch between sections, by [LayoutClass]: a bottom bar under a see-through top bar on a
+/// phone, a rail on a tablet, an extended rail on a desktop. Sections are drawn edge to edge: the top bar's height is
+/// added to their top padding, so a picture may run under it while text stays clear. It knows nothing of what the
+/// sections show; caney's shell (`ShellFrame`, `SectionRail`) replaces this file when caney ships one.
 class ScaffoldShell extends StatefulWidget {
-  const ScaffoldShell({super.key, required this.title, required this.sections, this.actions = const []});
+  const ScaffoldShell({
+    super.key,
+    required this.title,
+    required this.sections,
+    this.primary,
+    this.actions = const [],
+    this.maxBarSections = 5,
+  });
 
   final String title;
   final List<ShellSection> sections;
-  final List<Widget> actions;
+
+  /// The action one tap away everywhere (search): beside the title on a phone, at the head of the rail.
+  final ShellAction? primary;
+
+  /// The other actions: on the top bar on a phone, at the foot of the rail.
+  final List<ShellAction> actions;
+
+  /// The most sections the bottom bar shows; the rest are under "more".
+  final int maxBarSections;
 
   @override
   State<ScaffoldShell> createState() => _ScaffoldShellState();
@@ -26,43 +89,181 @@ class ScaffoldShell extends StatefulWidget {
 class _ScaffoldShellState extends State<ScaffoldShell> {
   int _at = 0;
 
+  void _go(int index) => setState(() => _at = index);
+
   @override
   Widget build(BuildContext context) {
     final sections = widget.sections;
     final at = _at.clamp(0, sections.isEmpty ? 0 : sections.length - 1);
+    final layout = LayoutClass.at(context);
     final body = sections.isEmpty
         ? const SizedBox()
         : IndexedStack(
             index: at,
             children: [for (final s in sections) Builder(key: ValueKey('section:${s.id}'), builder: s.builder)],
           );
-    final wide = MediaQuery.sizeOf(context).width >= 720;
-    final canSwitch = sections.length > 1;
+    // A rail needs two destinations; with fewer the phone's frame serves at any width.
+    return switch (layout) {
+      _ when sections.length < 2 => _compact(context, body, at),
+      LayoutClass.compact => _compact(context, body, at),
+      _ => _railed(context, body, at, extended: layout == LayoutClass.expanded),
+    };
+  }
+
+  Widget _compact(BuildContext context, Widget body, int at) {
+    final sections = widget.sections;
+    final scheme = Theme.of(context).colorScheme;
+    final overflow = sections.length > widget.maxBarSections;
+    final shown = overflow ? sections.take(widget.maxBarSections - 1).toList() : sections;
+    final selected = at < shown.length ? at : shown.length;
     return Scaffold(
-      appBar: AppBar(title: Text(widget.title), actions: widget.actions),
-      body: wide && canSwitch
-          ? Row(
-              children: [
-                NavigationRail(
-                  selectedIndex: at,
-                  labelType: NavigationRailLabelType.all,
-                  onDestinationSelected: (i) => setState(() => _at = i),
-                  destinations: [
-                    for (final s in sections) NavigationRailDestination(icon: Icon(s.icon), label: Text(s.title)),
-                  ],
-                ),
-                const VerticalDivider(width: 1),
-                Expanded(child: body),
+      extendBodyBehindAppBar: true,
+      appBar: AppBar(
+        toolbarHeight: 56,
+        title: Text(widget.title, style: const TextStyle(fontWeight: FontWeight.w800, letterSpacing: 0.5)),
+        flexibleSpace: DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [scheme.surface.withValues(alpha: 0.85), scheme.surface.withValues(alpha: 0)],
+            ),
+          ),
+        ),
+        actions: [
+          for (final a in [?widget.primary, ...widget.actions])
+            IconButton(key: a.key, tooltip: a.title, icon: Icon(a.icon), onPressed: a.onPressed),
+          const SizedBox(width: 4),
+        ],
+      ),
+      body: body,
+      bottomNavigationBar: sections.length < 2
+          ? null
+          : NavigationBar(
+              key: ShellKeys.bar,
+              selectedIndex: selected,
+              onDestinationSelected: (i) => i < shown.length ? _go(i) : _more(context, shown.length),
+              destinations: [
+                for (final s in shown)
+                  NavigationDestination(
+                    icon: Icon(s.icon),
+                    selectedIcon: Icon(s.selectedIcon ?? s.icon),
+                    label: s.title,
+                    tooltip: s.title,
+                  ),
+                if (overflow)
+                  NavigationDestination(
+                    key: ShellKeys.more,
+                    icon: const Icon(Icons.more_horiz),
+                    label: MaterialLocalizations.of(context).moreButtonTooltip,
+                  ),
               ],
-            )
-          : body,
-      bottomNavigationBar: !wide && canSwitch
-          ? NavigationBar(
-              selectedIndex: at,
-              onDestinationSelected: (i) => setState(() => _at = i),
-              destinations: [for (final s in sections) NavigationDestination(icon: Icon(s.icon), label: s.title)],
-            )
-          : null,
+            ),
+    );
+  }
+
+  /// The sections the bottom bar has no room for, from [from] on, in a sheet.
+  Future<void> _more(BuildContext context, int from) => showModalBottomSheet<void>(
+    context: context,
+    useSafeArea: true,
+    builder: (sheet) => ListView(
+      shrinkWrap: true,
+      children: [
+        for (var i = from; i < widget.sections.length; i++)
+          ListTile(
+            minTileHeight: 56,
+            leading: Icon(widget.sections[i].icon),
+            title: Text(widget.sections[i].title),
+            selected: i == _at,
+            onTap: () {
+              Navigator.of(sheet).pop();
+              _go(i);
+            },
+          ),
+      ],
+    ),
+  );
+
+  Widget _railed(BuildContext context, Widget body, int at, {required bool extended}) {
+    final sections = widget.sections;
+    final theme = Theme.of(context);
+    final primary = widget.primary;
+    return Scaffold(
+      body: Row(
+        children: [
+          SafeArea(
+            right: false,
+            child: NavigationRail(
+              key: ShellKeys.rail,
+              extended: extended,
+              minExtendedWidth: 220,
+              selectedIndex: sections.isEmpty ? null : at,
+              labelType: extended ? NavigationRailLabelType.none : NavigationRailLabelType.all,
+              onDestinationSelected: _go,
+              leading: Column(
+                crossAxisAlignment: extended ? CrossAxisAlignment.start : CrossAxisAlignment.center,
+                children: [
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(extended ? 16 : 0, 12, 0, 12),
+                    child: Text(
+                      extended ? widget.title : widget.title.characters.first.toUpperCase(),
+                      style: theme.textTheme.titleLarge?.copyWith(
+                        fontWeight: FontWeight.w800,
+                        color: theme.colorScheme.primary,
+                        letterSpacing: 0.5,
+                      ),
+                    ),
+                  ),
+                  if (primary != null)
+                    extended
+                        ? Padding(
+                            padding: const EdgeInsets.only(left: 12, bottom: 8),
+                            child: FilledButton.tonalIcon(
+                              key: primary.key,
+                              onPressed: primary.onPressed,
+                              icon: Icon(primary.icon),
+                              label: Text(primary.title),
+                            ),
+                          )
+                        : Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: IconButton.filledTonal(
+                              key: primary.key,
+                              tooltip: primary.title,
+                              icon: Icon(primary.icon),
+                              onPressed: primary.onPressed,
+                            ),
+                          ),
+                ],
+              ),
+              trailing: Expanded(
+                child: Align(
+                  alignment: Alignment.bottomCenter,
+                  child: Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        for (final a in widget.actions)
+                          IconButton(key: a.key, tooltip: a.title, icon: Icon(a.icon), onPressed: a.onPressed),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              destinations: [
+                for (final s in sections)
+                  NavigationRailDestination(
+                    icon: Icon(s.icon),
+                    selectedIcon: Icon(s.selectedIcon ?? s.icon),
+                    label: Text(s.title, overflow: TextOverflow.ellipsis),
+                  ),
+              ],
+            ),
+          ),
+          Expanded(child: body),
+        ],
+      ),
     );
   }
 }

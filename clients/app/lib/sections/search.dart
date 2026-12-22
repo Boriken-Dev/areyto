@@ -1,0 +1,115 @@
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
+
+import '../api/api.dart';
+import '../api/models.dart';
+import '../strings.dart';
+import '../views/card.dart';
+
+/// Search over the whole catalog: what is typed is the query's text, the results a grid of cards as it is typed.
+class SearchPage extends StatefulWidget {
+  const SearchPage({super.key, required this.api, required this.types, this.onOpen});
+
+  final AreytoApi api;
+  final Future<Catalog> types;
+  final FutureOr<void> Function(Item item)? onOpen;
+
+  @override
+  State<SearchPage> createState() => _SearchPageState();
+}
+
+class _SearchPageState extends State<SearchPage> {
+  final TextEditingController _text = TextEditingController();
+  Timer? _typing;
+  Catalog? _catalog;
+  ItemsPage? _page;
+  bool _busy = false;
+  int _asked = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.types.then((c) {
+      if (mounted) setState(() => _catalog = c);
+    }, onError: (Object _) {});
+  }
+
+  @override
+  void dispose() {
+    _typing?.cancel();
+    _text.dispose();
+    super.dispose();
+  }
+
+  void _changed(String text) {
+    _typing?.cancel();
+    _typing = Timer(const Duration(milliseconds: 300), () => _search(text));
+  }
+
+  Future<void> _search(String text) async {
+    final query = text.trim();
+    final asked = ++_asked;
+    if (query.isEmpty) {
+      setState(() {
+        _page = null;
+        _busy = false;
+      });
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      final page = await widget.api.items(query: query);
+      if (mounted && asked == _asked) _show(page);
+    } on ApiRefusal {
+      // A query the node cannot read yet (an open quote) shows nothing until it can.
+      if (mounted && asked == _asked) _show(const ItemsPage(total: 0, items: []));
+    }
+  }
+
+  void _show(ItemsPage page) => setState(() {
+    _page = page;
+    _busy = false;
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final page = _page;
+    final catalog = _catalog ?? const Catalog([]);
+    return Scaffold(
+      appBar: AppBar(
+        titleSpacing: 0,
+        title: TextField(
+          key: const ValueKey('search-field'),
+          controller: _text,
+          autofocus: true,
+          textInputAction: TextInputAction.search,
+          decoration: InputDecoration(
+            hintText: strings.searchHint,
+            prefixIcon: const Icon(Icons.search),
+            isDense: true,
+            suffixIcon: _text.text.isEmpty
+                ? null
+                : IconButton(
+                    tooltip: strings.clearFilters,
+                    icon: const Icon(Icons.close),
+                    onPressed: () {
+                      _text.clear();
+                      _search('');
+                    },
+                  ),
+          ),
+          onChanged: _changed,
+          onSubmitted: _search,
+        ),
+        actions: const [SizedBox(width: 12)],
+      ),
+      body: switch (page) {
+        null when _busy => const CardGridSkeleton(),
+        null => const SizedBox(),
+        ItemsPage(items: []) => Center(child: Text(strings.noResults)),
+        final ItemsPage p => CardView(items: p.items, catalog: catalog, api: widget.api, onOpen: widget.onOpen),
+      },
+    );
+  }
+}
