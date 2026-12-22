@@ -50,6 +50,25 @@ the shape's table of contents (a page range, or a time slice), and an entry of t
 person. A content type reports a part only for separate works it identifies inside a file, such as a cue sheet's tracks
 or a capture's flows.
 
+A track's `detail` says what a client compares before it plays: `codecs` (the RFC 6381 string, `avc1.640028`,
+`hvc1.2.4.L153.B0`, `mp4a.40.2`), `profile`, `level`, `bit_depth`, `interlaced`, `frame_rate`, `width` and `height`
+or `channels` and `sample_rate` (the spellings are `areyto_api::shape::detail`).
+
+## Units and playback
+
+A content type that can hand out the units of a sequence offers the optional slot `unit` and lists in
+`unit_formats` the formats whose units it answers: unit `n` (a page, a section) in its own format, or a picture
+fitted to an `edge` in a format the client `takes`; a reflowable book's section answers its member's `path`, and a
+member is asked by path, its manifest's alone. A format it lists nothing for answers no units, saying so.
+
+A client asks a node how to play an item with one contract for every kind (`areyto_api::playback`): what it
+`takes` (media types, with `codecs` or a pattern, each with optional `limits`), its own `limits` (`max_width`,
+`max_height`, `max_edge`, `max_rate_kbps`, `max_frame_rate`, `max_channels`), whether it `prefer`s the `original`
+or what plays `automatic`ally, and which `tracks`. The node answers the item as it is and its choices, best first:
+the original always, then each unit or picture it can fit, each saying whether the client takes it, what it changes,
+how it seeks (`range`, `time`, `units`) and where it is. Nothing is offered that the node cannot serve; a converter
+(`areyto_converter`) is what will add converted choices, by the edges it describes.
+
 ## Rules every extension keeps
 
 - **Words are lowercase strings, never enums.** A content type, an item kind, a format or a facet this build has not

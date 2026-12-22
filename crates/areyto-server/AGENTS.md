@@ -106,7 +106,8 @@ pub fn default_state_dir() -> PathBuf;
 - `site`: a folder of static files (a web build of the app) served at every path outside `/api/`, its `index.html`
   answering a path it lacks; relative to the file's folder (`Loaded::site()`). Its answers carry a
   `Content-Security-Policy` that lets a page load only the node's own files and API (WebAssembly and inline styles
-  allowed, for Flutter's engine); the API's carry none. Without it only the API answers.
+  allowed, for Flutter's engine, frames and media from the node itself, `blob:` media too); the API's carry none,
+  but a book's section or member, which carries `api::units::POLICY`. Without it only the API answers.
 - `[database]`: `path` (a file in the state directory; `database()`) or `location` (a coqui-db location; a relative
   file is taken from the configuration file's folder), never both (refused naming both); `catalog() ->
   Result<Location, ConfigError>` is `Location::file(database())` without a location, else the location read and made
@@ -160,9 +161,9 @@ pub struct Assembled { pub providers: Providers, pub tiles: Vec<(String, Arc<dyn
 - One registry for the life of the process; a library is mapped only when it declares a kind starting with one of
   `KIND_PREFIXES`; libraries are never unmapped. A copy of a loaded library under another name is in `skipped`.
 - `build`: a provider with a settings type is built from `settings` (an empty map when `None`), else its own instance.
-- `assemble` builds content types, metadata, enrichers, the geocoder, play targets, tiles and vocabularies (not
-  sources); a provider that cannot be built is a notice `<id>: <why>`. The core files each under the id it
-  describes (`pcap`, `replay`), not its provider id (`areyto_content_pcap`).
+- `assemble` builds content types, metadata, enrichers, the geocoder, play targets, converters, tiles and
+  vocabularies (not sources); a provider that cannot be built is a notice `<id>: <why>`. The core files each under
+  the id it describes (`pcap`, `replay`), not its provider id (`areyto_content_pcap`).
 
 ## Who asks, and how they may sign in (`tls`, `caller`, `gate`, `throttle`, `directory`)
 
@@ -439,12 +440,12 @@ Every answer is a model (a `ToValue` type or a Guatiao value) rendered once, and
 "unavailable", node, roles}` with the reason in the log. Neither needs a key or says anything of the catalog's contents
 (`health::{healthz, readyz, routes}`).
 
-Every other route needs `Authorization: Bearer <token>` (the scheme in any case), except a stream with `?ticket=`
-and signing in. The token is a key, held to no sign-in rule, or a sign-in's; a sign-in's account, certificate and rules
-are asked again on each request, so an account removed or disabled, a pin removed or a use from where the rules do not
-allow it ends it, and a change of groups counts at once. With no `Authorization`, a sign-in's token is taken from the
-cookie `__Host-areyto`; anything but a GET, HEAD or OPTIONS, and any upgrade to a WebSocket, then needs an `Origin` equal
-to `[server] public_url`'s, else 403 `foreign_origin`. The
+Every other route needs `Authorization: Bearer <token>` (the scheme in any case), except a stream, a unit or a
+member with the item's ticket, and signing in. The token is a key, held to no sign-in rule, or a sign-in's; a
+sign-in's account, certificate and rules are asked again on each request, so an account removed or disabled, a pin
+removed or a use from where the rules do not allow it ends it, and a change of groups counts at once. With no
+`Authorization`, a sign-in's token is taken from the cookie `__Host-areyto`; anything but a GET, HEAD or OPTIONS, and
+any upgrade to a WebSocket, then needs an `Origin` equal to `[server] public_url`'s, else 403 `foreign_origin`. The
 right each needs is in brackets. `{ref}` is an item's ref. Every refusal, axum's own included and an unknown route,
 is a `Refusal` `{"error", "code"}` in the negotiated format; every answer has `X-Content-Type-Options: nosniff`,
 `Referrer-Policy: no-referrer` and `Cache-Control: no-store` unless the route sets its own.
@@ -469,6 +470,10 @@ is a `Refusal` `{"error", "code"}` in the negotiated format; every answer has `X
 | `GET /api/v1/items/{ref}/artwork/{role}?edge=` [view] | the picture of `role` (`names::art`), `image/jpeg`, or `image/png` when it has transparency, no larger than the edge on its longer side; `ETag`, `Cache-Control: private, max-age=3600`; `If-None-Match` naming it → 304; 404 when the item has none in that role or it cannot be made. Below |
 | `POST /api/v1/items/{ref}/ticket` [play.stream] | `{ticket, seconds, url, path}`; `url` starts with the public URL |
 | `GET /api/v1/items/{ref}/stream` [ticket, or play.stream] | the bytes; a part's are its slice; `Range` → 206, past the end → 416; `Accept-Ranges` only with a known size |
+| `GET /api/v1/items/{ref}/units/{n}?edge=&format=&ticket=` [ticket, or play.stream] | unit `n` of a sequence in its own `Content-Type`: a page as it is, or fitted to `edge` pixels (`format`, else `Accept`'s picture types, says which it may be); a reflowable book's section is 303 to its member's path (the ticket in the path when given). `ETag` and `Cache-Control: private, max-age=3600`, `If-None-Match` → 304; 400 for an edge of 0 or past the most; 404 past the last |
+| `GET /api/v1/items/{ref}/files/{path}`, `GET /api/v1/items/{ref}/tickets/{ticket}/files/{path}` [play.stream, or that ticket] | a member of a reflowable book, its manifest's alone, in its own type, under `api::units::POLICY` (a sandbox: no script runs); a path with `..`, an empty or absolute part or past `api::units::MAX_PATH` is 400; a script's type is refused. Relative links from a section keep the path's ticket |
+| `POST /api/v1/items/{ref}/playback` [play.stream] | `{item: {format, structure, tracks, units, duration_ms}, choices: [{how, format, takes, changes, limits, seek, url, path}], why}`; body an `areyto_api::playback::PlaybackAsk` (all optional; an unknown limit is 400 naming it); choices best first, the original always, each `url` ticketed (see `areyto_core::playback`) |
+| `GET /api/v1/conversions` [play] | `{conversions: [{from, to, limits, devices, node}]}`: what the node's converters say they make |
 | `GET /api/v1/items/{ref}/targets` [play] | `{targets: [Offer]}` |
 | `POST /api/v1/items/{ref}/play` [play and the target's right] | 201 `{session}`; body `{target, destination, options}` |
 | `GET /api/v1/sessions`, `DELETE /api/v1/sessions/{id}` [play] | the person's own (every one with manage): `{sessions: [{session, item, state}]}`; 204, else 404 |

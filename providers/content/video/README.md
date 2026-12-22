@@ -22,6 +22,9 @@ Documentation: <https://boriken-dev.github.io/areyto/>.
 - **Containers**: Matroska and WebM read through matroska-demuxer, MP4 and QuickTime through mp4-atom from the
   `moov` box, passing over the media data however large; AVI and MPEG-TS recognised. Each track's kind, codec,
   language, default and forced flags, size or channels, and the video's length.
+- **Codec strings**: each track's `codecs` parameter as a browser compares it (`avc1.640028`, `hvc1.2.4.L153.B0`,
+  `av01.0.08M.10`, `mp4a.40.2`), with its profile, level, bit depth and interlacing, read from the codec private
+  data; the real codec behind Matroska's `V_MS/VFW/FOURCC` and `A_MS/ACM`.
 - **Chapters as navigation**: a Matroska file's chapters and an MP4's chapter list, each an entry of the shape's
   table of contents with its title and time; a person may make a part of a run of them.
 

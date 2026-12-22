@@ -23,8 +23,10 @@ Documentation: <https://boriken-dev.github.io/areyto/>.
   and its direction, and pages flagged as covers, double spreads or bookmarks.
 - **Positions**: a book at its volume of a `book_series`; a comic at its volume of a `comic_series` and its issue
   (a manga's chapter) of a `comic_volume`, and at its place in a `story_arc`.
-- **Bounded**: entries read as text are refused over 4 MiB; CBR and PDF are recognised and given a shape, not
-  opened.
+- **Units for a reader**: a CBZ's pages in reading order, as they are or fitted to an edge, and an EPUB's sections
+  and the members its manifest lists, by plain archive paths only and never a script.
+- **Bounded**: entries read as text are refused over 4 MiB, a page or member over 64 MiB; CBR and PDF are
+  recognised and given a shape, not opened.
 - **Covers**: an EPUB's thumbnail is its cover picture (`cover-image`, or the `cover` meta), a CBZ's its first page.
 
 ## Installation

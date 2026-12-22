@@ -54,6 +54,37 @@ pub fn parts(file: &str, siblings: &[String]) -> Vec<String>;
   the siblings with the same name up to the disc number and the same extension, numbered 2 or more, are parts.
   `file` itself is never its own part. Order is the siblings' order.
 
+## Codec strings (`codecs`)
+
+```rust
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Codec { pub name: String, pub codecs: Option<String> /* RFC 6381: avc1.640028 */,
+                   pub profile: Option<String>, pub level: Option<String>, pub bit_depth: Option<u32>,
+                   pub interlaced: Option<bool>, pub tag: Option<String> /* the FOURCC or format tag */ }
+impl Codec { pub fn fill(&self, detail: &mut Map); }   // CODECS, PROFILE, LEVEL, BIT_DEPTH, INTERLACED, `tag`
+pub struct HevcConfig { pub profile_space: u8, pub high_tier: bool, pub profile: u8, pub compatibility: [u8; 4],
+                        pub constraints: [u8; 6], pub level: u8, pub bit_depth: u8, pub holds_parameter_sets: bool }
+pub fn avc(entry: &str, profile: u8, constraints: u8, level: u8, bit_depth: Option<u8>) -> Codec;
+pub fn avc_config(avcc: &[u8]) -> Option<Codec>;               // entry avc1
+pub fn hevc(config: &HevcConfig, entry: Option<&str>) -> Codec;
+pub fn hevc_config(hvcc: &[u8]) -> Option<Codec>;
+pub fn av1(profile: u8, level: u8, high_tier: bool, high_bitdepth: bool, twelve_bit: bool) -> Codec;
+pub fn av1_config(av1c: &[u8]) -> Option<Codec>;
+pub fn vp9(profile: u8, level: u8, depth: u8) -> Codec;
+pub fn vp9_private(features: Option<&[u8]>) -> Codec;          // Matroska's CodecPrivate for VP9
+pub fn mpeg2_private(sequence: Option<&[u8]>) -> Codec;        // interlaced from the sequence extension
+pub fn bitmap_info(header: Option<&[u8]>) -> Codec;            // BITMAPINFOHEADER: name by its FOURCC
+pub fn wave_format(header: Option<&[u8]>) -> Codec;            // WAVEFORMATEX(TENSIBLE): name by its tag
+pub fn aac(object: u8) -> Codec;                               // mp4a.40.<object>
+pub fn aac_config(config: Option<&[u8]>, id: &str) -> Codec;   // AudioSpecificConfig, else the Matroska id's profile
+pub fn matroska(id: &str, private: Option<&[u8]>) -> Codec;
+```
+
+- HEVC follows ISO/IEC 14496-15 Annex E: the profile space as a letter (none, `A`, `B`, `C`), the compatibility
+  flags bit-reversed in hex, the tier `L` or `H` with the level, then the constraint bytes with trailing zero bytes
+  dropped. Without a sample entry, `hvc1` when the configuration holds every parameter set, else `hev1`.
+- A private data that does not parse leaves the name alone (`codecs` none): nothing is guessed.
+
 ## The content type (`Video`)
 
 ```rust
@@ -65,7 +96,8 @@ pub struct Video;
   `series`, `video` (card `wide`); the video kinds are
   `recorded`, `stream`, clock `media`; seasons and series are `static` containers. `movie`, `episode` and `video`
   declare a `time` selector (examples `0-60000`, `60000-`). Formats MKV and MP4; name hints `*.<ext>` for `EXTENSIONS`;
-  `records`: the `file` table (`VideoFile::declaration`).
+  `records`: the `file` table (`VideoFile::declaration`). `reader_version` 2: each track's codec string, profile,
+  level, bit depth and interlacing are read.
 - `recognise`: not mine unless the head is a known container or the extension is in `EXTENSIONS`, and never for
   `m4a`, `m4b`, `m4r`, `mka`, `weba`. Kind from `parse(key)` (the name when the key is empty). Confidence 90 by
   the head, 70 by the name alone, 50 for disc 2 or later (the first disc claims it). An episode with a season is
@@ -76,13 +108,16 @@ pub struct Video;
   from `parts(name, siblings)`. Hints: a movie or video's `title` and `year`; an episode's `series` and its
   episode `title`.
 - `probe`: by the first 256 bytes. Matroska or WebM: duration from the segment information (scaled to ms), the
-  title, and each video, audio and subtitle track: codec (a short name for common Matroska codec ids such as
-  `hevc`, `opus`, `subrip`; others lowercased), detail `language` (BCP 47 when given, never `und`), `name`,
-  `default`, `forced`, `width` and `height` or `channels` and `sample_rate`. MP4 or QuickTime: the top-level
+  title, and each video, audio and subtitle track: codec (`codecs::matroska`: a short name for common Matroska
+  codec ids such as `hevc`, `opus`, `subrip`, the real one behind `V_MS/VFW/FOURCC` and `A_MS/ACM`; others
+  lowercased), detail `language` (BCP 47 when given, never `und`), `name`, `default`, `forced`, `width` and `height`
+  or `channels` and `sample_rate`, `frame_rate` from the default duration, `interlaced`, and what `Codec::fill`
+  writes. MP4 or QuickTime: the top-level
   boxes are passed over by seeking until `moov` (at most 4096 boxes); duration from `mvhd` (else the longest
   track); tracks by handler `vide`, `soun`, `subt`/`text`/`sbtl`/`clcp`, codec from the first sample entry
   (`h264`, `hevc`, `vp8`, `vp9`, `av1`, `mjpeg`, `aac`, `mp3`, `opus`, `flac`, `ac3`, `eac3`, `tx3g`, `webvtt`, else
-  none), detail `language` from `mdhd`, `default` from the track being enabled, `width`/`height` or `channels`. AVI
+  none), detail `language` from `mdhd`, `default` from the track being enabled, `width`/`height` or `channels`,
+  and what `Codec::fill` writes from `avcC`, `hvcC`, `av1C`, `vpcC` or the `esds` AAC configuration. AVI
   and MPEG-TS: a stream with no tracks. One `file` row in `own`: `format` (`matroska`, `webm`, `mp4`, `quicktime`,
   `avi`, `mpegts`), `duration_ms`, the first video track's `width` and `height`. Fact: Matroska's `title`. No parts; the
   chapters of a Matroska file's first edition that has any (start and end in ns, the first display's string) or

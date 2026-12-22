@@ -264,8 +264,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   another's or a provider's part is 409). `areyto_api::selector::union` spans a run of slices, `Shape::chapters`
   resolves a table of contents to slices, and `areyto_core::parts::create_of` makes a part of a chosen item kind.
 
+- Units of a sequence, for a browser: the content type kind's optional slot `unit` (unit `n`, fitted to an
+  `edge` when a picture, in its own format) and `ContentTypeInfo::unit_formats`. Books answer a CBZ's pages in
+  reading order and an EPUB's sections and manifest members (never a script); pictures answer themselves, fitted.
+  `GET /api/v1/items/{ref}/units/{n}?edge=` (with a validator and private caching), and
+  `GET /api/v1/items/{ref}/files/{path}` (or `.../tickets/{ticket}/files/{path}`), a section's member under a
+  sandboxing `Content-Security-Policy`; each takes the sign-in cookie or the item's ticket. The site's policy allows
+  frames and media from the node.
+- `areyto-kit`'s `pictures` feature: `picture::fit`, a picture fitted to an edge in a format a client takes (JPEG,
+  PNG, WebP), decoding bounded.
+- Playback choices: `areyto_api::playback` (what a client takes, its limits, its preference and tracks; a choice's
+  `how`, `takes`, `changes`, `seek` and address), matched by `areyto_core::playback::plan`, which names no content
+  type; `POST /api/v1/items/{ref}/playback` answers the item, its choices best first and why none fits, and
+  `GET /api/v1/conversions` the node's converters' edges. The server now builds `areyto_converter` providers.
+- Codec strings: the video probe reads `avcC`, `hvcC`, `av1C`, VP9, MPEG-2, AAC and the codecs behind Matroska's
+  `V_MS/VFW/FOURCC` and `A_MS/ACM` into each track's `codecs`, `profile`, `level`, `bit_depth` and `interlaced`
+  (`areyto_api::shape::detail`); the audio probe names its codec.
+
 ### Changed
 
+- The content type kind's table changed (`unit`, `unit_formats`): every content type extension is built again.
+- `areyto-content-video`'s `reader_version` is 2 and `areyto-content-audio`'s 3: the next scan reads their files
+  again, for the codecs.
 - A password signs in from 10.0.0.0/8 and the server's own machine only, unless `[[access.sign_in_rules]]` say otherwise;
   clients on other networks, 192.168.0.0/16 included, need a rule naming theirs or a certificate. Bearer keys are
   unaffected.

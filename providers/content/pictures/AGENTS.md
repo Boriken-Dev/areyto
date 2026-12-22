@@ -17,6 +17,7 @@ pub mod kind { PHOTO = "photo", PHOTO_STACK = "photo_stack" }
 pub mod facet { CAMERA = "camera", LENS = "lens", FOCAL_LENGTH = "focal_length", APERTURE = "aperture", ISO = "iso" }
 pub mod format { TIFF = "image/tiff", WEBP = "image/webp", HEIC = "image/heic", AVIF = "image/avif", GIF = "image/gif" }
 pub const PHOTO_RECORD: &str = "photo";
+pub const MAX_PICTURE: u64 = 256 * 1024 * 1024;   // the most bytes a picture answered as a unit may have
 #[derive(Debug, Clone, Default, PartialEq, ToValue, FromValue, Schema)]
 pub struct Photo {
     pub width: Option<u32>, pub height: Option<u32>,
@@ -57,6 +58,9 @@ pub struct Pictures;
   shape alone. Errors as `shot::read`.
 - `thumbnail(stream, edge)`: the picture itself through `areyto_kit::thumbnail::fit_stream` (at most 64 MiB read):
   JPEG, PNG, WebP, GIF and BMP decode; TIFF, RAW, HEIF and AVIF are `bad_value`. `describe` says `thumbnails`.
+- `unit` (`unit_formats` JPEG, PNG, WebP, GIF; a TIFF is not, as a RAW reads as one): unit 0 alone, the picture
+  as it is when no `edge` is asked and `takes` holds its type, else fitted (`areyto_kit::picture::fit`); one past
+  `MAX_PICTURE` bytes is `refused`.
 - `icon`: the symbol of the item's kind.
 
 ## The embedded metadata (`Exif`)

@@ -74,6 +74,9 @@ trusted proxy forwards.
 - **Scans** as tasks: `POST /api/v1/libraries/{id}/scans` answers at once, and the task's report follows.
 - **Bytes, proxied**: `GET /api/v1/items/{ref}/stream` with a short-lived ticket or a key holding `play.stream`, with
   ranges; a part streams as its own slice.
+- **Playback choices**: `POST /api/v1/items/{ref}/playback` takes what a client plays and its limits and answers the
+  ways this node can serve the item, best first; a page or section opens by itself in a browser
+  (`/units/{n}`, `/files/{path}`), sandboxed, with the sign-in cookie or the item's ticket.
 - **Play**: an item's targets for the person asking, their sessions (a `records` target's rows, a `pages` target's
   pages), and an audit of what left.
 - **Events** on a WebSocket, each numbered, a session's only to its owner; where the database listens every frontend's clients hear

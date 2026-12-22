@@ -348,7 +348,8 @@ pub struct Providers { pub content_types: Vec<Registered<dyn ContentType, Conten
                        pub enrichers: Vec<Registered<dyn Enricher, EnricherInfo>>,
                        pub sources: Vec<(String, RegisteredSource)>,
                        pub geocoder: Option<Registered<dyn Geocoder, GeocoderInfo>>,
-                       pub targets: Vec<Registered<dyn PlayTarget, TargetInfo>> }   // Default: empty
+                       pub targets: Vec<Registered<dyn PlayTarget, TargetInfo>>,
+                       pub converters: Vec<Registered<dyn Converter, ConverterInfo>> }   // Default: empty
 pub struct Registered<T: ?Sized, I> { pub provider: Arc<T>, pub info: I, pub priority: i32 }
 impl Providers {
     pub fn add_content_type(&mut self, p: Arc<dyn ContentType>, priority: i32) -> Result<Vec<Notice>>;
@@ -357,6 +358,7 @@ impl Providers {
     pub fn add_source(&mut self, id: &str, p: Arc<dyn Source>) -> Result<()>;
     pub fn add_geocoder(&mut self, p: Arc<dyn Geocoder>) -> Result<()>;   // replaces the one before
     pub fn add_target(&mut self, p: Arc<dyn PlayTarget>) -> Result<()>;   // Invalid: id taken, a need not in `needs`
+    pub fn add_converter(&mut self, p: Arc<dyn Converter>) -> Result<()>; // Invalid: id taken
     // content_type(id), metadata_provider(id), enricher(id), source(id), target(id) -> Option<&Registered<..>>
 }
 pub struct Library { pub id: String, pub name: String, pub sources: Vec<String>, pub content_types: Vec<String>,
@@ -595,6 +597,7 @@ pub fn offers(store: &dyn Store, providers: &Providers, item: &Item, rights: &[S
 pub fn open(store: &mut dyn Store, providers: &Providers, item: &Item, opening: Opening,
             events: Object<dyn PlayEvents>) -> Result<Object<dyn PlaySession>>;
 pub fn bytes(store: &dyn Store, providers: &Providers, item: &Item) -> Result<Object<dyn ByteStream>>;
+pub fn unit(store: &dyn Store, providers: &Providers, item: &Item, ask: UnitAsk) -> Result<Unit>;
 pub fn export(store: &mut dyn Store, providers: &Providers, item: &Item, person: &str, rights: &[String],
               source: &str, key: &str) -> Result<Entry>;
 ```
@@ -612,8 +615,44 @@ pub fn export(store: &mut dyn Store, providers: &Providers, item: &Item, person:
   the target is asked. The request carries the item's reference and format and, for a part, its selector.
 - `bytes`: a whole's bytes from its source; a part's through its whole's type's `select` (`Invalid` when the type
   cuts no slices; `NotFound` when the whole, source or type is gone).
+- `unit`: one unit or member of the item through `bytes` and its type's `unit`: `NotFound` when the type is gone or
+  answers `not_found`; `Invalid` for its `unsupported`, `bad_value` or `refused` (the reason kept); `Provider` else.
 - `export`: `Invalid` without the `export` right; writes `bytes` into a new `create` of `key` in `source`, audited
   (target `EXPORT_TO_SOURCE`, destination `<source>:<key>`); a failed copy aborts the sink.
+
+## Playback choices (`playback`)
+
+```rust
+pub const SECTION_FORMAT: &str = "application/xhtml+xml";
+pub const PICTURE_WRITES: [&str; 3];                  // image/jpeg, image/png, image/webp
+pub enum Serve { Bytes, Units { edge: Option<u32>, format: Option<String> } }
+pub struct Planned { pub choice: Choice, pub serve: Serve }
+pub struct Plan { pub item: PlaybackItem, pub choices: Vec<Planned>, pub why: Option<String> }
+pub fn plan(item: &Item, ask: &PlaybackAsk, unit_formats: &[String]) -> Result<Plan>;
+pub fn format_takes(take: &str, format: &str) -> bool;
+pub fn codec_takes(take: &str, codec: &str) -> bool;
+pub fn exceeds(is: &Limits, limits: &Limits) -> Option<String>;
+```
+
+- Pure: no store, no provider. `unit_formats` are the item's type's (`ContentTypeInfo::unit_formats`); the caller
+  fills each choice's `url` and `path` from its `serve`. No content type, container or program is named.
+- The original is always a choice (`how: original`, `seek: range`, `limits` what it is: the chosen picture track's
+  width, height, longer side and frame rate, the chosen sound track's channels). Its format carries the chosen
+  tracks' `codecs` when each has one. A track is the asked one of its kind, else the one marked `default`, else the
+  first; asking one the item lacks is `Invalid`, as is a `prefer` other than `original` or `automatic`.
+- Units, when the item's format is one of `unit_formats`: a reflowable sequence (or one of sections) gives its
+  sections (`container`, `application/xhtml+xml`, taken by a client naming it or `text/html`); a fixed sequence its
+  pages, and a single item its picture, in the first of `PICTURE_WRITES` a take names (JPEG when none): fitted when a
+  limit asks a size (`max_edge`, else the smaller of `max_width` and `max_height`) and then `converted`; else a
+  sequence's pages are `container` (each as it is when drawn) and a single picture is offered only when its original
+  is not taken.
+- `format_takes`: the type matches (patterns allowed); when the take names codecs, the format must name its own and
+  each must be one a take codec plays. `codec_takes`: equal (any case); a bare name (`avc1`, `opus`) for any detail of
+  it; AVC of the same profile and constraints at a level no higher. `exceeds` says, in words, the first limit
+  exceeded; an unknown value exceeds nothing.
+- Order: with `automatic`, taken first, then (when a size was asked) those whose size is known, then the original
+  before the rest; with `original`, the original first. `why` says why nothing is taken, only when something was
+  asked and nothing is.
 
 ## Playlists and personal state (`playlists`, `state`)
 

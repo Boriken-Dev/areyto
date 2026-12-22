@@ -19,6 +19,8 @@ and its EXIF read for when it was taken, where, and with what. Documentation: <h
   focal length, aperture and ISO as facets.
 - **Where**: the embedded `Exif` metadata provider answers the same, with the GPS point (and altitude and accuracy)
   as the place the picture was taken, reading the picture through the source the core lends.
+- **Fitted for a browser**: a JPEG, PNG, WebP or GIF answered as it is, or fitted to an edge in a format the client
+  draws.
 - **Bounded reads**: the EXIF is looked for in the first 64 MiB, and a file that holds none there is refused.
 - **Thumbnails**: a JPEG, PNG, WebP, GIF or BMP is its own thumbnail, made no larger than the edge asked.
 

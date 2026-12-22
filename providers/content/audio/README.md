@@ -18,7 +18,8 @@ Documentation: <https://boriken-dev.github.io/areyto/>.
   only), gives its `track` parts. The sheet beside it is `areyto-metadata-cue`'s.
 - **Audiobooks**: an M4B is an `audiobook`, its chapter list (`chpl`) the table of contents of its shape.
 - **Tags and properties** through [lofty](https://crates.io/crates/lofty): title, artist, album, genre, year and
-  track number, bitrate as a row of the type's own table; length, sample rate and channels in its stream shape.
+  track number, bitrate as a row of the type's own table; length, sample rate, channels and the codec (with its
+  `codecs` string, `mp4a.40.2`, `flac`, `opus`) in its stream shape.
 - **Cut by time**: a person cuts a track, an album or an audiobook by a `time` selector; a part plays by its time,
   so no bytes are cut.
 - **Covers**: a file's thumbnail is the front cover in its tags, else their first picture.

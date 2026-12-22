@@ -5,9 +5,10 @@ the crate can be used without reading its source. It ships inside the package an
 documentation lives with the source at <https://github.com/Boriken-Dev/areyto>.
 
 Feature `fetch` (off by default): the `fetch` module, adding `ureq` 3.6 (rustls) and `sha2` 0.10. Feature `capture`
-(off by default): the `capture` module, adding `pcap-parser` 0.17. Feature `thumbnail` (off by default): the
-`thumbnail` module, adding `image` 0.25 (JPEG, PNG, WebP, GIF and BMP). MSRV: Rust 1.100. Without them, depends on
-`areyto-api` only. Modules: `capture`, `chapters`, `cue`, `dates`, `fetch`, `thumbnail`; the root holds the readers. No `unsafe`: `#![forbid(unsafe_code)]`.
+(off by default): the `capture` module, adding `pcap-parser` 0.17. Features `pictures` and `thumbnail` (off by default): the
+`picture` and `thumbnail` modules, adding `image` 0.25 (JPEG, PNG, WebP, GIF and BMP; pure Rust). MSRV: Rust 1.100. Without
+them, depends on `areyto-api` only. Modules: `capture`, `chapters`, `cue`, `dates`, `fetch`, `picture`, `thumbnail`; the root
+holds the readers. No `unsafe`: `#![forbid(unsafe_code)]`.
 
 ## `Reader`
 
@@ -193,6 +194,25 @@ pub fn read_capped(reader: impl Read, max: u64) -> Result<Vec<u8>, ProviderError
   `bad_value` for an `edge` of 0, another format, a picture that does not decode or one past `MAX_SIDE`.
 - `fit_stream`: the stream read whole (`refused` past `MAX_BYTES`), then `fit`. `read_capped`: a reader read to its
   end, `refused` past `max`, an io error as `from_io` turns it.
+
+## `picture` (feature `pictures`)
+
+```rust
+pub const WEBP: &str; pub const GIF: &str;
+pub const WRITES: [&str; 3];        // image/jpeg, image/png, image/webp
+pub const MAX_EDGE: u32;            // 8192
+pub const MAX_DECODED: u64;         // 512 MiB
+pub fn format_of(bytes: &[u8]) -> Option<&'static str>;
+pub fn taken(takes: &[String], format: &str) -> bool;
+pub fn fit(bytes: &[u8], edge: Option<u32>, takes: &[String]) -> Result<Unit, ProviderError>;
+```
+
+- `fit` answers a content type's `unit` for a picture: the bytes as they are, with their size, when no `edge` is asked
+  and their format (by signature) is one of `takes` (patterns allowed; empty takes any); else decoded, made no larger
+  than `edge` on the longer side (never enlarged) and written in the first of `takes` that is one of `WRITES`. With
+  `takes` empty or a pattern: JPEG, or PNG for a picture with transparency. JPEG drops transparency.
+- Refusals: `bad_value` for bytes that are no picture it reads; `refused` for an edge of 0 or over `MAX_EDGE`, a
+  picture over `MAX_DECODED` decoded, or `takes` naming nothing in `WRITES`.
 
 ## Gotchas
 

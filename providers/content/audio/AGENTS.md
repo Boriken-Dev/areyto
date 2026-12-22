@@ -39,7 +39,8 @@ impl AudioFile { pub fn declaration() -> Result<RecordDecl, ProviderError>; }   
   `recorded`, `stream`, clock `media`; each declares a `time` selector (examples `0-180000`, `180000-`).
   Facet `album` (text). The six formats; name hints `*.<ext>` for `EXTENSIONS`. `records`: the `file` table
   (`AudioFile::declaration`); the catalog keeps `format`, `bitrate_kbps` and `track` as columns and each `x-facet`
-  field as that facet's value of the item. `reader_version` 1: an MP3 is found past padding after its tag.
+  field as that facet's value of the item. `reader_version` 4: an MP3 is found past padding after its tag; the
+  codec is named.
 - `sniff`: `fLaC`; `ID3`, or a frame sync `0xFF 0xE?` whose layer bits are not 0 (ADTS AAC is not claimed); `ftyp`
   at 4 with brand `M4A `/`M4P ` (`book: false`) or `M4B ` (`book: true`), any other brand is a video's; `OggS`
   whose first packet is `OpusHead` or `\x01vorbis` (other Ogg streams are not claimed); `RIFF` … `WAVE`.
@@ -47,8 +48,11 @@ impl AudioFile { pub fn declaration() -> Result<RecordDecl, ProviderError>; }   
   (confidence 60). Kind `album` when a sibling is one of `sheet_names(name)` (case ignored) or a FLAC head holds a
   cue sheet, else `audiobook` for an M4B (brand or extension), else `track`. No group, positions or hints.
 - `probe`: FLAC: its blocks (`flac::read`), the comment's sheet's tracks when it reads, else the block's, as
-  `areyto_kit::cue::parts` of kind `track`. MP4: its chapter list (`mp4::chapters`) as the shape's `toc` through `areyto_kit::chapters::toc`, no parts. Then `lofty` (cover art not read; a file whose first bytes said MPEG that lofty's guess
-  cannot read is read again as MPEG): one audio track with `sample_rate` and `channels`, and the
+  `areyto_kit::cue::parts` of kind `track`. MP4: its chapter list (`mp4::chapters`) as the shape's `toc` through
+  `areyto_kit::chapters::toc`, no parts. Then `lofty` (cover art not read; a file whose first bytes said MPEG that lofty's guess
+  cannot read is read again as MPEG): one audio track with `sample_rate` and `channels`, its codec (`flac`, `mp3`,
+  `vorbis`, `opus`, a WAV's by its format tag, an MP4's by its sample entry and AAC object type) with detail `codecs`
+  (`mp4a.40.2`, `flac`, `opus`) and `bit_depth` when known, and the
   length; and one `file` row in `own`: `format`, `bitrate_kbps`, and from the primary tag, else the first, `track`,
   `title`, `artist` (the `people` facet), `album`, `genre` and `year`. No facts and no facets of its own: the
   length, sample rate and channels are the shape's. Parts by `type:audio`. What lofty cannot read is `bad_value`.

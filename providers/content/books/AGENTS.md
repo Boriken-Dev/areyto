@@ -14,6 +14,9 @@ through zlib-rs only). No `unsafe`. `plugin/` beside it is the `cdylib` areyto l
 pub const ID: &str = "books";
 pub const INFO_ID: &str = "book_info";
 pub const MAX_ENTRY: u64 = 4 * 1024 * 1024;
+pub const MAX_MEMBER: u64 = 64 * 1024 * 1024;   // the most bytes a page or member answered as a unit
+pub const MAX_PATH: usize = 1024;                  // the longest member path asked for
+pub fn plain_path(path: &str) -> bool;              // relative, `/`-separated, no `..`, `.` or empty step, \, NUL
 pub const PAGE_EXTENSIONS: &[&str];   // jpg jpeg png webp gif avif jxl bmp
 pub mod kind { BOOK = "book", COMIC = "comic", BOOK_SERIES = "book_series", COMIC_SERIES = "comic_series",
                COMIC_VOLUME = "comic_volume", STORY_ARC = "story_arc" }
@@ -66,6 +69,11 @@ pub struct Books;
   an EPUB naming no cover and an archive without pages. `describe` says `thumbnails`.
 - `check_selector`: a `units` selector of a `book` or `comic`, normalised; anything else `bad_value`. `select` is the
   default (`unsupported`): a reader opens the whole at the part's first unit.
+- `unit` (`unit_formats` EPUB and CBZ): a comic's page `index` in `reading_order`, as its own bytes when no `edge`
+  is asked and `takes` holds its type, else fitted (`areyto_kit::picture::fit`); an EPUB's spine section `index`, or
+  the manifest member `path` when one is asked, as its own media type with `path` its archive name. A path is
+  `plain_path` or `bad_value`; a member the manifest lacks is `not_found`; a script's type is `refused`; a member past
+  `MAX_MEMBER` is `refused`. A PDF or a CBR is `unsupported`, saying so.
 - `probe`: a ZIP holding `META-INF/container.xml` is read as an EPUB, any other ZIP as a comic, whatever it is
   named, and a RAR (`Rar!\x1a\x07`) as a CBR. The shape is `static`, `sequence`:
   - EPUB: unit `section`, count the spine items the archive holds (paths resolved, `%XX` decoded), layout

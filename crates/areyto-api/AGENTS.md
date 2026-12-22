@@ -13,8 +13,8 @@ MSRV: Rust 1.100. A default build depends on `guatiao` (feature `provider`) and 
 Imports: the root re-exports `guatiao` and every kind's trait (`ContentType`, `Metadata`, `Source`, `Vocabulary`,
 `Enricher`, `Converter`, `Geocoder`, `Tiles`, `PlayTarget`, and the object kinds `ByteStream`, `ByteSink`,
 `SourceAccess`, `EnrichInput`, `PlaySession`, `PlayEvents`) and `KINDS`. Public modules: `kinds` (one module per kind,
-with its models), `models`, `shape`, `facets`, `time`, `place`, `names`, `formats`, `needs`, `error`, `testing`. A
-provider names Guatiao only through this crate: `crate = ::areyto_api::guatiao` in `#[provider(..)]`.
+with its models), `models`, `shape`, `facets`, `time`, `place`, `names`, `formats`, `needs`, `playback`, `error`,
+`testing`. A provider names Guatiao only through this crate: `crate = ::areyto_api::guatiao` in `#[provider(..)]`.
 
 No `unsafe`: `#![forbid(unsafe_code)]`.
 
@@ -52,14 +52,17 @@ pub trait ContentType: Send + Sync {
     fn check_selector(&self, item_kind: String, selector: Selector) -> Result<Selector, ProviderError>; // optional
     fn select(&self, item_kind: String, input: Object<dyn ByteStream>, selector: Selector)
     -> Result<Object<dyn ByteStream>, ProviderError>;                                     // optional
+    fn unit(&self, item_kind: String, stream: &mut dyn ByteStream, ask: UnitAsk)
+    -> Result<Unit, ProviderError>;                                                       // optional
 }
 ```
 
 - `describe`: `ContentTypeInfo { id, title, icon: Option<IconRef>, item_kinds: Vec<ItemKindInfo>, facets:
   Vec<FacetDef>, vocabularies: Vec<String>, formats: Vec<String>, name_hints: Vec<String>, records:
-  Vec<RecordDecl>, reader_version: Option<u32>, thumbnails: bool }` (the type's own tables, below). `thumbnails`
-  (default false): whether it makes thumbnails of its items; a client lists `thumb` among an item's pictures only
-  when it does, so a type that implements `thumbnail` sets it. `reader_version` (`None` is 0):
+  Vec<RecordDecl>, unit_formats: Vec<String>, reader_version: Option<u32>, thumbnails: bool }` (the type's own tables,
+  below; `unit_formats`, patterns allowed, are the item formats whose units `unit` answers). `thumbnails` (default
+  false): whether it makes thumbnails of its items; a client lists `thumb` among an item's pictures only when it does,
+  so a type that implements `thumbnail` sets it. `reader_version` (`None` is 0):
   raise it with a change to `recognise` or `probe` that reads an entry differently, and the next scan reads again
   every entry the type covers (its name hints match, or its item is of the type), the declined and failed included.
   `ItemKindInfo { id, title, icon, card: Option<String> (names::card), parent: Option<String>, shape: Shape, list_columns: Vec<String>, detail:
@@ -84,6 +87,16 @@ pub trait ContentType: Send + Sync {
   `selector::normalise`); the default answers `unsupported`. `select(item_kind, input, selector)` answers the slice's
   bytes in the item's own format, for a type that cuts its format (a capture's matching frames); `item_kind` is the
   whole's. The suite checks every example of every declared kind, and that a checked value checks again to itself.
+- `unit(item_kind, stream, UnitAsk { index: u32, path: Option<String>, edge: Option<u32>, takes: Vec<String> })`
+  answers one unit of the item, for a client that draws it: `Unit { format, bytes: Bytes, path: Option<String>, width,
+  height }`. A picture (a page, a photograph) comes as its own bytes when no `edge` is asked and its format is one of
+  `takes` (patterns allowed; empty takes any), else fitted to `edge` pixels on its longer side, never enlarged, in the
+  first of `takes` the type writes. A reflowable section comes as its document, `path` naming the member it is; with
+  `path` set, `index` is ignored and the member of that path is answered when the publication's own manifest lists
+  it. `not_found` past the last unit or for a member not listed; `bad_value` for a path with `.`, `..`, a leading `/`,
+  a backslash or an empty step; `refused` for a script or an edge out of range; `unsupported` for a format whose
+  units the type does not draw, saying which. Declare the formats it answers in `unit_formats`: a client is offered
+  units only for those.
 - **Every slot is in the kind's table hash, defaulted ones too**: adding a slot to a kind refuses every extension
   built before it at load. A model field is not in it: a model grows by an `Option` field (`reader_version`
   did) and extensions built before it keep loading.
@@ -308,7 +321,10 @@ pub trait PlayEvents: Send {
   `static`, an unknown structure as `single`. **An unknown word is kept**, never refused.
 - `SequenceShape { unit (shape::unit), count, layout (default fixed), direction (default ltr), spreads (default none),
   units: Vec<UnitFlags { index, double, cover, blank }>, start }`; `StreamShape { tracks: Vec<Track { kind
-  (shape::track), format, codec, detail }>, clock (shape::clock), start_wall: Option<Timestamp>, duration_ms }`;
+  (shape::track), format, codec, detail }>, clock (shape::clock), start_wall: Option<Timestamp>, duration_ms }`. The
+  keys of a track's `detail` the core reads are `shape::detail`: `LANGUAGE`, `NAME`, `DEFAULT`, `WIDTH`, `HEIGHT`,
+  `FRAME_RATE`, `INTERLACED`, `BIT_DEPTH`, `CHANNELS`, `SAMPLE_RATE`, `CODECS` (the codec as a `codecs` parameter
+  names it, RFC 6381: `avc1.640028`, `hvc1.2.4.L153.B0`, `mp4a.40.2`, `ac-3`), `PROFILE`, `LEVEL`;
   `LiveShape { window_ms, latency_ms }`; `TocEntry { label, unit_index, selector: Option<Selector> }`.
 - **A chapter is navigation inside one item, never an item of its own.** `toc` holds a book's, comic's, film's or
   audiobook's chapters: a page-based entry opens `unit_index` and runs to the next later unit an entry opens; a timed
@@ -318,6 +334,25 @@ pub trait PlayEvents: Send {
   `selector::union` of theirs.
 - `Position { set: SetRef { item: Option<ItemRef>, group: Option<GroupKey> }, axis (names::axis), index (decimal
   text), label, of }`.
+
+## Playback (`areyto_api::playback`)
+
+How a client and a node agree on how an item is played, for every kind of item; models only, no slot.
+
+- The client asks `PlaybackAsk { takes: Vec<Take { format, limits: Limits }>, limits: Limits, prefer:
+  Option<String> (prefer::{ORIGINAL, AUTOMATIC}; automatic when None), tracks: TrackChoice { picture, sound, text:
+  Option<u32> } }`, every field defaulted and unknown keys refused (`deny_unknown_fields`). A take's `format` is a MIME
+  type with its codecs (`video/mp4; codecs="avc1.640028,mp4a.40.2"`) or a pattern (`image/*`). `Limits { max_width,
+  max_height, max_edge, max_channels: Option<u32>, max_rate_kbps: Option<u64>, max_frame_rate: Option<f64> }`, by the
+  names in `limit::ALL`; `limits.over(&under)` takes each unset one from `under`; `is_empty()`. A track is chosen by its
+  place among the item's tracks of that kind, from 0.
+- The node answers `Playback { item: PlaybackItem { format (with the chosen tracks' codecs), structure, tracks, units,
+  duration_ms }, choices: Vec<Choice>, why: Option<String> }`. `Choice { how (how::{ORIGINAL, CONTAINER, CONVERTED}),
+  format, takes: bool, changes: Vec<String>, limits (what it will be), seek (seek::{RANGE, TIME, UNITS}), url, path }`,
+  best first. The original is always one of them. With `seek: units`, `path` names unit 0 (`/units/0`) and unit `n` is
+  the same path with `/units/n`.
+- `Conversions { conversions: Vec<Conversion { from, to, limits, devices, node }> }`: what a node converts, from its
+  converters' edges.
 
 ## Facets, time and place (`facets`, `time`, `place`)
 
@@ -367,7 +402,8 @@ pub trait PlayEvents: Send {
   `requests()` (the request lines). `Route::new(path_with_query, body)`, `.with_key(key)` (a bearer key).
 - `mocks`: `MockStream::new(bytes)` (seeks); `MockContentType` (type `mock`, `*.mock`; item kinds `mockstill` single,
   `mockbook` sequence read `rtl`, cut by `units`, `mockclip` recorded stream, cut by `time`, `mockscene` a clip's part,
-  `mockset` container; `check_selector` normalises a declared core kind; `probes()`, `item(kind) -> Map`);
+  `mockset` container; `check_selector` normalises a declared core kind; `unit` answers a one-pixel PNG for each line
+  of a mock book and for a mock still, `unit_formats` the mock format; `probes()`, `item(kind) -> Map`);
   `MemorySource::with_files(..)` (pages of two; `write`, `create`, `remove`, `seek`; `access(writable) -> MemoryAccess`,
   `enrich_input(key) -> MemoryInput`); `MockMetadata::{embedded(), sidecar()}` (a `#title` line; a `<key>.meta` file it
   also writes); `MockVocabulary`; `MockEnricher` (labels from words; `secret` makes it secret); `MockConverter` (edges
