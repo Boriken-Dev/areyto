@@ -171,8 +171,14 @@ fn hints(name: &Name) -> Map {
             if let Some(series) = &name.title {
                 hints.set(id::SERIES, series.as_str());
             }
-            if let Some(title) = &name.episode_title {
-                hints.set(id::TITLE, title.as_str());
+            // A disc's label or its rip's tags name the bytes and the file; the number is what tells episodes apart.
+            match (&name.episode_title, name.episodes.as_slice()) {
+                (Some(title), _) => hints.set(id::TITLE, title.as_str()),
+                (None, [first, .., last]) => {
+                    hints.set(id::TITLE, format!("Episodes {first}-{last}"));
+                }
+                (None, [one]) => hints.set(id::TITLE, format!("Episode {one}")),
+                (None, []) => {}
             }
         }
         _ => {
@@ -281,7 +287,7 @@ impl ContentType for Video {
             name_hints: EXTENSIONS.iter().map(|e| format!("*.{e}")).collect(),
             records: vec![VideoFile::declaration()?],
             // Raised whenever recognising or probing reads a file differently, so the next scan reads its files again.
-            reader_version: Some(1),
+            reader_version: Some(2),
             ..ContentTypeInfo::default()
         })
     }

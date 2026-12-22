@@ -430,6 +430,28 @@ fn the_first_disc_claims_the_others() {
 }
 
 #[test]
+fn an_episode_is_titled_by_its_name_else_by_its_number() {
+    let title = |name: &str| {
+        recognise(name, &[])
+            .hints
+            .get("title")
+            .and_then(|v| String::from_value(v).ok())
+    };
+    assert_eq!(
+        title("Show/Season 1/Show S01E02 [SD,DTS].mkv").as_deref(),
+        Some("Episode 2")
+    );
+    assert_eq!(
+        title("Show/Season 2/Show S02E10E11.mkv").as_deref(),
+        Some("Episodes 10-11")
+    );
+    assert_eq!(
+        title("Show/Season 1/Show - S01E03 - The Storm.mkv").as_deref(),
+        Some("The Storm")
+    );
+}
+
+#[test]
 fn an_episode_sits_in_its_season_and_series() {
     let in_folders = recognise("Show/Season 1/Show S01E02.mkv", &[]);
     let dotted = recognise("Show.1x02.mkv", &[]);
