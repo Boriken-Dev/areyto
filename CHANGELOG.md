@@ -363,6 +363,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `certificate_header` also takes PEM, plain or percent-encoded (nginx's `$ssl_client_escaped_cert`). New
   `[access] certificate_verified` (false): whether the proxy checks the certificate against an authority, which a match
   by a name in it will need. The keys and their refusals keep areyto's names.
+- Tickets are signed with coqui-access-kit's `secret::mac` (domain `areyto/ticket`), over what they covered before and
+  under the catalog's key as kept: a stream ticket or sign-in made by an earlier build is refused once, and revocations
+  are kept by the ticket's name in base64url. `tickets::random_hex` is gone (session and task ids come from
+  `secret::identifier`), and so is the server's own HMAC, hex and constant-time code and its `coqui-net-acl`
+  dependency.
 - The content type kind's table changed (`unit`, `unit_formats`): every content type extension is built again.
 - `areyto-content-video`'s and `areyto-content-audio`'s `reader_version` is 4: the next scan reads their files
   again, for the codecs.

@@ -30,7 +30,6 @@ coqui-access-ldap = { workspace = true }
 coqui-access-mtls = { workspace = true }
 coqui-access-password = { workspace = true }
 coqui-access-signin = { workspace = true }
-coqui-net-acl = { workspace = true }
 coqui-peer-tls = { workspace = true }
 base64 = { workspace = true }
 getrandom = { workspace = true }

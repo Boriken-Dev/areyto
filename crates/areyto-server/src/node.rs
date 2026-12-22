@@ -29,7 +29,7 @@ use crate::error::ApiError;
 use crate::events::Feed;
 use crate::gate::Gate;
 use crate::plugins::{Assembled, PluginHost};
-use crate::tickets::{SIGN_IN_CERTIFICATE, SIGN_IN_PASSWORD, Ticket, Tickets, random_hex};
+use crate::tickets::{SIGN_IN_CERTIFICATE, SIGN_IN_PASSWORD, Ticket, Tickets};
 
 extern crate alloc;
 
@@ -849,7 +849,7 @@ impl Node {
     ///
     /// When the system gives no random bytes.
     pub fn new_id(&self) -> Result<String, ApiError> {
-        random_hex(16).map_err(ApiError::Internal)
+        coqui_access_kit::secret::identifier().map_err(ApiError::Internal)
     }
 
     /// Keeps a session open under `id`.

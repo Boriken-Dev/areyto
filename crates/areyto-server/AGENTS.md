@@ -7,7 +7,7 @@ inside the package and is self-contained. Development documentation lives with t
 
 No features: the catalog's database is the one its location names. MSRV: Rust 1.100. Depends on `areyto-api`, `areyto-core`, `areyto-kit` (its `thumbnail`), Guatiao (with its loader),
 `guatiao-serde`, `guatiao-intake`, coqui-access (`coqui-access`, `-acl`, `-claims`, `-key`, `-kit`,
-`-ldap`, `-mtls`, `-password`, `-signin`), coqui-peer-tls and tokio-rustls (the listener), coqui-net-acl, anycfg, axum 0.8,
+`-ldap`, `-mtls`, `-password`, `-signin`), coqui-peer-tls and tokio-rustls (the listener), anycfg, axum 0.8,
 tokio, clap, serde (query strings), serde_json (JSON through guatiao-serde's bridge, the worker's client) and
 base64. No `unsafe`.
 
@@ -392,16 +392,18 @@ impl Access {
   (`ToValue`); the last `TASKS_KEPT` (256) finished ones are kept. `scanning()` holds scans to one.
 - `Tickets` (`node.tickets`): signed, not remembered. A ticket is base64url (no padding) of version 1, the expiry
   (u64 ms since the epoch, big-endian), a 16-byte random name, the person's id (readable by whoever holds it) and
-  HMAC-SHA256 under the catalog's key over the version, expiry, name, person and item (each length-prefixed). The key
-  is 32 random bytes in hex in the setting `tickets::SECRET`/`tickets::KEY` (`secret`/`tickets`), made by the first
+  HMAC-SHA256 (coqui-access-kit's `secret::mac`, domain `areyto/ticket`) under the catalog's key over the version,
+  expiry, name, person and item (each length-prefixed). The key is 64 random hex digits, the text itself the key, in
+  the setting `tickets::SECRET`/`tickets::KEY` (`secret`/`tickets`), made by the first
   `issue` on the catalog (`Store::add_setting`: the first writer wins, everyone rereads) and never answered by a
   route or logged. `issue(&mut dyn Store, item, person) -> Result<(String, Duration), String>` (lasting
   `tickets::LASTS`, an hour, unless `set_lasts`); `check(&dyn Store, ticket, item) -> Option<Ticket { item, person }>`
   answers only a ticket signed for that item, unexpired by this host's clock and not revoked; `revoke(&mut dyn Store,
-  ticket) -> Result<(), String>` records its name and expiry in the family `tickets::REVOKED` (`ticket_revoked`),
+  ticket) -> Result<(), String>` records its name (base64url) and expiry in the family `tickets::REVOKED`
+  (`ticket_revoked`),
   which every process checks, and forgets revocations of expired tickets. `issue_lasting(store, item, person,
   lasts)` is `issue` for its own length. `Node::issue_ticket`, `check_ticket` and `revoke_ticket` (logs a failure)
-  lock the node's catalog for them. `tickets::random_hex(n)`.
+  lock the node's catalog for them.
 - Sign-ins are tickets signed for `tickets::SIGN_IN_PASSWORD` or `SIGN_IN_CERTIFICATE` in place of an item: no item id is
   without a `:`, so a stream ticket never signs anyone in and a sign-in never reads an item. `Node::sign_in(person,
   generation, &Proof, most: Option<Duration>) -> Result<(token, Duration), ApiError>` issues one lasting

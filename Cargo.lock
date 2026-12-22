@@ -531,7 +531,6 @@ dependencies = [
  "coqui-access-password",
  "coqui-access-signin",
  "coqui-db",
- "coqui-net-acl",
  "coqui-peer-tls",
  "etherparse",
  "getrandom 0.3.4",
