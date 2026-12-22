@@ -59,6 +59,7 @@ mod playback;
 mod records;
 mod sessions;
 mod sign_in;
+mod site;
 pub mod units;
 mod views;
 
@@ -131,7 +132,11 @@ pub fn router_with_site(node: Shared, site: Option<std::path::PathBuf>) -> Route
         .route("/api/v1/tiles/{set}/{z}/{x}/{y}", get(tile))
         .route("/api/v1/items/{id}/artwork/{role}", get(artwork::artwork))
         .route("/api/v1/events", get(events))
-        .fallback(move |request: axum::extract::Request| site_or_no_route(site.clone(), request))
+        .fallback(
+            move |State(node): State<Shared>, request: axum::extract::Request| {
+                site_or_no_route(node, site.clone(), request)
+            },
+        )
         .layer(axum::middleware::from_fn(crate::negotiate::render))
         .layer(axum::middleware::map_response(guarded))
         .with_state(node)
@@ -154,28 +159,18 @@ async fn no_route() -> ApiError {
 
 /// A file of the site for a path outside `/api/`; an unknown API path stays the API's own refusal.
 async fn site_or_no_route(
-    site: Option<std::path::PathBuf>,
+    node: Shared,
+    folder: Option<std::path::PathBuf>,
     request: axum::extract::Request,
 ) -> Response {
-    use tower::ServiceExt as _;
-    match site {
-        Some(site) if !request.uri().path().starts_with("/api/") => {
-            let index = tower_http::services::ServeFile::new(site.join("index.html"));
-            match tower_http::services::ServeDir::new(&site)
-                .fallback(index)
-                .oneshot(request)
-                .await
-            {
-                Ok(response) => {
-                    let mut response = response.map(Body::new);
-                    response.headers_mut().insert(
-                        header::CONTENT_SECURITY_POLICY,
-                        HeaderValue::from_static(SITE_POLICY),
-                    );
-                    response
-                }
-                Err(never) => match never {},
-            }
+    match folder {
+        Some(folder) if !request.uri().path().starts_with("/api/") => {
+            let mut response = site::answer(&node, &folder, request).await;
+            response.headers_mut().insert(
+                header::CONTENT_SECURITY_POLICY,
+                HeaderValue::from_static(SITE_POLICY),
+            );
+            response
         }
         _ => no_route().await.into_response(),
     }

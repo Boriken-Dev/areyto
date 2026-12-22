@@ -441,6 +441,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The web app's files are compressed, and a browser keeps them and asks whether they changed: a visit downloaded all of
+  them again, several megabytes, uncompressed.
+- The app's page under a path of a proxy: its base is the path of `[server] public_url`.
 - The web app served under a mount prefix: it takes the document's base (`<base href>`, the origin and the prefix) as its
   node, not the page's origin, and every request, address the node answers as a bare path (`url`, `path`) and tile or
   picture address stays under that prefix; without a base tag the origin is used.

@@ -110,12 +110,12 @@ serde = { version = "1", default-features = false, features = ["derive", "std"] 
 anycfg = { git = "https://github.com/jose-pr/anycfg-rs", rev = "bf71f7097a550037972a0651e8bd35747b8dcd11" }
 clap = { version = "4.5", features = ["derive"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio", "ws"] }
-tokio = { version = "1", default-features = false, features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio = { version = "1", default-features = false, features = ["fs", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }
 tokio-stream = { version = "0.1", default-features = false }
 # The web app's files, beside the API.
 tower = { version = "0.5", default-features = false, features = ["util"] }
-tower-http = { version = "0.6", default-features = false, features = ["fs"] }
+tower-http = { version = "0.6", default-features = false, features = ["compression-gzip", "fs"] }
 base64 = { version = "0.22", default-features = false, features = ["alloc"] }
 getrandom = { version = "0.3", default-features = false }
 

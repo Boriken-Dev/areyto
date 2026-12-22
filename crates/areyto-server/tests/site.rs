@@ -96,3 +96,68 @@ fn without_a_site_only_the_api_answers() {
     assert_eq!(status, 404);
     assert!(kind.contains("json"), "{kind}");
 }
+
+#[test]
+fn a_file_is_compressed_for_who_takes_it_and_kept_until_it_changes() {
+    let site = support::Folder::new("site-kept");
+    let script = "console.log('the same line again');\n".repeat(4000);
+    site.file("index.html", INDEX.as_bytes());
+    site.file("main.dart.js", script.as_bytes());
+    let lab = support::Lab::empty("site-kept");
+    let (server, agent) = serving(&lab, Some(site.0.clone()));
+    let url = format!("{}/main.dart.js", server.url());
+    let header = |response: &ureq::http::Response<ureq::Body>, name: &str| {
+        response
+            .headers()
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string)
+    };
+
+    let mut plain = agent.get(&url).call().expect("an answer");
+    assert_eq!(header(&plain, "content-encoding"), None);
+    assert_eq!(header(&plain, "cache-control").as_deref(), Some("no-cache"));
+    let changed = header(&plain, "last-modified").expect("when it changed");
+    assert_eq!(plain.body_mut().read_to_string().expect("a body"), script);
+
+    let mut small = agent
+        .get(&url)
+        .header("accept-encoding", "gzip")
+        .call()
+        .expect("an answer");
+    assert_eq!(header(&small, "content-encoding").as_deref(), Some("gzip"));
+    let packed = small.body_mut().read_to_vec().expect("a body");
+    assert!(
+        packed.starts_with(&[0x1f, 0x8b]) && packed.len() * 10 < script.len(),
+        "{} bytes of {}",
+        packed.len(),
+        script.len()
+    );
+
+    let again = agent
+        .get(&url)
+        .header("accept-encoding", "gzip")
+        .header("if-modified-since", &changed)
+        .call()
+        .expect("an answer");
+    assert_eq!(again.status().as_u16(), 304, "unchanged, not sent again");
+}
+
+#[test]
+fn the_page_is_told_the_path_a_proxy_mounts_it_under() {
+    let site = support::Folder::new("site-mounted");
+    site.file("index.html", b"<head><base href=\"/\"></head>");
+    let lab = support::Lab::empty("site-mounted");
+    lab.node.set_public_url("https://media.example.org/areyto/");
+    let (server, agent) = serving(&lab, Some(site.0.clone()));
+    for path in ["/", "/index.html", "/library/movies"] {
+        let (status, kind, policy, body) = get(&server, &agent, path);
+        assert_eq!(
+            (status, body.as_str()),
+            (200, "<head><base href=\"/areyto/\"></head>"),
+            "{path}"
+        );
+        assert!(kind.starts_with("text/html"), "{kind}");
+        assert!(policy.contains("base-uri 'self'"), "{policy}");
+    }
+}

@@ -101,9 +101,13 @@ site = "site"                               # relative to the folder areyto.cfg 
 Every path outside `/api/` is then the app: a file of the build when one has that name, else its `index.html`. The
 app signs in to the node that served it. Its pages carry a `Content-Security-Policy` allowing only the node's own
 files and API: a build that fetches CanvasKit or fonts from a CDN is refused them. The app's deferred parts
-(`main.dart.js_N.part.js`) are scripts of the node's own, which `script-src 'self'` allows. The node may also be
-mounted under a prefix of a proxy (`https://host/areyto/`): the page's `<base href>` names it, and the app takes that as
-its node.
+(`main.dart.js_N.part.js`) are scripts of the node's own, which `script-src 'self'` allows. 
+
+The files are sent compressed to a browser that takes gzip, and it keeps them, asking at each visit whether they changed.
+
+To mount the node under a path of a proxy, give `public_url` that path (`https://host/areyto`) and have the proxy take the
+path off before it passes a request on. The page's `<base href="/">`, as Flutter builds it, then becomes `/areyto/`, and the
+app takes that as its node.
 
 ## Health checks
 
