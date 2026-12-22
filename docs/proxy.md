@@ -169,22 +169,37 @@ user_filter = "(&(sAMAccountName={name})(memberOf=cn=media,ou=groups,dc=example,
 
 ## Too many tries
 
-Every try counts as a failure until it succeeds, before an account or the directory is asked. The defaults:
+Every try counts as a failure until it succeeds, before an account or the directory is asked; a try that could not be
+judged (the accounts or the directory could not be asked, answered 503) counts nothing. The limits are
+coqui-access-kit's, and these are their defaults:
 
 ```toml
 [access.throttle]
-window_s = 900      # how long a failure counts
-per_account = 3     # failures from one address at one account
-per_address = 10    # failures from one address, passwords and certificates counted apart
-slow_after = 4      # failures at one account, from anywhere, after which tries wait
-slow_s = 2          # how much longer each waits
-slow_most_s = 30    # the longest wait
-refusal_s = 2       # the least time a refusal takes
+window_s = 900          # how long a failure counts
+per_account = 5         # failures from one address at one account
+per_address = 10        # failures from one address, passwords and certificates counted apart
+per_network = 50        # failures from one IPv6 /48
+per_account_all = 100   # failures at one account from everywhere, known devices apart
+per_device = 5          # failures from one known device at its account
+per_unknown = 100       # failures of every client whose address is unknown, together
+slow_after = 4          # failures at one account, from anywhere, after which tries wait
+slow_s = 2              # how much longer each waits
+slow_most_s = 30        # the longest wait
+refusal_s = 2           # the least time a refusal takes
+held_most = 64          # tries waiting at once in a process; past it a try is refused at once
+records_most = 10000    # addresses, networks and accounts remembered
 ```
 
 Past a limit the answer is 429 and nothing else is asked, so set `per_account` below the directory's own lockout
-threshold. An IPv6 client counts by its /64, and clients whose address is unknown count as one. Each process counts for
-itself: with several frontends the limits add up.
+threshold. An IPv6 client counts by its /64, and clients whose address is unknown count as one. Accounts are
+remembered as digests under a key of the catalog's, never by name. Where several processes share the catalog
+(PostgreSQL) they count together on a table of it; otherwise the one process counts for itself.
+
+A sign-in answers `device`, a mark of the device it came from (a browser that asked for the cookie keeps it as
+`__Host-areyto-device`). A password presented with it again counts against `per_device` alone: guessers elsewhere
+filling `per_account_all` hold the account from everyone but the devices that signed in before. Signing out everywhere
+(`POST /api/v1/sign-out?everywhere=true`) ends every sign-in of the account and makes every mark nobody's; so does
+removing the account.
 
 ## Browsers
 

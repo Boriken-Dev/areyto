@@ -124,6 +124,7 @@ async fn enrol(
         &gate,
         address,
         Some(&account),
+        None,
         ApiError::Unauthorized,
         judge,
     )

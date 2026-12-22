@@ -10,7 +10,7 @@ use std::io::{Cursor, Write as _};
 
 use areyto_server::config;
 use areyto_server::gate::Gate;
-use areyto_server::throttle::Limits;
+use coqui_access_kit::ThrottleLimits;
 use serde_json::{Value, json};
 use support::{Answer, Lab};
 
@@ -91,16 +91,17 @@ fn lab(name: &str) -> Lab {
     people
         .grant("group:readers", &["read", "play.stream"])
         .expect("a grant");
+    let mut limits = ThrottleLimits::DEFAULT;
+    limits.refusal_s = 0;
+    limits.slow_s = 0;
     let access = config::Access {
         trusted_proxies: vec!["127.0.0.1".to_owned()],
-        throttle: Limits {
-            refusal_s: Some(0),
-            slow_s: Some(0),
-            ..Limits::default()
-        },
+        throttle: config::Throttle(limits),
         ..config::Access::default()
     };
-    lab.node.set_gate(Gate::new(&access).expect("a gate"));
+    lab.node
+        .set_gate(Gate::new(&access).expect("a gate"))
+        .expect("keyed");
     lab.node.set_public_url(SITE);
     lab
 }

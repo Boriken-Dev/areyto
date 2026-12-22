@@ -28,7 +28,6 @@ pub mod node;
 pub mod plugins;
 pub mod records;
 pub mod roles;
-pub mod throttle;
 pub mod tickets;
 pub mod tls;
 pub mod worker;

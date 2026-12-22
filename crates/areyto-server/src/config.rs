@@ -18,10 +18,13 @@ use std::sync::OnceLock;
 
 use crate::access::Grant;
 use anycfg::{Callbacks, CodecError, Formats, Options, Search};
-use areyto_api::guatiao::{Alloc, FromValue, Map, Schema, ToValue, Value};
+use areyto_api::guatiao::schema::{KindBuilder, SchemaRef};
+use areyto_api::guatiao::{Alloc, FromValue, Map, MapError, Schema, ToValue, Value, ValueError};
 use areyto_core::nodes::Interface;
 use areyto_core::profile::DeviceLimit;
 use areyto_core::store::Location;
+use coqui_access_kit::ThrottleLimits;
+use guatiao_builder::Described;
 use guatiao_serde::{Presentation, text};
 
 /// The file searched for beneath the user's and the system's configuration directories.
@@ -72,8 +75,8 @@ pub struct Access {
     /// Which methods sign in from where (`[[access.sign_in_rules]]`), tried in order; when absent, a password or a
     /// certificate from 10.0.0.0/8 and this machine, a certificate from anywhere else ([`crate::gate`]).
     pub sign_in_rules: Option<Vec<crate::gate::Rule>>,
-    /// How often a sign-in may be tried.
-    pub throttle: crate::throttle::Limits,
+    /// How often a sign-in may be tried: coqui-access-kit's `ThrottleLimits`, every key optional.
+    pub throttle: Throttle,
     /// A directory whose people sign in with their name and password there; none when absent. Its keys are
     /// coqui-access-ldap's settings ([`crate::directory::open`] reads them).
     pub ldap: Option<Map>,
@@ -84,6 +87,42 @@ impl Access {
     pub fn sign_in_lasts(&self) -> Duration {
         self.sign_in_s
             .map_or(crate::node::SIGN_IN_LASTS, Duration::from_secs)
+    }
+}
+
+/// `[access.throttle]`: coqui-access-kit's limits (`ThrottleLimits`), each key absent taking the kit's default; a key
+/// it lacks is refused by name.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Throttle(pub ThrottleLimits);
+
+impl FromValue for Throttle {
+    fn from_value(value: &Value) -> Result<Throttle, MapError> {
+        // The kit's reader drops a key it does not know; its schema names every key it takes.
+        let map = <&Map>::try_from(value)?;
+        let schema = <Described<ThrottleLimits> as Schema>::schema()
+            .map_err(|_| MapError::bad_value("the limits' schema"))?;
+        let known: Vec<&str> = SchemaRef::new(&schema)
+            .map(|schema| schema.fields().map(|field| field.key()).collect())
+            .unwrap_or_default();
+        if let Some(key) = map.keys().find(|key| !known.contains(key)) {
+            return Err(MapError::under(
+                MapError::bad_value("a declared field"),
+                key,
+            ));
+        }
+        Described::<ThrottleLimits>::from_value(value).map(|limits| Throttle(limits.0))
+    }
+}
+
+impl ToValue for Throttle {
+    fn to_value_in(&self, alloc: Alloc) -> Result<Value, ValueError> {
+        Described(self.0).to_value_in(alloc)
+    }
+}
+
+impl Schema for Throttle {
+    fn kind(alloc: Alloc) -> KindBuilder {
+        <Described<ThrottleLimits> as Schema>::kind(alloc)
     }
 }
 

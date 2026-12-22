@@ -7,9 +7,9 @@ mod support;
 use areyto_server::access::Access;
 use areyto_server::config;
 use areyto_server::gate::Gate;
-use areyto_server::throttle::Limits;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use coqui_access_kit::ThrottleLimits;
 use coqui_peer_tls::Identity;
 use serde_json::{Value, json};
 use support::ldap::{Directory, Entry};
@@ -19,22 +19,25 @@ const INSIDE: &str = "10.1.2.3";
 const OUTSIDE: &str = "203.0.113.9";
 const PASSWORD: &str = "a long secret phrase";
 
-/// `[access]` trusting this machine as the proxy, a refusal answered at once.
+/// `[access]` trusting this machine as the proxy, a refusal answered at once, three failures at an account from one
+/// address.
 fn access() -> config::Access {
+    let mut limits = ThrottleLimits::DEFAULT;
+    limits.refusal_s = 0;
+    limits.slow_s = 0;
+    limits.per_account = 3;
     config::Access {
         trusted_proxies: vec!["127.0.0.1".to_owned()],
         certificate_header: Some("X-Client-Cert".to_owned()),
-        throttle: Limits {
-            refusal_s: Some(0),
-            slow_s: Some(0),
-            ..Limits::default()
-        },
+        throttle: config::Throttle(limits),
         ..config::Access::default()
     }
 }
 
 fn behind(lab: &Lab, access: &config::Access) {
-    lab.node.set_gate(Gate::new(access).expect("a gate"));
+    lab.node
+        .set_gate(Gate::new(access).expect("a gate"))
+        .expect("keyed");
 }
 
 /// A node behind a trusted proxy, with the account `ana`, who may read.
@@ -401,7 +404,7 @@ fn certificates_and_enrolment_are_throttled_too() {
 fn a_refusal_takes_as_long_as_the_limits_say() {
     let lab = lab("remote-slow");
     let mut access = access();
-    access.throttle.refusal_s = Some(1);
+    access.throttle.0.refusal_s = 1;
     behind(&lab, &access);
     let inside = Client::at(&lab, INSIDE);
     for name in ["ana", "nobody"] {
@@ -409,6 +412,25 @@ fn a_refusal_takes_as_long_as_the_limits_say() {
         assert_eq!(inside.password(name, "wrong").status, 401);
         assert!(started.elapsed() >= core::time::Duration::from_secs(1));
     }
+}
+
+#[test]
+fn a_bearer_key_is_no_sign_in_and_is_never_held_by_the_limits() {
+    let lab = lab("remote-key-free");
+    let key = lab.node.access.add_key("bot", &["readers"]).expect("a key");
+    let held = Client::at(&lab, INSIDE);
+    for at in 0..10 {
+        let name = format!("nobody-{at}");
+        refused(&held.password(&name, "wrong"), 401, "unauthorized");
+    }
+    refused(&held.password("ana", PASSWORD), 429, "too_many_tries");
+    assert_eq!(held.by(&key).get(LIBRARIES).status, 200);
+
+    let guessing = Client::at(&lab, "10.9.8.7");
+    for _ in 0..20 {
+        refused(&guessing.by("ck_wrong").get(LIBRARIES), 401, "unauthorized");
+    }
+    token(&guessing.password("ana", PASSWORD));
 }
 
 const SITE: &str = "https://media.example.org";
@@ -552,4 +574,103 @@ fn a_page_signed_in_by_its_cookie_draws_an_items_picture() {
     let drawn = lab.request("GET", &path, None, &headers, &Value::Null);
     assert_eq!(drawn.status, 200, "{}", drawn.text());
     assert_eq!(drawn.header("content-type"), Some("image/jpeg"));
+}
+
+/// Every cookie `answer` sets, as `name=value` and its attributes.
+fn cookies(answer: &Answer) -> Vec<(String, Vec<String>)> {
+    answer
+        .headers
+        .iter()
+        .filter(|(name, _)| name.eq_ignore_ascii_case("set-cookie"))
+        .map(|(_, set)| {
+            let mut parts = set.split("; ").map(ToOwned::to_owned);
+            (parts.next().expect("a pair"), parts.collect())
+        })
+        .collect()
+}
+
+#[test]
+fn a_known_device_signs_in_while_guessers_elsewhere_hold_the_account_until_it_signs_out_everywhere()
+{
+    let lab = lab("remote-devices");
+    lab.node.set_public_url(SITE);
+    let mut access = access();
+    access.throttle.0.per_account_all = 2;
+    behind(&lab, &access);
+    let home = Client::at(&lab, INSIDE);
+    let page = [("X-Forwarded-For", INSIDE), ("Origin", SITE)];
+    let body = json!({ "name": "ana", "password": PASSWORD });
+    let signed = lab.request("POST", "/api/v1/sign-in?cookie=true", None, &page, &body);
+    let mark = signed.json()["device"]
+        .as_str()
+        .expect("a device's mark")
+        .to_owned();
+    let device = cookies(&signed)
+        .into_iter()
+        .find(|(pair, _)| pair.starts_with("__Host-areyto-device="))
+        .expect("the device's cookie");
+    assert_eq!(device.0, format!("__Host-areyto-device={mark}"));
+    for wanted in ["Path=/", "Secure", "HttpOnly", "SameSite=Strict"] {
+        assert!(device.1.iter().any(|a| a == wanted), "{wanted}: {device:?}");
+    }
+
+    for guesser in ["10.9.0.1", "10.9.0.2"] {
+        refused(
+            &Client::at(&lab, guesser).password("ana", "wrong"),
+            401,
+            "unauthorized",
+        );
+    }
+    refused(
+        &Client::at(&lab, "10.9.0.3").password("ana", PASSWORD),
+        429,
+        "too_many_tries",
+    );
+    refused(&home.password("ana", PASSWORD), 429, "too_many_tries");
+    let with_mark = || {
+        let body = json!({ "name": "ana", "password": PASSWORD, "device": mark });
+        home.send("POST", "/api/v1/sign-in", &body)
+    };
+    let first = token(&with_mark());
+    let cookie = format!("__Host-areyto-device={mark}");
+    let from_browser = [("X-Forwarded-For", INSIDE), ("Cookie", cookie.as_str())];
+    let second = token(&lab.request("POST", "/api/v1/sign-in", None, &from_browser, &body));
+    let elsewhere = Client::at(&lab, "10.9.0.3").by(&lab.admin);
+    assert_eq!(
+        elsewhere.get(LIBRARIES).status,
+        200,
+        "a key is no sign-in and is never held to the limits"
+    );
+
+    let out = home
+        .by(&first)
+        .send("POST", "/api/v1/sign-out?everywhere=true", &Value::Null);
+    assert_eq!(out.status, 204, "{}", out.text());
+    refused(&home.by(&first).get(LIBRARIES), 401, "unauthorized");
+    refused(&home.by(&second).get(LIBRARIES), 401, "unauthorized");
+    refused(&with_mark(), 429, "too_many_tries");
+    assert_eq!(elsewhere.get(LIBRARIES).status, 200, "keys are untouched");
+}
+
+#[test]
+fn signing_out_ends_the_one_sign_in_and_a_key_signs_out_of_nothing() {
+    let lab = lab("remote-sign-out");
+    let inside = Client::at(&lab, INSIDE);
+    let (one, two) = (
+        token(&inside.password("ana", PASSWORD)),
+        token(&inside.password("ana", PASSWORD)),
+    );
+    let out = inside
+        .by(&one)
+        .send("POST", "/api/v1/sign-out", &Value::Null);
+    assert_eq!(out.status, 204, "{}", out.text());
+    refused(&inside.by(&one).get(LIBRARIES), 401, "unauthorized");
+    assert_eq!(inside.by(&two).get(LIBRARIES).status, 200);
+    refused(
+        &inside
+            .by(&lab.admin)
+            .send("POST", "/api/v1/sign-out", &Value::Null),
+        400,
+        "bad_request",
+    );
 }

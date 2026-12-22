@@ -15,11 +15,28 @@ use crate::node::Node;
 
 /// The cookie's name: a browser takes a `__Host-` cookie only over TLS, for the whole of this host and no other.
 pub(super) const NAME: &str = "__Host-areyto";
+/// The cookie of a known device's mark, which a sign-in with a password from that browser presents again: its tries
+/// count apart from a guesser's elsewhere. It signs nobody in.
+pub(super) const DEVICE: &str = "__Host-areyto-device";
 
 /// `Set-Cookie` for `token`, lasting `lasts`; none at all makes the browser forget it.
 pub(super) fn set(token: &str, lasts: Duration) -> Result<HeaderValue, ApiError> {
+    set_named(NAME, token, lasts)
+}
+
+/// `Set-Cookie` for a known device's `mark`, lasting `lasts`.
+pub(super) fn set_device(mark: &str, lasts: Duration) -> Result<HeaderValue, ApiError> {
+    set_named(DEVICE, mark, lasts)
+}
+
+/// The known device's mark the browser sent, when it sent one.
+pub(super) fn device(headers: &HeaderMap) -> Option<&str> {
+    held_named(headers, DEVICE)
+}
+
+fn set_named(name: &str, value: &str, lasts: Duration) -> Result<HeaderValue, ApiError> {
     let text = format!(
-        "{NAME}={token}; Max-Age={}; Path=/; Secure; HttpOnly; SameSite=Strict",
+        "{name}={value}; Max-Age={}; Path=/; Secure; HttpOnly; SameSite=Strict",
         lasts.as_secs()
     );
     let mut value = HeaderValue::from_str(&text).map_err(|e| ApiError::Internal(e.to_string()))?;
@@ -38,15 +55,20 @@ pub(super) fn token(parts: &Parts, node: &Node) -> Result<String, ApiError> {
     Ok(token.to_owned())
 }
 
-/// The value of the one cookie of that name; with two, one of them is somebody else's.
+/// The value of the one sign-in cookie; with two, one of them is somebody else's.
 fn held(headers: &HeaderMap) -> Option<&str> {
+    held_named(headers, NAME)
+}
+
+/// The value of the one cookie named `wanted`.
+fn held_named<'a>(headers: &'a HeaderMap, wanted: &str) -> Option<&'a str> {
     let mut values = headers
         .get_all(header::COOKIE)
         .iter()
         .filter_map(|value| value.to_str().ok())
         .flat_map(|value| value.split(';'))
         .filter_map(|pair| pair.trim().split_once('='))
-        .filter(|(name, _)| *name == NAME)
+        .filter(|(name, _)| *name == wanted)
         .map(|(_, value)| value);
     let value = values.next()?;
     values.next().is_none().then_some(value)

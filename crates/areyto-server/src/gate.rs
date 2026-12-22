@@ -1,20 +1,33 @@
 //! What stands between a request and the accounts: which proxies' word is taken for who it comes from, how a person
 //! there may sign in, and how often they may try.
 //!
+//! How often is coqui-access-kit's throttle, asked before any account or directory is; once the node keys it
+//! ([`Gate::over`]) it names accounts by digests under a key of the catalog's, counts on a table of the catalog when
+//! several processes share it, and knows the devices a person signed in from before, whose tries count apart.
+//!
 //! The rules are coqui-access's sign-in rules. They are asked before a sign-in, for the methods to offer; after one,
 //! for whether it is enough for the person it named; and at each request a sign-in's token makes, so a sign-in good
 //! enough inside a network ends when it is used from outside.
 
+extern crate alloc;
+
+use alloc::sync::Arc;
 use core::net::IpAddr;
+use core::time::Duration;
 
 use areyto_api::guatiao::{FromValue, Schema, ToValue};
 use coqui_access::{Factor, Person, SignInContext, SignInPolicy as _, methods, purposes};
+use coqui_access_kit::table::{Table, unix_now};
+use coqui_access_kit::throttle::{Device, Tries};
+use coqui_access_kit::{Devices, Throttle, ThrottleLimits};
 use coqui_access_signin::{RuleDef, SignInRules};
 
 use crate::access::Who;
 use crate::caller::Proxies;
 use crate::config;
-use crate::throttle::Throttle;
+
+/// How long a known device's mark lasts after the sign-in that made it: ninety days.
+pub const DEVICE_LASTS: Duration = Duration::from_secs(90 * 24 * 60 * 60);
 
 /// The networks a password signs in from unless `[access] sign_in_rules` say otherwise: 10.0.0.0/8 and this machine.
 pub const INSIDE: [&str; 3] = ["10.0.0.0/8", "127.0.0.0/8", "::1"];
@@ -45,16 +58,21 @@ pub struct Rule {
 pub struct Gate {
     proxies: Proxies,
     rules: SignInRules,
+    limits: ThrottleLimits,
     throttle: Throttle,
+    /// Known devices' marks, once [`Gate::over`] gave a key.
+    devices: Option<Devices>,
 }
 
 impl Default for Gate {
-    /// No proxy trusted, the default rules and the default limits.
+    /// No proxy trusted, the default rules and the default limits, counted in this process under no key.
     fn default() -> Gate {
         Gate {
             proxies: Proxies::default(),
             rules: compile(&default_rules()).unwrap_or_default(),
-            throttle: Throttle::default(),
+            limits: ThrottleLimits::DEFAULT,
+            throttle: Throttle::new(ThrottleLimits::DEFAULT),
+            devices: None,
         }
     }
 }
@@ -115,8 +133,48 @@ impl Gate {
                 Some(rules) => compile(rules)?,
                 None => compile(&default_rules())?,
             },
-            throttle: Throttle::new(access.throttle.clone()),
+            limits: access.throttle.0,
+            throttle: Throttle::new(access.throttle.0),
+            devices: None,
         })
+    }
+
+    /// The same, counting tries with names digested under `names` (32 bytes or more), on `tries` when several
+    /// processes share them, and knowing devices by marks made under `devices`; nothing counted before is kept.
+    ///
+    /// # Errors
+    ///
+    /// When a key is too short.
+    pub fn over(
+        mut self,
+        names: &[u8],
+        devices: &[u8],
+        tries: Option<Arc<dyn Table<Tries>>>,
+    ) -> Result<Gate, String> {
+        let throttle = match tries {
+            Some(tries) => Throttle::new(self.limits).shared(tries),
+            None => Throttle::new(self.limits),
+        };
+        self.throttle = throttle
+            .keyed(names)
+            .map_err(|e| format!("the throttle's key: {e}"))?;
+        self.devices = Some(
+            Devices::new(devices, DEVICE_LASTS).map_err(|e| format!("the devices' key: {e}"))?,
+        );
+        Ok(self)
+    }
+
+    /// The device `mark` (from an earlier sign-in) is, for the account `name` at `generation`: `None` when it is no
+    /// mark of this node's, is another account's or another generation's, or has expired.
+    pub fn known(&self, mark: &str, name: &str, generation: u64) -> Option<Device> {
+        self.devices
+            .as_ref()?
+            .known(mark, name, generation, unix_now())
+    }
+
+    /// A new mark of the device a full sign-in as `name` at `generation` came from; `None` before [`Gate::over`].
+    pub fn mark(&self, name: &str, generation: u64) -> Option<String> {
+        Some(self.devices.as_ref()?.mark(name, generation, unix_now()))
     }
 
     /// The proxies whose headers are believed.
@@ -124,7 +182,7 @@ impl Gate {
         &self.proxies
     }
 
-    /// How often a sign-in may be tried.
+    /// How often a sign-in may be tried. A bearer key is no sign-in and is never counted.
     pub fn throttle(&self) -> &Throttle {
         &self.throttle
     }

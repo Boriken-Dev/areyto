@@ -176,6 +176,20 @@ impl Tickets {
             .ok_or_else(|| "the catalog kept no ticket key".to_string())
     }
 
+    /// A key of `domain`'s own, derived from the catalog's (made when there is none): HMAC-SHA256 under it of the domain
+    /// alone, so whoever learns one learns neither the catalog's nor another domain's.
+    ///
+    /// # Errors
+    ///
+    /// When the catalog's key cannot be read or made.
+    pub fn derived(&self, store: &mut dyn Store, domain: &str) -> Result<[u8; 32], String> {
+        Ok(coqui_access_kit::secret::mac(
+            &self.key(store)?,
+            domain,
+            &[],
+        ))
+    }
+
     /// A new ticket for `person` to read `item`, and how long it lasts. The first ticket on a catalog makes its key.
     ///
     /// # Errors

@@ -75,7 +75,9 @@ lease within one `lease_s` of its lapsing.
   or `--remove`, or their routes) through any process is refused by all from their next request. A name is one
   account across keys and passwords, however many processes make it at once. Grants are the catalog's
   (`areyto grant`) unless `[access] grants` in `areyto.cfg` sets them; then that list is the grants and
-  `areyto grant` is refused, so give every process the same one. Nothing is kept on a filesystem the processes share.
+  `areyto grant` is refused, so give every process the same one. Sign-in tries are counted on the catalog, so
+  `[access.throttle]` holds across the frontends (give them the same one). Nothing is kept on a filesystem the
+  processes share.
 
 ### Known gaps
 
@@ -83,8 +85,6 @@ lease within one `lease_s` of its lapsing.
   `GET /api/v1/tasks/{task}` answer only on the process that started the session or the scan. Route a client to one
   frontend for these (session affinity on `/api/v1/sessions`, `/api/v1/items/*/play` and `/api/v1/tasks`); the
   events they send reach every frontend.
-
-- **Sign-in limits are each process's own**: with several frontends, a caller has each one's `[access.throttle]`.
 
 TLS, a proxy in front and signing in from elsewhere have [a page of their own](proxy.md).
 

@@ -342,6 +342,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   and a sign-in, a key or a pin it may be is refused (and logged) rather than taken for nobody. When the accounts, the
   pins or the directory cannot be asked at all, a sign-in or a request is answered 503 `unavailable` ("could not find
   out", formerly 500 `internal`), logged, and counts no try.
+- **Breaking:** sign-in tries are held to coqui-access-kit's throttle; `areyto_server::throttle` is gone and
+  `config::Access::throttle` is `config::Throttle`, the kit's `ThrottleLimits`. `[access.throttle]` keeps its seven keys
+  and gains `per_network`, `per_account_all`, `per_device`, `per_unknown`, `per_person`, `per_person_day`, `day_s`,
+  `held_most` and `records_most`; an unknown key is still refused by name. `per_account` is 5 when absent, not 3: a file
+  that relied on 3 writes `per_account = 3`. Names are counted as digests under a key derived from the catalog's, and
+  where several processes share the catalog (PostgreSQL) on a table of it, so the limits hold across them. A try past
+  the limits is answered no sooner than `refusal_s`.
+- Known devices: a full sign-in answers `device`, a mark of the device it came from, and with `?cookie=true` also sets
+  it as the cookie `__Host-areyto-device`; a password sign-in presenting it again (body `device`, or the cookie) counts
+  apart from guessers elsewhere, who can no longer hold the account from that device.
+- **Breaking:** a sign-in's token names its account's sign-in generation, and `POST /api/v1/sign-out?everywhere=true`
+  raises it: every sign-in of the account ends in every process and every device's mark is nobody's; keys are
+  untouched (`Access::end_sign_ins`, which a password change will call too). Removing an account removes its
+  generation, and one made again starts at a random one. Tokens made by an earlier build are refused: everyone signs in
+  once more. `Node::sign_in` takes the generation and `Node::set_gate` keys the gate and answers a `Result`.
 - The content type kind's table changed (`unit`, `unit_formats`): every content type extension is built again.
 - `areyto-content-video`'s and `areyto-content-audio`'s `reader_version` is 4: the next scan reads their files
   again, for the codecs.

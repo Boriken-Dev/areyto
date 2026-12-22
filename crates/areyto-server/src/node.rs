@@ -257,7 +257,15 @@ pub struct SignIn {
     pub person: String,
     /// What it was made with.
     pub proof: Proof,
+    /// The account's sign-in generation it was made at ([`Access::generation`](crate::access::Access::generation)):
+    /// once that rises, it is nobody's.
+    pub generation: u64,
 }
+
+/// What the throttle's key is derived for ([`Tickets::derived`]).
+const THROTTLE_KEY: &str = "areyto/throttle";
+/// What the key of known devices' marks is derived for.
+const DEVICES_KEY: &str = "areyto/devices";
 
 /// A running node.
 #[derive(Debug)]
@@ -652,13 +660,27 @@ impl Node {
         Arc::clone(&*unpoisoned(self.gate.read()))
     }
 
-    /// Sets [`Node::gate`].
-    pub fn set_gate(&self, gate: Gate) {
+    /// Sets [`Node::gate`], its throttle and known devices keyed by keys derived from the catalog's ([`Gate::over`]),
+    /// and its tries counted on the catalog where several processes share it.
+    ///
+    /// # Errors
+    ///
+    /// When the catalog's key cannot be read or made.
+    pub fn set_gate(&self, gate: Gate) -> Result<(), String> {
+        let (names, devices) = {
+            let mut store = self.store();
+            (
+                self.tickets.derived(&mut *store, THROTTLE_KEY)?,
+                self.tickets.derived(&mut *store, DEVICES_KEY)?,
+            )
+        };
+        let gate = gate.over(&names, &devices, self.access.tries())?;
         *unpoisoned(self.gate.write()) = Arc::new(gate);
+        Ok(())
     }
 
-    /// A sign-in for `person` (an account's id) by `proof`: a ticket a request carries as its bearer token, and how
-    /// long it lasts, at most `most`.
+    /// A sign-in for `person` (an account's id) at the account's `generation` by `proof`: a ticket a request carries
+    /// as its bearer token, and how long it lasts, at most `most`.
     ///
     /// # Errors
     ///
@@ -666,16 +688,18 @@ impl Node {
     pub fn sign_in(
         &self,
         person: &str,
+        generation: u64,
         proof: &Proof,
         most: Option<Duration>,
     ) -> Result<(String, Duration), ApiError> {
         let lasts = *unpoisoned(self.sign_in_lasts.lock());
         let lasts = most.map_or(lasts, |most| most.min(lasts));
         let (signed_for, person) = match proof {
-            Proof::Password => (SIGN_IN_PASSWORD, person.to_owned()),
-            Proof::Certificate(fingerprint) => {
-                (SIGN_IN_CERTIFICATE, format!("{fingerprint} {person}"))
-            }
+            Proof::Password => (SIGN_IN_PASSWORD, format!("{generation} {person}")),
+            Proof::Certificate(fingerprint) => (
+                SIGN_IN_CERTIFICATE,
+                format!("{generation} {fingerprint} {person}"),
+            ),
         };
         self.tickets
             .issue_lasting(&mut *self.store(), signed_for, &person, lasts)
@@ -686,17 +710,26 @@ impl Node {
     /// the rules still stand is the caller's to ask.
     pub fn signed_in(&self, token: &str) -> Option<SignIn> {
         let store = self.store();
+        // What a ticket signs in place of a person: the generation, the fingerprint for a certificate, then the id.
+        let generation = |signed: &str| -> Option<(u64, String)> {
+            let (generation, rest) = signed.split_once(' ')?;
+            Some((generation.parse().ok()?, rest.to_owned()))
+        };
         if let Some(ticket) = self.tickets.check(&*store, token, SIGN_IN_PASSWORD) {
+            let (generation, person) = generation(&ticket.person)?;
             return Some(SignIn {
-                person: ticket.person,
+                person,
                 proof: Proof::Password,
+                generation,
             });
         }
         let ticket = self.tickets.check(&*store, token, SIGN_IN_CERTIFICATE)?;
-        let (fingerprint, person) = ticket.person.split_once(' ')?;
+        let (generation, rest) = generation(&ticket.person)?;
+        let (fingerprint, person) = rest.split_once(' ')?;
         Some(SignIn {
             person: person.to_owned(),
             proof: Proof::Certificate(fingerprint.to_owned()),
+            generation,
         })
     }
 

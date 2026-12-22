@@ -69,9 +69,10 @@ pub struct Access { pub grants: Option<Vec<access::Grant>>,     // `[access]`; `
                     pub sign_in_s: Option<u64>,                  // how long a sign-in lasts; 12 h when absent
                     pub trusted_proxies: Vec<String>, pub client_address_header: Option<String>,
                     pub certificate_header: Option<String>, pub sign_in_rules: Option<Vec<gate::Rule>>,
-                    pub throttle: throttle::Limits,
+                    pub throttle: Throttle,
                     pub ldap: Option<Map> }   // coqui-access-ldap's settings, read by `directory::open`
 impl Access { pub fn sign_in_lasts(&self) -> Duration; }          // sign_in_s, else node::SIGN_IN_LASTS
+pub struct Throttle(pub coqui_access_kit::ThrottleLimits);       // `[access.throttle]`; ToValue, FromValue, Schema
 pub enum Catalog { File(PathBuf), Location(String) }
 impl Catalog { pub fn location(&self) -> String; pub fn shown(&self) -> String /* password hidden */; }
 impl Config { pub fn check(&self) -> Result<(), String>; }   // parse runs it
@@ -125,7 +126,11 @@ pub fn default_state_dir() -> PathBuf;
 - `[access] trusted_proxies` (addresses, networks; everyone is refused), `client_address_header` (`x-forwarded-for`),
   `certificate_header` (none: nobody signs in with a certificate; the proxy must delete it from what clients send).
 - `[[access.sign_in_rules]]`: `allow` (`password`, `certificate`, each alone), `networks`, `subjects`, `purposes`; see
-  `gate`. `[access.throttle]`: see `throttle`. `Config::check` refuses what either will not take, naming the key.
+  `gate`. `[access.throttle]`: coqui-access-kit's `ThrottleLimits`, every key optional and taking the kit's default
+  (`window_s` 900, `per_account` 5, `per_address` 10, `per_network` 50, `per_account_all` 100, `per_device` 5,
+  `per_unknown` 100, `slow_after` 4, `slow_s` 2, `slow_most_s` 30, `refusal_s` 2, `per_person` 5, `per_person_day` 20,
+  `day_s` 86400, `held_most` 64, `records_most` 10000); a key it lacks is refused by name. `Config::check` refuses what
+  either will not take, naming the key.
 - `[access.ldap]`: a directory asked about names no account in the catalog has; its keys are coqui-access-ldap's
   `LdapAccountsConfig` (`url`, `base`, `bind`, `bind_method`, `user_filter`, `nested_groups`, `timeout_seconds`, ...),
   and a key it lacks is refused by name. Its `ca_file`, `client_cert` and `client_key` are taken from the file's
@@ -165,7 +170,7 @@ pub struct Assembled { pub providers: Providers, pub tiles: Vec<(String, Arc<dyn
   vocabularies (not sources); a provider that cannot be built is a notice `<id>: <why>`. The core files each under
   the id it describes (`pcap`, `replay`), not its provider id (`areyto_content_pcap`).
 
-## Who asks, and how they may sign in (`tls`, `caller`, `gate`, `throttle`, `directory`)
+## Who asks, and how they may sign in (`tls`, `caller`, `gate`, `directory`)
 
 ```rust
 pub mod tls { pub struct Tls; impl Tls { pub fn read(certificate: &Path, key: &Path) -> Result<Tls, String>; }
@@ -187,18 +192,16 @@ pub mod gate {
     pub const INSIDE: [&str; 3] = ["10.0.0.0/8", "127.0.0.0/8", "::1"];   pub const METHODS: [&str; 2];
     pub struct Rule { pub allow: Vec<String>, pub networks: Vec<String>, pub subjects: Vec<String>,
                       pub purposes: Option<Vec<String>> }
-    pub struct Gate;   // Default: no proxy, the default rules and limits
+    pub const DEVICE_LASTS: Duration;   // 90 days: a known device's mark
+    pub struct Gate;   // Default: no proxy, the default rules and limits, counted in process under no key
     impl Gate { pub fn new(&config::Access) -> Result<Gate, String>; pub fn proxies(&self) -> &Proxies;
-                pub fn throttle(&self) -> &Throttle;
+                pub fn over(self, names: &[u8], devices: &[u8], tries: Option<Arc<dyn Table<Tries>>>)
+                    -> Result<Gate, String>;                     // keys of 32 bytes or more
+                pub fn throttle(&self) -> &coqui_access_kit::Throttle;
+                pub fn known(&self, mark: &str, name: &str, generation: u64) -> Option<Device>;
+                pub fn mark(&self, name: &str, generation: u64) -> Option<String>;   // None before `over`
                 pub fn offers(&self, purpose: &str, address: Option<IpAddr>) -> Vec<String>;   // nobody named yet
                 pub fn allows(&self, purpose: &str, method: &str, address: Option<IpAddr>, who: &Who) -> bool; }
-}
-pub mod throttle {
-    pub struct Limits { window_s /* 900 */, per_account /* 3 */, per_address /* 10 */, slow_after /* 4 */,
-                        slow_s /* 2 */, slow_most_s /* 30 */, refusal_s /* 2 */: Option<..> }
-    pub struct Throttle; pub struct Try { pub wait: Duration, .. }
-    impl Throttle { pub fn new(Limits) -> Throttle; pub fn succeeded(&self, &Try);
-                    pub fn begin(&self, address: Option<IpAddr>, account: Option<&str>) -> Option<Try>; }
 }
 pub mod directory { pub const PASSWORD_FILE: &str;   // "bind_password_file"
                     pub fn open(settings: &Map, resolve: impl Fn(&str) -> PathBuf)
@@ -211,8 +214,19 @@ pub mod directory { pub const PASSWORD_FILE: &str;   // "bind_password_file"
 - Rules without `[[access.sign_in_rules]]`: inside `INSIDE` a password or a certificate, elsewhere a certificate, and
   `enrol` with a password inside. The first rule that applies decides; none is nobody. `certificate` is never offered or
   allowed while no proxy forwards one.
-- `begin` counts the try as a failure until `succeeded`; `account` is `None` for a certificate, counted apart. Names
-  count ignoring case, IPv6 by /64, unknown addresses together. Counts are the process's own (at most 10 000).
+- The throttle is coqui-access-kit's, asked before any account or directory: a password try is `Subject::Account`
+  (the name typed), a certificate's `Subject::Certificate`, counted apart. A try counts as a failure until the judge
+  answers; one that could not find out (`unavailable`) is `not_judged` and counts nothing. `Node::set_gate` calls
+  `over` with two keys derived from the catalog's ticket key (`Tickets::derived`, domains `areyto/throttle` and
+  `areyto/devices`), so names are kept as keyed digests and marks are the catalog's, and with `Access::tries()`: where
+  the catalog's database lets several processes share it (`DbStore::listens`) they count on its table (kind
+  `throttle`), else each process counts its own. A bearer key is no sign-in and is never counted.
+- **Known devices.** A full sign-in (password or certificate) answers `device`, a mark of the device it came from for
+  the account at its generation, and with `?cookie=true` sets it as the cookie `__Host-areyto-device` (`Secure;
+  HttpOnly; SameSite=Strict; Path=/`, 90 days). A later password sign-in presenting it (the body's `device`, else the
+  cookie) counts against `per_device` alone, so guessers elsewhere that hold the account (`per_account_all`) lock it
+  from nobody who signed in there before. A mark of another account, of an older generation, or past 90 days is
+  nobody's.
 
 ## Roles (`roles`)
 
@@ -261,7 +275,8 @@ pub struct Who { pub person: String, pub name: String, pub groups: Vec<String> }
 pub struct Grant { pub subject: String, pub rights: Vec<String> }   // ToValue, FromValue, Schema; deny unknown keys
 pub struct AccessError(pub String);
 pub mod kinds { KEY = "key", PASSWORD = "password", CERTIFICATE = "certificate",
-                CERTIFICATE_WAITING = "certificate_waiting", GRANT = "grant": &str; }
+                CERTIFICATE_WAITING = "certificate_waiting", GRANT = "grant", GENERATION = "generation",
+                TRIES = "throttle": &str; }
 pub fn check_grants(grants: &[Grant]) -> Result<(), String>;
 pub struct Access;   // Send + Sync; Debug shows no secret
 impl Access {
@@ -272,6 +287,10 @@ impl Access {
     pub fn add_password(&self, name: &str, password: &str, groups: &[&str]) -> Result<(), AccessError>;
     pub fn remove(&self, name: &str) -> Result<bool, AccessError>;   // a key's or a password account's
     pub fn remove_key(&self, name: &str) -> Result<bool, AccessError>;   // a key's account only
+    pub fn generation(&self, name: &str) -> Result<Option<u64>, AccessError>;
+    pub fn generation_made(&self, name: &str) -> Result<u64, AccessError>;   // a random first one when none
+    pub fn end_sign_ins(&self, name: &str) -> Result<(), AccessError>;      // raises it; keys untouched
+    pub fn tries(&self) -> Option<Arc<dyn Table<Tries>>>;   // Some where several processes share the catalog
     pub fn rotate_key(&self, name: &str) -> Result<Option<String>, AccessError>;   // the new key, once; None: no key
     pub fn by_key(&self, key: &str) -> Result<Option<Who>, AccessError>;
     pub fn by_password(&self, name: &str, password: &str) -> Result<Option<Who>, AccessError>;
@@ -310,8 +329,13 @@ impl Access {
   holds the name (the tables are `apart_from` each other), so of processes making one name at once exactly one
   succeeds and an existing account is never re-keyed or given a new password.
 - `remove` and `remove_key` take everything of the account at once (`AccessTables::remove_account` with its name and
-  id): its key or password, its pins, the grants naming it (`account:<name>`, `person:<id>`). One made again under the
-  name holds nothing of it.
+  id): its key or password, its pins, the grants naming it (`account:<name>`, `person:<id>`), and its sign-in
+  generation. One made again under the name holds nothing of it.
+- **Sign-in generations.** Each account's, kept under its name trimmed and lower-cased (as a device's mark compares
+  it; `Ana` and `ana` share one), starts at random the first time it is asked for (`generation_made`), and rises by
+  `end_sign_ins`: what signing out everywhere does, and what a password change will. Every sign-in's token names the
+  generation it was made at and every device's mark the one it was made for: once it rises, both are nobody's, in every
+  process on the catalog. Removing an account removes it; one made again starts at another random one.
 - Without `configured`, a catalog's grants start with `group:admin` → `full`, written only while its grants were
   never written (so once per catalog, whoever opens first). With it, those are the grants: `grant` is refused
   ("the grants are set by `[access] grants` in areyto.cfg; change them there") and the catalog's are neither read nor seeded.
@@ -374,13 +398,16 @@ impl Access {
   lock the node's catalog for them. `tickets::random_hex(n)`.
 - Sign-ins are tickets signed for `tickets::SIGN_IN_PASSWORD` or `SIGN_IN_CERTIFICATE` in place of an item: no item id is
   without a `:`, so a stream ticket never signs anyone in and a sign-in never reads an item. `Node::sign_in(person,
-  &Proof, most: Option<Duration>) -> Result<(token, Duration), ApiError>` issues one lasting `set_sign_in_lasts` (default
-  `node::SIGN_IN_LASTS`, 12 h; `serve` sets `[access] sign_in_s`), at most `most`; `signed_in(token) -> Option<SignIn {
-  person, proof }>` is one unexpired and not revoked; `Proof::{Password, Certificate(fingerprint)}`. Whether its account,
-  pin and rules still stand is asked by the API on each request.
+  generation, &Proof, most: Option<Duration>) -> Result<(token, Duration), ApiError>` issues one lasting
+  `set_sign_in_lasts` (default `node::SIGN_IN_LASTS`, 12 h; `serve` sets `[access] sign_in_s`), at most `most`, its
+  person signed as `<generation> <id>` (`<generation> <fingerprint> <id>` for a certificate); `signed_in(token) ->
+  Option<SignIn { person, proof, generation }>` is one unexpired and not revoked; `Proof::{Password,
+  Certificate(fingerprint)}`. Whether its account, generation, pin and rules still stand is asked by the API on each
+  request. `Tickets::derived(store, domain) -> Result<[u8; 32], String>` is a key of the domain's own under the
+  catalog's.
 - `set_artwork_dir(&Path)`/`artwork_dir() -> Option<PathBuf>`: where items' pictures are kept (the first set wins;
   `serve` sets `<state>/artwork`).
-- `set_gate(Gate)`/`gate()`: how requests are judged. `set_served(url)`: a TLS listener's URL. `public_origin()`:
+- `set_gate(Gate) -> Result<(), String>`/`gate()`: how requests are judged; `set_gate` keys the gate (`Gate::over`). `set_served(url)`: a TLS listener's URL. `public_origin()`:
   `set_public_url`'s scheme, host and port, as an `Origin` header has them.
 - `Node::with_session(id, person, manages, |&mut dyn PlaySession| ..) -> Option<R>`: the session, its owner's or
   any with `manage`, used under the sessions' lock; `None` when there is none the person may use.
@@ -496,13 +523,14 @@ is a `Refusal` `{"error", "code"}` in the negotiated format; every answer has `X
 | `GET /api/v1/sessions/{id}/rows?offset=&count=` [play] | `{offset, rows: [map]}`: a `records` target's rows as it gives them, 100 at most (the default); fewer, or none, at the end so far; a live item's grow |
 | `GET /api/v1/sessions/{id}/pages/{unit}?width=&height=` [play] | `{unit, width, height, format: "bgrx", pixels: bytes}`: a `pages` target's unit rendered, rows from the top; 1 to `api::MOST_PIXELS` (4096 × 4096) pixels, else 400; a JSON answer carries the bytes as a data URI |
 | `GET /api/v1/sign-in` [none] | `{methods, certificate}`: the methods offered from where the caller is (`password`, `certificate`), and whether a client certificate came with the request |
-| `POST /api/v1/sign-in?cookie=` [none] | `{token, seconds, name, rights}`; body `{name, password}`: a password account's, else the directory's. 403 `not_offered` before the body is read or anyone is asked; 429 past the limits; a wrong password, an unknown name, a disabled account and one the rules want more of alike are 401. `cookie=true` (from `public_url`'s `Origin` alone) also sets `__Host-areyto` (`Secure; HttpOnly; SameSite=Strict; Path=/`) |
+| `POST /api/v1/sign-in?cookie=` [none] | `{token, seconds, name, rights, device}`; body `{name, password, device?}`: a password account's, else the directory's; `device` a mark an earlier sign-in answered (else the `__Host-areyto-device` cookie). 403 `not_offered` before the body is read or anyone is asked; 429 past the limits (no sooner than `refusal_s`); 503 `unavailable` when the accounts or the directory cannot be asked; a wrong password, an unknown name, a disabled account and one the rules want more of alike are 401. `cookie=true` (from `public_url`'s `Origin` alone) also sets `__Host-areyto` and `__Host-areyto-device` (`Secure; HttpOnly; SameSite=Strict; Path=/`) |
 | `POST /api/v1/sign-in/certificate?cookie=` [none] | the same answer, by the certificate a trusted proxy forwarded, lasting no longer than it; no body; 401 `no_certificate`, `expired` or `unpinned`; 403 and 429 as above |
 | `GET /api/v1/account/certificates` [signed in] | `{certificates: [{fingerprint, presented}]}`: the caller's own |
 | `PUT /api/v1/account/certificates` [signed in] | `{fingerprint, presented}`: pins the certificate the request came with; body `{password}`, the caller's again; 403 `not_offered` where the rules allow no `enrol`; 409 when it is another account's or four are held |
 | `DELETE /api/v1/account/certificates/{fingerprint}` [signed in] | 204, else 404; the caller's own alone |
 | `GET /api/v1/certificates/waiting` [manage] | `{waiting: [{fingerprint, address, seen_unix}]}`: presented, pinned by nobody |
 | `DELETE /api/v1/sign-in` [a sign-in] | 204: the token is revoked for every process, and the cookie cleared when it came in one; a key is 400 (rotate or remove it instead) |
+| `POST /api/v1/sign-out?everywhere=` [a sign-in, or a key with `everywhere`] | 204: as `DELETE /api/v1/sign-in`; `everywhere=true` also raises the account's generation, ending every sign-in of it in every process and making every device's mark nobody's (`end_sign_ins`); its keys are untouched |
 | `GET /api/v1/tiles` [list] | `{sets: [{set, id, title, format, min_zoom, max_zoom, attribution, offline}]}` |
 | `GET /api/v1/tiles/{set}/{z}/{x}/{y}` [list] | that set's tile, `Cache-Control: private, max-age=3600` |
 | `GET /api/v1/events` [list] | a WebSocket of JSON text events (whatever `Accept` says), each with `seq`: `item.added`, `item.changed` (`item` a ref); to managers `task.done`; to a session's owner and managers `play.state`, `play.progress`, `play.ended`, `play.failed` (`session`, `item`); `lagged` `{missed}` to one that fell behind; pinged every 30 s, when who asked is judged again and a sign-in that ended closes it |
@@ -569,7 +597,8 @@ pub enum WorkerError { Unreachable(String), Refused { status: u16, error: String
 - A target's reasons are scrubbed of tickets before any client sees them.
 - A session's rows and pages answer its owner and `manage` holders only; anyone else gets 404, as for a session
   that is not there.
-- Sign-in tries are counted per process: several frontends each allow the whole limit.
+- Sign-in tries are counted per process where the catalog's database lets one process alone open it, and on the
+  catalog where several share it.
 - The rules hold a 192.168.0.0/16 client to certificates unless `[[access.sign_in_rules]]` name its network, and a node
   with no trusted proxy offers it nothing. An account made in a directory again under the same distinguished name keeps
   the pins of the first.

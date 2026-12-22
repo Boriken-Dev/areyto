@@ -121,6 +121,11 @@ pub mod kinds {
     pub const CERTIFICATE_WAITING: &str = "certificate_waiting";
     /// Grants ([`Grant`](super::Grant)), by subject; unused while areyto.cfg sets them.
     pub const GRANT: &str = "grant";
+    /// Each account's sign-in generation, by its name trimmed and lower-cased ([`Access::generation`](super::Access::generation)).
+    pub const GENERATION: &str = "generation";
+    /// The sign-in tries counted for every process sharing the catalog (`coqui_access_kit::throttle::Tries`), where
+    /// its database lets several share it ([`Access::tries`](super::Access::tries)).
+    pub const TRIES: &str = "throttle";
 }
 
 /// Who signed in, as the account provider knows them.
@@ -160,6 +165,47 @@ impl Keyed for Grant {
     }
 }
 
+/// An account's sign-in generation, by its name trimmed and lower-cased: sign-ins and known devices' marks made under
+/// another are nobody's.
+#[derive(Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(crate = ::areyto_api::guatiao, deny_unknown_fields)]
+struct Generation {
+    name: String,
+    generation: i64,
+}
+
+impl Keyed for Generation {
+    fn key(&self) -> Cow<'_, str> {
+        Cow::Borrowed(&self.name)
+    }
+
+    /// The account's own, so it goes with the account.
+    fn account(&self) -> Option<Cow<'_, str>> {
+        Some(Cow::Borrowed(&self.name))
+    }
+}
+
+impl Generation {
+    /// A first generation no earlier one under the name can have been made at, but by chance.
+    fn first(name: String) -> Result<Generation, AccessError> {
+        let mut bytes = [0_u8; 4];
+        getrandom::fill(&mut bytes).map_err(|e| AccessError(format!("no random bytes: {e}")))?;
+        Ok(Generation {
+            name,
+            generation: i64::from(u32::from_be_bytes(bytes)),
+        })
+    }
+
+    fn value(&self) -> u64 {
+        self.generation.unsigned_abs()
+    }
+}
+
+/// An account's name as its generation is kept under, and as a known device's mark compares it.
+fn generation_key(name: &str) -> String {
+    name.trim().to_lowercase()
+}
+
 /// Why people or grants could not be read or changed. Never holds a key, a password or a hash.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccessError(pub String);
@@ -182,6 +228,9 @@ pub struct Access {
     directory: Option<LdapAccounts>,
     grant_table: DbTable<Grant>,
     grants: Grants,
+    generations: DbTable<Generation>,
+    /// Where processes sharing the catalog count sign-in tries together; `None` where the database has one.
+    tries: Option<DbTable<coqui_access_kit::throttle::Tries>>,
     // Last: every table above holds its connection, which this keeps open.
     people: People,
 }
@@ -219,6 +268,7 @@ impl Access {
     ///
     /// When the records cannot be read or hold what is not valid, or `configured` names an unknown right or subject.
     pub fn open(store: DbStore, configured: Option<&[Grant]>) -> Result<Access, AccessError> {
+        let shared = store.listens();
         let people = store.into_people();
         let tables = people.tables();
         // One name is one account across keys and passwords.
@@ -254,6 +304,8 @@ impl Access {
             directory: None,
             grant_table,
             grants,
+            generations: tables.table(kinds::GENERATION),
+            tries: shared.then(|| tables.table(kinds::TRIES)),
             people,
         })
     }
@@ -362,7 +414,83 @@ impl Access {
                 .remove(&subject)
                 .map_err(|e| AccessError(format!("grants: {e}")))?;
         }
+        // Kept under the name as a mark compares it, which may not be the name as the account has it.
+        self.generations
+            .remove(&generation_key(name))
+            .map_err(|e| AccessError(format!("sign-in generations: {e}")))?;
         Ok(())
+    }
+
+    /// The sign-in generation of the account `name`: `None` while none was made ([`Access::generation_made`]).
+    ///
+    /// # Errors
+    ///
+    /// When it cannot be read.
+    pub fn generation(&self, name: &str) -> Result<Option<u64>, AccessError> {
+        self.generations
+            .get(&generation_key(name))
+            .map(|held| held.as_ref().map(Generation::value))
+            .map_err(|e| AccessError(format!("sign-in generations: {e}")))
+    }
+
+    /// The same, made when there is none: a random first one, so an account made again under an old name matches no
+    /// sign-in or mark of the old one's.
+    ///
+    /// # Errors
+    ///
+    /// When it cannot be read or kept.
+    pub fn generation_made(&self, name: &str) -> Result<u64, AccessError> {
+        if let Some(held) = self.generation(name)? {
+            return Ok(held);
+        }
+        match self
+            .generations
+            .put_new(Generation::first(generation_key(name))?)
+        {
+            Ok(()) | Err(SourceError::Taken) => {}
+            Err(e) => return Err(AccessError(format!("sign-in generations: {e}"))),
+        }
+        self.generation(name)?
+            .ok_or_else(|| AccessError("sign-in generations: none was kept".to_owned()))
+    }
+
+    /// Ends every sign-in of the account `name` and makes every mark of a device it signed in from nobody's, for every
+    /// process on the catalog: its generation rises. What a password change and signing out everywhere do; its keys
+    /// are untouched.
+    ///
+    /// # Errors
+    ///
+    /// When the generation cannot be kept.
+    pub fn end_sign_ins(&self, name: &str) -> Result<(), AccessError> {
+        let key = generation_key(name);
+        let raised = self.generations.update_one(&key, &mut |held| {
+            Ok(Some(match held {
+                Some(held) => Generation {
+                    name: held.name.clone(),
+                    generation: held.generation.wrapping_add(1),
+                },
+                None => {
+                    Generation::first(key.clone()).map_err(|e| SourceError::unavailable(e.0))?
+                }
+            }))
+        });
+        match raised {
+            Ok(()) => Ok(()),
+            // Over one that cannot be read: a new first generation stands for it.
+            Err(SourceError::Unreadable) => self
+                .generations
+                .replace(Generation::first(key)?)
+                .map_err(|e| AccessError(format!("sign-in generations: {e}"))),
+            Err(e) => Err(AccessError(format!("sign-in generations: {e}"))),
+        }
+    }
+
+    /// The table sign-in tries are counted on by every process sharing the catalog; `None` where its database lets
+    /// one process alone open it, which then counts them itself.
+    pub fn tries(&self) -> Option<Arc<dyn Table<coqui_access_kit::throttle::Tries>>> {
+        self.tries
+            .clone()
+            .map(|table| Arc::new(table) as Arc<dyn Table<coqui_access_kit::throttle::Tries>>)
     }
 
     /// Gives the account `name` a new bearer key, its id and groups kept; answers the key, once, or `None` when the

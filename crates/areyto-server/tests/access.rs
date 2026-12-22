@@ -754,9 +754,12 @@ fn an_account_made_again_under_an_old_name_holds_nothing_of_the_old_one() {
         .expect("granted");
     let shown = certificate();
     access.pin("ana", &shown.fingerprint()).expect("pinned");
+    let generation = access.generation_made("ana").expect("a generation");
+    assert_eq!(access.generation_made("ana"), Ok(generation), "made once");
 
     assert!(access.remove("ana").expect("removed"));
     assert_eq!(access.by_key(&key), Ok(None), "its key goes");
+    assert_eq!(access.generation("ana"), Ok(None), "its generation goes");
     access
         .add_password("ana", "a long phrase", &[])
         .expect("the name is free again");
@@ -765,6 +768,11 @@ fn an_account_made_again_under_an_old_name_holds_nothing_of_the_old_one() {
         .expect("read")
         .expect("signs in");
     assert_ne!(again.person, old.person);
+    assert_ne!(
+        access.generation_made("ana"),
+        Ok(generation),
+        "no mark or sign-in of the old one's matches"
+    );
     assert_eq!(access.rights(&again), Vec::<String>::new());
     assert_eq!(access.pins(None).expect("the pins"), []);
     assert_eq!(access.by_certificate(&shown, None), Ok(Judged::Unpinned));
@@ -864,5 +872,62 @@ fn a_record_that_cannot_be_read_is_an_account_there_and_refused() {
         access.by_certificate(&shown, None),
         Ok(Judged::Account(reader.clone())),
         "a pin that reads signs in"
+    );
+}
+
+#[test]
+fn ending_sign_ins_raises_the_generation_for_every_process() {
+    let catalog = Catalog::new("generations");
+    let (one, two) = (catalog.access(), catalog.access());
+    assert_eq!(one.generation("Ana"), Ok(None));
+    let first = one.generation_made("Ana").expect("made");
+    assert_eq!(
+        two.generation(" ana "),
+        Ok(Some(first)),
+        "as a mark names it"
+    );
+    two.end_sign_ins("ana").expect("raised");
+    assert_eq!(one.generation("Ana"), Ok(Some(first.wrapping_add(1))));
+    one.end_sign_ins("bea").expect("raised");
+    assert!(two.generation("bea").expect("read").is_some());
+}
+
+#[test]
+fn tries_are_counted_together_where_processes_share_the_catalog() {
+    use areyto_server::config;
+    use areyto_server::gate::Gate;
+    use coqui_access_kit::throttle::{Origin, Subject};
+
+    let catalog = Catalog::new("tries");
+    let (one, two) = (catalog.access(), catalog.access());
+    let shared = catalog.schema.is_some();
+    assert_eq!(
+        one.tries().is_some(),
+        shared,
+        "a file is one process's alone"
+    );
+    let gate = |access: &Access| {
+        Gate::new(&config::Access::default())
+            .expect("a gate")
+            .over(&[7; 32], &[9; 32], access.tries())
+            .expect("keyed")
+    };
+    let (first, second) = (gate(&one), gate(&two));
+    let origin = Origin::new(from("10.0.0.9"));
+    for _ in 0..5 {
+        drop(
+            first
+                .throttle()
+                .begin(origin, Subject::Account("ana"))
+                .expect("let by"),
+        );
+    }
+    assert_eq!(
+        second
+            .throttle()
+            .begin(origin, Subject::Account("ana"))
+            .is_err(),
+        shared,
+        "the other process counts them only where they share the catalog"
     );
 }
