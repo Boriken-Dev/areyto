@@ -42,6 +42,9 @@ pub fn parts(file: &str, siblings: &[String]) -> Vec<String>;
 ```
 
 - `parse`: `path` is a key with its folders (`Show/Season 1/Show S01E02.mkv`); hunch reads it, then:
+  - a file under an extras folder of something (`extras`, `featurettes`, `behind the scenes`, `deleted scenes`, `special
+    features`, `interviews`, `trailers`, `bonus`, `samples`, one or many, any case; not the first folder of the key, and
+    not `Specials`) with no `SxxEyy` or `NxNN` is a `video` titled by its stem, with no year, season or episode;
   - a file stem that is exactly `Title (YYYY)`, after any disc suffix, with no `SxxEyy` or `NxNN`, is a movie with
     that title and year, whatever hunch read in the title (`Blade Runner 2049 (2017)` is no S20E49);
   - an episode is one with at least one episode number; with a date and no season, the date's day is not one, so
@@ -96,7 +99,7 @@ pub struct Video;
   `series`, `video` (card `wide`); the video kinds are
   `recorded`, `stream`, clock `media`; seasons and series are `static` containers. `movie`, `episode` and `video`
   declare a `time` selector (examples `0-60000`, `60000-`). Formats MKV and MP4; name hints `*.<ext>` for `EXTENSIONS`;
-  `records`: the `file` table (`VideoFile::declaration`). `reader_version` 5: a season is within its series; each track's codec string, profile,
+  `records`: the `file` table (`VideoFile::declaration`). `reader_version` 6: a video in an extras folder is a `video`; a season is within its series; each track's codec string, profile,
   level, bit depth and interlacing are read.
 - `recognise`: not mine unless the head is a known container or the extension is in `EXTENSIONS`, and never for
   `m4a`, `m4b`, `m4r`, `mka`, `weba`. Kind from `parse(key)` (the name when the key is empty). Confidence 90 by

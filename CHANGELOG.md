@@ -284,6 +284,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - `areyto-metadata-cinemeta`: films, series and episodes from Cinemeta, Stremio's public catalog, with no account and
   no key: summaries, people, ratings, genres, ids, posters, backgrounds, logos and stills, found by IMDb id, else by
   name and year. It is on as loaded and sends films' and series' names; `enabled = false` turns it off.
+- The video type reads what is in an `Extras` folder (or `Featurettes`, `Trailers`, `Behind the Scenes` and alike) as a
+  plain video titled by its name, no longer as a film or an episode by a number in it.
 - `areyto_kit::score`: how sure a search's hits are, shared by the providers that search (it was the TMDB provider's);
   `web::Client::following`, redirects followed only to addresses named; `error::is_not_found`.
 - `areyto_kit::web` (feature `web`): an HTTPS client for a provider's service: the system's trust, a CA file, or one

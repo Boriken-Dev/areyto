@@ -446,6 +446,36 @@ fn the_first_disc_claims_the_others() {
 }
 
 #[test]
+fn what_came_with_a_film_is_neither_a_film_nor_an_episode() {
+    for (path, title) in [
+        ("Heat (1995)/Extras/Concert.mkv", "Concert"),
+        ("Heat (1995)/extras/Interview 2.mkv", "Interview 2"),
+        (
+            "Heat (1995)/Behind the Scenes/1995 The Making.mkv",
+            "1995 The Making",
+        ),
+        (
+            "Show/Season 1/Featurettes/Deep/Cast (2004).mkv",
+            "Cast (2004)",
+        ),
+    ] {
+        let name = parse(path);
+        assert_eq!(name.kind, "video", "{path}");
+        assert_eq!(name.title.as_deref(), Some(title), "{path}");
+        assert_eq!((name.year, name.season), (None, None), "{path}");
+        assert!(name.episodes.is_empty(), "{path}");
+    }
+    // A library's own folder of that name, a season of specials and a numbered episode are what they were.
+    for (path, kind) in [
+        ("Extras/Heat (1995).mkv", "movie"),
+        ("Show/Specials/Show S00E01.mkv", "episode"),
+        ("Show/Extras/Show S00E02.mkv", "episode"),
+    ] {
+        assert_eq!(parse(path).kind, kind, "{path}");
+    }
+}
+
+#[test]
 fn an_episode_is_titled_by_its_name_else_by_its_number() {
     let title = |name: &str| {
         recognise(name, &[])
@@ -992,7 +1022,7 @@ fn a_matroska_probe_names_each_track_s_codec_and_an_interlaced_picture() {
         detail_text(&tracks[2].detail, "tag").as_deref(),
         Some("WVC1")
     );
-    assert_eq!(Video.describe().unwrap().reader_version, Some(5));
+    assert_eq!(Video.describe().unwrap().reader_version, Some(6));
 }
 
 #[test]
