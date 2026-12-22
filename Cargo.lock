@@ -9,6 +9,43 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
+name = "aead"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1973cfbc1a2daf9cf550e74e1f088c28e7f7d8c1e1418fb6c9dc5184b7e84c99"
+dependencies = [
+ "crypto-common 0.2.2",
+ "inout",
+]
+
+[[package]]
+name = "aes"
+version = "0.9.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fc0fc36d7440d015b45468ba08a21e80e056ebbd014c611c6298bb7503e04bd1"
+dependencies = [
+ "cipher",
+ "cpubits",
+ "cpufeatures 0.3.2",
+ "zeroize",
+]
+
+[[package]]
+name = "aes-gcm"
+version = "0.11.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7f2b8006a0c83f52b62ba44a97b58bf76fe2f70a329e588f67f89691d93d498f"
+dependencies = [
+ "aead",
+ "aes",
+ "cipher",
+ "ctr",
+ "ctutils",
+ "ghash",
+ "zeroize",
+]
+
+[[package]]
 name = "aho-corasick"
 version = "1.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -923,6 +960,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "cipher"
+version = "0.5.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "45b4c992923b8e9b6bbf40cbc26a6e531c07c128d8baf2ec9ff67fddbfaf88b5"
+dependencies = [
+ "block-buffer 0.12.2",
+ "crypto-common 0.2.2",
+ "inout",
+]
+
+[[package]]
 name = "circular"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1030,7 +1078,7 @@ dependencies = [
 [[package]]
 name = "coqui-access"
 version = "0.1.0"
-source = "git+https://github.com/Boriken-Dev/coqui-access?rev=2c4fffacc98eee164c35a29bb5f125ce595223d8#2c4fffacc98eee164c35a29bb5f125ce595223d8"
+source = "git+https://github.com/Boriken-Dev/coqui-access?rev=09415296b99f166008aaa64c8dbc1f96b4a14332#09415296b99f166008aaa64c8dbc1f96b4a14332"
 dependencies = [
  "coqui-builder",
  "guatiao",
@@ -1039,7 +1087,7 @@ dependencies = [
 [[package]]
 name = "coqui-access-acl"
 version = "0.1.0"
-source = "git+https://github.com/Boriken-Dev/coqui-access?rev=2c4fffacc98eee164c35a29bb5f125ce595223d8#2c4fffacc98eee164c35a29bb5f125ce595223d8"
+source = "git+https://github.com/Boriken-Dev/coqui-access?rev=09415296b99f166008aaa64c8dbc1f96b4a14332#09415296b99f166008aaa64c8dbc1f96b4a14332"
 dependencies = [
  "coqui-access",
  "coqui-builder",
@@ -1048,19 +1096,24 @@ dependencies = [
 [[package]]
 name = "coqui-access-claims"
 version = "0.1.0"
-source = "git+https://github.com/Boriken-Dev/coqui-access?rev=2c4fffacc98eee164c35a29bb5f125ce595223d8#2c4fffacc98eee164c35a29bb5f125ce595223d8"
+source = "git+https://github.com/Boriken-Dev/coqui-access?rev=09415296b99f166008aaa64c8dbc1f96b4a14332#09415296b99f166008aaa64c8dbc1f96b4a14332"
 dependencies = [
  "coqui-access",
+ "coqui-builder",
+ "coqui-net-acl",
  "coqui-peer-tls",
  "data-encoding",
+ "percent-encoding",
+ "rustls-pki-types",
  "sha2 0.11.3",
+ "subtle",
  "x509-parser",
 ]
 
 [[package]]
 name = "coqui-access-key"
 version = "0.1.0"
-source = "git+https://github.com/Boriken-Dev/coqui-access?rev=2c4fffacc98eee164c35a29bb5f125ce595223d8#2c4fffacc98eee164c35a29bb5f125ce595223d8"
+source = "git+https://github.com/Boriken-Dev/coqui-access?rev=09415296b99f166008aaa64c8dbc1f96b4a14332#09415296b99f166008aaa64c8dbc1f96b4a14332"
 dependencies = [
  "coqui-access",
  "coqui-access-kit",
@@ -1069,23 +1122,27 @@ dependencies = [
 [[package]]
 name = "coqui-access-kit"
 version = "0.1.0"
-source = "git+https://github.com/Boriken-Dev/coqui-access?rev=2c4fffacc98eee164c35a29bb5f125ce595223d8#2c4fffacc98eee164c35a29bb5f125ce595223d8"
+source = "git+https://github.com/Boriken-Dev/coqui-access?rev=09415296b99f166008aaa64c8dbc1f96b4a14332#09415296b99f166008aaa64c8dbc1f96b4a14332"
 dependencies = [
+ "aes-gcm",
  "argon2",
  "coqui-access",
  "coqui-builder",
  "data-encoding",
  "getrandom 0.4.4",
+ "hkdf",
+ "hmac",
  "libc",
  "moka",
  "sha2 0.11.3",
  "subtle",
+ "zeroize",
 ]
 
 [[package]]
 name = "coqui-access-ldap"
 version = "0.1.0"
-source = "git+https://github.com/Boriken-Dev/coqui-access?rev=2c4fffacc98eee164c35a29bb5f125ce595223d8#2c4fffacc98eee164c35a29bb5f125ce595223d8"
+source = "git+https://github.com/Boriken-Dev/coqui-access?rev=09415296b99f166008aaa64c8dbc1f96b4a14332#09415296b99f166008aaa64c8dbc1f96b4a14332"
 dependencies = [
  "coqui-access",
  "coqui-access-kit",
@@ -1099,7 +1156,7 @@ dependencies = [
 [[package]]
 name = "coqui-access-mtls"
 version = "0.1.0"
-source = "git+https://github.com/Boriken-Dev/coqui-access?rev=2c4fffacc98eee164c35a29bb5f125ce595223d8#2c4fffacc98eee164c35a29bb5f125ce595223d8"
+source = "git+https://github.com/Boriken-Dev/coqui-access?rev=09415296b99f166008aaa64c8dbc1f96b4a14332#09415296b99f166008aaa64c8dbc1f96b4a14332"
 dependencies = [
  "coqui-access",
  "coqui-access-claims",
@@ -1112,7 +1169,7 @@ dependencies = [
 [[package]]
 name = "coqui-access-password"
 version = "0.1.0"
-source = "git+https://github.com/Boriken-Dev/coqui-access?rev=2c4fffacc98eee164c35a29bb5f125ce595223d8#2c4fffacc98eee164c35a29bb5f125ce595223d8"
+source = "git+https://github.com/Boriken-Dev/coqui-access?rev=09415296b99f166008aaa64c8dbc1f96b4a14332#09415296b99f166008aaa64c8dbc1f96b4a14332"
 dependencies = [
  "coqui-access",
  "coqui-access-kit",
@@ -1121,7 +1178,7 @@ dependencies = [
 [[package]]
 name = "coqui-access-signin"
 version = "0.1.0"
-source = "git+https://github.com/Boriken-Dev/coqui-access?rev=2c4fffacc98eee164c35a29bb5f125ce595223d8#2c4fffacc98eee164c35a29bb5f125ce595223d8"
+source = "git+https://github.com/Boriken-Dev/coqui-access?rev=09415296b99f166008aaa64c8dbc1f96b4a14332#09415296b99f166008aaa64c8dbc1f96b4a14332"
 dependencies = [
  "coqui-access",
  "coqui-builder",
@@ -1151,7 +1208,7 @@ dependencies = [
 [[package]]
 name = "coqui-db"
 version = "0.0.0-alpha.0"
-source = "git+https://github.com/Boriken-Dev/coqui-db?rev=176b23c7428295bdb4ef76ee2f26625294b4d331#176b23c7428295bdb4ef76ee2f26625294b4d331"
+source = "git+https://github.com/Boriken-Dev/coqui-db?rev=02411b6c9e1703e88754a167b837a1d1d86bd2b3#02411b6c9e1703e88754a167b837a1d1d86bd2b3"
 dependencies = [
  "coqui-builder",
  "guatiao",
@@ -1221,6 +1278,12 @@ name = "core_detect"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7f8f80099a98041a3d1622845c271458a2d73e688351bf3cb999266764b81d48"
+
+[[package]]
+name = "cpubits"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "15b85f9c39137c3a891689859392b1bd49812121d0d61c9caf00d46ed5ce06ae"
 
 [[package]]
 name = "cpufeatures"
@@ -1311,6 +1374,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "704a3c26996a80471189265814dbc2c257598b96b8a7feae2d31ace646bb9782"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "ctr"
+version = "0.10.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "baaca1c4b237092596f64d571e9db6ce4109c4ef9742e27590f1709594461f21"
+dependencies = [
+ "cipher",
 ]
 
 [[package]]
@@ -1667,6 +1739,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ghash"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2eecf2d5dc9b66b732b97707a0210906b1d30523eb773193ab777c0c84b3e8d5"
+dependencies = [
+ "polyval",
+ "zeroize",
+]
+
+[[package]]
 name = "gif"
 version = "0.14.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1701,7 +1783,7 @@ dependencies = [
 [[package]]
 name = "guatiao"
 version = "0.0.0-alpha.1"
-source = "git+https://github.com/Boriken-Dev/guatiao?rev=087bb76f425398939936736ceb89f56945b88793#087bb76f425398939936736ceb89f56945b88793"
+source = "git+https://github.com/Boriken-Dev/guatiao?rev=2e2de028905cf9d5d272761a632d1281363987d0#2e2de028905cf9d5d272761a632d1281363987d0"
 dependencies = [
  "guatiao-derive",
  "libloading 0.8.9",
@@ -1713,7 +1795,7 @@ dependencies = [
 [[package]]
 name = "guatiao-builder"
 version = "0.0.0-alpha.1"
-source = "git+https://github.com/Boriken-Dev/guatiao?rev=087bb76f425398939936736ceb89f56945b88793#087bb76f425398939936736ceb89f56945b88793"
+source = "git+https://github.com/Boriken-Dev/guatiao?rev=2e2de028905cf9d5d272761a632d1281363987d0#2e2de028905cf9d5d272761a632d1281363987d0"
 dependencies = [
  "coqui-builder",
  "guatiao",
@@ -1723,7 +1805,7 @@ dependencies = [
 [[package]]
 name = "guatiao-derive"
 version = "0.0.0-alpha.1"
-source = "git+https://github.com/Boriken-Dev/guatiao?rev=087bb76f425398939936736ceb89f56945b88793#087bb76f425398939936736ceb89f56945b88793"
+source = "git+https://github.com/Boriken-Dev/guatiao?rev=2e2de028905cf9d5d272761a632d1281363987d0#2e2de028905cf9d5d272761a632d1281363987d0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1733,7 +1815,7 @@ dependencies = [
 [[package]]
 name = "guatiao-intake"
 version = "0.0.0-alpha.1"
-source = "git+https://github.com/Boriken-Dev/guatiao?rev=087bb76f425398939936736ceb89f56945b88793#087bb76f425398939936736ceb89f56945b88793"
+source = "git+https://github.com/Boriken-Dev/guatiao?rev=2e2de028905cf9d5d272761a632d1281363987d0#2e2de028905cf9d5d272761a632d1281363987d0"
 dependencies = [
  "guatiao",
 ]
@@ -1741,7 +1823,7 @@ dependencies = [
 [[package]]
 name = "guatiao-serde"
 version = "0.0.0-alpha.1"
-source = "git+https://github.com/Boriken-Dev/guatiao?rev=087bb76f425398939936736ceb89f56945b88793#087bb76f425398939936736ceb89f56945b88793"
+source = "git+https://github.com/Boriken-Dev/guatiao?rev=2e2de028905cf9d5d272761a632d1281363987d0#2e2de028905cf9d5d272761a632d1281363987d0"
 dependencies = [
  "guatiao",
  "serde",
@@ -1792,6 +1874,15 @@ name = "heck"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
+
+[[package]]
+name = "hkdf"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4aaa26c720c68b866f2c96ef5c1264b3e6f473fe5d4ce61cd44bbe913e553018"
+dependencies = [
+ "hmac",
+]
 
 [[package]]
 name = "hmac"
@@ -2049,6 +2140,15 @@ checksum = "79f7d9f3c5adb32b20c91a75e49ba642d67cf8a0c3df7432e685f2bfefa14b78"
 dependencies = [
  "equivalent",
  "hashbrown",
+]
+
+[[package]]
+name = "inout"
+version = "0.2.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3a580c13f0ffc335ef42dd3f6b1a41b726051c5e1656d9a3aa6fddb3c5dfbbf9"
+dependencies = [
+ "hybrid-array",
 ]
 
 [[package]]
@@ -2934,6 +3034,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "polyval"
+version = "0.7.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f0fa31d631f2b2cb2a544d0aa321ce847a94764d701ca2becc411138b93d49cd"
+dependencies = [
+ "cpubits",
+ "cpufeatures 0.3.2",
+ "universal-hash",
+ "zeroize",
+]
+
+[[package]]
 name = "portable-atomic"
 version = "1.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3315,7 +3427,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3406,7 +3518,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b8050abb251097357e24aff63ba2c52a6309ecb7d23a5474023df960a02694d8"
 dependencies = [
  "annotate-snippets",
- "base64 0.23.1",
+ "base64 0.22.1",
  "encoding_rs_io",
  "granit-parser",
  "nohash-hasher",
@@ -4109,6 +4221,16 @@ name = "unicode-width"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ca718471876992059f251e33aafc334346ada08042b7661dd1fe313a9bced557"
+
+[[package]]
+name = "universal-hash"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f4987bdc12753382e0bec4a65c50738ffaabc998b9cdd1f952fb5f39b0048a96"
+dependencies = [
+ "crypto-common 0.2.2",
+ "ctutils",
+]
 
 [[package]]
 name = "untrusted"

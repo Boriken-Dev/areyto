@@ -27,7 +27,7 @@ areyto-vocabulary-basic = { path = "providers/vocabularies/basic" }
 # The catalog on the database its location names (a SQLite file or memory, a PostgreSQL server), its models kept as
 # typed columns through `records`; pinned by commit.
 # This revision uses rusqlite 0.41 and the Guatiao below.
-coqui-db = { git = "https://github.com/Boriken-Dev/coqui-db", rev = "176b23c7428295bdb4ef76ee2f26625294b4d331", default-features = false, features = ["records", "databases"] }
+coqui-db = { git = "https://github.com/Boriken-Dev/coqui-db", rev = "02411b6c9e1703e88754a167b837a1d1d86bd2b3", default-features = false, features = ["records", "databases"] }
 # Packet captures: pcap and pcapng read block by block into a buffer of a fixed size.
 pcap-parser = { version = "0.17", default-features = false }
 pktbaffle = { version = "0.2", default-features = false, features = ["vm"] }
@@ -87,20 +87,20 @@ unicode-properties = { version = "0.1", default-features = false, features = ["g
 
 # The plugin ABI, pinned by commit. `guatiao` declares `links`, so a build holds one
 # revision of it: every dependency that pins Guatiao (cabuya, coqui-*) must name this one.
-guatiao = { git = "https://github.com/Boriken-Dev/guatiao", rev = "087bb76f425398939936736ceb89f56945b88793" }
-guatiao-serde = { git = "https://github.com/Boriken-Dev/guatiao", rev = "087bb76f425398939936736ceb89f56945b88793" }
-guatiao-intake = { git = "https://github.com/Boriken-Dev/guatiao", rev = "087bb76f425398939936736ceb89f56945b88793" }
+guatiao = { git = "https://github.com/Boriken-Dev/guatiao", rev = "2e2de028905cf9d5d272761a632d1281363987d0" }
+guatiao-serde = { git = "https://github.com/Boriken-Dev/guatiao", rev = "2e2de028905cf9d5d272761a632d1281363987d0" }
+guatiao-intake = { git = "https://github.com/Boriken-Dev/guatiao", rev = "2e2de028905cf9d5d272761a632d1281363987d0" }
 # Reads the LDAP accounts' settings type, at the Guatiao above.
-guatiao-builder = { git = "https://github.com/Boriken-Dev/guatiao", rev = "087bb76f425398939936736ceb89f56945b88793" }
+guatiao-builder = { git = "https://github.com/Boriken-Dev/guatiao", rev = "2e2de028905cf9d5d272761a632d1281363987d0" }
 # People and rights: keys, password, directory and certificate accounts, and ACLs. This revision pins the Guatiao above.
-coqui-access = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "2c4fffacc98eee164c35a29bb5f125ce595223d8" }
-coqui-access-acl = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "2c4fffacc98eee164c35a29bb5f125ce595223d8" }
-coqui-access-key = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "2c4fffacc98eee164c35a29bb5f125ce595223d8" }
-coqui-access-kit = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "2c4fffacc98eee164c35a29bb5f125ce595223d8" }
-coqui-access-password = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "2c4fffacc98eee164c35a29bb5f125ce595223d8" }
-coqui-access-ldap = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "2c4fffacc98eee164c35a29bb5f125ce595223d8" }
-coqui-access-mtls = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "2c4fffacc98eee164c35a29bb5f125ce595223d8" }
-coqui-access-signin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "2c4fffacc98eee164c35a29bb5f125ce595223d8" }
+coqui-access = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "09415296b99f166008aaa64c8dbc1f96b4a14332" }
+coqui-access-acl = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "09415296b99f166008aaa64c8dbc1f96b4a14332" }
+coqui-access-key = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "09415296b99f166008aaa64c8dbc1f96b4a14332" }
+coqui-access-kit = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "09415296b99f166008aaa64c8dbc1f96b4a14332" }
+coqui-access-password = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "09415296b99f166008aaa64c8dbc1f96b4a14332" }
+coqui-access-ldap = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "09415296b99f166008aaa64c8dbc1f96b4a14332" }
+coqui-access-mtls = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "09415296b99f166008aaa64c8dbc1f96b4a14332" }
+coqui-access-signin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "09415296b99f166008aaa64c8dbc1f96b4a14332" }
 # The TLS listener, and what a client certificate says; this and the next at the commits coqui-access above uses.
 coqui-peer-tls = { git = "https://github.com/Boriken-Dev/coqui-peer-tls", rev = "8244831bf9904413f0ddcd68e27bcd5528ceada1", features = ["fields"] }
 # Networks (CIDR): the proxies the server trusts.

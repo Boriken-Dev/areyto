@@ -37,8 +37,8 @@ packages:
     dependency: "direct main"
     description:
       path: "."
-      ref: "6b8f0cc01ab9629c89e02fe2653a129262654ce1"
-      resolved-ref: "6b8f0cc01ab9629c89e02fe2653a129262654ce1"
+      ref: "8e9adc7ddde21add014c6d2a5a6eb2be9e4d8859"
+      resolved-ref: "8e9adc7ddde21add014c6d2a5a6eb2be9e4d8859"
       url: "https://github.com/Boriken-Dev/caney.git"
     source: git
     version: "0.0.0-alpha.0"
@@ -181,8 +181,8 @@ packages:
     dependency: "direct main"
     description:
       path: "bindings/dart/guatiao"
-      ref: "087bb76f425398939936736ceb89f56945b88793"
-      resolved-ref: "087bb76f425398939936736ceb89f56945b88793"
+      ref: "2e2de028905cf9d5d272761a632d1281363987d0"
+      resolved-ref: "2e2de028905cf9d5d272761a632d1281363987d0"
       url: "https://github.com/Boriken-Dev/guatiao.git"
     source: git
     version: "0.0.0-alpha.1"

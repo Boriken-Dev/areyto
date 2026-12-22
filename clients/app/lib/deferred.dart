@@ -1,7 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'document_base.dart';
+import 'node_address.dart';
 import 'strings.dart';
 
 /// Loads a deferred library: the `loadLibrary` of a `deferred as` import.

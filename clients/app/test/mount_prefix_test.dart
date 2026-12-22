@@ -1,6 +1,6 @@
 import 'package:areyto_app/api/http_api.dart';
 import 'package:areyto_app/api/wire.dart';
-import 'package:areyto_app/document_base.dart';
+import 'package:areyto_app/node_address.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -10,10 +10,10 @@ http.Response wire(Object? value) =>
 
 void main() {
   test('the node is the document base without its slash, query or fragment', () {
-    expect(nodeAt('https://host/areyto/')?.toString(), 'https://host/areyto');
-    expect(nodeAt('https://host/')?.toString(), 'https://host');
-    expect(nodeAt('http://host:8650/a/b/?x=1#y')?.toString(), 'http://host:8650/a/b');
-    expect(nodeAt('about:blank'), isNull);
+    expect(nodeAt(Uri.parse('https://host/areyto/'))?.toString(), 'https://host/areyto');
+    expect(nodeAt(Uri.parse('https://host/'))?.toString(), 'https://host');
+    expect(nodeAt(Uri.parse('http://host:8650/a/b/?x=1#y'))?.toString(), 'http://host:8650/a/b');
+    expect(nodeAt(Uri.parse('about:blank')), isNull);
     expect(nodeAt(null), isNull);
   });
 
@@ -22,7 +22,7 @@ void main() {
       final prefix = Uri.parse(base).path.replaceAll(RegExp(r'/+$'), '');
       final paths = <String>[];
       final api = HttpAreytoApi(
-        base: nodeAt(base)!,
+        base: nodeAt(Uri.parse(base))!,
         token: 'k',
         client: MockClient((request) async {
           paths.add(request.url.path);

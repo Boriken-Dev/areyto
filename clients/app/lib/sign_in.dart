@@ -5,7 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'api/api.dart';
 import 'api/http_api.dart';
 import 'api/models.dart';
-import 'document_base.dart';
+import 'node_address.dart';
 import 'strings.dart';
 
 /// Makes the client for a node at [base] sending [token] (a key, or a sign-in's token) as its bearer; it calls
