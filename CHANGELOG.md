@@ -327,7 +327,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
-- The pins move together: Guatiao at 2e2de02 (the server and the app), coqui-access at 0941529 and coqui-db at 02411b6,
+- The pins move together: Guatiao at 2e2de02 (the server and the app), coqui-access at 6be470f and coqui-db at 02411b6,
   the revisions coqui-access itself pins, so a build holds one of each; coqui-peer, coqui-peer-tls, coqui-net-acl,
   coqui-builder and anycfg stay where they were (anycfg pins no Guatiao). The app is on caney 8e9adc7 and finds the
   node that served it with caney's `servedBase()`: with no `<base href>` that is the page's folder, not its origin.

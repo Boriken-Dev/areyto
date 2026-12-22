@@ -53,6 +53,8 @@ ureq = { workspace = true }
 areyto-api = { workspace = true, features = ["testing"] }
 # A schema of the test's own on the PostgreSQL server `AREYTO_TEST_POSTGRES_URL` names.
 coqui-db = { workspace = true, features = ["testing"] }
+# The directory stand-in the tests sign in through.
+coqui-access-ldap = { workspace = true, features = ["test-support"] }
 # Certificates and keys made by the tests.
 coqui-peer-tls = { workspace = true, features = ["generate"] }
 areyto-kit = { workspace = true, features = ["capture", "thumbnail"] }
