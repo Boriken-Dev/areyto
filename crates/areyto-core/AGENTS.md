@@ -288,6 +288,8 @@ pub struct Written { pub new: Vec<String>, pub notices: Vec<Notice> }
 pub fn check(providers: &Providers, whole: &Item, selector: Selector) -> Result<Selector>;
 pub fn create(store: &mut dyn Store, providers: &Providers, person: &str, parent: &str, title: &str,
     selector: Selector) -> Result<Item>;
+pub fn create_of(store: &mut dyn Store, providers: &Providers, person: &str, parent: &str, title: &str,
+    selector: Selector, item_kind: Option<&str>) -> Result<Item>;
 pub fn edit(store: &mut dyn Store, providers: &Providers, person: &str, id: &str, title: Option<&str>,
     selector: Option<Selector>) -> Result<Item>;
 pub fn delete(store: &mut dyn Store, person: &str, id: &str) -> Result<()>;
@@ -305,7 +307,7 @@ pub fn delete(store: &mut dyn Store, person: &str, id: &str) -> Result<()>;
   declared ones; then the type's `check_selector` answers its plain form (`bad_value` or `unsupported` is
   `Error::Invalid`, anything else `Error::Provider`).
 - `create` makes a part of the whole's item kind, keyed `1`, `2`, … in `person`'s layer (`person:<id>`; any other
-  layer is `Error::Invalid`); a part of a part is `Error::Invalid`. Queue its enrichers with `queue_new`. `edit` and `delete` change only parts `person` made: another's, or a provider's, is
+  layer is `Error::Invalid`); a part of a part is `Error::Invalid`. `create_of` makes it of `item_kind` instead when the whole's type describes that kind (else `Error::Invalid`). A part is an entry of the catalog: a chapter is not one, it is navigation on the item's shape (`Shape::toc`), and a rescan whose probe stops reporting a type's parts removes them while a person's stay. Queue its enrichers with `queue_new`. `edit` and `delete` change only parts `person` made: another's, or a provider's, is
   `Error::Invalid`; a provider's part changes when the provider runs again.
 
 ## Queries (`query`, `query::text`)

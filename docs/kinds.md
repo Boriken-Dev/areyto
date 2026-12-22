@@ -45,6 +45,11 @@ A comic issue is `static` and a `sequence` of fixed pages read left to right wit
 chapter is the same read right to left; an EPUB book is a `sequence` of reflowable sections; a packet capture is
 `recorded` and a `stream` of packets on the wall clock.
 
+A chapter is navigation inside one item, never an item of its own: a book's, a film's or an audiobook's chapters are
+the shape's table of contents (a page range, or a time slice), and an entry of the catalog is made of them only by a
+person. A content type reports a part only for separate works it identifies inside a file, such as a cue sheet's tracks
+or a capture's flows.
+
 ## Rules every extension keeps
 
 - **Words are lowercase strings, never enums.** A content type, an item kind, a format or a facet this build has not

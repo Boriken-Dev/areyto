@@ -15,7 +15,7 @@ ID3v2 frames compressed with zlib are not read). No `unsafe`. `plugin/` beside i
 pub struct Audio;
 pub const ID: &str = "audio";
 pub const EXTENSIONS: &[&str];   // flac mp3 m4a m4b ogg oga opus wav
-pub mod kind { TRACK = "track", ALBUM = "album", AUDIOBOOK = "audiobook", CHAPTER = "chapter" }
+pub mod kind { TRACK = "track", ALBUM = "album", AUDIOBOOK = "audiobook" }
 pub mod facet { ALBUM = "album" }
 pub mod format { FLAC = "audio/flac", MPEG = "audio/mpeg", MP4 = "audio/mp4", VORBIS = "audio/ogg",
                  OPUS = "audio/opus", WAV = "audio/wav" }
@@ -35,8 +35,8 @@ pub struct AudioFile {
 impl AudioFile { pub fn declaration() -> Result<RecordDecl, ProviderError>; }   // table `file`, one row a file, version 1
 ```
 
-- `describe`: kinds `track`, `album` (card `square`), `audiobook` (card `portrait`) and `chapter` (card `wide`), all
-  `recorded`, `stream`, clock `media`; the first three declare a `time` selector (examples `0-180000`, `180000-`).
+- `describe`: kinds `track`, `album` (card `square`), and `audiobook` (card `portrait`), all
+  `recorded`, `stream`, clock `media`; each declares a `time` selector (examples `0-180000`, `180000-`).
   Facet `album` (text). The six formats; name hints `*.<ext>` for `EXTENSIONS`. `records`: the `file` table
   (`AudioFile::declaration`); the catalog keeps `format`, `bitrate_kbps` and `track` as columns and each `x-facet`
   field as that facet's value of the item. `reader_version` 1: an MP3 is found past padding after its tag.
@@ -47,8 +47,7 @@ impl AudioFile { pub fn declaration() -> Result<RecordDecl, ProviderError>; }   
   (confidence 60). Kind `album` when a sibling is one of `sheet_names(name)` (case ignored) or a FLAC head holds a
   cue sheet, else `audiobook` for an M4B (brand or extension), else `track`. No group, positions or hints.
 - `probe`: FLAC: its blocks (`flac::read`), the comment's sheet's tracks when it reads, else the block's, as
-  `areyto_kit::cue::parts` of kind `track`. MP4: its chapter list (`mp4::chapters`) as `areyto_kit::chapters::parts`
-  of kind `chapter`. Then `lofty` (cover art not read; a file whose first bytes said MPEG that lofty's guess
+  `areyto_kit::cue::parts` of kind `track`. MP4: its chapter list (`mp4::chapters`) as the shape's `toc` through `areyto_kit::chapters::toc`, no parts. Then `lofty` (cover art not read; a file whose first bytes said MPEG that lofty's guess
   cannot read is read again as MPEG): one audio track with `sample_rate` and `channels`, and the
   length; and one `file` row in `own`: `format`, `bitrate_kbps`, and from the primary tag, else the first, `track`,
   `title`, `artist` (the `people` facet), `album`, `genre` and `year`. No facts and no facets of its own: the

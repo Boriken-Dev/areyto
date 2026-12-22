@@ -74,12 +74,13 @@ pub fn from_io(e: &io::Error) -> ProviderError;
 
 ```rust
 pub struct Chapter { pub start_ms: u64, pub end_ms: Option<u64>, pub title: String }
-pub fn parts(chapters: &[Chapter], item_kind: &str, source: &str) -> Vec<Part>;
+pub fn toc(chapters: &[Chapter]) -> Vec<TocEntry>;
 ```
 
-- `parts`: the chapters in order of start, keyed `1`, `2`, …, of `item_kind`, a `time` selector to the chapter's own
-  end when after its start, else to the next later start, else open; position `{axis: chapter, index}`; title the
-  trimmed title (also a `title` value by `source`) or `Chapter <n>` with no value.
+- `toc`: the chapters in order of start as table-of-contents entries (`areyto_api::shape::TocEntry`), each with a `time`
+  selector to the chapter's own end when after its start, else to the next later start, else open, and the trimmed
+  title as its label (empty when it has none: `Shape::chapters` numbers it `Chapter <n>`). A chapter is navigation on
+  the item's shape, never a part.
 
 ## `cue`
 

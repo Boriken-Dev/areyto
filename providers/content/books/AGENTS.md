@@ -16,7 +16,7 @@ pub const INFO_ID: &str = "book_info";
 pub const MAX_ENTRY: u64 = 4 * 1024 * 1024;
 pub const PAGE_EXTENSIONS: &[&str];   // jpg jpeg png webp gif avif jxl bmp
 pub mod kind { BOOK = "book", COMIC = "comic", BOOK_SERIES = "book_series", COMIC_SERIES = "comic_series",
-               COMIC_VOLUME = "comic_volume", STORY_ARC = "story_arc", CHAPTER = "chapter" }
+               COMIC_VOLUME = "comic_volume", STORY_ARC = "story_arc" }
 pub mod facet { AUTHOR, PUBLISHER, ISBN, SUBJECT, WRITER, PENCILLER, INKER, COLOURIST, LETTERER, IMPRINT,
                 CHARACTERS, TEAMS, LOCATIONS, AGE_RATING, STORY_ARC, MANGA }   // each its lowercase name
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,7 +54,7 @@ pub struct Books;
 
 - `describe`: kinds `book` (a reflowable sequence of sections; parent `book_series`), `comic` (fixed pages,
   `pairs_after_cover`; parent `comic_volume`), and containers `book_series`, `comic_series`, `comic_volume` (parent
-  `comic_series`) and `story_arc`, and `chapter` (shaped as a book: a part of one); card `portrait`; the sixteen
+  `comic_series`) and `story_arc`; card `portrait`; the sixteen
   facets; formats EPUB, CBZ, CBR, PDF. `book` and `comic` declare a `units` selector (examples `0-0`, `2-5`).
   `records`: the `file` table (`BookFile::declaration`): `format` a column, every other field that facet's value of
   the item. `reader_version` 1: a CBR is read by its marker block.
@@ -81,10 +81,8 @@ pub struct Books;
     facets below, each in its field. No facts and no facets of its own: the kind and the count of sections or pages
     are the item's kind and shape. A time `published`, source `type:books`, from `dc:date` or `Year`/`Month`/`Day`
     at its precision.
-  - Parts of an EPUB: each `toc` entry a `chapter` part keyed `1`, `2`, …, `units` from the section it opens to
-    the one before the next entry's, the last to the end of the spine; an entry opening a section no later than
-    the entry before it (a heading inside the same document) is folded into that one, so the parts never overlap.
-    Title the entry's label, also a `title` value by `type:books`; position `{axis: chapter, index}`.
+  - An EPUB reports no parts: its contents are the shape's `toc`, each entry's `unit_index` the section it opens;
+    `Shape::chapters` runs each to the one before the next later section, the last to the end of the spine.
   - Errors: not an EPUB, comic or PDF, or a malformed archive or document, is `bad_value`; an entry over
     `MAX_ENTRY` is `refused`.
 - Facets: EPUB `author` (creators whose role is author, the default), `series`, `language`, `publisher`, `isbn`

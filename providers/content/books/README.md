@@ -16,8 +16,8 @@ Documentation: <https://boriken-dev.github.io/areyto/>.
 - **EPUB**: the package document's title, authors and other creators with their roles, language, publisher, ISBN,
   date, subjects and description; the series from an EPUB 3 collection or Calibre's `calibre:series`; the spine as
   sections in reading order, right to left from the spine or a right-to-left language, fixed when pre-paginated;
-  the table of contents from the navigation document, or the NCX of an EPUB 2, each entry a `chapter` part covering
-  its sections.
+  the table of contents from the navigation document, or the NCX of an EPUB 2, each entry kept in the shape's table
+  of contents, opening a section; a chapter is navigation, not an entry of the catalog.
 - **CBZ**: pages in reading order (`p2` before `p10`, debris skipped) and `ComicInfo.xml`: series, volume, number,
   story arc, creators by role, publisher, imprint, genres, characters, teams, locations, age rating, date, manga
   and its direction, and pages flagged as covers, double spreads or bookmarks.

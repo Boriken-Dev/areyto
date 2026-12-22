@@ -73,8 +73,9 @@ pub trait ContentType: Send + Sync {
   `title` there names the item before one read in the bytes; for any other facet what `probe` reads stands.
 - `icon` reads the item as an `ItemRecord` map (`ItemRecord::from_map`).
 - `probe` reads technical facts: `Probed { facts: Map, shape: Option<Shape>, times: Vec<TimeValue>, facets:
-  Vec<FacetValue>, parts: Vec<Part>, own: Vec<OwnRows> }` (parts: a video's chapters, a book's table of contents;
-  `own`: rows of the type's declared tables). `facts` are the type's record fields, each a value of its layer. `thumbnail` answers an `Image`
+  Vec<FacetValue>, parts: Vec<Part>, own: Vec<OwnRows> }` (parts: entries of the catalog for separate works the file
+  holds, a cue sheet's tracks or a capture's flows, never chapters, which are the shape's `toc`; `own`: rows of the
+  type's declared tables). `facts` are the type's record fields, each a value of its layer. `thumbnail` answers an `Image`
   no larger than `edge` on its longer side; an item it cannot draw (no cover, a format it does not decode) is an
   error, which the server remembers until the entry changes.
 - Parts a person makes: an item kind lists the slices its type can make of it, `SelectorDef { kind (names::selector),
@@ -299,7 +300,7 @@ pub trait PlayEvents: Send {
 ## Shape (`areyto_api::shape`)
 
 - `Shape { temporality, structure, sequence: Option<SequenceShape>, stream: Option<StreamShape>, live:
-  Option<LiveShape>, toc: Vec<TocEntry> }`, `Shape::new(temporality, structure)`. Words: `temporality::{LIVE,
+  Option<LiveShape>, toc: Vec<TocEntry> }`, `Shape::new(temporality, structure)`, `Shape::chapters() -> Vec<Chapter { title, selector }>`. Words: `temporality::{LIVE,
   RECORDED, STATIC, ALL}`, `structure::{SINGLE, SEQUENCE, STREAM, CONTAINER, ALL}`.
 - `Shape::check() -> Vec<Notice>`: empty for a shape the core presents as written; a notice for an empty or unknown
   temporality or structure, a sequence or stream without its detail, and live detail on an item that is not live.
@@ -308,7 +309,13 @@ pub trait PlayEvents: Send {
 - `SequenceShape { unit (shape::unit), count, layout (default fixed), direction (default ltr), spreads (default none),
   units: Vec<UnitFlags { index, double, cover, blank }>, start }`; `StreamShape { tracks: Vec<Track { kind
   (shape::track), format, codec, detail }>, clock (shape::clock), start_wall: Option<Timestamp>, duration_ms }`;
-  `LiveShape { window_ms, latency_ms }`; `TocEntry { label, unit_index }`.
+  `LiveShape { window_ms, latency_ms }`; `TocEntry { label, unit_index, selector: Option<Selector> }`.
+- **A chapter is navigation inside one item, never an item of its own.** `toc` holds a book's, comic's, film's or
+  audiobook's chapters: a page-based entry opens `unit_index` and runs to the next later unit an entry opens; a timed
+  one carries its `time` slice in `selector` (`unit_index` 0). `Shape::chapters()` resolves each entry to its slice
+  (`units` for pages, the last to the sequence's `count` when known), an empty label becoming `Chapter <n>` (from 1).
+  A part is made of chapters only by a person (the server's `POST /api/v1/items/{ref}/parts`), whose selector is
+  `selector::union` of theirs.
 - `Position { set: SetRef { item: Option<ItemRef>, group: Option<GroupKey> }, axis (names::axis), index (decimal
   text), label, of }`.
 
@@ -321,11 +328,13 @@ pub trait PlayEvents: Send {
   type, label, properties, merged_from }` (the Rust field is `kind`, crossing as `type`). `Relation { from, to, kind,
   weight, facets, anchor }`. `Sensitivity { level (names::sensitivity), reasons, source }`.
 - `Part { key, title, item_kind, selector: Selector { kind (names::selector), value }, positions, facets, times }`: an
-  entry inside an item (a track, a chapter, a flow), which the core keeps as an item whose parent is the whole and
+  entry of the catalog inside an item (a track, a flow, a person's cut), which the core keeps as an item whose parent is the whole and
   whose bytes are the whole's sliced by `selector`. `key` is stable across runs of the provider reporting it.
 - `selector` reads the core's kinds: `time` `START_MS-END_MS` or `START_MS-` (`time(value) -> TimeRange { start_ms,
   end_ms }`), `units` `FIRST-LAST` from zero, both included (`units(value) -> (u32, u32)`), `region` `X,Y,W,H` as
   fractions inside the picture (`region(value) -> Region`), each `bad_value` naming the value it refused;
+  `union(&[Selector])` is the one slice spanning a run (`time`: earliest start to latest end, open when any is;
+  `units`: lowest first to highest last; `bad_value` for none, mixed or other kinds);
   `normalise(&Selector)` writes one back plainly (`unsupported` for a type's kind: `flow`, `filter`).
   `Selector::{time, units, region}` build them; `Selector::start()` is where a time or units slice starts.
 - `TimeValue { start: Timestamp, end, reason (names::time_reason), precision (default second), tz, source }`.

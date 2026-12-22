@@ -16,7 +16,7 @@ pub const EXTENSIONS: &[&str];           // mkv webm mp4 m4v mov avi ts m2ts mts
 pub const SUBTITLE_EXTENSIONS: &[&str];  // srt ass ssa vtt sub idx sup
 pub const MAX_MOOV: u64 = 64 * 1024 * 1024;
 pub mod kind { MOVIE = "movie", EPISODE = "episode", SEASON = "season", SERIES = "series", VIDEO = "video",
-               CHAPTER = "chapter" }
+               }
 pub const FILE_RECORD: &str = "file";
 #[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
 pub struct VideoFile { pub format: String, pub width: Option<u64>, pub height: Option<u64>, pub duration_ms: Option<u64> }
@@ -62,7 +62,7 @@ pub struct Video;
 ```
 
 - `describe`: kinds `movie` (card `poster`), `episode` (card `wide`, parent `season`), `season` (parent `series`),
-  `series`, `video` (card `wide`), `chapter` (card `wide`, a part of a video); the video kinds and `chapter` are
+  `series`, `video` (card `wide`); the video kinds are
   `recorded`, `stream`, clock `media`; seasons and series are `static` containers. `movie`, `episode` and `video`
   declare a `time` selector (examples `0-60000`, `60000-`). Formats MKV and MP4; name hints `*.<ext>` for `EXTENSIONS`;
   `records`: the `file` table (`VideoFile::declaration`).
@@ -84,12 +84,12 @@ pub struct Video;
   (`h264`, `hevc`, `vp8`, `vp9`, `av1`, `mjpeg`, `aac`, `mp3`, `opus`, `flac`, `ac3`, `eac3`, `tx3g`, `webvtt`, else
   none), detail `language` from `mdhd`, `default` from the track being enabled, `width`/`height` or `channels`. AVI
   and MPEG-TS: a stream with no tracks. One `file` row in `own`: `format` (`matroska`, `webm`, `mp4`, `quicktime`,
-  `avi`, `mpegts`), `duration_ms`, the first video track's `width` and `height`. Fact: Matroska's `title`. Parts: the
+  `avi`, `mpegts`), `duration_ms`, the first video track's `width` and `height`. Fact: Matroska's `title`. No parts; the
   chapters of a Matroska file's first edition that has any (start and end in ns, the first display's string) or
-  of an MP4's `moov/udta/chpl` (start in 100 ns units), as `areyto_kit::chapters::parts` makes them, kind
-  `chapter`, values by `type:video`.
+  of an MP4's `moov/udta/chpl` (start in 100 ns units) are the shape's `toc`, as `areyto_kit::chapters::toc` makes
+  them.
 - `check_selector`: a `time` selector of a `movie`, `episode` or `video`, normalised; anything else `bad_value`.
-  `select` is the default (`unsupported`): a chapter plays by its time.
+  `select` is the default (`unsupported`): a part plays by its time.
 - Errors: not a known container, or one that does not parse, is `bad_value`; a `moov` over `MAX_MOOV` is
   `refused`; the stream's own errors as `areyto_kit::from_io` maps them.
 

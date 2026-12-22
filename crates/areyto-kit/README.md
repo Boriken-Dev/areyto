@@ -18,8 +18,8 @@ What areyto's providers share, so each format crate reads a source's bytes the w
   (not found, refused, unsupported, bad value, busy).
 - **Captures** (feature `capture`): `capture::frames` walks a pcap or pcapng capture frame by frame through a buffer
   of a fixed size, for the type that probes captures and the targets that replay or stream them.
-- **Chapters**: `chapters::parts` makes a recording's chapters parts timed to the next, for any type reading a
-  container's chapter list.
+- **Chapters**: `chapters::toc` makes a recording's chapters table-of-contents entries timed to the next, for any
+  type reading a container's chapter list.
 - **Cue sheets**: `cue::parse` reads a sheet's album and tracks, and `cue::parts` makes each track of one file a part
   timed to the next, for a type reading an embedded sheet and a metadata provider reading one beside the file.
 - **Dates as spans**: `dates::parse` reads `2010`, `2010-07`, `2010-07-16` or a date with a time of day (also as EXIF
@@ -66,7 +66,7 @@ assert_eq!(tail, "789");
 | `KeyReader` | a key of a lent `SourceAccess` as `Read + Seek`: `new`, `position` |
 | `from_io` | an `io::Error` as a `ProviderError` |
 | `capture::frames`, `walk`, `Frame`, `magic`, `link_name` | (feature `capture`) a capture's frames, its interfaces and times |
-| `chapters::parts`, `chapters::Chapter` | a recording's chapters as timed parts |
+| `chapters::toc`, `chapters::Chapter` | a recording's chapters as timed table-of-contents entries |
 | `cue::parse`, `cue::tracks_of`, `cue::parts` | a cue sheet's tracks, those of one file, and each as a timed part |
 | `dates::parse`, `dates::date`, `dates::Span`, `dates::day` | a written date as the span it names: start, end, precision; a time as its day |
 | `fetch::fetch`, `Pinned`, `Fetched`, `fetch_latest`, `Latest`, `sha256`, `verify`, `open` | (feature `fetch`) a file from a pinned address, checked before it is kept; a URL's body |

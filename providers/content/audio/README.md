@@ -6,7 +6,7 @@
 [![Docs](https://img.shields.io/badge/docs-site-blue.svg)](https://boriken-dev.github.io/areyto/rust/areyto_content_audio/)
 [![CI](https://img.shields.io/github/actions/workflow/status/Boriken-Dev/areyto/test.yml)](https://github.com/Boriken-Dev/areyto/actions/workflows/test.yml)
 Audio as areyto items: music, albums and audiobooks told by their first bytes, their tags and stream properties
-read, and the tracks of an album and the chapters of an audiobook kept as parts that play on their own.
+read, the tracks of an album kept as parts that play on their own, and the chapters of an audiobook as its table of contents.
 Documentation: <https://boriken-dev.github.io/areyto/>.
 
 ## Features
@@ -16,7 +16,7 @@ Documentation: <https://boriken-dev.github.io/areyto/>.
 - **Albums**: a file with a cue sheet beside it (`<stem>.cue`, `<name>.cue`) or inside it is an `album`; the
   sheet inside a FLAC, as a `CUESHEET` comment (with its titles and performers) or a `CUESHEET` block (times
   only), gives its `track` parts. The sheet beside it is `areyto-metadata-cue`'s.
-- **Audiobooks**: an M4B is an `audiobook`, its chapter list (`chpl`) its `chapter` parts.
+- **Audiobooks**: an M4B is an `audiobook`, its chapter list (`chpl`) the table of contents of its shape.
 - **Tags and properties** through [lofty](https://crates.io/crates/lofty): title, artist, album, genre, year and
   track number, bitrate as a row of the type's own table; length, sample rate and channels in its stream shape.
 - **Cut by time**: a person cuts a track, an album or an audiobook by a `time` selector; a part plays by its time,
@@ -57,7 +57,7 @@ assert_eq!(found.item_kind, kind::ALBUM);
 | item | what |
 | --- | --- |
 | `Audio` | the content type `audio` (a Guatiao provider) |
-| `kind` | `track`, `album`, `audiobook`, `chapter` |
+| `kind` | `track`, `album`, `audiobook` |
 | `sniff`, `Container` | the container a file's first bytes start |
 | `flac::read`, `mp4::chapters` | a FLAC's sample rate and cue sheet; an MP4's chapter list |
 | `AudioFile`, `FILE_RECORD` | the type's own table: a row per file, its format, bitrate, track number and tags |

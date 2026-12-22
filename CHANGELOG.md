@@ -53,7 +53,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   changing only the elements the record speaks for.
 - `areyto-content-audio`, audio as items: FLAC, MP3, MP4 audio, Ogg Vorbis and Opus, and WAV told by their first
   bytes; tags and stream properties through `lofty`; a file with a cue sheet beside it or inside it (a FLAC
-  `CUESHEET` comment or block) is an `album` of `track` parts, an M4B an `audiobook` of `chapter` parts.
+  `CUESHEET` comment or block) is an `album` of `track` parts, an M4B an `audiobook` whose chapters are its table of
+  contents.
 - `areyto-metadata-cue`, cue sheets beside audio files: the album's title and performer, and each of the file's
   tracks as a part of kind `track` with its title, performer and time from its index to the next track's.
 - `areyto-content-pictures`, pictures as items: JPEG, PNG, TIFF and RAW, WebP, HEIF, AVIF and GIF told by their
@@ -107,7 +108,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   query's items; `Store::places` answers an item's places.
 - Reverse geocoding: places an enricher or metadata writes are named by the geocoder given to the core, when it keeps
   coordinates on this machine.
-- Parts: entries inside an item (a track, a chapter, a capture's flow) kept as items of their whole, their bytes the
+- Parts: entries inside an item (a track, a capture's flow, a person's cut) kept as items of their whole, their bytes the
   whole's sliced by a selector. A content type's probe, a metadata record and an enricher report parts as their own
   layer, replaced on each run; a person makes, edits and deletes their own parts (`parts::{create, edit, delete}`),
   which no provider's rerun touches. A provider's part is kept only once its type accepts the selector, and not when
@@ -118,10 +119,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   the slices its type makes (`SelectorDef`), and `ContentType::check_selector` and `ContentType::select` check a
   person's selector and cut the slice's bytes.
 - `areyto_kit::cue`: a cue sheet read without panicking on what is not one, and its tracks as timed parts;
-  `areyto_kit::chapters`: a recording's chapters as timed parts.
-- Chapters as parts: a Matroska file's chapters and an MP4's chapter list in `areyto-content-video`, and an EPUB's
-  table of contents as chapters covering its sections in `areyto-content-books`; a video is cut by `time`, a book
-  or comic by `units`.
+  `areyto_kit::chapters`: a recording's chapters as timed table-of-contents entries.
+- Chapters as navigation: a Matroska file's chapters and an MP4's chapter list in `areyto-content-video`, an M4B's in
+  `areyto-content-audio` and an EPUB's contents in `areyto-content-books` are the shape's table of contents, not
+  entries of the catalog; a video is cut by `time`, a book or comic by `units`.
 - The scan tells a content type the names beside each entry (`Probe::siblings`).
 - `areyto-content-pcap` slices: a capture is cut by time, by flow, or by a `tcpdump` capture filter compiled to BPF
   and run in memory (`pktbaffle`, no libpcap), into a capture of the frames kept in the whole's own format.
@@ -256,6 +257,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   full-screen player whose bars a tap in the middle toggles, a still view that steps through its set and retries a
   picture that failed. Reaching the end counts an item played; every saved place records when it was last played.
   Layout choices outlast a reload in the browser's local storage.
+
+- Chapters in the API: `GET /api/v1/items/{ref}` answers `chapters` (each a title and the `time` or `units` slice it
+  spans); `POST /api/v1/items/{ref}/parts` makes a person's part from a run of chapters (`first`, `last`) or a
+  selector, and `PATCH`/`DELETE /api/v1/items/{ref}` change or delete a part its person made (right `edit_metadata`;
+  another's or a provider's part is 409). `areyto_api::selector::union` spans a run of slices, `Shape::chapters`
+  resolves a table of contents to slices, and `areyto_core::parts::create_of` makes a part of a chosen item kind.
 
 ### Changed
 
@@ -395,11 +402,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   file's folder rather than the state directory (`path` stays in the state directory); `Loaded::catalog()` answers a
   `Location` or a `ConfigError`, `Catalog` is gone, and `serve` shares a catalog by `DbStore::listens()`.
 
+- **Breaking** (a minor version, before 1.0): chapters are navigation inside an item, not entries of the catalog. A
+  video's, an M4B's and an EPUB's chapters are the shape's table of contents instead of parts; `TocEntry` gained
+  `selector: Option<Selector>` (a timed entry's slice, `unit_index` 0) and `unit_index` may be left out;
+  `areyto_kit::chapters::parts` is `chapters::toc`; `Probed::parts` is for separate works a file holds (a cue sheet's
+  tracks, a capture's flows). A rescan that no longer reports a type's chapter parts removes them, and leaves a
+  person's alone.
+
 ### Removed
 
 - Upgrades of catalogs older than 7: the oldest catalog `areyto-core` opens has its records at version 4 (a catalog
   of version 7). An older one, or one recording no version, is refused (`Error::Invalid`) and left as it was; an areyto
   build of main at commit 03c5d7e upgrades it.
+- The `chapter` item kind of `areyto-content-video`, `areyto-content-audio` and `areyto-content-books`.
 
 ### Fixed
 
