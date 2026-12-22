@@ -57,6 +57,16 @@ abstract interface class AreytoApi {
   /// side; [headers] open it. Ask only for a role the item's `art` names.
   String artworkUrl(String ref, String role, {int edge = 512});
 
+  /// What the node's lookups found [ref] may be, by provider, and whether the asking person may choose.
+  Future<ItemMatches> matches(String ref);
+
+  /// The asking person's choice for [ref] among [provider]'s candidates: the one keyed [key], none of them ([none]),
+  /// or a search again ([again]). Refused with 403 without the right to change metadata.
+  Future<void> chooseMatch(String ref, {required String provider, String? key, bool none = false, bool again = false});
+
+  /// The address of the picture of [provider]'s candidate at [index] for [ref], no larger than [edge] pixels.
+  String candidatePictureUrl(String ref, String provider, int index, {int edge = 256});
+
   /// A ticket and URL to read an item's bytes.
   Future<Ticket> ticket(String ref);
 

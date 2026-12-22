@@ -96,6 +96,22 @@ class AppStrings {
   String showAll(int count) => 'Show all $count';
   String get showFewer => 'Show fewer';
   String partsCount(int n) => n == 1 ? '1 part' : '$n parts';
+  String get people => 'People';
+  String creditRole(String role) =>
+      role.isEmpty ? '' : '${role[0].toUpperCase()}${role.substring(1).replaceAll('_', ' ')}';
+  String get isThis => 'Is this it?';
+  String foundBy(String provider) => 'Found by $provider. Pick the one this is.';
+  String sure(int confidence) => '$confidence% sure';
+  // In words, not a star: a glyph the bundled fonts lack is fetched from elsewhere, which the node refuses.
+  String rated(String rating) => 'rated $rating/10';
+  String get noneOfThese => 'None of these';
+  String get searchAgain => 'Search again';
+  String get matchChosen => 'Saved';
+  String get matchAgain => 'Searching again';
+  String matchedAs(String provider, String title, int? year) =>
+      'Matched by $provider as $title${year == null ? '' : ' ($year)'}';
+  String matchDeclined(String provider) => 'Not matched by $provider: a person said none of its results';
+  String matchSearching(String provider) => 'Searching $provider';
 
   // The player.
   String get pause => 'Pause';

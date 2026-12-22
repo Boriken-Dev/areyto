@@ -98,12 +98,17 @@ class FakeApi implements AreytoApi {
     return ItemsPage(
       total: itemList.length,
       items: [
-        for (final i in itemList.sublist(offset.clamp(0, end), end)) i.listed(values: values[i.ref], state: states[i.ref]),
+        for (final i in itemList.sublist(offset.clamp(0, end), end))
+          i.listed(values: values[i.ref], state: states[i.ref]),
       ],
       counts: counts,
       views: views,
     );
   }
+
+  /// The people and notices each item's page carries, by ref.
+  final Map<String, List<Credit>> peopleLists = {};
+  final Map<String, List<String>> noticeLists = {};
 
   @override
   Future<ItemDetail> item(String ref) async {
@@ -113,8 +118,42 @@ class FakeApi implements AreytoApi {
       values: values[ref] ?? const [],
       parts: [for (final p in partLists[ref] ?? const <Item>[]) p.ref],
       chapters: chapterLists[ref] ?? const [],
+      people: peopleLists[ref] ?? const [],
+      notices: noticeLists[ref] ?? const [],
     );
   }
+
+  /// What each item's lookups found, by ref; a choice is recorded in [asked] and, when refused, throws this status.
+  final Map<String, ItemMatches> matchAnswers = {};
+  int? refuseChoice;
+
+  @override
+  Future<ItemMatches> matches(String ref) async {
+    asked.add('matches $ref');
+    return matchAnswers[ref] ?? const ItemMatches();
+  }
+
+  @override
+  Future<void> chooseMatch(
+    String ref, {
+    required String provider,
+    String? key,
+    bool none = false,
+    bool again = false,
+  }) async {
+    asked.add(
+      'choose $ref $provider ${key ?? (none
+              ? 'none'
+              : again
+              ? 'again'
+              : '')}',
+    );
+    if (refuseChoice case final int status) throw ApiRefusal(status, 'refused');
+  }
+
+  @override
+  String candidatePictureUrl(String ref, String provider, int index, {int edge = 256}) =>
+      'http://node.invalid/api/v1/items/$ref/matches/$provider/candidates/$index/picture?edge=$edge';
 
   @override
   Future<Catalog> catalog() async {

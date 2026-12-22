@@ -8,16 +8,16 @@ import 'icon.dart';
 /// Which of an item's pictures a place wants, most wanted first.
 abstract final class ArtUse {
   /// A tall card: the poster, else the cover.
-  static const List<String> tall = ['poster', 'cover', 'thumb', 'backdrop'];
+  static const List<String> tall = ['poster', 'cover', 'thumb', 'still', 'backdrop'];
 
   /// A square card: the cover first.
-  static const List<String> square = ['cover', 'poster', 'thumb', 'backdrop'];
+  static const List<String> square = ['cover', 'poster', 'thumb', 'still', 'backdrop'];
 
-  /// A wide card: a still, else the backdrop.
-  static const List<String> wide = ['thumb', 'backdrop', 'poster', 'cover'];
+  /// A wide card: a frame of it (a catalog's still, else one taken from the file), else the backdrop.
+  static const List<String> wide = ['still', 'thumb', 'backdrop', 'poster', 'cover'];
 
   /// The picture behind a page's or the home's title.
-  static const List<String> backdrop = ['backdrop', 'thumb', 'poster', 'cover'];
+  static const List<String> backdrop = ['backdrop', 'still', 'thumb', 'poster', 'cover'];
 
   /// The roles a card of [aspect] (width over height) wants.
   static List<String> forAspect(double aspect) => aspect > 1.2

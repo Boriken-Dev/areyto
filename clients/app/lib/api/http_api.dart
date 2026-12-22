@@ -163,6 +163,26 @@ class HttpAreytoApi implements AreytoApi {
       '${_uri('/api/v1/items/$ref/artwork/${Uri.encodeComponent(role)}', {'edge': '$edge'})}';
 
   @override
+  Future<ItemMatches> matches(String ref) async => ItemMatches.of(await _send('GET', '/api/v1/items/$ref/matches'));
+
+  @override
+  Future<void> chooseMatch(
+    String ref, {
+    required String provider,
+    String? key,
+    bool none = false,
+    bool again = false,
+  }) async => _send(
+    'POST',
+    '/api/v1/items/$ref/matches',
+    body: {'provider': provider, 'key': ?key, if (none) 'none': true, if (again) 'again': true},
+  );
+
+  @override
+  String candidatePictureUrl(String ref, String provider, int index, {int edge = 256}) =>
+      '${_uri('/api/v1/items/$ref/matches/${Uri.encodeComponent(provider)}/candidates/$index/picture', {'edge': '$edge'})}';
+
+  @override
   Future<String> play(String ref, {required String target, String destination = ''}) async => Fields.of(
     await _send(
       'POST',

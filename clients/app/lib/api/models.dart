@@ -214,7 +214,7 @@ class Item {
   /// As a page lists it: the asking person's own state of it, `null` when they have none.
   final UserState? state;
 
-  /// The roles of the pictures the node has of it (`poster`, `cover`, `backdrop`, `thumb`); none when it has none.
+  /// The roles of the pictures the node has of it (`poster`, `cover`, `backdrop`, `still`, `thumb`); none when it has none.
   final List<String> art;
 
   /// The first of [roles] it has a picture in, in their order.
@@ -425,7 +425,14 @@ class Chapter {
 
 /// An item with its facet values, parts and chapters.
 class ItemDetail {
-  const ItemDetail({required this.item, this.values = const [], this.parts = const [], this.chapters = const []});
+  const ItemDetail({
+    required this.item,
+    this.values = const [],
+    this.parts = const [],
+    this.chapters = const [],
+    this.people = const [],
+    this.notices = const [],
+  });
 
   factory ItemDetail.of(Object? value) {
     final f = Fields.of(value);
@@ -434,6 +441,8 @@ class ItemDetail {
       values: f.list('values', FacetValue.of),
       parts: f.list('parts', (p) => Fields.of(p).text('ref')),
       chapters: f.list('chapters', Chapter.of),
+      people: f.list('people', Credit.of),
+      notices: f.list('notices', (n) => Fields.of(n).text('text')).where((t) => t.isNotEmpty).toList(),
     );
   }
 
@@ -444,8 +453,115 @@ class ItemDetail {
   /// Its chapters in order; none when it has none.
   final List<Chapter> chapters;
 
+  /// The people its metadata names, in its order.
+  final List<Credit> people;
+
+  /// What the services its metadata came from ask to be shown beside it.
+  final List<String> notices;
+
   String valueOf(String facet) =>
       values.where((v) => v.facet == facet).map((v) => v.shown).where((s) => s.isNotEmpty).join(', ');
+}
+
+/// A person an item's metadata names: their name, what they did (a facet id: `actor`, `director`) and whom they played.
+class Credit {
+  const Credit({required this.name, this.role = '', this.character});
+
+  factory Credit.of(Object? value) {
+    final f = Fields.of(value);
+    return Credit(name: f.text('name'), role: f.text('role'), character: f.maybeText('character'));
+  }
+
+  final String name;
+  final String role;
+  final String? character;
+}
+
+/// One thing a lookup found that an item may be: what it is called, its year, and how sure the lookup is.
+class MatchCandidate {
+  const MatchCandidate({
+    required this.key,
+    required this.title,
+    this.year,
+    this.confidence = 0,
+    this.summary,
+    this.pictured = false,
+  });
+
+  factory MatchCandidate.of(Object? value) {
+    final f = Fields.of(value);
+    final detail = f.maybe('detail');
+    return MatchCandidate(
+      key: f.text('key'),
+      title: f.text('title'),
+      year: f.maybeInteger('year'),
+      confidence: f.integer('confidence'),
+      summary: detail?.maybeText('summary'),
+      pictured: f.list('artwork', (a) => a).isNotEmpty,
+    );
+  }
+
+  final String key;
+  final String title;
+  final int? year;
+  final int confidence;
+  final String? summary;
+
+  /// Whether it has a picture to choose by.
+  final bool pictured;
+}
+
+/// What one lookup provider says an item is: linked to one of its candidates, waiting for a person to choose, or
+/// declined.
+class ItemMatch {
+  const ItemMatch({
+    required this.provider,
+    required this.state,
+    this.key = '',
+    this.locked = false,
+    this.chosenBy = '',
+    this.candidates = const [],
+  });
+
+  factory ItemMatch.of(Object? value) {
+    final f = Fields.of(value);
+    return ItemMatch(
+      provider: f.text('provider'),
+      state: f.text('state'),
+      key: f.text('key'),
+      locked: f.flag('locked'),
+      chosenBy: f.text('chosen_by'),
+      candidates: f.list('candidates', MatchCandidate.of),
+    );
+  }
+
+  final String provider;
+
+  /// `linked`, `pending`, `declined` or `search`.
+  final String state;
+  final String key;
+  final bool locked;
+  final String chosenBy;
+  final List<MatchCandidate> candidates;
+
+  bool get pending => state == 'pending';
+  bool get linked => state == 'linked';
+
+  /// The candidate it is linked to, when it is.
+  MatchCandidate? get chosen => linked ? candidates.where((c) => c.key == key).firstOrNull : null;
+}
+
+/// An item's matches, and whether the asking person may choose among them.
+class ItemMatches {
+  const ItemMatches({this.matches = const [], this.mayChoose = false});
+
+  factory ItemMatches.of(Object? value) {
+    final f = Fields.of(value);
+    return ItemMatches(matches: f.list('matches', ItemMatch.of), mayChoose: f.flag('may_choose'));
+  }
+
+  final List<ItemMatch> matches;
+  final bool mayChoose;
 }
 
 /// A facet a content type declares: its id and the words to show for it.

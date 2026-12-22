@@ -36,9 +36,13 @@ List<String> factsOf(Item item, List<FacetValue> values, ItemKindInfo? kind) {
   if (sequence != null && sequence.count > 0) {
     facts.add('${sequence.count} ${sequence.unit}${sequence.count == 1 ? '' : 's'}');
   }
+  final rating = values.where((v) => v.facet == 'rating' && v.value is num).map((v) => v.value! as num).firstOrNull;
+  if (rating != null && rating > 0) facts.add(strings.rated(rating.toStringAsFixed(1)));
+  final age = valueOf('age_rating');
+  if (age.isNotEmpty && age.length <= 12) facts.add(age);
   for (final facet in kind?.detail ?? const <String>[]) {
     if (facts.length >= 5) break;
-    if (const {'year', 'title', 'summary'}.contains(facet)) continue;
+    if (const {'year', 'title', 'summary', 'rating', 'age_rating'}.contains(facet)) continue;
     final v = valueOf(facet);
     if (v.isNotEmpty && v.length <= 40) facts.add(v);
   }
@@ -89,6 +93,9 @@ class _ItemPageState extends State<ItemPage> {
   /// The node's targets that play the item; `null` until it answers.
   List<Offer>? _offers;
 
+  /// What the node's lookups found the item may be; `null` until it answers, or when it cannot say.
+  ItemMatches? _matches;
+
   @override
   void initState() {
     super.initState();
@@ -106,6 +113,7 @@ class _ItemPageState extends State<ItemPage> {
             if (mounted) setState(() => _offers = const []);
           },
         );
+    unawaited(_loadMatches());
     try {
       final detail = await widget.api.item(widget.item.ref);
       if (!mounted) return;
@@ -113,6 +121,29 @@ class _ItemPageState extends State<ItemPage> {
       if (detail.parts.isNotEmpty || widget.item.shape.structure == 'container') await _loadParts();
     } on ApiRefusal catch (e) {
       if (e.unauthorized) rethrow;
+    }
+  }
+
+  Future<void> _loadMatches() async {
+    try {
+      final matches = await widget.api.matches(widget.item.ref);
+      if (mounted) setState(() => _matches = matches);
+    } on ApiRefusal {
+      if (mounted) setState(() => _matches = null);
+    }
+  }
+
+  /// Sends the person's choice, then reads the item and its matches again: a choice may change its title and pictures.
+  Future<void> _choose(ItemMatch match, {String? key, bool none = false, bool again = false}) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await widget.api.chooseMatch(widget.item.ref, provider: match.provider, key: key, none: none, again: again);
+      messenger.showSnackBar(SnackBar(content: Text(again ? strings.matchAgain : strings.matchChosen)));
+      final detail = await widget.api.item(widget.item.ref);
+      if (mounted) setState(() => _detail = detail);
+      await _loadMatches();
+    } on ApiRefusal catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text(e.status == 403 ? strings.notAllowed : '$e')));
     }
   }
 
@@ -218,6 +249,13 @@ class _ItemPageState extends State<ItemPage> {
     final aspect = cardAspect(kind?.card);
     final posterWidth = compact ? 112.0 : (layout == LayoutClass.medium ? 160.0 : 200.0);
     final summary = values.where((v) => v.facet == 'summary').map((v) => v.shown).firstOrNull ?? '';
+    final people = detail?.people ?? const <Credit>[];
+    final notices = detail?.notices ?? const <String>[];
+    final matches = _matches;
+    final choices = [
+      for (final m in matches?.matches ?? const <ItemMatch>[])
+        if (m.pending && m.candidates.isNotEmpty) m,
+    ];
     final container = item.shape.structure == 'container';
     final pad = compact ? 16.0 : 40.0;
     final offers = _offers;
@@ -434,6 +472,31 @@ class _ItemPageState extends State<ItemPage> {
               ),
             ),
           ],
+          if (people.isNotEmpty) ...[
+            _heading(strings.people, pad, theme),
+            SliverToBoxAdapter(
+              child: PeopleStrip(people: people, padding: pad),
+            ),
+            const SliverToBoxAdapter(child: SizedBox(height: 16)),
+          ],
+          if (choices.isNotEmpty) ...[
+            _heading(strings.isThis, pad, theme),
+            for (final match in choices)
+              SliverPadding(
+                padding: EdgeInsets.symmetric(horizontal: pad),
+                sliver: SliverToBoxAdapter(
+                  child: MatchChooser(
+                    item: item,
+                    match: match,
+                    api: widget.api,
+                    mayChoose: matches?.mayChoose ?? false,
+                    onChoose: (key) => _choose(match, key: key),
+                    onNone: () => _choose(match, none: true),
+                  ),
+                ),
+              ),
+            const SliverToBoxAdapter(child: SizedBox(height: 16)),
+          ],
           if (values.isNotEmpty) ...[
             _heading(strings.details, pad, theme),
             SliverPadding(
@@ -443,6 +506,25 @@ class _ItemPageState extends State<ItemPage> {
               ),
             ),
           ],
+          if (matches != null && matches.mayChoose)
+            for (final match in matches.matches.where((m) => !m.pending))
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(pad, 8, pad, 0),
+                sliver: SliverToBoxAdapter(
+                  child: MatchLine(match: match, onAgain: () => _choose(match, again: true)),
+                ),
+              ),
+          if (notices.isNotEmpty)
+            SliverPadding(
+              padding: EdgeInsets.fromLTRB(pad, 16, pad, 0),
+              sliver: SliverToBoxAdapter(
+                child: Text(
+                  notices.join('\n'),
+                  key: const ValueKey('item-notices'),
+                  style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+                ),
+              ),
+            ),
           SliverToBoxAdapter(child: SizedBox(height: 32 + MediaQuery.paddingOf(context).bottom)),
         ],
       ),
@@ -453,6 +535,180 @@ class _ItemPageState extends State<ItemPage> {
     padding: EdgeInsets.fromLTRB(pad, 8, pad, 10),
     sliver: SliverToBoxAdapter(child: Text(text, style: theme.textTheme.titleLarge)),
   );
+}
+
+/// The people an item's metadata names, as a strip: each name over what they did or whom they played.
+class PeopleStrip extends StatelessWidget {
+  const PeopleStrip({super.key, required this.people, this.padding = 16});
+
+  final List<Credit> people;
+  final double padding;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return SizedBox(
+      height: 96,
+      child: ListView.separated(
+        key: const ValueKey('item-people'),
+        scrollDirection: Axis.horizontal,
+        padding: EdgeInsets.symmetric(horizontal: padding),
+        itemCount: people.length,
+        separatorBuilder: (_, _) => const SizedBox(width: 10),
+        itemBuilder: (context, i) {
+          final p = people[i];
+          final initials = p.name.split(' ').where((w) => w.isNotEmpty).take(2).map((w) => w[0].toUpperCase()).join();
+          return SizedBox(
+            width: 132,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                CircleAvatar(
+                  radius: 20,
+                  backgroundColor: scheme.secondaryContainer,
+                  child: Text(initials, style: theme.textTheme.labelLarge),
+                ),
+                const SizedBox(height: 6),
+                Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.bodyMedium),
+                Text(
+                  p.character ?? strings.creditRole(p.role),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// A lookup's candidates for an item a person has to choose for: each with its picture, title, year and how sure the
+/// lookup is, to pick one, or none of them. Without the right to change metadata they are shown, not offered.
+class MatchChooser extends StatelessWidget {
+  const MatchChooser({
+    super.key,
+    required this.item,
+    required this.match,
+    required this.api,
+    required this.mayChoose,
+    required this.onChoose,
+    required this.onNone,
+  });
+
+  final Item item;
+  final ItemMatch match;
+  final AreytoApi api;
+  final bool mayChoose;
+  final ValueChanged<String> onChoose;
+  final VoidCallback onNone;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final muted = theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant);
+    final ratio = MediaQuery.maybeDevicePixelRatioOf(context) ?? 1;
+    return Column(
+      key: ValueKey('match:${match.provider}'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(strings.foundBy(match.provider), style: muted),
+        const SizedBox(height: 8),
+        SizedBox(
+          height: 264,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: match.candidates.length,
+            separatorBuilder: (_, _) => const SizedBox(width: 12),
+            itemBuilder: (context, i) {
+              final c = match.candidates[i];
+              return SizedBox(
+                width: 112,
+                child: InkWell(
+                  key: ValueKey('candidate:${match.provider}:$i'),
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: mayChoose ? () => onChoose(c.key) : null,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      AspectRatio(
+                        aspectRatio: 2 / 3,
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(8),
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              KindTile(item: item, iconSize: 24),
+                              if (c.pictured)
+                                Image.network(
+                                  api.candidatePictureUrl(item.ref, match.provider, i, edge: artEdgeFor(168 * ratio)),
+                                  headers: api.headers,
+                                  fit: BoxFit.cover,
+                                  errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(c.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: theme.textTheme.bodyMedium),
+                      Text([if (c.year != null) '${c.year}', strings.sure(c.confidence)].join('  ·  '), style: muted),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+        if (mayChoose)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: TextButton(
+              key: ValueKey('match-none:${match.provider}'),
+              onPressed: onNone,
+              child: Text(strings.noneOfThese),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// A lookup's answer in one line, for a person who may change it: what it was matched to (or that it was declined),
+/// and a search again.
+class MatchLine extends StatelessWidget {
+  const MatchLine({super.key, required this.match, required this.onAgain});
+
+  final ItemMatch match;
+  final VoidCallback onAgain;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final muted = theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant);
+    final chosen = match.chosen;
+    final said = switch (match.state) {
+      'linked' => strings.matchedAs(match.provider, chosen == null ? match.key : chosen.title, chosen?.year),
+      'declined' => strings.matchDeclined(match.provider),
+      _ => strings.matchSearching(match.provider),
+    };
+    return Row(
+      key: ValueKey('match-line:${match.provider}'),
+      children: [
+        Expanded(child: Text(said, style: muted)),
+        if (match.state != 'search')
+          TextButton(
+            key: ValueKey('match-again:${match.provider}'),
+            onPressed: onAgain,
+            child: Text(strings.searchAgain),
+          ),
+      ],
+    );
+  }
 }
 
 /// An overview, a few lines until tapped.

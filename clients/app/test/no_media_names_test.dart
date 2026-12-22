@@ -6,6 +6,9 @@ import 'package:flutter_test/flutter_test.dart';
 /// appear in the app's own code.
 const List<String> mediaNames = ['movie', 'episode', 'album', 'photo', 'pcap', 'comic'];
 
+/// Nor does it know where metadata comes from: the node names its providers.
+const List<String> serviceNames = ['emby', 'jellyfin', 'tmdb', 'themoviedb', 'tvdb', 'imdb', 'musicbrainz'];
+
 /// The files under [root] naming one of [names], case ignored, as `path: word` lines.
 List<String> naming(Directory root, List<String> names) {
   final hits = <String>[];
@@ -22,6 +25,10 @@ List<String> naming(Directory root, List<String> names) {
 void main() {
   test('lib/ names no type of content', () {
     expect(naming(Directory('lib'), mediaNames), isEmpty);
+  });
+
+  test('lib/ names no service metadata comes from', () {
+    expect(naming(Directory('lib'), serviceNames), isEmpty);
   });
 
   test('the check sees a name where one is written', () {
