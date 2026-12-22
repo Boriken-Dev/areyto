@@ -16,13 +16,14 @@ use coqui_access::{
     AccountPut, Accounts as _, Attempt, Authenticator as _, Limit, Lookup, Verdict,
 };
 use coqui_access_kit::RecordLimits;
+use coqui_access_kit::db::{AccessTables, DbTable};
 use coqui_access_kit::table::{SourceError, Table};
 use coqui_access_mtls::{
     DEFAULT_MAX_PINS, DEFAULT_MAX_RECORDS, MtlsAccounts, PeerRecord, Pin, Unaccepted,
 };
 use coqui_peer_tls::{Digest, PeerId};
 
-use super::{Access, AccessError, CatalogTable, Shared, Who, kinds, provider_error};
+use super::{Access, AccessError, Who, kinds, provider_error};
 use crate::caller::Presented;
 
 /// How long a certificate nobody pinned stays on the waiting list, in seconds: a week.
@@ -34,8 +35,8 @@ const FIELD: u32 = 1024;
 /// The certificate provider and the two tables it keeps in the catalog.
 pub(super) struct Certificates {
     accounts: MtlsAccounts,
-    table: Arc<CatalogTable<PeerRecord>>,
-    waiting: Arc<CatalogTable<Unaccepted>>,
+    table: DbTable<PeerRecord>,
+    waiting: DbTable<Unaccepted>,
 }
 
 /// What a certificate says of who presented it.
@@ -123,12 +124,12 @@ fn now() -> i64 {
 }
 
 impl Certificates {
-    pub(super) fn open(store: &Shared) -> Result<Certificates, AccessError> {
-        let table = Arc::new(CatalogTable::new(store, kinds::CERTIFICATE, &[]));
-        let waiting = Arc::new(CatalogTable::new(store, kinds::CERTIFICATE_WAITING, &[]));
+    pub(super) fn open(tables: &AccessTables) -> Result<Certificates, AccessError> {
+        let table = tables.table::<PeerRecord>(kinds::CERTIFICATE);
+        let waiting = tables.table::<Unaccepted>(kinds::CERTIFICATE_WAITING);
         let accounts = MtlsAccounts::builder()
-            .table(Arc::clone(&table) as Arc<dyn Table<PeerRecord>>)
-            .waiting(Arc::clone(&waiting) as Arc<dyn Table<Unaccepted>>)
+            .table(Arc::new(table.clone()) as Arc<dyn Table<PeerRecord>>)
+            .waiting(Arc::new(waiting.clone()) as Arc<dyn Table<Unaccepted>>)
             .record_limits(limits())
             .build()
             .map_err(|e| table_error(&e))?;

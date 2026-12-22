@@ -11,11 +11,14 @@ use core::net::IpAddr;
 use std::path::PathBuf;
 use std::sync::Barrier;
 
-use areyto_api::guatiao::Value;
-use areyto_core::store::AccessChange;
+use areyto_api::guatiao::{FromValue, Schema, ToValue};
 use areyto_core::{DbStore, Settings};
 use areyto_server::access::{Access, Grant, Judged, PinError, Who, kinds, rights};
 use areyto_server::caller::Presented;
+use coqui_access_key::KeyRecord;
+use coqui_access_kit::table::{Keyed, Table};
+use coqui_access_mtls::PeerRecord;
+use coqui_access_password::AccountRecord;
 use coqui_db::testing::TestSchema;
 use coqui_peer_tls::{CertificateFields, Identity};
 
@@ -64,6 +67,20 @@ impl Catalog {
 impl Drop for Catalog {
     fn drop(&mut self) {
         self.remove();
+    }
+}
+
+/// A record of no provider's shape, under a name.
+#[derive(Debug, Clone, ToValue, FromValue, Schema)]
+#[map(crate = ::areyto_api::guatiao)]
+struct Foreign {
+    name: String,
+    note: String,
+}
+
+impl Keyed for Foreign {
+    fn key(&self) -> std::borrow::Cow<'_, str> {
+        std::borrow::Cow::Borrowed(&self.name)
     }
 }
 
@@ -486,29 +503,47 @@ fn nothing_shown_holds_a_key_or_a_password() {
     let debug = format!("{access:?}");
     drop(access);
 
-    let mut store = catalog.open();
-    for kind in [kinds::KEY, kinds::PASSWORD] {
-        let kept = format!("{:?}", store.access_records(kind).expect("kept"));
-        assert!(!kept.contains(&key) && !kept.contains(password), "{kind}");
-    }
+    let people = catalog.open().into_people();
+    let keys = people.tables().table::<KeyRecord>(kinds::KEY).load();
+    let accounts = people
+        .tables()
+        .table::<AccountRecord>(kinds::PASSWORD)
+        .load();
+    let kept = format!(
+        "{:?} {:?}",
+        keys.expect("kept")
+            .records
+            .iter()
+            .map(ToValue::to_value)
+            .collect::<Vec<_>>(),
+        accounts
+            .expect("kept")
+            .records
+            .iter()
+            .map(ToValue::to_value)
+            .collect::<Vec<_>>()
+    );
+    assert!(!kept.contains(&key) && !kept.contains(password), "{kept}");
 
     // A record that does not read, holding what it should not.
-    store
-        .update_access(&[kinds::KEY], |_| {
-            Ok::<_, areyto_core::Error>((
-                vec![AccessChange::Put {
-                    kind: kinds::KEY.to_owned(),
-                    key: "broken".to_owned(),
-                    record: Value::from(format!("{key} {password}").as_str()),
-                }],
-                (),
-            ))
+    people
+        .tables()
+        .table::<Foreign>(kinds::KEY)
+        .put(Foreign {
+            name: "broken".to_owned(),
+            note: format!("{key} {password}"),
         })
         .expect("written");
+    let access = Access::open(catalog.open(), None).expect("opened beside it");
     errors.push(
-        Access::open(catalog.open(), None)
-            .and_then(|access| access.by_key(&key).map(drop))
-            .expect_err("a broken record is refused"),
+        access
+            .by_name("broken")
+            .expect_err("a broken record is not known to be nobody"),
+    );
+    errors.push(
+        access
+            .add_password("broken", password, &[])
+            .expect_err("its name is held"),
     );
 
     assert!(
@@ -595,11 +630,9 @@ fn an_account_made_again_inherits_no_certificate() {
         .expect("an account");
     let shown = certificate();
     access.pin("ana", &shown.fingerprint()).expect("pinned");
-    let kept = catalog
-        .open()
-        .access_records(kinds::CERTIFICATE)
-        .expect("the records")
-        .records;
+    let people = catalog.open().into_people();
+    let pins = people.tables().table::<PeerRecord>(kinds::CERTIFICATE);
+    let kept = pins.load().expect("the records").records;
     assert_eq!(kept.len(), 1);
 
     assert!(access.remove("ana").expect("removed"));
@@ -612,19 +645,7 @@ fn an_account_made_again_inherits_no_certificate() {
         .add_password("ana", "another phrase", &[])
         .expect("an account");
     // A pin left behind, as by a process stopped between the two removals.
-    catalog
-        .open()
-        .update_access(&[kinds::CERTIFICATE], |_| {
-            Ok::<_, areyto_core::Error>((
-                vec![AccessChange::Put {
-                    kind: kinds::CERTIFICATE.to_owned(),
-                    key: "ana".to_owned(),
-                    record: kept[0].record.clone(),
-                }],
-                (),
-            ))
-        })
-        .expect("written");
+    pins.put(kept[0].clone()).expect("written");
     assert_eq!(access.pins(None).expect("the pins").len(), 1);
     assert_eq!(access.by_certificate(&shown, None), Ok(Judged::Unpinned));
 
@@ -712,4 +733,42 @@ fn a_certificate_outside_its_dates_is_refused_even_when_pinned() {
         assert_eq!(access.by_certificate(&shown, None), Ok(Judged::Expired));
     }
     assert_eq!(access.waiting().expect("the list"), []);
+}
+
+#[test]
+fn an_account_made_again_under_an_old_name_holds_nothing_of_the_old_one() {
+    let catalog = Catalog::new("made-again");
+    let access = catalog.access();
+    let key = access.add_key("ana", &["staff"]).expect("a key");
+    let old = access.by_key(&key).expect("read").expect("signs in");
+    access
+        .grant("account:ana", &[rights::MANAGE])
+        .expect("granted");
+    access
+        .grant(&format!("person:{}", old.person), &[rights::DOWNLOAD])
+        .expect("granted");
+    let shown = certificate();
+    access.pin("ana", &shown.fingerprint()).expect("pinned");
+
+    assert!(access.remove("ana").expect("removed"));
+    assert_eq!(access.by_key(&key), Ok(None), "its key goes");
+    access
+        .add_password("ana", "a long phrase", &[])
+        .expect("the name is free again");
+    let again = access
+        .by_password("ana", "a long phrase")
+        .expect("read")
+        .expect("signs in");
+    assert_ne!(again.person, old.person);
+    assert_eq!(access.rights(&again), Vec::<String>::new());
+    assert_eq!(access.pins(None).expect("the pins"), []);
+    assert_eq!(access.by_certificate(&shown, None), Ok(Judged::Unpinned));
+    assert_eq!(
+        access
+            .grants()
+            .iter()
+            .map(|grant| grant.subject.as_str())
+            .collect::<Vec<_>>(),
+        ["group:admin"]
+    );
 }

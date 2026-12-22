@@ -5,10 +5,10 @@ so the crate can be used without reading its source. It ships inside the package
 documentation lives with the source at <https://github.com/Boriken-Dev/areyto>.
 
 No features: every database coqui-db supports is built, and the catalog's location says which one holds it. MSRV: Rust
-1.100. Depends on `areyto-api`, `coqui-db` (pinned by commit, with `records` and `databases`), `sha2` 0.10, and
-`unicode-normalization` and `unicode-properties` 0.1 (the text fold). The core writes no SQL and names no database.
+1.100. Depends on `areyto-api`, `coqui-db` (pinned by commit, with `records` and `databases`), `coqui-access-kit` (its `db`:
+the people's tables), `sha2` 0.10, and `unicode-normalization` and `unicode-properties` 0.1 (the text fold). The core writes no SQL and names no database.
 
-Imports: the root re-exports `Item`, `PartOf`, `DbStore`, `Store`, `EntryRow`, `EventRow`, `QueryResult`, `FacetCount`,
+Imports: the root re-exports `Item`, `PartOf`, `DbStore`, `People`, `Store`, `EntryRow`, `EventRow`, `QueryResult`, `FacetCount`,
 `LayerWrite`, `RecordTable`, `Declared`, and defines
 `Error`, `Result` and `Settings`. Public modules: `access`, `collections`, `entities`, `facets`, `geocode`, `hash`, `icon`, `jobs`,
 `lease`, `library`, `lookup`, `merge`, `model`, `nodes`, `pair`, `parts`, `places`, `playlists`, `profile`, `query` (with `query::text`), `records`, `registry`,
@@ -165,9 +165,10 @@ pub trait Store: Send {
   the database's clock in ms. `finish` writes the job as given, keeps its `node` and clears `lease_until`, only while `node` holds it.
   `hold_lease` renews for its holder and, with `take`, takes a free or lapsed lease.
 - Waits on a lock are coqui-db's defaults (30 s for a busy file, 15 s for a lock), opening included. The records are
-  version 10 under `areyto-catalog` (version 8 keeps the events as records, copied from the table an older catalog
+  version 11 under `areyto-catalog` (version 8 keeps the events as records, copied from the table an older catalog
   kept them in; version 9 adds `items.art`, empty for every item kept before; version 10 adds `jobs.not_before`,
-  `jobs.needs_service`, `nodes.services`, `links.version`, `links.candidates` and `artwork.art_edge`), and version 4 is the oldest this build opens: a catalog older than that, or one holding the
+  `jobs.needs_service`, `nodes.services`, `links.version`, `links.candidates` and `artwork.art_edge`; version 11 adds
+  `access_records.account` and its index, empty for every record kept before), and version 4 is the oldest this build opens: a catalog older than that, or one holding the
   catalog's tables with no version recorded, is refused as it opens (`Error::Invalid`, saying to open it once with an
   areyto build of main at commit 03c5d7e, the last that upgrades it, then with this one) and left as it was. A newer
   build's catalog is `Error::Database` (`SchemaNewer`). A catalog an older build opened keeps its `catalog_version`
@@ -210,33 +211,19 @@ pub trait Store: Send {
   the database announces to listeners, so several processes may share the catalog. `listen(channels) ->
   Result<Listener>` is coqui-db's: `Unsupported` where `listens()` is false; a channel is the whole database's, so
   other schemas' ids are heard too. `add_setting` inserts only when absent: of connections adding one at once, exactly one wins.
-- People's records, for a server's keys, accounts and grants (inherent on `DbStore`; the core never reads them):
-  Guatiao values kept by kind and key (`access_records(kind, key, record)`, the record one column in the wire
-  encoding), and a revision per kind (`access_revisions`) that starts at 0, grows by one with each write transaction
-  that alters the kind, and never goes back.
+- People's records, for a server's keys, accounts and grants: coqui-access-kit's two tables (`coqui_access_kit::db`,
+  `access_records` and `access_revisions` under their default names), declared in the catalog's own schema so every
+  connection makes and steps them; the core never reads them.
 
   ```rust
-  pub struct AccessRecord { pub key: String, pub record: Value }
-  pub struct AccessRecords { pub kind: String, pub revision: u64, pub records: Vec<AccessRecord> }   // by key
-  pub enum AccessChange { Put { kind: String, key: String, record: Value }, Remove { kind: String, key: String } }
-  impl DbStore {
-      pub fn access_records(&self, kind: &str) -> Result<AccessRecords>;     // one read transaction
-      pub fn access_revision(&self, kind: &str) -> Result<u64>;             // 0 when never written
-      pub fn access_record(&self, kind: &str, key: &str) -> Result<Option<Value>>;
-      pub fn update_access<R, E: From<Error>>(&mut self, kinds: &[&str],
-          decide: impl FnOnce(&[AccessRecords]) -> core::result::Result<(Vec<AccessChange>, R), E>)
-          -> core::result::Result<R, E>;
-  }
+  impl DbStore { pub fn into_people(self) -> People; }
+  pub struct People;   // Send + Sync; Debug names the tables
+  impl People { pub fn tables(&self) -> &coqui_access_kit::db::AccessTables; }
   ```
 
-  `update_access` is one write transaction: it first makes each kind's revision row if missing, which holds the
-  revisions table until the transaction ends (a write holds its table, or the whole database where it must), so updates of any kinds queue there; then it reads every kind in `kinds` (in that order, for
-  `decide`), writes the changes and moves the revision of each kind a change altered. No other `update_access` runs
-  between the read and the write, so an insert when absent, or a key unique across several kinds, holds across
-  connections and processes. A put of the record already there or a removal of nothing alters nothing. An `Err` from
-  `decide` writes nothing; a change to a kind not in `kinds` is `Error::Invalid`, and so is a transaction the
-  database ran again after `decide` answered (records rerun one the database ends for a deadlock, which these writes,
-  always in one order, do not meet). The types are in `store`.
+  `into_people` gives this connection's pool over to the kit's tables, so a scan or a drawing on the catalog's other
+  connections never holds a sign-in up. Keep the `People` for as long as any table taken from it is used: a test's
+  schema it holds outlives the connection. Kinds, columns, revisions and `remove_account` are the kit's.
 - `DbStore::open(location: Location, settings) -> Result<DbStore>` opens the catalog in the database `location` names
   (`coqui_db::Location`, re-exported as `store::Location`: `Location::file(path)`, `Location::memory()`, or
   `Location::parse(text)` for any other it can name); `DbStore::open_with_password(location, password:

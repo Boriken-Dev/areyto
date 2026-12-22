@@ -2,31 +2,31 @@
 //! they hold through catalog-wide grants.
 //!
 //! Keys, password accounts and pinned certificates are coqui-access providers used as libraries, their records kept in
-//! the catalog (one kind each, [`kinds`]); an LDAP directory's accounts are the directory's
-//! ([`Access::with_directory`]). An account is one name, whichever holds it: a directory account whose name a key or a
-//! password account here has is refused. Grants come from `[access] grants` in areyto.cfg, else
-//! from the catalog, and are evaluated as one deny-overrides ACL. Every process on a catalog sees
-//! the others' changes. Nothing here shows a key, a password or a hash.
+//! the catalog through coqui-access-kit's tables (`coqui_access_kit::db`, one kind each, [`kinds`]) on a connection of
+//! their own; an LDAP directory's accounts are the directory's ([`Access::with_directory`]). An account is one name,
+//! whichever holds it: a directory account whose name a key or a password account here has is refused. Grants come
+//! from `[access] grants` in areyto.cfg, else from the catalog, and are evaluated as one deny-overrides ACL. Every
+//! process on a catalog sees the others' changes. Nothing here shows a key, a password or a hash.
 
 extern crate alloc;
 
+use alloc::borrow::Cow;
 use alloc::sync::Arc;
-use core::cell::RefCell;
 use core::fmt;
-use core::marker::PhantomData;
-use std::sync::{Mutex, MutexGuard, PoisonError, RwLock};
+use std::sync::{PoisonError, RwLock};
 
 use areyto_api::guatiao::{FromValue, Schema, ToValue};
-use areyto_core::store::{AccessChange, AccessRecords};
-use areyto_core::{DbStore, Settings};
+use areyto_core::{DbStore, People, Settings};
 use coqui_access::guatiao::Status;
 use coqui_access::guatiao::library::ProviderError;
 use coqui_access::{
-    AccountPut, Accounts, Attempt, Authenticator, Directory, Lookup, Person, Subject, Verdict,
+    AccountPut, Accounts, Attempt, Authenticator, Directory, Lookup, Person, PutIntent, Subject,
+    Verdict, error,
 };
 use coqui_access_acl::{Acl, Context, Entry, Mode, Options, Principal};
 use coqui_access_key::{KeyRecord, Keys};
-use coqui_access_kit::table::{Keyed, Revision, Snapshot, SourceError, Table, Update, UpdateOne};
+use coqui_access_kit::db::DbTable;
+use coqui_access_kit::table::{Keyed, Revision, SourceError, Table};
 use coqui_access_ldap::LdapAccounts;
 use coqui_access_password::{AccountRecord, PasswordAccounts};
 
@@ -108,8 +108,8 @@ pub mod rights {
     }
 }
 
-/// The kinds of record kept in the catalog's people's records
-/// ([`DbStore::access_records`](areyto_core::DbStore::access_records)).
+/// The kinds of record kept in the catalog's people's records (`coqui_access_kit::db`, through
+/// [`DbStore::into_people`](areyto_core::DbStore::into_people)).
 pub mod kinds {
     /// Bearer keys (`coqui_access_key::KeyRecord`), by account name.
     pub const KEY: &str = "key";
@@ -145,6 +145,21 @@ pub struct Grant {
     pub rights: Vec<String>,
 }
 
+impl Keyed for Grant {
+    fn key(&self) -> Cow<'_, str> {
+        Cow::Borrowed(&self.subject)
+    }
+
+    /// The account a `person:` or `account:` grant names, so it goes with the account; a group's and `any` are
+    /// nobody's.
+    fn account(&self) -> Option<Cow<'_, str>> {
+        self.subject
+            .strip_prefix("person:")
+            .or_else(|| self.subject.strip_prefix("account:"))
+            .map(Cow::Borrowed)
+    }
+}
+
 /// Why people or grants could not be read or changed. Never holds a key, a password or a hash.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccessError(pub String);
@@ -157,18 +172,18 @@ impl fmt::Display for AccessError {
 
 impl core::error::Error for AccessError {}
 
-/// The catalog connection the tables and grants share: [`Access`] is used from many threads.
-type Shared = Arc<Mutex<DbStore>>;
-
 /// Bearer keys, password accounts, a directory's accounts, pinned certificates and catalog-wide grants.
 pub struct Access {
     keys: Keys,
     passwords: PasswordAccounts,
-    key_table: Arc<CatalogTable<KeyRecord>>,
-    password_table: Arc<CatalogTable<AccountRecord>>,
+    key_table: DbTable<KeyRecord>,
+    password_table: DbTable<AccountRecord>,
     certificates: certificates::Certificates,
     directory: Option<LdapAccounts>,
+    grant_table: DbTable<Grant>,
     grants: Grants,
+    // Last: every table above holds its connection, which this keeps open.
+    people: People,
 }
 
 /// Where the grants come from.
@@ -176,10 +191,7 @@ enum Grants {
     /// `[access] grants`, compiled once.
     Configured(Arc<Compiled>),
     /// The catalog's, compiled again when their revision moves.
-    Catalog {
-        store: Shared,
-        compiled: RwLock<Option<(u64, Arc<Compiled>)>>,
-    },
+    Catalog(RwLock<Option<(Revision, Arc<Compiled>)>>),
 }
 
 /// The grants as given and as the ACL they compile to.
@@ -197,52 +209,40 @@ impl fmt::Debug for Access {
     }
 }
 
-/// What this thread is doing to an account through a provider's `put`, which makes the account when it is missing
-/// and replaces it when it is there: the table holds the put to the intent inside its transaction.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Intent {
-    /// A new account: refused when any kind holds the name.
-    Make,
-    /// Another secret for an account there is: refused when this kind does not hold the name.
-    Rotate,
-}
-
-thread_local! {
-    /// The account this thread is changing, the intent, and whether a table refused it.
-    static CHANGING: RefCell<Option<(String, Intent, bool)>> = const { RefCell::new(None) };
-}
-
 impl Access {
-    /// Keys, password accounts and grants in the catalog `store` is connected to, through that connection alone.
-    /// `configured` is `[access] grants` from areyto.cfg: when given, the grants are those and cannot be changed
-    /// here; else they are the catalog's, which start, once per catalog, with `group:admin` → `full`.
+    /// Keys, password accounts and grants in the catalog `store` is connected to, through that connection alone
+    /// ([`DbStore::into_people`]). `configured` is `[access] grants` from areyto.cfg: when given, the grants are those
+    /// and cannot be changed here; else they are the catalog's, which start, once per catalog, with `group:admin` →
+    /// `full`.
     ///
     /// # Errors
     ///
     /// When the records cannot be read or hold what is not valid, or `configured` names an unknown right or subject.
     pub fn open(store: DbStore, configured: Option<&[Grant]>) -> Result<Access, AccessError> {
-        let store: Shared = Arc::new(Mutex::new(store));
-        let key_table = Arc::new(CatalogTable::new(&store, kinds::KEY, &[kinds::PASSWORD]));
-        let keys_table: Arc<dyn Table<KeyRecord>> = Arc::clone(&key_table) as _;
+        let people = store.into_people();
+        let tables = people.tables();
+        // One name is one account across keys and passwords.
+        let key_table = tables
+            .table::<KeyRecord>(kinds::KEY)
+            .apart_from(&[kinds::PASSWORD]);
         let keys = Keys::builder()
-            .table(keys_table)
+            .table(Arc::new(key_table.clone()))
             .build()
             .map_err(|reason| AccessError(format!("bearer keys: {reason}")))?;
-        let password_table = Arc::new(CatalogTable::new(&store, kinds::PASSWORD, &[kinds::KEY]));
-        let passwords_table: Arc<dyn Table<AccountRecord>> = Arc::clone(&password_table) as _;
+        let password_table = tables
+            .table::<AccountRecord>(kinds::PASSWORD)
+            .apart_from(&[kinds::KEY]);
         let passwords = PasswordAccounts::builder()
-            .table(passwords_table)
+            .table(Arc::new(password_table.clone()))
             .build()
             .map_err(|reason| AccessError(format!("password accounts: {reason}")))?;
-        let certificates = certificates::Certificates::open(&store)?;
+        let certificates = certificates::Certificates::open(tables)?;
+        let grant_table = tables.table::<Grant>(kinds::GRANT);
         let grants = match configured {
             Some(list) => Grants::Configured(Arc::new(Compiled::compile(list.to_vec())?)),
             None => {
-                seed_grants(&store)?;
-                Grants::Catalog {
-                    store,
-                    compiled: RwLock::new(None),
-                }
+                seed_grants(&grant_table)?;
+                Grants::Catalog(RwLock::new(None))
             }
         };
         Ok(Access {
@@ -252,7 +252,9 @@ impl Access {
             password_table,
             certificates,
             directory: None,
+            grant_table,
             grants,
+            people,
         })
     }
 
@@ -280,14 +282,15 @@ impl Access {
     /// When `name` is taken by a key or a password account, here or in another process on the catalog, or the key
     /// cannot be kept.
     pub fn add_key(&self, name: &str, groups: &[&str]) -> Result<String, AccessError> {
-        let outcome = making(name, || {
-            self.keys.put(AccountPut {
+        let outcome = self
+            .keys
+            .put(AccountPut {
                 name: name.to_owned(),
                 groups: Some(owned(groups)),
+                intent: Some(PutIntent::Create),
                 ..AccountPut::default()
             })
-        })?
-        .map_err(|error| provider_error("bearer keys", &error))?;
+            .map_err(|error| made(name, "bearer keys", &error))?;
         outcome
             .secret
             .ok_or_else(|| AccessError("bearer keys: no key was made".to_owned()))
@@ -305,55 +308,61 @@ impl Access {
         password: &str,
         groups: &[&str],
     ) -> Result<(), AccessError> {
-        making(name, || {
-            self.passwords.put(AccountPut {
+        self.passwords
+            .put(AccountPut {
                 name: name.to_owned(),
                 secret: Some(password.to_owned()),
                 groups: Some(owned(groups)),
+                intent: Some(PutIntent::Create),
                 ..AccountPut::default()
             })
-        })?
-        .map(drop)
-        .map_err(|error| provider_error("password accounts", &error))
+            .map(drop)
+            .map_err(|error| made(name, "password accounts", &error))
     }
 
-    /// Removes the account `name`, a key's or a password account's, and the certificates pinned to it; whether there
-    /// was one. Every process on the catalog refuses it from its next sign-in.
+    /// Removes the account `name`, a key's or a password account's, with everything of it: its key or password, the
+    /// certificates pinned to it and the grants naming it; whether there was one. Every process on the catalog refuses
+    /// its sign-ins from their next request, and one made again under the name holds nothing of it.
     ///
     /// # Errors
     ///
     /// When the records cannot be changed.
     pub fn remove(&self, name: &str) -> Result<bool, AccessError> {
-        let key = self
-            .key_table
-            .remove(name)
-            .map_err(|reason| AccessError(format!("bearer keys: {reason}")))?;
-        let password = self
-            .password_table
-            .remove(name)
-            .map_err(|reason| AccessError(format!("password accounts: {reason}")))?;
-        if key || password {
-            self.certificates.forget(name)?;
+        let key = held(&self.key_table, name, "bearer keys")?;
+        let password = held(&self.password_table, name, "password accounts")?;
+        match key.or(password) {
+            Some(id) => self.remove_account(name, &id).map(|()| true),
+            None => Ok(false),
         }
-        Ok(key || password)
     }
 
-    /// Removes the bearer key of the account `name`, and with it the account and its pinned certificates; whether it
-    /// had one. A password account of that name is left alone. Every process on the catalog refuses the key from its
-    /// next sign-in.
+    /// Removes the bearer key of the account `name`, and with it the account, as [`Access::remove`]; whether it had
+    /// one. A password account of that name is left alone. Every process on the catalog refuses the key from its next
+    /// sign-in.
     ///
     /// # Errors
     ///
     /// When the keys cannot be changed.
     pub fn remove_key(&self, name: &str) -> Result<bool, AccessError> {
-        match self.keys.remove(name.to_owned()) {
-            Ok(()) => {
-                self.certificates.forget(name)?;
-                Ok(true)
-            }
-            Err(error) if error.status == Status::GUATIAO_ERR_NOT_FOUND => Ok(false),
-            Err(error) => Err(provider_error("bearer keys", &error)),
+        match held(&self.key_table, name, "bearer keys")? {
+            Some(id) => self.remove_account(name, &id).map(|()| true),
+            None => Ok(false),
         }
+    }
+
+    /// Every record of the account `name` whose id is `id`, of every kind at once, then the grants naming it kept
+    /// before records said whose they are.
+    fn remove_account(&self, name: &str, id: &str) -> Result<(), AccessError> {
+        self.people
+            .tables()
+            .remove_account(&[name, id])
+            .map_err(|e| AccessError(format!("the accounts: {e}")))?;
+        for subject in [format!("account:{name}"), format!("person:{id}")] {
+            self.grant_table
+                .remove(&subject)
+                .map_err(|e| AccessError(format!("grants: {e}")))?;
+        }
+        Ok(())
     }
 
     /// Gives the account `name` a new bearer key, its id and groups kept; answers the key, once, or `None` when the
@@ -365,16 +374,14 @@ impl Access {
     /// When the keys cannot be read or changed.
     pub fn rotate_key(&self, name: &str) -> Result<Option<String>, AccessError> {
         // A put that says nothing but the name gives an account there is another key.
-        let (outcome, missing) = changing(name, Intent::Rotate, || {
-            self.keys.put(AccountPut {
-                name: name.to_owned(),
-                ..AccountPut::default()
-            })
-        });
-        if missing {
-            return Ok(None);
-        }
-        let outcome = outcome.map_err(|error| provider_error("bearer keys", &error))?;
+        let outcome = match self.keys.put(AccountPut {
+            name: name.to_owned(),
+            intent: Some(PutIntent::Change),
+            ..AccountPut::default()
+        }) {
+            Err(error) if error.status == Status::GUATIAO_ERR_NOT_FOUND => return Ok(None),
+            outcome => outcome.map_err(|error| provider_error("bearer keys", &error))?,
+        };
         outcome
             .secret
             .map(Some)
@@ -532,35 +539,45 @@ impl Access {
     pub fn grant(&self, subject: &str, rights: &[&str]) -> Result<(), AccessError> {
         let (subject, _) = parse_subject(subject)?;
         check_rights(rights.iter().copied())?;
-        let Grants::Catalog { store, .. } = &self.grants else {
+        if self.grants_configured() {
             return Err(AccessError(
                 "the grants are set by `[access] grants` in areyto.cfg; change them there"
                     .to_owned(),
             ));
-        };
-        lock(store).update_access(&[kinds::GRANT], |read| {
-            let mut list = decode_grants(&read[0])?;
-            let merged = match list.iter_mut().find(|grant| grant.subject == subject) {
-                Some(grant) => {
-                    for right in rights {
-                        if !grant.rights.iter().any(|held| held == right) {
-                            grant.rights.push((*right).to_owned());
+        }
+        let mut refused = None;
+        self.grant_table
+            .update(&mut |held| {
+                let mut list = held.to_vec();
+                let merged = match list.iter_mut().find(|grant| grant.subject == subject) {
+                    Some(grant) => {
+                        for right in rights {
+                            if !grant.rights.iter().any(|kept| kept == right) {
+                                grant.rights.push((*right).to_owned());
+                            }
                         }
+                        grant.clone()
                     }
-                    grant.clone()
+                    None => {
+                        let grant = Grant {
+                            subject: subject.clone(),
+                            rights: owned(rights),
+                        };
+                        list.push(grant.clone());
+                        grant
+                    }
+                };
+                if let Err(why) = Compiled::compile(list) {
+                    refused = Some(why);
+                    return Err(SourceError::invalid("the grants are refused"));
                 }
-                None => {
-                    let grant = Grant {
-                        subject: subject.clone(),
-                        rights: owned(rights),
-                    };
-                    list.push(grant.clone());
-                    grant
-                }
-            };
-            Compiled::compile(list)?;
-            Ok((vec![put_grant(&merged)?], ()))
-        })
+                Ok(Some(merged))
+            })
+            .map_err(|e| {
+                refused
+                    .take()
+                    .unwrap_or_else(|| AccessError(format!("grants: {e}")))
+            })
     }
 
     /// The grants: areyto.cfg's in its order, else the catalog's by subject. None when they cannot be read.
@@ -611,86 +628,86 @@ impl Access {
 
     /// The current grants: the catalog's are read again only when their revision moved.
     fn compiled(&self) -> Result<Arc<Compiled>, AccessError> {
-        let (store, compiled) = match &self.grants {
+        let compiled = match &self.grants {
             Grants::Configured(compiled) => return Ok(Arc::clone(compiled)),
-            Grants::Catalog { store, compiled } => (store, compiled),
+            Grants::Catalog(compiled) => compiled,
         };
-        let store = lock(store);
-        let revision = store
-            .access_revision(kinds::GRANT)
-            .map_err(|e| AccessError(format!("grants: {e}")))?;
-        if let Some((at, kept)) = &*compiled.read().unwrap_or_else(PoisonError::into_inner)
-            && *at == revision
-        {
-            return Ok(Arc::clone(kept));
+        let unread = |e: SourceError| AccessError(format!("grants: {e}"));
+        let kept = compiled
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let read = match &kept {
+            Some((at, kept)) => match self.grant_table.changes_since(*at).map_err(unread)? {
+                None => return Ok(Arc::clone(kept)),
+                Some(read) => read,
+            },
+            None => self.grant_table.load().map_err(unread)?,
+        };
+        // A grant that cannot be read may be one that denies: none is judged without it.
+        if let Some(key) = read.unreadable.first() {
+            return Err(AccessError(format!("the grant of `{key}` cannot be read")));
         }
-        let read = store
-            .access_records(kinds::GRANT)
-            .map_err(|e| AccessError(format!("grants: {e}")))?;
-        drop(store);
-        let fresh = Arc::new(Compiled::compile(decode_grants(&read)?)?);
+        let fresh = Arc::new(Compiled::compile(read.records)?);
         *compiled.write().unwrap_or_else(PoisonError::into_inner) =
             Some((read.revision, Arc::clone(&fresh)));
         Ok(fresh)
     }
 }
 
-/// Runs `make` as the making of account `name`: a table that finds `name` taken, by any account of any kind,
-/// refuses it in the same transaction that would write it.
-fn making<R>(name: &str, make: impl FnOnce() -> R) -> Result<R, AccessError> {
-    let (made, taken) = changing(name, Intent::Make, make);
-    if taken {
-        return Err(AccessError(format!("the account name `{name}` is taken")));
-    }
-    Ok(made)
-}
-
-/// Runs `put` as `intent` on account `name`; whether a table refused it for that intent, in the transaction that
-/// would have written it.
-fn changing<R>(name: &str, intent: Intent, put: impl FnOnce() -> R) -> (R, bool) {
-    CHANGING.with(|changing| *changing.borrow_mut() = Some((name.to_owned(), intent, false)));
-    let done = put();
-    let refused = CHANGING
-        .with(|changing| changing.borrow_mut().take())
-        .is_some_and(|(_, _, refused)| refused);
-    (done, refused)
-}
-
 /// The first grant of a catalog, `group:admin` → `full`, written only while its grants were never written: of
 /// processes opening a fresh catalog at once, one writes it.
-fn seed_grants(store: &Shared) -> Result<(), AccessError> {
-    let first = Grant {
+fn seed_grants(table: &DbTable<Grant>) -> Result<(), AccessError> {
+    let unwritten = |e: SourceError| AccessError(format!("grants: {e}"));
+    if table.load().map_err(unwritten)?.revision != Revision::default() {
+        return Ok(());
+    }
+    match table.put_new(Grant {
         subject: "group:admin".to_owned(),
         rights: vec![rights::FULL.to_owned()],
-    };
-    lock(store).update_access(&[kinds::GRANT], |read| {
-        let changes = if read[0].revision == 0 {
-            vec![put_grant(&first)?]
-        } else {
-            Vec::new()
-        };
-        Ok((changes, ()))
-    })
+    }) {
+        Ok(()) | Err(SourceError::Taken) => Ok(()),
+        Err(e) => Err(unwritten(e)),
+    }
 }
 
-fn put_grant(grant: &Grant) -> Result<AccessChange, AccessError> {
-    Ok(AccessChange::Put {
-        kind: kinds::GRANT.to_owned(),
-        key: grant.subject.clone(),
-        record: grant
-            .to_value()
-            .map_err(|_| AccessError("a grant cannot be kept".to_owned()))?,
-    })
+/// The id of the account `name` in `table`: `None` when it holds no such account, the name itself for one held that
+/// cannot be read (its id is not known; its records are kept under the name).
+fn held<T>(table: &DbTable<T>, name: &str, what: &str) -> Result<Option<String>, AccessError>
+where
+    T: Identified + Keyed + ToValue + FromValue + Clone + Send,
+{
+    match table.get(name) {
+        Ok(found) => Ok(found.map(|record| record.id().to_owned())),
+        Err(SourceError::Unreadable) => Ok(Some(name.to_owned())),
+        Err(e) => Err(AccessError(format!("{what}: {e}"))),
+    }
 }
 
-fn decode_grants(read: &AccessRecords) -> Result<Vec<Grant>, AccessError> {
-    read.records
-        .iter()
-        .map(|kept| {
-            Grant::from_value(&kept.record)
-                .map_err(|_| AccessError(format!("the grant of `{}` is not valid", kept.key)))
-        })
-        .collect()
+/// A record of an account, by its id.
+trait Identified {
+    fn id(&self) -> &str;
+}
+
+impl Identified for KeyRecord {
+    fn id(&self) -> &str {
+        &self.id
+    }
+}
+
+impl Identified for AccountRecord {
+    fn id(&self) -> &str {
+        &self.id
+    }
+}
+
+/// A provider's refusal to make the account `name`, "taken" when another account holds it.
+fn made(name: &str, what: &str, error: &ProviderError) -> AccessError {
+    if error::is_taken(error) {
+        AccessError(format!("the account name `{name}` is taken"))
+    } else {
+        provider_error(what, error)
+    }
 }
 
 impl From<areyto_core::Error> for AccessError {
@@ -797,233 +814,4 @@ fn owned(names: &[&str]) -> Vec<String> {
 
 fn provider_error(what: &str, error: &ProviderError) -> AccessError {
     AccessError(format!("{what}: {error}"))
-}
-
-fn lock(store: &Shared) -> MutexGuard<'_, DbStore> {
-    store.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// A coqui-access table over one kind of the catalog's people's records, each a Guatiao value. Asking for changes
-/// reads the kind's revision alone; every change is one write transaction that reads the records it decides from
-/// under the catalog's lock, so it is atomic across every process on the catalog.
-struct CatalogTable<T> {
-    store: Shared,
-    kind: &'static str,
-    /// Kinds whose keys this kind's must not take: a name is one account across keys and passwords.
-    others: &'static [&'static str],
-    _records: PhantomData<fn() -> T>,
-}
-
-/// Why a table's change stopped: the catalog, or the table's own refusal.
-enum Stopped {
-    Store(areyto_core::Error),
-    Refused(SourceError),
-}
-
-impl From<areyto_core::Error> for Stopped {
-    fn from(e: areyto_core::Error) -> Stopped {
-        Stopped::Store(e)
-    }
-}
-
-impl From<SourceError> for Stopped {
-    fn from(e: SourceError) -> Stopped {
-        Stopped::Refused(e)
-    }
-}
-
-impl From<Stopped> for SourceError {
-    fn from(stopped: Stopped) -> SourceError {
-        match stopped {
-            Stopped::Store(e) => unavailable(&e),
-            Stopped::Refused(e) => e,
-        }
-    }
-}
-
-fn unavailable(e: &areyto_core::Error) -> SourceError {
-    SourceError::unavailable(format!("the catalog: {e}"))
-}
-
-impl<T: Keyed + ToValue + FromValue> CatalogTable<T> {
-    fn new(store: &Shared, kind: &'static str, others: &'static [&'static str]) -> Self {
-        Self {
-            store: Arc::clone(store),
-            kind,
-            others,
-            _records: PhantomData,
-        }
-    }
-
-    fn kinds(&self) -> Vec<&'static str> {
-        let mut kinds = vec![self.kind];
-        kinds.extend_from_slice(self.others);
-        kinds
-    }
-
-    fn records(read: &AccessRecords) -> Result<Vec<T>, SourceError> {
-        read.records
-            .iter()
-            .map(|kept| {
-                T::from_value(&kept.record)
-                    .map_err(|_| SourceError::invalid("a record in the catalog is invalid"))
-            })
-            .collect()
-    }
-
-    /// The put of `record`, refused when its key is another kind's, when this thread is making that account and it
-    /// is there already, or when this thread is rotating that account's secret and this kind does not hold it.
-    fn put(&self, read: &[AccessRecords], record: &T) -> Result<AccessChange, SourceError> {
-        let key = record.key().into_owned();
-        let held = |kinds: &[AccessRecords]| {
-            kinds
-                .iter()
-                .any(|kind| kind.records.iter().any(|kept| kept.key == key))
-        };
-        let intent = CHANGING.with(|changing| {
-            changing
-                .borrow()
-                .as_ref()
-                .filter(|(name, _, _)| *name == key)
-                .map(|(_, intent, _)| *intent)
-        });
-        let refusal = match intent {
-            Some(Intent::Rotate) if !held(&read[..1]) => {
-                Some(format!("there is no account `{key}` here"))
-            }
-            Some(Intent::Make) if held(&read[..1]) => {
-                Some(format!("the account name `{key}` is taken"))
-            }
-            _ if held(&read[1..]) => Some(format!("the account name `{key}` is taken")),
-            _ => None,
-        };
-        if let Some(refusal) = refusal {
-            if intent.is_some() {
-                CHANGING.with(|changing| {
-                    if let Some((_, _, refused)) = changing.borrow_mut().as_mut() {
-                        *refused = true;
-                    }
-                });
-            }
-            return Err(SourceError::invalid(refusal));
-        }
-        Ok(AccessChange::Put {
-            kind: self.kind.to_owned(),
-            key,
-            record: record
-                .to_value()
-                .map_err(|_| SourceError::invalid("a record cannot be kept"))?,
-        })
-    }
-
-    fn remove_change(&self, key: String) -> AccessChange {
-        AccessChange::Remove {
-            kind: self.kind.to_owned(),
-            key,
-        }
-    }
-
-    fn change<R>(
-        &self,
-        kinds: &[&str],
-        decide: impl FnOnce(&[AccessRecords]) -> Result<(Vec<AccessChange>, R), Stopped>,
-    ) -> Result<R, SourceError> {
-        lock(&self.store)
-            .update_access(kinds, decide)
-            .map_err(SourceError::from)
-    }
-}
-
-impl<T> Table<T> for CatalogTable<T>
-where
-    T: Keyed + Clone + Send + ToValue + FromValue,
-{
-    fn load(&self) -> Result<Snapshot<T>, SourceError> {
-        let read = lock(&self.store)
-            .access_records(self.kind)
-            .map_err(|e| unavailable(&e))?;
-        Ok(Snapshot::new(
-            Revision::new(read.revision),
-            Self::records(&read)?,
-        ))
-    }
-
-    fn changes_since(&self, since: Revision) -> Result<Option<Snapshot<T>>, SourceError> {
-        let store = lock(&self.store);
-        if store
-            .access_revision(self.kind)
-            .map_err(|e| unavailable(&e))?
-            == since.get()
-        {
-            return Ok(None);
-        }
-        let read = store
-            .access_records(self.kind)
-            .map_err(|e| unavailable(&e))?;
-        Ok(Some(Snapshot::new(
-            Revision::new(read.revision),
-            Self::records(&read)?,
-        )))
-    }
-
-    fn put(&self, record: T) -> Result<(), SourceError> {
-        let mut record = Some(record);
-        self.update(&mut |_| Ok(record.take()))
-    }
-
-    fn update(&self, make: &mut Update<'_, T>) -> Result<(), SourceError> {
-        self.change(&self.kinds(), |read| {
-            let own = Self::records(&read[0])?;
-            let Some(record) = make(&own)? else {
-                return Ok((Vec::new(), ()));
-            };
-            Ok((vec![self.put(read, &record)?], ()))
-        })
-    }
-
-    fn get(&self, key: &str) -> Result<Option<T>, SourceError> {
-        lock(&self.store)
-            .access_record(self.kind, key)
-            .map_err(|e| unavailable(&e))?
-            .map(|value| {
-                T::from_value(&value)
-                    .map_err(|_| SourceError::invalid("a record in the catalog is invalid"))
-            })
-            .transpose()
-    }
-
-    fn update_one(&self, key: &str, make: &mut UpdateOne<'_, T>) -> Result<(), SourceError> {
-        self.change(&self.kinds(), |read| {
-            let own = Self::records(&read[0])?;
-            let current = own.iter().find(|record| record.key() == key);
-            let Some(record) = make(current)? else {
-                return Ok((Vec::new(), ()));
-            };
-            Ok((vec![self.put(read, &record)?], ()))
-        })
-    }
-
-    fn remove(&self, key: &str) -> Result<bool, SourceError> {
-        self.change(&[self.kind], |read| {
-            let there = read[0].records.iter().any(|kept| kept.key == key);
-            let changes = if there {
-                vec![self.remove_change(key.to_owned())]
-            } else {
-                Vec::new()
-            };
-            Ok((changes, there))
-        })
-    }
-
-    fn remove_where(&self, condition: &mut dyn FnMut(&T) -> bool) -> Result<usize, SourceError> {
-        self.change(&[self.kind], |read| {
-            let changes: Vec<AccessChange> = Self::records(&read[0])?
-                .into_iter()
-                .filter(|record| condition(record))
-                .map(|record| self.remove_change(record.key().into_owned()))
-                .collect();
-            let removed = changes.len();
-            Ok((changes, removed))
-        })
-    }
 }

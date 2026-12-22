@@ -56,7 +56,7 @@ use areyto_api::guatiao::{FromValue, Schema, ToValue};
 struct ReadmeDoctests;
 
 pub use model::{Item, PartOf};
-pub use store::db::DbStore;
+pub use store::db::{DbStore, People};
 pub use store::{
     Declared, EntryRow, EventRow, FacetCount, LayerWrite, QueryResult, RecordTable, Store,
 };

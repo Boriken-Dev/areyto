@@ -29,6 +29,7 @@ use crate::playlists::Playlist;
 use crate::state::UserState;
 use crate::store::{EntryRow, EventRow, RecordTable};
 use crate::{Result, wire};
+use coqui_access_kit::db::{AccessTables, TableNames};
 
 /// The name the record tables' version is kept under.
 const NAME: &str = "areyto-catalog";
@@ -36,8 +37,8 @@ const NAME: &str = "areyto-catalog";
 /// The record tables' version. Version 8 keeps the events as records: the catalog before it kept them in a table of
 /// its own, which the step of this version copies. Version 9 adds the roles of an item's pictures (`items.art`).
 /// Version 10 adds what lookups keep: a job's `not_before` and `needs_service`, a node's `services`, a link's `version` and
-/// `candidates`, a picture's `edge`.
-const VERSION: i64 = 10;
+/// `candidates`, a picture's `edge`. Version 11 adds whose each of the people's records is (`access_records.account`).
+const VERSION: i64 = 11;
 
 /// The oldest version this build opens: the records of a catalog older than it have no step here.
 pub(crate) const OLDEST: i64 = 4;
@@ -304,29 +305,6 @@ pub(crate) struct Setting {
     pub value: Value,
 }
 
-/// One of a server's records of its people, by kind and key.
-#[derive(Debug, Clone, PartialEq, ToValue, FromValue, Schema)]
-#[map(crate = ::areyto_api::guatiao)]
-pub(crate) struct AccessRow {
-    /// The kind: keys, accounts, grants.
-    pub kind: String,
-    /// What identifies it among its kind's records.
-    pub key: String,
-    /// The record; null when the value written was null.
-    #[map(default)]
-    pub record: Value,
-}
-
-/// How many changes a kind of people's records has seen.
-#[derive(Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema)]
-#[map(crate = ::areyto_api::guatiao)]
-pub(crate) struct AccessRevision {
-    /// The kind.
-    pub kind: String,
-    /// Its revision: 0 before its first change.
-    pub revision: i64,
-}
-
 /// The tables kept as records, each declared once when the store opens.
 #[derive(Debug, Clone)]
 pub(crate) struct Tables {
@@ -334,8 +312,6 @@ pub(crate) struct Tables {
     pub playlists: Table<Playlist>,
     pub settings: Table<Setting>,
     pub facet_defs: Table<FacetDef>,
-    pub access_records: Table<AccessRow>,
-    pub access_revisions: Table<AccessRevision>,
     pub entries: Table<EntryRow>,
     /// Lines in the order appended: keyed by a number outside the line, the largest kept plus one.
     pub audit: Table<AuditLine>,
@@ -395,8 +371,6 @@ impl Tables {
             playlists: Table::new::<Playlist>("playlists").key(&["id"]),
             settings: Table::new::<Setting>("settings").key(&["family", "id"]),
             facet_defs: Table::new::<FacetDef>("facet_defs").key(&["id"]),
-            access_records: Table::new::<AccessRow>("access_records").key(&["kind", "key"]),
-            access_revisions: Table::new::<AccessRevision>("access_revisions").key(&["kind"]),
             entries: Table::new::<EntryRow>("entries").key(&["source", "key"]),
             audit: Table::new::<AuditLine>("audit")
                 .key_column(AUDIT_ID, ColumnKind::Int)
@@ -501,7 +475,7 @@ impl Tables {
     /// refused, as this build has no step from one. Every instant column is coqui-db's default `TimeSpec`, exact to the
     /// nanosecond.
     pub(crate) fn schema(&self) -> Result<RecordSchema> {
-        Ok(self
+        let schema = self
             .builder(VERSION)
             .oldest(OLDEST)
             .table(&self.events)
@@ -521,8 +495,9 @@ impl Tables {
             .step(10, Step::add_column("nodes", "services"))
             .step(10, Step::add_column("links", "version"))
             .step(10, Step::add_column("links", "candidates"))
-            .step(10, Step::add_column("artwork", "art_edge"))
-            .build()?)
+            .step(10, Step::add_column("artwork", "art_edge"));
+        // Whose each of the people's records is, so an account's go together.
+        Ok(AccessTables::step_account(schema, &TableNames::default(), 11).build()?)
     }
 
     /// The events as the table before version 8 kept them: each whole, in the wire encoding.
@@ -532,13 +507,13 @@ impl Tables {
 
     /// Every table of the catalog but the events, in a schema at `version`.
     pub(crate) fn builder(&self, version: i64) -> coqui_db::records::RecordSchemaBuilder {
-        RecordSchema::builder(NAME, version)
+        // The people's records are the kit's two tables, in the catalog's own schema so they are made and stepped with it.
+        let schema = RecordSchema::builder(NAME, version)
             .table(&self.nodes)
             .table(&self.playlists)
             .table(&self.settings)
-            .table(&self.facet_defs)
-            .table(&self.access_records)
-            .table(&self.access_revisions)
+            .table(&self.facet_defs);
+        AccessTables::declare(schema, &TableNames::default())
             .table(&self.entries)
             .table(&self.audit)
             .table(&self.collections)
@@ -650,8 +625,6 @@ mod tests {
             instants(&t.playlists),
             instants(&t.settings),
             instants(&t.facet_defs),
-            instants(&t.access_records),
-            instants(&t.access_revisions),
             instants(&t.entries),
             instants(&t.audit),
             instants(&t.collections),

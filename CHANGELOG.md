@@ -331,6 +331,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   the revisions coqui-access itself pins, so a build holds one of each; coqui-peer, coqui-peer-tls, coqui-net-acl,
   coqui-builder and anycfg stay where they were (anycfg pins no Guatiao). The app is on caney 8e9adc7 and finds the
   node that served it with caney's `servedBase()`: with no `<base href>` that is the page's folder, not its origin.
+- **Breaking:** the people's records are coqui-access-kit's tables (`coqui_access_kit::db`), declared in the catalog's
+  schema: `DbStore::access_records`, `access_revision`, `access_record` and `update_access`, and `store::AccessRecord`,
+  `AccessRecords` and `AccessChange`, are gone; `DbStore::into_people` gives a connection over to them (`People`).
+  The catalog's records are at version 11, which adds whose each record is (`access_records.account`): a catalog keeps
+  its keys, accounts, pins and grants, and an older build no longer opens it. Removing an account (`areyto password
+  --remove`, `areyto key --remove`, `DELETE /api/v1/keys/{name}`) takes its key or password, its pins and the grants
+  naming it at once, so one made again under the name holds nothing of it.
 - The content type kind's table changed (`unit`, `unit_formats`): every content type extension is built again.
 - `areyto-content-video`'s and `areyto-content-audio`'s `reader_version` is 4: the next scan reads their files
   again, for the codecs.

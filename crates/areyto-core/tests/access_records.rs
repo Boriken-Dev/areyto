@@ -1,177 +1,110 @@
-//! People's records kept by kind: put, read and removed with a revision that moves only on a change; an update
-//! decides from what it read while no other connection changes those kinds, so of connections adding one key, or one
-//! name across two kinds, exactly one wins.
+//! People's records are coqui-access-kit's tables in the catalog's own schema, on a connection given over to them
+//! ([`DbStore::into_people`](areyto_core::DbStore::into_people)): they outlive the connection, every connection sees
+//! another's change, and of connections taking one name across two kinds at once exactly one wins.
 
 mod common;
 
+extern crate alloc;
+
+use alloc::borrow::Cow;
 use std::sync::Barrier;
 
-use areyto_api::guatiao::Value;
-use areyto_core::Error;
-use areyto_core::store::{AccessChange, AccessRecords};
+use areyto_api::guatiao::{FromValue, Schema, ToValue};
+use areyto_core::People;
+use areyto_core::store::Store as _;
+use coqui_access_kit::table::{Keyed, SourceError, Table};
 
 const KEYS: &str = "key";
 const ACCOUNTS: &str = "password";
 
-fn put(kind: &str, key: &str, record: &str) -> AccessChange {
-    AccessChange::Put {
-        kind: kind.to_string(),
-        key: key.to_string(),
-        record: Value::from(record),
+#[derive(Debug, Clone, PartialEq, ToValue, FromValue, Schema)]
+#[map(crate = ::areyto_api::guatiao)]
+struct Named {
+    name: String,
+    note: String,
+}
+
+impl Keyed for Named {
+    fn key(&self) -> Cow<'_, str> {
+        Cow::Borrowed(&self.name)
     }
 }
 
-fn keys(read: &AccessRecords) -> Vec<&str> {
-    read.records.iter().map(|r| r.key.as_str()).collect()
+fn named(name: &str, note: &str) -> Named {
+    Named {
+        name: name.to_owned(),
+        note: note.to_owned(),
+    }
 }
 
-/// Adds `key` to `kind` unless any of `kinds` holds it; whether it did.
-fn add_if_absent(store: &mut areyto_core::DbStore, kind: &str, kinds: &[&str], key: &str) -> bool {
-    store
-        .update_access(kinds, |read| {
-            if read.iter().any(|k| k.records.iter().any(|r| r.key == key)) {
-                Ok::<_, Error>((Vec::new(), false))
-            } else {
-                Ok((vec![put(kind, key, "made")], true))
-            }
-        })
-        .expect("an update")
+fn people(db: &common::TempDb) -> People {
+    db.open().into_people()
 }
 
-#[test]
-fn records_are_put_read_and_removed_and_the_revision_moves_only_on_a_change() {
-    let mut store = common::store();
-    assert_eq!(store.access_revision(KEYS).expect("a revision"), 0);
-    let empty = store.access_records(KEYS).expect("records");
-    assert_eq!((empty.revision, empty.records.len()), (0, 0));
-
-    store
-        .update_access(&[KEYS], |_| {
-            Ok::<_, Error>((vec![put(KEYS, "b", "two"), put(KEYS, "a", "one")], ()))
-        })
-        .expect("put");
-    let read = store.access_records(KEYS).expect("records");
-    assert_eq!(keys(&read), ["a", "b"], "by key");
-    assert_eq!(read.revision, 1, "one update is one change");
-    assert_eq!(read.records[0].record, Value::from("one"));
-    assert_eq!(
-        store.access_record(KEYS, "b").expect("a record"),
-        Some(Value::from("two"))
-    );
-    assert_eq!(store.access_record(KEYS, "c").expect("none"), None);
-    assert_eq!(store.access_revision(ACCOUNTS).expect("a revision"), 0);
-
-    store
-        .update_access(&[KEYS], |_| {
-            Ok::<_, Error>((
-                vec![
-                    put(KEYS, "a", "one"),
-                    AccessChange::Remove {
-                        kind: KEYS.to_string(),
-                        key: "c".to_string(),
-                    },
-                ],
-                (),
-            ))
-        })
-        .expect("nothing to change");
-    assert_eq!(
-        store.access_revision(KEYS).expect("a revision"),
-        1,
-        "the same record again and a removal of none change nothing"
-    );
-
-    let answer = store
-        .update_access(&[KEYS, ACCOUNTS], |read| {
-            assert_eq!(read[0].kind, KEYS);
-            assert_eq!(read[1].kind, ACCOUNTS);
-            Ok::<_, Error>((
-                vec![
-                    put(KEYS, "a", "changed"),
-                    AccessChange::Remove {
-                        kind: KEYS.to_string(),
-                        key: "b".to_string(),
-                    },
-                    put(ACCOUNTS, "z", "other"),
-                ],
-                "answered",
-            ))
-        })
-        .expect("changed");
-    assert_eq!(answer, "answered");
-    let read = store.access_records(KEYS).expect("records");
-    assert_eq!(keys(&read), ["a"]);
-    assert_eq!(read.revision, 2);
-    assert_eq!(store.access_revision(ACCOUNTS).expect("a revision"), 1);
-
-    store
-        .update_access(&[KEYS], |_| {
-            Ok::<_, Error>((
-                vec![AccessChange::Remove {
-                    kind: KEYS.to_string(),
-                    key: "a".to_string(),
-                }],
-                (),
-            ))
-        })
-        .expect("removed");
-    let read = store.access_records(KEYS).expect("records");
-    assert_eq!(
-        (read.revision, read.records.len()),
-        (3, 0),
-        "a kind emptied keeps counting"
-    );
-}
-
-#[test]
-fn a_refused_decision_or_a_change_to_a_kind_not_read_writes_nothing() {
-    let mut store = common::store();
-    let refused = store.update_access(&[KEYS], |_| {
-        Err::<(Vec<AccessChange>, ()), _>(Error::Invalid("no".to_string()))
-    });
-    assert!(matches!(refused, Err(Error::Invalid(ref why)) if why == "no"));
-    let unread = store.update_access(&[KEYS], |_| {
-        Ok::<_, Error>((vec![put(KEYS, "a", "one"), put(ACCOUNTS, "a", "one")], ()))
-    });
-    let why = unread.expect_err("an unread kind is refused").to_string();
-    assert!(why.contains(ACCOUNTS), "{why}");
-    assert_eq!(store.access_record(KEYS, "a").expect("read"), None);
-    assert_eq!(store.access_revision(KEYS).expect("a revision"), 0);
+/// Adds `name` to `kind`, apart from `others`; whether it did.
+fn add(people: &People, kind: &'static str, others: &[&'static str], name: &str) -> bool {
+    match people
+        .tables()
+        .table::<Named>(kind)
+        .apart_from(others)
+        .put_new(named(name, "made"))
+    {
+        Ok(()) => true,
+        Err(SourceError::Taken) => false,
+        Err(other) => panic!("refused otherwise: {other}"),
+    }
 }
 
 #[test]
 fn records_survive_reopening_and_every_connection_sees_another_s_change() {
     let db = common::TempDb::new("access-shared");
-    let mut one = db.open();
-    let two = db.open();
-    assert!(add_if_absent(&mut one, KEYS, &[KEYS], "alice"));
-    assert_eq!(two.access_revision(KEYS).expect("a revision"), 1);
-    assert_eq!(keys(&two.access_records(KEYS).expect("records")), ["alice"]);
+    let one = people(&db);
+    let two = people(&db);
+    assert!(add(&one, KEYS, &[], "alice"));
+    let read = two.tables().table::<Named>(KEYS).load().expect("records");
+    assert_eq!(read.records, [named("alice", "made")]);
+    assert_eq!(read.revision.get(), 1);
     drop((one, two));
-    let again = db.open();
+    let again = people(&db);
     assert_eq!(
-        again.access_record(KEYS, "alice").expect("read"),
-        Some(Value::from("made"))
+        again
+            .tables()
+            .table::<Named>(KEYS)
+            .get("alice")
+            .expect("read"),
+        Some(named("alice", "made"))
     );
+}
+
+#[test]
+fn the_catalog_s_own_connections_work_beside_the_people_s() {
+    let db = common::TempDb::new("access-beside");
+    let mut catalog = db.open();
+    let people = people(&db);
+    assert!(add(&people, KEYS, &[], "alice"));
+    catalog
+        .put_setting("family", "id", &areyto_api::guatiao::Value::from("x"))
+        .expect("the catalog writes");
+    assert!(!add(&people, KEYS, &[], "alice"), "held");
 }
 
 /// Each of `connections` runs `try_add` at once; how many added.
 fn race(
     db: &common::TempDb,
     connections: usize,
-    try_add: impl Fn(usize, &mut areyto_core::DbStore) -> bool + Sync,
+    try_add: impl Fn(usize, &People) -> bool + Sync,
 ) -> usize {
-    let mut stores: Vec<_> = (0..connections).map(|_| db.open()).collect();
+    let people: Vec<_> = (0..connections).map(|_| self::people(db)).collect();
     let ready = Barrier::new(connections);
     std::thread::scope(|scope| {
-        let tries: Vec<_> = stores
-            .iter_mut()
+        let tries: Vec<_> = people
+            .iter()
             .enumerate()
-            .map(|(n, store)| {
+            .map(|(n, people)| {
                 let (ready, try_add) = (&ready, &try_add);
                 scope.spawn(move || {
                     ready.wait();
-                    try_add(n, store)
+                    try_add(n, people)
                 })
             })
             .collect();
@@ -184,33 +117,32 @@ fn race(
 }
 
 #[test]
-fn of_connections_adding_one_key_at_once_exactly_one_wins() {
-    let db = common::TempDb::new("access-race");
-    for round in 0..5 {
-        let key = format!("name-{round}");
-        let added = race(&db, 6, |_, store| add_if_absent(store, KEYS, &[KEYS], &key));
-        assert_eq!(added, 1, "round {round}");
-    }
-    let read = db.open().access_records(KEYS).expect("records");
-    assert_eq!(read.records.len(), 5);
-    assert_eq!(read.revision, 5);
-}
-
-#[test]
 fn of_connections_taking_one_name_in_two_kinds_at_once_exactly_one_wins() {
     let db = common::TempDb::new("access-race-kinds");
     for round in 0..5 {
         let name = format!("name-{round}");
-        let added = race(&db, 6, |n, store| {
-            let kind = if n % 2 == 0 { KEYS } else { ACCOUNTS };
-            add_if_absent(store, kind, &[KEYS, ACCOUNTS], &name)
+        let added = race(&db, 6, |n, people| {
+            let (kind, other) = if n % 2 == 0 {
+                (KEYS, ACCOUNTS)
+            } else {
+                (ACCOUNTS, KEYS)
+            };
+            add(people, kind, &[other], &name)
         });
         assert_eq!(added, 1, "round {round}");
     }
-    let store = db.open();
-    let both = store.access_records(KEYS).expect("keys").records.len()
-        + store
-            .access_records(ACCOUNTS)
+    let people = people(&db);
+    let both = people
+        .tables()
+        .table::<Named>(KEYS)
+        .load()
+        .expect("keys")
+        .records
+        .len()
+        + people
+            .tables()
+            .table::<Named>(ACCOUNTS)
+            .load()
             .expect("accounts")
             .records
             .len();

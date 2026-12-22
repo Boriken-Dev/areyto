@@ -262,6 +262,7 @@ name = "areyto-core"
 version = "0.0.0"
 dependencies = [
  "areyto-api",
+ "coqui-access-kit",
  "coqui-db",
  "guatiao-serde",
  "sha2 0.10.9",
@@ -1128,6 +1129,7 @@ dependencies = [
  "argon2",
  "coqui-access",
  "coqui-builder",
+ "coqui-db",
  "data-encoding",
  "getrandom 0.4.4",
  "hkdf",

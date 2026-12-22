@@ -299,23 +299,25 @@ impl Access {
   address, a week (`WAITS`), the full list taking no more.
 - A directory's person has their distinguished name as id. A name a key or password account here holds is never asked of
   the directory, and a directory's person of that name is refused. `by_person` asks it again (lookups are kept 5 s).
-- `open` keeps everything in the catalog `store` connects to, through that connection alone (behind a mutex):
-  coqui-access-key's `KeyRecord`s under kind `key`, coqui-access-password's `AccountRecord`s under `password`, both
-  keyed by account name, and grants under `grant`, keyed by subject; each is its Guatiao value
-  (`areyto_core::DbStore::access_records`). Each use asks the kind's revision (one small read) and rereads the
-  records only when it moved, so a key, a removal or a grant made by any process on the catalog counts at once.
-  Every change is one `update_access` transaction.
-- A name is one account across keys and passwords: `add_key` and `add_password` are refused ("the account name
-  `<name>` is taken") inside the transaction that would write the account, when either kind holds the name, so of
-  processes making one name at once exactly one succeeds and an existing account is never re-keyed or given a new
-  password.
+- `open` keeps everything in the catalog `store` connects to, on that connection alone (`DbStore::into_people`), in
+  coqui-access-kit's tables (`coqui_access_kit::db`): coqui-access-key's `KeyRecord`s under kind `key`,
+  coqui-access-password's `AccountRecord`s under `password`, both keyed by account name, the pins under `certificate`,
+  and grants under `grant`, keyed by subject; each is its Guatiao value, with whose it is (`account`). Each use asks
+  the kind's revision (one small read) and rereads the records only when it moved, so a key, a removal or a grant made
+  by any process on the catalog counts at once. Every change is one write transaction of the kit's.
+- A name is one account across keys and passwords: `add_key` and `add_password` put with `PutIntent::Create`, and are
+  refused ("the account name `<name>` is taken") inside the transaction that would write the account when either kind
+  holds the name (the tables are `apart_from` each other), so of processes making one name at once exactly one
+  succeeds and an existing account is never re-keyed or given a new password.
+- `remove` and `remove_key` take everything of the account at once (`AccessTables::remove_account` with its name and
+  id): its key or password, its pins, the grants naming it (`account:<name>`, `person:<id>`). One made again under the
+  name holds nothing of it.
 - Without `configured`, a catalog's grants start with `group:admin` → `full`, written only while its grants were
   never written (so once per catalog, whoever opens first). With it, those are the grants: `grant` is refused
   ("the grants are set by `[access] grants` in areyto.cfg; change them there") and the catalog's are neither read nor seeded.
-- `rotate_key` is coqui-access-key's `put` of the name alone (another key, the id, groups, `disabled` and expiry
-  kept), refused inside its transaction when the kind holds no such key, so it never makes an account; `remove_key`
-  is the provider's `remove`, `false` for a name with no key. A password account of the name is never touched by
-  either.
+- `rotate_key` is coqui-access-key's `put` of the name alone with `PutIntent::Change` (another key, the id, groups,
+  `disabled` and expiry kept), refused inside its transaction when the kind holds no such key, so it never makes an
+  account; `remove_key` is `false` for a name with no key. A password account of the name is never touched by either.
 - An unknown right or subject is refused by name. A record that does not decode is an error for the kind ("could not
   find out"), never a refusal. Grants that cannot be read grant nothing. No error or `Debug` holds a key, password or
   hash.

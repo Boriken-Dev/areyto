@@ -11,6 +11,8 @@ exclude = [".*", "*.local.*"]
 
 [dependencies]
 areyto-api = { workspace = true }
+# The people's records: the kit's two tables, declared in the catalog's schema.
+coqui-access-kit = { workspace = true, features = ["db"] }
 coqui-db = { workspace = true }
 sha2 = { workspace = true }
 unicode-normalization = { workspace = true }

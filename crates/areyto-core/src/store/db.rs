@@ -10,6 +10,7 @@
 //! tables' own, kept by coqui-db with every write.
 
 use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::sync::Arc;
 use core::any::Any;
 use core::time::Duration;
 
@@ -19,6 +20,7 @@ use areyto_api::kinds::enricher::Enrichment;
 use areyto_api::models::{Notice, OwnRows, Record, RecordDecl};
 use areyto_api::names::{self, place_reason, relation};
 use areyto_api::place::PlaceValue;
+use coqui_access_kit::db::{AccessTables, TableNames};
 use coqui_db::records::{
     self, Area, Expr, Filter, Order, RecordSchema, RecordTx, Retire, Step, Stored, Words,
 };
@@ -40,12 +42,12 @@ use crate::store::joined;
 use crate::store::layers::{self, Owns, Placed};
 use crate::store::own::{self, Change, OwnTable};
 use crate::store::tables::{
-    self, AUDIT_ID, AccessRevision, AccessRow, EVENT_ID, JOB_ID, LeaseRow, Member, OLDEST,
-    PlaceRow, ROW_ID, RelationRow, Setting, StaleRow, Tables, TimeRow, ValueRow, column, words_of,
+    self, AUDIT_ID, EVENT_ID, JOB_ID, LeaseRow, Member, OLDEST, PlaceRow, ROW_ID, RelationRow,
+    Setting, StaleRow, Tables, TimeRow, ValueRow, column, words_of,
 };
 use crate::store::{
-    AccessChange, AccessRecord, AccessRecords, Declared, EVENTS_CHANNEL, EntryRow, EventRow,
-    FacetCount, LayerWrite, Listener, QueryResult, RecordTable, Store,
+    Declared, EVENTS_CHANNEL, EntryRow, EventRow, FacetCount, LayerWrite, Listener, QueryResult,
+    RecordTable, Store,
 };
 use crate::times::{Bucket, histogram, span};
 use crate::{Error, Result, Settings, views, wire};
@@ -117,34 +119,6 @@ fn is_conflict(error: &coqui_db::Error) -> bool {
     error.kind() == ErrorKind::Conflict
 }
 
-/// A revision as kept: a `BIGINT` that only grows from 0.
-fn revision(kept: i64) -> u64 {
-    u64::try_from(kept).unwrap_or(0)
-}
-
-/// The revision of `kind` as `tx` sees it; 0 when it was never written.
-fn access_revision_in(tx: &mut RecordTx<'_>, t: &Tables, kind: &str) -> Result<u64> {
-    Ok(tx
-        .get(&t.access_revisions, &[DbValue::from(kind)])?
-        .map_or(0, |stored| revision(stored.row.revision)))
-}
-
-/// Every record of `kind` as `tx` sees it, by key.
-fn access_records_in(tx: &mut RecordTx<'_>, t: &Tables, kind: &str) -> Result<Vec<AccessRecord>> {
-    Ok(rows(tx.find(
-        &t.access_records,
-        &Filter::eq("kind", kind),
-        &Order::by_key(),
-        usize::MAX,
-    )?)
-    .into_iter()
-    .map(|row| AccessRecord {
-        key: row.key,
-        record: row.record,
-    })
-    .collect())
-}
-
 /// The largest audit line number kept; 0 when none is.
 fn last_audit(tx: &mut RecordTx<'_>, t: &Tables) -> Result<i64> {
     let last = tx.find(&t.audit, &Filter::all(), &Order::desc(AUDIT_ID), 1)?;
@@ -175,24 +149,6 @@ fn values_of_layer(item: &str, source: &str) -> Filter {
 /// The items that are parts of `parent`.
 fn parts_of(parent: &str) -> Filter {
     Filter::eq("parent", parent).and(Filter::not_null(column::PART_LAYER))
-}
-
-/// Why [`DbStore::update_access`] stopped: the store, or the caller's decision.
-enum Stopped<E> {
-    Store(Error),
-    Decided(E),
-}
-
-impl<E> From<coqui_db::Error> for Stopped<E> {
-    fn from(e: coqui_db::Error) -> Stopped<E> {
-        Stopped::Store(Error::from(e))
-    }
-}
-
-impl<E> From<Error> for Stopped<E> {
-    fn from(e: Error) -> Stopped<E> {
-        Stopped::Store(e)
-    }
 }
 
 /// The queue's order: higher priority first, then the order jobs were added in.
@@ -649,158 +605,6 @@ impl DbStore {
         Ok(self.records.listen(channels)?)
     }
 
-    /// Every record of `kind`, by key, with the kind's revision, read at one moment.
-    ///
-    /// # Errors
-    ///
-    /// [`Error::Database`] when they cannot be read or a record does not read back.
-    pub fn access_records(&self, kind: &str) -> Result<AccessRecords> {
-        let t = &self.tables;
-        self.records.read(|tx| {
-            Ok(AccessRecords {
-                kind: kind.to_string(),
-                revision: access_revision_in(tx, t, kind)?,
-                records: access_records_in(tx, t, kind)?,
-            })
-        })
-    }
-
-    /// The revision of `kind` alone, in one small read: what to ask before reading its records again.
-    ///
-    /// # Errors
-    ///
-    /// [`Error::Database`] when it cannot be read.
-    pub fn access_revision(&self, kind: &str) -> Result<u64> {
-        let t = &self.tables;
-        self.records.read(|tx| access_revision_in(tx, t, kind))
-    }
-
-    /// The record of `kind` under `key`, if there is one.
-    ///
-    /// # Errors
-    ///
-    /// [`Error::Database`] when it cannot be read or does not read back.
-    pub fn access_record(&self, kind: &str, key: &str) -> Result<Option<Value>> {
-        let t = &self.tables;
-        self.records.read(|tx| {
-            Ok(tx
-                .get(
-                    &t.access_records,
-                    &[DbValue::from(kind), DbValue::from(key)],
-                )?
-                .map(|stored| stored.row.record))
-        })
-    }
-
-    /// Reads `kinds` and changes them in one write transaction: `decide` is given each kind's records and revision,
-    /// in the order of `kinds`, and answers the changes to make and what to return. While it decides, no other
-    /// connection changes any people's records: the transaction writes the kinds' revision rows first, and a write
-    /// holds their table until it commits (or the whole database, where a write does),
-    /// so a record added only when absent is added once however many connections try. Each kind a change alters
-    /// moves its revision by one; a put of the record already there or a removal of none alters nothing. An `Err`
-    /// from `decide` writes nothing.
-    ///
-    /// # Errors
-    ///
-    /// `decide`'s error; else [`Error::Database`] when the kinds cannot be read or written, [`Error::Value`] for a
-    /// record that does not encode or decode, and [`Error::Invalid`] for a change to a kind not in `kinds`, or when
-    /// the database made the transaction run again after `decide` had answered.
-    pub fn update_access<R, E: From<Error>>(
-        &mut self,
-        kinds: &[&str],
-        decide: impl FnOnce(&[AccessRecords]) -> core::result::Result<(Vec<AccessChange>, R), E>,
-    ) -> core::result::Result<R, E> {
-        let locked: BTreeSet<&str> = kinds.iter().copied().collect();
-        let t = &self.tables;
-        // Records run a transaction again only when the database ends it for a deadlock, which these writes, always in
-        // one order, do not meet.
-        let mut decide = Some(decide);
-        let done = self.records.write(|tx| {
-            for kind in &locked {
-                let row = AccessRevision {
-                    kind: (*kind).to_string(),
-                    revision: 0,
-                };
-                // Made when missing. The attempt is the transaction's first write to the table, which holds it from
-                // here to the commit whether or not the row was there.
-                match tx.insert(&t.access_revisions, &row) {
-                    Err(e) if !is_conflict(&e) => return Err(Stopped::from(e)),
-                    _ => {}
-                }
-            }
-            let mut read = Vec::with_capacity(kinds.len());
-            for kind in kinds {
-                read.push(AccessRecords {
-                    kind: (*kind).to_string(),
-                    revision: access_revision_in(tx, t, kind)?,
-                    records: access_records_in(tx, t, kind)?,
-                });
-            }
-            let decide = decide.take().ok_or_else(|| {
-                Stopped::Store(Error::Invalid(
-                    "the database ran the change again after it was decided".to_string(),
-                ))
-            })?;
-            let (changes, answer) = decide(&read).map_err(Stopped::Decided)?;
-            let mut altered = BTreeSet::new();
-            for change in changes {
-                let (kind, key) = match &change {
-                    AccessChange::Put { kind, key, .. } | AccessChange::Remove { kind, key } => {
-                        (kind.clone(), key.clone())
-                    }
-                };
-                if !locked.contains(kind.as_str()) {
-                    return Err(Stopped::Store(Error::Invalid(format!(
-                        "a change to the kind `{kind}`, which was not read"
-                    ))));
-                }
-                let changed = match change {
-                    AccessChange::Put { record, .. } => {
-                        let at = [DbValue::from(kind.as_str()), DbValue::from(key.as_str())];
-                        let had = tx.get(&t.access_records, &at)?;
-                        if had.is_some_and(|stored| stored.row.record == record) {
-                            false
-                        } else {
-                            tx.put(
-                                &t.access_records,
-                                &AccessRow {
-                                    kind: kind.clone(),
-                                    key,
-                                    record,
-                                },
-                            )?;
-                            true
-                        }
-                    }
-                    AccessChange::Remove { .. } => tx.delete(
-                        &t.access_records,
-                        &[DbValue::from(kind.as_str()), DbValue::from(key.as_str())],
-                    )?,
-                };
-                if changed {
-                    altered.insert(kind);
-                }
-            }
-            for kind in altered {
-                let revision = tx
-                    .get(&t.access_revisions, &[DbValue::from(kind.as_str())])?
-                    .map_or(0, |stored| stored.row.revision);
-                tx.put(
-                    &t.access_revisions,
-                    &AccessRevision {
-                        kind,
-                        revision: revision.saturating_add(1),
-                    },
-                )?;
-            }
-            Ok(answer)
-        });
-        done.map_err(|stopped| match stopped {
-            Stopped::Store(e) => E::from(e),
-            Stopped::Decided(e) => e,
-        })
-    }
-
     /// Keeps `guard` until the store is dropped, after its connections close: what a test's own schema
     /// needs.
     #[doc(hidden)]
@@ -808,6 +612,40 @@ impl DbStore {
     pub fn holding(mut self, guard: impl Any + Send) -> DbStore {
         self.held.push(Box::new(guard));
         self
+    }
+
+    /// This connection given over to the people's records: coqui-access-kit's tables in the catalog's own schema, on
+    /// its pool alone, so nothing the store does elsewhere (a scan, a drawing) holds them up.
+    pub fn into_people(self) -> People {
+        People {
+            tables: AccessTables::new(Arc::new(self.records), TableNames::default()),
+            _held: std::sync::Mutex::new(self.held),
+        }
+    }
+}
+
+/// A catalog's people's records, on a connection of their own ([`DbStore::into_people`]). Clones of
+/// [`tables`](People::tables) keep the connection; keep this value for as long as they are used.
+pub struct People {
+    // Dropped before `_held`, as the store's connections are.
+    tables: AccessTables,
+    // Never touched again: the mutex only makes the value shareable between threads.
+    _held: std::sync::Mutex<Vec<Box<dyn Any + Send>>>,
+}
+
+impl core::fmt::Debug for People {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("People")
+            .field("tables", &self.tables)
+            .finish_non_exhaustive()
+    }
+}
+
+impl People {
+    /// The tables: each kind's records through [`AccessTables::table`], an account's all through
+    /// [`AccessTables::remove_account`].
+    pub fn tables(&self) -> &AccessTables {
+        &self.tables
     }
 }
 

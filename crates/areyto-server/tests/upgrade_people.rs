@@ -1,0 +1,185 @@
+//! A catalog whose people's records were kept before they said whose they are (records version 10: `(kind, key) ->
+//! record` and `kind -> revision`, no `account`) opens upgraded with its accounts, keys, pins and grants as they were,
+//! and an account removed from it takes all of them with it.
+
+use std::path::PathBuf;
+
+use areyto_core::{DbStore, Settings};
+use areyto_server::access::{Access, Judged, Pinned, rights};
+use areyto_server::caller::Presented;
+use coqui_db::testing::TestSchema;
+use coqui_db::{Database, Location};
+use coqui_peer_tls::{CertificateFields, Identity};
+
+/// A catalog for one test: a file, or a schema of the test PostgreSQL.
+struct Catalog {
+    file: PathBuf,
+    schema: Option<TestSchema>,
+}
+
+impl Catalog {
+    fn new(name: &str) -> Catalog {
+        let file =
+            std::env::temp_dir().join(format!("areyto-upgrade-{}-{name}.db", std::process::id()));
+        let schema = std::env::var("AREYTO_TEST_POSTGRES_URL")
+            .ok()
+            .filter(|url| !url.is_empty())
+            .map(|url| TestSchema::create(&url).expect("a test schema"));
+        let catalog = Catalog { file, schema };
+        catalog.remove();
+        catalog
+    }
+
+    fn location(&self) -> Location {
+        match &self.schema {
+            Some(schema) => schema.location(),
+            None => Location::file(&self.file),
+        }
+    }
+
+    fn open(&self) -> DbStore {
+        DbStore::open(self.location(), Settings::default()).expect("the catalog opens")
+    }
+
+    /// The same database through coqui-db alone, with no schema of the store's.
+    fn raw(&self) -> Database {
+        Database::builder(self.location())
+            .open()
+            .expect("a database")
+    }
+
+    /// The version the catalog's records are at, and whether the people's records say whose they are.
+    fn records(&self) -> (i64, bool) {
+        let raw = self.raw();
+        let number = |sql: &str| -> i64 {
+            raw.read_one(sql, &[]).expect("an answer")[0]
+                .int(0)
+                .expect("a number")
+        };
+        let version = number("SELECT version FROM coqui_db_schema WHERE name = 'areyto-catalog'");
+        let columns = if self.schema.is_some() {
+            "SELECT count(*) FROM information_schema.columns WHERE table_schema = current_schema() \
+             AND table_name = 'access_records' AND column_name = 'account'"
+        } else {
+            "SELECT count(*) FROM pragma_table_xinfo('access_records') WHERE name = 'account'"
+        };
+        (version, number(columns) > 0)
+    }
+
+    /// The catalog as version 10 left it: the people's records without `account` (nor its index), at that version.
+    fn back_to_version_10(&self) {
+        let raw = self.raw();
+        if self.schema.is_none() {
+            // SQLite drops no column an index names.
+            let indexes = raw
+                .read_one(
+                    "SELECT name FROM sqlite_master WHERE type = 'index' \
+                     AND tbl_name = 'access_records' AND sql LIKE '%account%'",
+                    &[],
+                )
+                .expect("the indexes");
+            for row in indexes {
+                let name = row.text(0).expect("a name");
+                raw.write(|tx| tx.batch(&format!("DROP INDEX \"{name}\"")))
+                    .expect("dropped");
+            }
+        }
+        raw.write(|tx| {
+            tx.batch(
+                "ALTER TABLE access_records DROP COLUMN account; \
+                 UPDATE coqui_db_schema SET version = 10 WHERE name = 'areyto-catalog'",
+            )
+        })
+        .expect("the records as version 10 left them");
+    }
+
+    fn remove(&self) {
+        for suffix in ["", "-wal", "-shm", "-journal"] {
+            let mut path = self.file.clone().into_os_string();
+            path.push(suffix);
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+impl Drop for Catalog {
+    fn drop(&mut self) {
+        self.remove();
+    }
+}
+
+fn presented(identity: &Identity) -> Presented {
+    let der = identity.certificate_der().to_vec();
+    Presented {
+        leaf: CertificateFields::parse(&der).expect("a certificate"),
+        chain: vec![der],
+    }
+}
+
+#[test]
+fn a_catalog_made_before_the_account_column_keeps_its_people_and_rights() {
+    // The records as this build makes them, whose values are what version 10 kept too; then taken back to version 10.
+    let catalog = Catalog::new("old");
+    let access = Access::open(catalog.open(), None).expect("people");
+    let key = access.add_key("robot", &["staff"]).expect("a key");
+    access
+        .add_password("ana", "a long phrase", &["staff"])
+        .expect("an account");
+    let identity = Identity::generate().expect("a certificate");
+    let shown = presented(&identity);
+    access.pin("ana", &shown.fingerprint()).expect("pinned");
+    access
+        .grant("account:ana", &[rights::MANAGE])
+        .expect("granted");
+    let robot = access.by_key(&key).expect("read").expect("the robot");
+    access
+        .grant(&format!("person:{}", robot.person), &[rights::DOWNLOAD])
+        .expect("granted");
+    drop(access);
+    assert_eq!(catalog.records(), (11, true));
+    catalog.back_to_version_10();
+    assert_eq!(catalog.records(), (10, false), "taken back");
+
+    let access = Access::open(catalog.open(), None).expect("upgraded");
+    assert_eq!(catalog.records(), (11, true), "upgraded");
+    let robot = access
+        .by_key(&key)
+        .expect("read")
+        .expect("the key signs in");
+    assert!(
+        access.rights(&robot).contains(&rights::DOWNLOAD.to_owned()),
+        "its grant stands"
+    );
+    let ana = access
+        .by_password("ana", "a long phrase")
+        .expect("read")
+        .expect("the password signs in");
+    assert!(access.allows(&ana, rights::MANAGE));
+    assert_eq!(
+        access.by_certificate(&shown, None),
+        Ok(Judged::Account(ana.clone()))
+    );
+    assert_eq!(
+        access.pins(Some("ana")).expect("the pins"),
+        [Pinned {
+            name: "ana".to_owned(),
+            fingerprint: shown.fingerprint(),
+        }]
+    );
+    assert_eq!(access.grants().len(), 3, "the first grant, and both made");
+
+    // Records kept before they said whose they are still go with their account.
+    assert!(access.remove("ana").expect("removed"));
+    assert!(access.remove("robot").expect("removed"));
+    access
+        .add_password("ana", "another phrase", &[])
+        .expect("made again");
+    let again = access
+        .by_password("ana", "another phrase")
+        .expect("read")
+        .expect("signs in");
+    assert!(!access.allows(&again, rights::MANAGE));
+    assert_eq!(access.pins(None).expect("the pins"), []);
+    assert_eq!(access.by_certificate(&shown, None), Ok(Judged::Unpinned));
+    assert_eq!(access.grants().len(), 1, "the first grant alone");
+}

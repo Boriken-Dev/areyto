@@ -31,7 +31,7 @@ use areyto_core::profile::DeviceLimit;
 use areyto_core::query::{Query, Term, field, op};
 use areyto_core::registry::Providers;
 use areyto_core::state::UserState;
-use areyto_core::store::{AccessChange, EntryRow};
+use areyto_core::store::EntryRow;
 use areyto_core::{DbStore, Error, Item, LayerWrite, PartOf, Store, parts, times};
 use common::*;
 
@@ -1606,46 +1606,6 @@ fn stale_marks_are_kept_per_layer_until_it_is_written() {
     s.write_layer("a", ENRICHER, &Enrichment::default())
         .expect("written");
     assert!(s.stale("a").expect("stale").is_empty());
-}
-
-#[test]
-fn access_records_keep_any_value() {
-    let mut s = store();
-    let put = |key: &str, record: Value| AccessChange::Put {
-        kind: "account".to_string(),
-        key: key.to_string(),
-        record,
-    };
-    s.update_access(&["account"], |_| {
-        Ok::<_, Error>((
-            vec![
-                put(AWKWARD, payload()),
-                put("", Value::null()),
-                put("plain", Value::from("x")),
-            ],
-            (),
-        ))
-    })
-    .expect("put");
-    let read = s.access_records("account").expect("records");
-    let records: Vec<(&str, &Value)> = read
-        .records
-        .iter()
-        .map(|r| (r.key.as_str(), &r.record))
-        .collect();
-    assert_eq!(
-        records,
-        [
-            ("", &Value::null()),
-            (AWKWARD, &payload()),
-            ("plain", &Value::from("x")),
-        ]
-    );
-    assert_eq!(
-        s.access_record("account", AWKWARD).expect("read"),
-        Some(payload())
-    );
-    assert_eq!(s.access_record("account", "none").expect("read"), None);
 }
 
 #[test]
