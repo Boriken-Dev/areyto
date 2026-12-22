@@ -11,7 +11,7 @@ use areyto_api::{ContentType, Source};
 use areyto_server::plugins::{PluginError, PluginHost};
 
 /// The provider libraries in this workspace, one per `providers/*/*/plugin` crate.
-const LIBRARIES: usize = 19;
+const LIBRARIES: usize = 21;
 
 #[test]
 fn every_provider_library_loads_from_the_plugin_path() {
@@ -31,6 +31,8 @@ fn every_provider_library_loads_from_the_plugin_path() {
         "areyto_target_wireshark",
         "areyto_target_export",
         "areyto_tiles_pmtiles",
+        "areyto_metadata_emby",
+        "areyto_metadata_tmdb",
     ] {
         assert!(ids.contains(&id.to_string()), "{id} in {ids:?}");
     }

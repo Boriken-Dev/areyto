@@ -1,0 +1,22 @@
+[package]
+name = "areyto-metadata-tmdb"
+description = "areyto metadata from TMDB: films and series by name and year, off until a key file is set, scored and kept by id"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+readme = "README.md"
+exclude = [".*", "*.local.*"]
+
+[dependencies]
+areyto-api = { workspace = true }
+areyto-kit = { workspace = true, features = ["web"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+areyto-api = { workspace = true, features = ["testing"] }
+
+[lints]
+workspace = true
