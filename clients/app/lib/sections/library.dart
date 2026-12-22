@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api/api.dart';
 import '../api/models.dart';
+import '../deferred.dart';
 import '../layout_store.dart';
 import '../shell/scaffold_shell.dart';
 import '../strings.dart';
@@ -12,7 +13,7 @@ import '../views/card.dart';
 import '../views/facets.dart';
 import '../views/graph.dart';
 import '../views/list.dart';
-import '../views/map.dart';
+import '../views/map.dart' deferred as map;
 import '../views/timeline.dart';
 
 /// The node's content types (`GET /api/v1/types`); none when it does not describe them, so cards are square and lists
@@ -107,11 +108,8 @@ class _LibrarySectionState extends State<LibrarySection> {
 
   String get _layoutKey => 'view:${widget.section}';
 
-  String get _query => [
-    widget.query,
-    ..._picked,
-    if (_picked.isEmpty) topOfCatalog,
-  ].where((t) => t.trim().isNotEmpty).join(' ');
+  String get _query =>
+      [widget.query, ..._picked, if (_picked.isEmpty) topOfCatalog].where((t) => t.trim().isNotEmpty).join(' ');
 
   /// Whether a failed next page waits for the next scroll to be asked again.
   bool _moreFailed = false;
@@ -371,7 +369,11 @@ class _LibrarySectionState extends State<LibrarySection> {
 
   Widget _viewOf(String view, List<Item> items, Catalog catalog, Widget? more) => switch (view) {
     'list' => ItemListView(items: items, catalog: catalog, api: widget.api, onOpen: _open),
-    'map' => MapView(api: widget.api, query: _query),
+    'map' => DeferredView(
+      name: 'map',
+      load: map.loadLibrary,
+      builder: (_) => map.MapView(api: widget.api, query: _query),
+    ),
     'timeline' => TimelineView(api: widget.api, query: _query),
     'graph' => GraphView(api: widget.api, query: _query),
     _ => CardView(items: items, catalog: catalog, api: widget.api, onOpen: _open, footer: more),

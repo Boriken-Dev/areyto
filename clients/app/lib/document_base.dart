@@ -11,3 +11,6 @@ Uri? nodeAt(String? base) {
   final path = uri.path.replaceAll(RegExp(r'/+$'), '');
   return Uri(scheme: uri.scheme, host: uri.host, port: uri.hasPort ? uri.port : null, path: path.isEmpty ? '' : path);
 }
+
+/// Loads the page again; nothing off the web.
+void reloadPage() => here.reloadPage();

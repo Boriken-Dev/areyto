@@ -4,7 +4,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api/api.dart';
 import '../api/models.dart';
-import '../player/player_page.dart';
+import '../deferred.dart';
+import '../player/player_page.dart' deferred as player;
 import '../player/transport.dart';
 import '../shell/scaffold_shell.dart';
 import '../strings.dart';
@@ -165,12 +166,17 @@ class _ItemPageState extends State<ItemPage> {
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         fullscreenDialog: true,
-        builder: (_) => PlayerPage(
-          item: chapter == null ? item : atChapter(item, chapter),
-          api: widget.api,
-          registry: widget.registry,
-          chapters: chapters,
-          set: among,
+        builder: (_) => DeferredView(
+          name: 'player',
+          page: true,
+          load: player.loadLibrary,
+          builder: (_) => player.PlayerPage(
+            item: chapter == null ? item : atChapter(item, chapter),
+            api: widget.api,
+            registry: widget.registry,
+            chapters: chapters,
+            set: among,
+          ),
         ),
       ),
     );

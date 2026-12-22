@@ -6,7 +6,8 @@ import 'api/api.dart';
 import 'api/http_api.dart';
 import 'api/models.dart';
 import 'layout_store.dart';
-import 'player/player_page.dart';
+import 'deferred.dart';
+import 'player/player_page.dart' deferred as player;
 import 'sections/home.dart';
 import 'sections/item.dart';
 import 'sections/library.dart';
@@ -179,7 +180,12 @@ class _CatalogHomeState extends State<CatalogHome> {
   Future<void> _play(Item item, {List<Item> among = const []}) => Navigator.of(context).push(
     MaterialPageRoute<void>(
       fullscreenDialog: true,
-      builder: (_) => PlayerPage(item: item, api: widget.api, registry: widget.registry, set: among),
+      builder: (_) => DeferredView(
+        name: 'player',
+        page: true,
+        load: player.loadLibrary,
+        builder: (_) => player.PlayerPage(item: item, api: widget.api, registry: widget.registry, set: among),
+      ),
     ),
   );
 

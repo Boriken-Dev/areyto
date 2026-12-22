@@ -855,3 +855,14 @@ class PagePixels {
   final String format;
   final Uint8List pixels;
 }
+
+/// [item] as the player should open it at [chapter]: its person's place moved to the chapter's start, a time or a
+/// unit; as it is when the chapter is neither.
+Item atChapter(Item item, Chapter chapter) {
+  final state = item.state ?? const UserState();
+  final start = chapter.selector.start;
+  if (start != null) return item.listed(state: state.at(positionMs: start.inMilliseconds));
+  final unit = chapter.selector.firstUnit;
+  if (unit != null) return item.listed(state: state.at(unit: unit));
+  return item;
+}

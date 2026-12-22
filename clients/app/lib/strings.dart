@@ -104,6 +104,8 @@ class AppStrings {
   String forward30() => 'Forward 30 seconds';
   String get pictureFailed => 'This picture did not load.';
   String get retry => 'Try again';
+  String get partFailed => 'This view could not be loaded. The node may have been updated since this page opened.';
+  String get reload => 'Reload the page';
 
   // Why an item does not play here, after what it is.
   String cannotPlay(String what, String why) => '$what: $why';

@@ -10,10 +10,8 @@ import 'wire.dart';
 const String wireMediaType = 'application/vnd.guatiao.wire';
 
 /// [path] under [base]'s own path (the prefix the node is mounted under), whatever slashes [base] ends in.
-Uri _at(Uri base, String path, [Map<String, String>? query]) => base.replace(
-  path: '${_prefix(base)}$path',
-  queryParameters: query == null || query.isEmpty ? null : query,
-);
+Uri _at(Uri base, String path, [Map<String, String>? query]) =>
+    base.replace(path: '${_prefix(base)}$path', queryParameters: query == null || query.isEmpty ? null : query);
 
 String _prefix(Uri base) => base.path.replaceAll(RegExp(r'/+$'), '');
 

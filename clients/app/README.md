@@ -29,6 +29,11 @@ flutter build web
 is another view of the one app. No desktop runner is committed: generate one with `flutter create --platforms=windows
 .` (or `linux`, `macos`) in a copy before `flutter build windows`.
 
+The web build loads the map and the player when first opened (`deferred as` imports through `lib/deferred.dart`), so
+the first paint rides a smaller `main.dart.js`; the parts are served beside it and need no policy of their own. A node
+updated under an open page serves other part names: the placeholder then offers a reload. A node mounted under a
+prefix is reached as the document's `<base href>` says (`lib/document_base.dart`), whatever the page's own address.
+
 ## Layout
 
 | Path | What |
