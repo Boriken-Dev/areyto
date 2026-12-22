@@ -28,6 +28,7 @@ use axum::response::Response;
 use sha2::{Digest as _, Sha256};
 
 use super::{Answer, Person, Shared, blocking, item_id, known, rights};
+use crate::drawing::Drawing;
 use crate::error::ApiError;
 use crate::node::Node;
 
@@ -276,16 +277,13 @@ pub(super) async fn artwork(
             None => Vec::new(),
         };
         let mut why = lacks();
+        let making = Making {
+            drawing: node.drawing(),
+            providers,
+            dir: dir.as_deref(),
+        };
         for (item, origin) in tries {
-            match answer(
-                providers,
-                dir.as_deref(),
-                &headers,
-                &item,
-                &role,
-                edge,
-                &origin,
-            ) {
+            match answer(&making, &headers, &item, &role, edge, &origin) {
                 Ok(found) => return Ok(found),
                 Err(e) => why = ApiError::NotFound(format!("a {role} of item {id}: {e}")),
             }
@@ -295,17 +293,28 @@ pub(super) async fn artwork(
     .await
 }
 
+/// What a picture is made with: the turns at it, the providers, and where the made ones are kept.
+struct Making<'a> {
+    drawing: &'a Drawing,
+    providers: &'a Providers,
+    dir: Option<&'a Path>,
+}
+
 /// The picture of `item` in `role` made from `origin`: 304 when the client has it, the one kept, or one made now and
 /// kept. A thumbnail its type cannot make is marked, unless it was only busy.
 fn answer(
-    providers: &Providers,
-    dir: Option<&Path>,
+    making: &Making<'_>,
     headers: &HeaderMap,
     item: &Item,
     role: &str,
     edge: u32,
     origin: &Origin,
 ) -> Result<Response, ProviderError> {
+    let &Making {
+        drawing,
+        providers,
+        dir,
+    } = making;
     let key = key(item, role, edge, origin);
     let etag = format!("\"{key}\"");
     if matches(headers, &etag) {
@@ -314,7 +323,10 @@ fn answer(
     if let Some((mime, bytes)) = dir.and_then(|dir| kept_picture(dir, &key)) {
         return Ok(picture(StatusCode::OK, Some(mime), &etag, bytes));
     }
-    match made(providers, item, origin, edge) {
+    let turn = drawing.turn();
+    let image = made(providers, item, origin, edge);
+    drop(turn);
+    match image {
         Ok(image) => {
             let bytes = image.bytes.0;
             if let Some(dir) = dir {

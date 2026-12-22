@@ -284,7 +284,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Changed
 
 - The content type kind's table changed (`unit`, `unit_formats`): every content type extension is built again.
-- `areyto-content-video`'s `reader_version` is 2 and `areyto-content-audio`'s 3: the next scan reads their files
+- `areyto-content-video`'s and `areyto-content-audio`'s `reader_version` is 4: the next scan reads their files
   again, for the codecs.
 - A password signs in from 10.0.0.0/8 and the server's own machine only, unless `[[access.sign_in_rules]]` say otherwise;
   clients on other networks, 192.168.0.0/16 included, need a rule naming theirs or a certificate. Bearer keys are

@@ -141,6 +141,14 @@ fn bytes_of(unit: Unit, etag: &str) -> Answer {
     Ok(response)
 }
 
+/// The unit `ask` names of `item`: the store is asked for its bytes only, and the unit made in a turn of its own.
+fn drawn(node: &super::Node, item: &Item, ask: UnitAsk) -> Result<Unit, ApiError> {
+    let built = node.built();
+    let stream = play::bytes(&*node.store(), built.providers(), item)?;
+    let _turn = node.drawing().turn();
+    Ok(play::unit(built.providers(), item, stream, ask)?)
+}
+
 /// The path of member `path` of `id`, with `ticket` in it when one opened it.
 fn member_path(id: &str, ticket: Option<&str>, path: &str) -> String {
     let steps: Vec<String> = path.split('/').map(escape).collect();
@@ -197,11 +205,7 @@ async fn unit(
         let unit = {
             let node = node.clone();
             let item = item.clone();
-            blocking(move || {
-                let built = node.built();
-                Ok(play::unit(&*node.store(), built.providers(), &item, ask)?)
-            })
-            .await?
+            blocking(move || drawn(&node, &item, ask)).await?
         };
         let member = unit
             .path
@@ -224,11 +228,7 @@ async fn unit(
     if fresh(&headers, &etag) {
         return not_modified(&etag);
     }
-    let unit = blocking(move || {
-        let built = node.built();
-        Ok(play::unit(&*node.store(), built.providers(), &item, ask)?)
-    })
-    .await?;
+    let unit = blocking(move || drawn(&node, &item, ask)).await?;
     bytes_of(unit, &etag)
 }
 
@@ -259,11 +259,7 @@ async fn member(
         path: Some(path),
         ..UnitAsk::default()
     };
-    let unit = blocking(move || {
-        let built = node.built();
-        Ok(play::unit(&*node.store(), built.providers(), &item, ask)?)
-    })
-    .await?;
+    let unit = blocking(move || drawn(&node, &item, ask)).await?;
     bytes_of(unit, &etag)
 }
 

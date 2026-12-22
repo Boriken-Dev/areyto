@@ -17,6 +17,7 @@ pub mod api;
 pub mod caller;
 pub mod config;
 pub mod directory;
+mod drawing;
 pub mod error;
 pub mod events;
 pub mod forms;

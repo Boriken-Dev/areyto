@@ -24,6 +24,7 @@ use areyto_core::{DbStore, Store};
 use tokio::sync::broadcast;
 
 use crate::access::{Access, Who, rights};
+use crate::drawing::Drawing;
 use crate::error::ApiError;
 use crate::events::Feed;
 use crate::gate::Gate;
@@ -286,6 +287,7 @@ pub struct Node {
     sign_in_lasts: Mutex<Duration>,
     gate: RwLock<Arc<Gate>>,
     artwork: OnceLock<PathBuf>,
+    drawing: Drawing,
 }
 
 fn unpoisoned<T>(r: Result<T, PoisonError<T>>) -> T {
@@ -293,6 +295,11 @@ fn unpoisoned<T>(r: Result<T, PoisonError<T>>) -> T {
 }
 
 impl Node {
+    /// Turns at making pictures.
+    pub(crate) fn drawing(&self) -> &Drawing {
+        &self.drawing
+    }
+
     /// A node over `store`, `host`'s plugins and `access`; providers are built at once.
     pub fn new(store: DbStore, host: PluginHost, access: Access) -> Node {
         let (events, _) = broadcast::channel(256);
@@ -308,6 +315,7 @@ impl Node {
             sessions: Mutex::new(BTreeMap::new()),
             tasks: Mutex::new(VecDeque::new()),
             scanning: Mutex::new(None),
+            drawing: Drawing::of_this_machine(),
             rebuilding: Mutex::new(()),
             base: OnceLock::new(),
             served: OnceLock::new(),

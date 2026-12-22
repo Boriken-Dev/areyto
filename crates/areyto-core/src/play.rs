@@ -401,24 +401,23 @@ pub fn export(
 /// The audit's target for an export the core writes into a source.
 pub const EXPORT_TO_SOURCE: &str = "core.export";
 
-/// One unit or member of `item` ([`ContentType::unit`](areyto_api::ContentType::unit)), read through its bytes
-/// ([`bytes`]) by its content type.
+/// One unit or member of `item` ([`ContentType::unit`](areyto_api::ContentType::unit)), read from `stream`, its bytes
+/// ([`bytes`]), by its content type. It takes no store: a page is drawn for as long as it takes, and nobody waits.
 ///
 /// # Errors
 ///
-/// As [`bytes`]; `NotFound` when the item's type is gone or has no such unit or member; `Invalid` when the type
+/// `NotFound` when the item's type is gone or has no such unit or member; `Invalid` when the type
 /// answers no units of it (its reason kept) or refuses what was asked; `Provider` when it fails.
 pub fn unit(
-    store: &dyn Store,
     providers: &Providers,
     item: &Item,
+    mut stream: Object<dyn ByteStream>,
     ask: areyto_api::kinds::content_type::UnitAsk,
 ) -> Result<areyto_api::kinds::content_type::Unit> {
     use areyto_api::guatiao::Status;
     let kind = providers
         .content_type(&item.content_type)
         .ok_or_else(|| Error::NotFound(format!("content type '{}'", item.content_type)))?;
-    let mut stream = bytes(store, providers, item)?;
     kind.provider
         .unit(item.item_kind.clone(), &mut *stream, ask)
         .map_err(|e| {

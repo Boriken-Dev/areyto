@@ -597,7 +597,7 @@ pub fn offers(store: &dyn Store, providers: &Providers, item: &Item, rights: &[S
 pub fn open(store: &mut dyn Store, providers: &Providers, item: &Item, opening: Opening,
             events: Object<dyn PlayEvents>) -> Result<Object<dyn PlaySession>>;
 pub fn bytes(store: &dyn Store, providers: &Providers, item: &Item) -> Result<Object<dyn ByteStream>>;
-pub fn unit(store: &dyn Store, providers: &Providers, item: &Item, ask: UnitAsk) -> Result<Unit>;
+pub fn unit(providers: &Providers, item: &Item, stream: Object<dyn ByteStream>, ask: UnitAsk) -> Result<Unit>;
 pub fn export(store: &mut dyn Store, providers: &Providers, item: &Item, person: &str, rights: &[String],
               source: &str, key: &str) -> Result<Entry>;
 ```

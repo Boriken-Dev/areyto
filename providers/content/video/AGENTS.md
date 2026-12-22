@@ -96,7 +96,7 @@ pub struct Video;
   `series`, `video` (card `wide`); the video kinds are
   `recorded`, `stream`, clock `media`; seasons and series are `static` containers. `movie`, `episode` and `video`
   declare a `time` selector (examples `0-60000`, `60000-`). Formats MKV and MP4; name hints `*.<ext>` for `EXTENSIONS`;
-  `records`: the `file` table (`VideoFile::declaration`). `reader_version` 2: each track's codec string, profile,
+  `records`: the `file` table (`VideoFile::declaration`). `reader_version` 4: each track's codec string, profile,
   level, bit depth and interlacing are read.
 - `recognise`: not mine unless the head is a known container or the extension is in `EXTENSIONS`, and never for
   `m4a`, `m4b`, `m4r`, `mka`, `weba`. Kind from `parse(key)` (the name when the key is empty). Confidence 90 by
