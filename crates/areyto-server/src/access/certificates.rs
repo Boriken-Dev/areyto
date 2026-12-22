@@ -168,7 +168,8 @@ impl Certificates {
 
 impl Access {
     /// Who a certificate a trusted proxy forwarded from `address` is pinned to. One nobody pinned waits
-    /// ([`Access::waiting`]).
+    /// ([`Access::waiting`]); while a pin that cannot be read is held, which may be this one's, it is refused as
+    /// unpinned.
     ///
     /// # Errors
     ///
@@ -188,11 +189,18 @@ impl Access {
             secure: Some(true),
             ..Attempt::default()
         };
-        let verdict = self
-            .certificates
-            .accounts
-            .authenticate(attempt)
-            .map_err(|e| provider_error("certificates", &e))?;
+        let verdict = match self.certificates.accounts.authenticate(attempt) {
+            Ok(verdict) => verdict,
+            Err(e) => {
+                return super::refused_if_unread(
+                    &self.certificates.table,
+                    None,
+                    "certificates",
+                    &e,
+                )
+                .map(|_| Judged::Unpinned);
+            }
+        };
         let Verdict::Valid(Lookup { value: person, .. }) = verdict else {
             return Ok(Judged::Unpinned);
         };
@@ -202,22 +210,23 @@ impl Access {
             .map_or(Judged::Unpinned, Judged::Account))
     }
 
-    /// Whether `person` (an account's id) has the certificate with this fingerprint pinned.
+    /// Whether `person` (an account's id) has the certificate with this fingerprint pinned: not while a pin that
+    /// cannot be read is held, which may be this one.
     ///
     /// # Errors
     ///
     /// When the pins cannot be read.
     pub fn holds_certificate(&self, person: &str, fingerprint: &str) -> Result<bool, AccessError> {
         use coqui_access::Directory as _;
-        self.certificates
-            .accounts
-            .lookup(Lookup {
-                by: "certificate".to_owned(),
-                value: fingerprint.to_owned(),
-                ..Lookup::default()
-            })
-            .map(|held| held.is_some_and(|held| held.id == person))
-            .map_err(|e| provider_error("certificates", &e))
+        match self.certificates.accounts.lookup(Lookup {
+            by: "certificate".to_owned(),
+            value: fingerprint.to_owned(),
+            ..Lookup::default()
+        }) {
+            Ok(held) => Ok(held.is_some_and(|held| held.id == person)),
+            Err(e) => super::refused_if_unread(&self.certificates.table, None, "certificates", &e)
+                .map(|_| false),
+        }
     }
 
     /// Pins the certificate with this fingerprint to the account `name`, whatever kind of account it is; pinning it

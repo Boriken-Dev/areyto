@@ -38,6 +38,8 @@ pub enum ApiError {
     UnsupportedMediaType(String),
     /// 502: a provider failed.
     Provider(String),
+    /// 503: what the answer depends on could not be found out (the accounts could not be read); try again later.
+    Unavailable(String),
     /// 500: the node failed.
     Internal(String),
 }
@@ -45,9 +47,11 @@ pub enum ApiError {
 impl core::fmt::Display for ApiError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
-            Self::BadRequest(m) | Self::Conflict(m) | Self::Provider(m) | Self::Internal(m) => {
-                f.write_str(m)
-            }
+            Self::BadRequest(m)
+            | Self::Conflict(m)
+            | Self::Provider(m)
+            | Self::Unavailable(m)
+            | Self::Internal(m) => f.write_str(m),
             Self::Unauthorized => f.write_str("a key or a ticket is needed"),
             Self::NoCertificate => f.write_str("no client certificate came with the request"),
             Self::Unpinned => {
@@ -94,13 +98,14 @@ impl ApiError {
             Self::Conflict(_) => StatusCode::CONFLICT,
             Self::UnsupportedMediaType(_) => StatusCode::UNSUPPORTED_MEDIA_TYPE,
             Self::Provider(_) => StatusCode::BAD_GATEWAY,
+            Self::Unavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
             Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
 
     /// The stable code a client matches on: `bad_request`, `unauthorized`, `forbidden`, `not_found`,
-    /// `not_acceptable`, `conflict`, `unsupported_media_type`, `provider_failed` or `internal`; and of signing in
-    /// `no_certificate`, `unpinned`, `expired`, `not_offered`, `too_many_tries` or `foreign_origin`.
+    /// `not_acceptable`, `conflict`, `unsupported_media_type`, `provider_failed`, `unavailable` or `internal`; and of
+    /// signing in `no_certificate`, `unpinned`, `expired`, `not_offered`, `too_many_tries` or `foreign_origin`.
     pub fn code(&self) -> &'static str {
         match self {
             Self::BadRequest(_) => "bad_request",
@@ -117,6 +122,7 @@ impl ApiError {
             Self::Conflict(_) => "conflict",
             Self::UnsupportedMediaType(_) => "unsupported_media_type",
             Self::Provider(_) => "provider_failed",
+            Self::Unavailable(_) => "unavailable",
             Self::Internal(_) => "internal",
         }
     }

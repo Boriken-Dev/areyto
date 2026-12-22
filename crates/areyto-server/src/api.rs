@@ -367,7 +367,7 @@ fn person_of(node: &Node, asked: &Asked) -> Result<Person, ApiError> {
     } else {
         node.access
             .by_key(&asked.token)
-            .map_err(|e| ApiError::Internal(e.to_string()))?
+            .map_err(|e| sign_in::unasked(&e))?
     };
     let who = match keyed {
         Some(who) => who,

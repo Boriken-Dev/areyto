@@ -155,10 +155,11 @@ pub(super) async fn tried<T: Send + 'static>(
     }
 }
 
-/// A failure while signing someone in, logged: whoever asked is nobody yet, and is told only that it failed.
+/// Accounts that could not be read while judging who asks, logged: "could not find out" (503), never a refusal, and
+/// whoever asked is told only that.
 pub(super) fn unasked(e: &impl core::fmt::Display) -> ApiError {
-    eprintln!("areyto: a sign-in could not be judged: {e}");
-    ApiError::Internal("the accounts cannot be read".to_string())
+    eprintln!("areyto: who asks could not be found out: {e}");
+    ApiError::Unavailable("the accounts could not be read; try again later".to_string())
 }
 
 /// The answer to a sign-in as `who`, by `proof`, lasting at most until `until` (seconds since the Unix epoch), its token
@@ -254,7 +255,7 @@ async fn with_certificate(
 /// Who a sign-in's token is, asked of the accounts and the rules as they stand; one the rules no longer allow is
 /// revoked.
 pub(super) fn resumed(node: &Node, token: &str, caller: &Caller) -> Result<Who, ApiError> {
-    let internal = |e: crate::access::AccessError| ApiError::Internal(e.to_string());
+    let internal = |e: crate::access::AccessError| unasked(&e);
     let signed = node.signed_in(token).ok_or(ApiError::Unauthorized)?;
     let who = node
         .access

@@ -338,6 +338,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   its keys, accounts, pins and grants, and an older build no longer opens it. Removing an account (`areyto password
   --remove`, `areyto key --remove`, `DELETE /api/v1/keys/{name}`) takes its key or password, its pins and the grants
   naming it at once, so one made again under the name holds nothing of it.
+- A people's record that cannot be read is an account that is there and refused: its name is never the directory's,
+  and a sign-in, a key or a pin it may be is refused (and logged) rather than taken for nobody. When the accounts, the
+  pins or the directory cannot be asked at all, a sign-in or a request is answered 503 `unavailable` ("could not find
+  out", formerly 500 `internal`), logged, and counts no try.
 - The content type kind's table changed (`unit`, `unit_formats`): every content type extension is built again.
 - `areyto-content-video`'s and `areyto-content-audio`'s `reader_version` is 4: the next scan reads their files
   again, for the codecs.

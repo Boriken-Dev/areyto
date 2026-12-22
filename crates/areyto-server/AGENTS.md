@@ -318,9 +318,12 @@ impl Access {
 - `rotate_key` is coqui-access-key's `put` of the name alone with `PutIntent::Change` (another key, the id, groups,
   `disabled` and expiry kept), refused inside its transaction when the kind holds no such key, so it never makes an
   account; `remove_key` is `false` for a name with no key. A password account of the name is never touched by either.
-- An unknown right or subject is refused by name. A record that does not decode is an error for the kind ("could not
-  find out"), never a refusal. Grants that cannot be read grant nothing. No error or `Debug` holds a key, password or
-  hash.
+- An unknown right or subject is refused by name. A record that cannot be read is an account that is there and
+  refused, never absent: its name is taken, never asked of the directory, and `by_password` of it is `Ok(None)`;
+  `by_key`, `by_person`, `by_certificate` and `holds_certificate` refuse while a record of their kind cannot be read
+  and none that reads answers (any of them may be it), and `by_name` of it is an error. Each such refusal is logged.
+  A table that cannot be read at all is an error ("could not find out"), never a refusal. Grants that cannot be read
+  grant nothing. No error or `Debug` holds a key, password or hash.
 
 ## The node, tickets and errors (`node`, `tickets`, `error`, `forms`)
 
@@ -382,10 +385,13 @@ impl Access {
 - `Node::with_session(id, person, manages, |&mut dyn PlaySession| ..) -> Option<R>`: the session, its owner's or
   any with `manage`, used under the sessions' lock; `None` when there is none the person may use.
 - `ApiError::{BadRequest, Unauthorized, Forbidden(right), NotFound, NotAcceptable, Conflict,
-  UnsupportedMediaType(media), Provider, Internal}` → 400, 401, 403, 404, 406, 409, 415, 502, 500, answered as a
+  UnsupportedMediaType(media), Provider, Unavailable, Internal}` → 400, 401, 403, 404, 406, 409, 415, 502, 503, 500,
+  answered as a
   `Refusal { error, code, right, supported }` (`ToValue`; `right` on 403, `supported` (the media types) on 406 and
   415; `WWW-Authenticate: Bearer` on 401) in the negotiated format; `code()` is `bad_request`, `unauthorized`,
-  `forbidden`, `not_found`, `not_acceptable`, `conflict`, `unsupported_media_type`, `provider_failed`, `internal`.
+  `forbidden`, `not_found`, `not_acceptable`, `conflict`, `unsupported_media_type`, `provider_failed`, `unavailable`,
+  `internal`. `Unavailable` is "could not find out": the accounts, the pins or the directory could not be asked while
+  judging who asks (a sign-in, a key, a sign-in's token), logged; it is never a refusal and counts no try.
   Of signing in: `NoCertificate`, `Unpinned`, `Expired` (401 `no_certificate`, `unpinned`, `expired`),
   `NotOffered(method)`, `ForeignOrigin` (403 `not_offered`, `foreign_origin`), `TooManyTries` (429 `too_many_tries`).
   `Refusal::of(&ApiError)`, `Refusal::of_status(status, text)` (a refusal no route made). From

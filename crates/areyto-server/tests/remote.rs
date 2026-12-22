@@ -182,6 +182,22 @@ fn a_password_from_outside_is_refused_and_no_directory_is_asked() {
 }
 
 #[test]
+fn a_directory_that_does_not_answer_is_no_refusal_and_counts_no_try() {
+    let directory = Directory::start(&[]);
+    let accounts = support::ldap::accounts(&directory.url());
+    let lab = Lab::over(
+        "remote-unanswered",
+        Access::in_memory().with_directory(accounts),
+    );
+    behind(&lab, &access());
+    drop(directory);
+    let inside = Client::at(&lab, INSIDE);
+    for _ in 0..12 {
+        refused(&inside.password("bea", PASSWORD), 503, "unavailable");
+    }
+}
+
+#[test]
 fn a_password_sign_in_ends_when_it_is_used_from_outside() {
     let lab = lab("remote-resume");
     let (inside, outside) = (Client::at(&lab, INSIDE), Client::at(&lab, OUTSIDE));

@@ -7,6 +7,10 @@
 //! The catalog is a SQLite file, or a schema of the test's own on the PostgreSQL server
 //! `AREYTO_TEST_POSTGRES_URL` names.
 
+extern crate alloc;
+
+mod support;
+
 use core::net::IpAddr;
 use std::path::PathBuf;
 use std::sync::Barrier;
@@ -21,6 +25,7 @@ use coqui_access_mtls::PeerRecord;
 use coqui_access_password::AccountRecord;
 use coqui_db::testing::TestSchema;
 use coqui_peer_tls::{CertificateFields, Identity};
+use support::ldap::{Directory, Entry};
 
 /// One catalog for a test, connected to again by each `open`.
 struct Catalog {
@@ -79,8 +84,8 @@ struct Foreign {
 }
 
 impl Keyed for Foreign {
-    fn key(&self) -> std::borrow::Cow<'_, str> {
-        std::borrow::Cow::Borrowed(&self.name)
+    fn key(&self) -> alloc::borrow::Cow<'_, str> {
+        alloc::borrow::Cow::Borrowed(&self.name)
     }
 }
 
@@ -770,5 +775,94 @@ fn an_account_made_again_under_an_old_name_holds_nothing_of_the_old_one() {
             .map(|grant| grant.subject.as_str())
             .collect::<Vec<_>>(),
         ["group:admin"]
+    );
+}
+
+#[test]
+fn a_record_that_cannot_be_read_is_an_account_there_and_refused() {
+    let catalog = Catalog::new("unreadable");
+    let bea = Entry {
+        name: "broken",
+        password: "her password",
+        group: "readers",
+    };
+    let cy = Entry {
+        name: "broken-key",
+        password: "his password",
+        group: "readers",
+    };
+    let directory = Directory::start(&[bea.clone(), cy.clone()]);
+    let access = catalog.access();
+    let key = access.add_key("player", &["staff"]).expect("a key");
+    access
+        .add_password("reader", "correct horse", &[])
+        .expect("an account");
+    let reader = access
+        .by_password("reader", "correct horse")
+        .expect("read")
+        .expect("signs in");
+    let shown = certificate();
+    access.pin("reader", &shown.fingerprint()).expect("pinned");
+    let people = catalog.open().into_people();
+    for (kind, name) in [
+        (kinds::PASSWORD, "broken"),
+        (kinds::KEY, "broken-key"),
+        (kinds::CERTIFICATE, "broken-pin"),
+    ] {
+        people
+            .tables()
+            .table::<Foreign>(kind)
+            .put(Foreign {
+                name: name.to_owned(),
+                note: "not a record".to_owned(),
+            })
+            .expect("written");
+    }
+    let access = Access::open(catalog.open(), None)
+        .expect("opened beside it")
+        .with_directory(support::ldap::accounts(&directory.url()));
+
+    assert_eq!(
+        access.by_password("broken", bea.password),
+        Ok(None),
+        "refused, and its name is never the directory's"
+    );
+    assert_eq!(
+        access.by_password("broken-key", cy.password),
+        Ok(None),
+        "a key that cannot be read holds its name too"
+    );
+    assert_eq!(directory.people_bound(), 0, "the directory was not asked");
+    assert!(access.by_name("broken").is_err(), "nobody's to judge");
+    assert!(access.add_password("broken", "another", &[]).is_err());
+
+    assert_eq!(
+        access.by_key(&key).expect("judged").map(|who| who.name),
+        Some("player".to_owned()),
+        "a key that reads signs in"
+    );
+    assert_eq!(access.by_key(&altered(&key)), Ok(None), "refused");
+    assert_eq!(
+        access.by_person(&reader.person),
+        Ok(Some(reader.clone())),
+        "an account that reads goes on"
+    );
+    assert_eq!(
+        access.by_person("0123456789abcdef0123456789abcdef"),
+        Ok(None),
+        "an id no record that reads has may be the broken one's: refused"
+    );
+    assert_eq!(
+        access.by_certificate(&certificate(), None),
+        Ok(Judged::Unpinned)
+    );
+    assert_eq!(
+        access.holds_certificate(&reader.person, &certificate().fingerprint()),
+        Ok(false)
+    );
+    assert_eq!(
+        access.by_certificate(&shown, None),
+        Ok(Judged::Account(reader.clone())),
+        "a pin that reads signs in"
     );
 }
