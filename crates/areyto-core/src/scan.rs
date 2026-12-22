@@ -698,13 +698,31 @@ fn container(
         "{}:group:{}:{}:{}",
         library.id, t.info.id, group.kind, group.key
     );
-    if store.item(&id)?.is_some() {
+    let parent = match &group.within {
+        Some(outer) => {
+            let outer = GroupKey {
+                kind: outer.kind.clone(),
+                key: outer.key.clone(),
+                title: outer.title.clone(),
+                ..GroupKey::default()
+            };
+            Some(container(store, library, t, &outer, report)?)
+        }
+        None => None,
+    };
+    if let Some(mut made) = store.item(&id)? {
+        // One an older scan made on its own is put in its outer group now.
+        if parent.is_some() && made.parent != parent {
+            made.parent = parent;
+            store.put_item(&made)?;
+        }
         return Ok(id);
     }
     let kind = t.info.item_kinds.iter().find(|k| k.id == group.kind);
     let mut item = Item {
         title: Some(group.title.clone()),
         library: Some(library.id.clone()),
+        parent,
         ..Item::new(
             &id,
             &t.info.id,

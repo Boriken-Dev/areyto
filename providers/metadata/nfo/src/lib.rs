@@ -259,6 +259,7 @@ fn positions(show: &str, season: &str, episode: &str) -> Vec<Position> {
             key,
             title,
             index,
+            within: None,
         }),
     };
     vec![

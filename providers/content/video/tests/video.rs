@@ -494,6 +494,11 @@ fn an_episode_sits_in_its_season_and_series() {
             ),
             ("season", "show/1", Some("1"))
         );
+        let series = season.within.as_ref().expect("a season sits in its series");
+        assert_eq!(
+            (series.kind.as_str(), series.key.as_str()),
+            ("series", "show")
+        );
         assert_eq!(
             r.hints
                 .get("series")

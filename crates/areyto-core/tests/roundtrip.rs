@@ -100,6 +100,7 @@ fn full_position() -> Position {
                 key: "red fox".to_string(),
                 title: AWKWARD.to_string(),
                 index: Some("2".to_string()),
+                within: None,
             }),
         },
         axis: names::axis::ISSUE.to_string(),

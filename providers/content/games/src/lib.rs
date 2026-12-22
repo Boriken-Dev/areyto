@@ -454,6 +454,7 @@ impl ContentType for Games {
                 key: platform.id.to_string(),
                 title: platform.title.to_string(),
                 index: None,
+                within: None,
             }),
             parts,
             hints: hints(&name, stem, platform),

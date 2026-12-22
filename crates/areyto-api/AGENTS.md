@@ -314,7 +314,9 @@ pub trait PlayEvents: Send {
   the newer table when its rows fit it, and is read-only otherwise. `OwnRows { record, rows: Vec<Value> }`,
   `OwnRows::of<T: ToValue>(record, &[T]) -> Result<OwnRows, ValueError>`, `read<T: FromValue>() -> Result<Vec<T>,
   MapError>`: a layer's rows of its table, replaced whole by its next write.
-- `GroupKey { kind, key, title, index }`, `Image { mime, bytes: Bytes }`, `IconRef { symbol, art: Option<ArtRef>, svg }`
+- `GroupKey { kind, key, title, index, within: Option<Outer { kind, key, title }> }` (`within`: the group it sits in,
+  a season's series; its container is made first and holds this one's), `Image { mime, bytes: Bytes }`,
+  `IconRef { symbol, art: Option<ArtRef>, svg }`
   (one set; none: the generic icon; `IconRef::symbol(name)`), `ArtRef { kind (names::art), key, url, provider, edge:
   Option<u32> }` (`edge`: the longer side the picture is asked at, set by the core when it fetches one),
   `Notice { level (names::level), subject, text }` (`Notice::warning(subject, text)`).

@@ -15,7 +15,7 @@ use areyto_api::formats;
 use areyto_api::guatiao::Status;
 use areyto_api::guatiao::library::ProviderError;
 use areyto_api::models::Image;
-use areyto_api::names::art::THUMB;
+use areyto_api::names::art::{BACKDROP, THUMB};
 use areyto_api::shape::structure::CONTAINER;
 use areyto_core::art::{self, Named};
 use areyto_core::registry::Providers;
@@ -44,6 +44,12 @@ pub const KEPT_FOR: u64 = 3600;
 
 /// How many of a container's members are tried for a picture to stand for it.
 pub const MOST_TRIED: usize = 4;
+
+/// The roles an item lacking one shows from the container it is in: a series' backdrop stands behind its episodes.
+const INHERITED: [&str; 1] = [BACKDROP];
+
+/// How many containers up such a picture is looked for.
+const INHERITED_FROM: usize = 3;
 
 /// Raised when pictures are made differently, so those kept are made again.
 const MAKING: &str = "1";
@@ -158,6 +164,54 @@ pub(super) fn answered(node: &Node, providers: &Providers, mut item: Item) -> It
     item
 }
 
+/// The nearest container above `item` whose metadata names a picture of `role`, with it, for a role in [`INHERITED`].
+///
+/// # Errors
+///
+/// When the store fails.
+pub(super) fn inherited(
+    node: &Node,
+    providers: &Providers,
+    item: &Item,
+    role: &str,
+) -> Result<Option<(Item, Named)>, ApiError> {
+    if !INHERITED.contains(&role) {
+        return Ok(None);
+    }
+    let mut parent = item.parent.clone();
+    for _ in 0..INHERITED_FROM {
+        let Some(id) = parent else { break };
+        let Some(up) = node.store().item(&id)? else {
+            break;
+        };
+        if up.art.iter().any(|r| r == role)
+            && let Some(library) = &up.library
+        {
+            let library = node.library(library)?;
+            if let Some(named) = art::named(&*node.store(), providers, &library, &up.id, role)? {
+                return Ok(Some((up, named)));
+            }
+        }
+        parent = up.parent.clone();
+    }
+    Ok(None)
+}
+
+/// The roles of [`INHERITED`] `item` shows from a container above it, for its detail.
+pub(super) fn inherits(
+    node: &Node,
+    providers: &Providers,
+    item: &mut Item,
+) -> Result<(), ApiError> {
+    for role in INHERITED {
+        if !item.art.iter().any(|r| r == role) && inherited(node, providers, item, role)?.is_some()
+        {
+            item.art.push(role.to_string());
+        }
+    }
+    Ok(())
+}
+
 /// Pictures written by this process, naming each partial file apart.
 static WRITES: AtomicU64 = AtomicU64::new(0);
 
@@ -226,7 +280,11 @@ fn made(
     edge: u32,
 ) -> Result<Image, ProviderError> {
     let image = match origin {
-        Origin::Metadata(named) => art::picture(providers, item, named)?,
+        Origin::Metadata(named) => {
+            let mut named = named.clone();
+            named.art.edge = Some(edge);
+            art::picture(providers, item, &named)?
+        }
         Origin::Type => art::thumbnail(providers, item, edge)?,
     };
     if image.bytes.as_ref().is_empty() {
@@ -264,7 +322,10 @@ pub(super) async fn artwork(
         let lacks = || ApiError::NotFound(format!("a {role} of item {id}"));
         let tries: Vec<(Item, Origin)> = match named {
             Some(named) => vec![(item, Origin::Metadata(named))],
-            None if role != THUMB => Vec::new(),
+            None if role != THUMB => inherited(&node, providers, &item, &role)?
+                .map(|(up, named)| (up, Origin::Metadata(named)))
+                .into_iter()
+                .collect(),
             None if thumbnail_kept(providers, dir.as_deref(), &item) => {
                 vec![(item, Origin::Type)]
             }

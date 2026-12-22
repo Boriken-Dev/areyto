@@ -318,6 +318,7 @@ impl ContentType for Pictures {
                     },
                     title: stem.to_string(),
                     index: None,
+                    within: None,
                 });
             }
         }

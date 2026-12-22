@@ -270,6 +270,7 @@ impl ContentType for Pcap {
                 },
                 title: prefix.to_string(),
                 index: None,
+                within: None,
             };
             recognition.positions.push(Position {
                 set: SetRef {

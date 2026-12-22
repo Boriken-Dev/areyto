@@ -26,7 +26,7 @@ use crate::kinds::play_target::{
 use crate::kinds::source::{Entry, EntryPage, SourceInfo};
 use crate::kinds::tiles::TilesInfo;
 use crate::kinds::vocabulary::{Term, TermPage, VocabularyInfo};
-use crate::models::{GroupKey, IconRef, Image, ItemRecord, ItemRef, Record};
+use crate::models::{GroupKey, IconRef, Image, ItemRecord, ItemRef, Outer, Record};
 use crate::place::{PlaceName, Point};
 use crate::shape::{self, Position, SequenceShape, SetRef, Shape, StreamShape, Track};
 use crate::{
@@ -211,7 +211,8 @@ impl ContentType for MockContentType {
         };
         let (folder, _) = probe.key.rsplit_once('/').unwrap_or_default();
         if !folder.is_empty() {
-            // `<show>/s<season>e<episode>.mock`: an episode of a set.
+            // `<show>/s<season>e<episode>.mock`: an episode of a set; `<show>/<season>/...`: of a set within the
+            // show's.
             let episode = stem
                 .rsplit_once('e')
                 .map(|(_, e)| e.trim_start_matches('0'))
@@ -219,8 +220,13 @@ impl ContentType for MockContentType {
             let group = GroupKey {
                 kind: "mockset".to_string(),
                 key: folder.to_lowercase(),
-                title: folder.to_string(),
+                title: folder.rsplit('/').next().unwrap_or(folder).to_string(),
                 index: None,
+                within: folder.split_once('/').map(|(show, _)| Outer {
+                    kind: "mockset".to_string(),
+                    key: show.to_lowercase(),
+                    title: show.to_string(),
+                }),
             };
             return Ok(Recognition {
                 item_kind: "mockclip".to_string(),

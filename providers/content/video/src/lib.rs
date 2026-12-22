@@ -22,7 +22,7 @@ use areyto_api::guatiao::{FromValue, Map, Provider, Schema, ToValue};
 use areyto_api::kinds::content_type::{
     ContentTypeInfo, ItemKindInfo, Probe, Probed, Recognition, SelectorDef,
 };
-use areyto_api::models::{GroupKey, IconRef, ItemRecord, OwnRows, RecordDecl};
+use areyto_api::models::{GroupKey, IconRef, ItemRecord, Outer, OwnRows, RecordDecl};
 use areyto_api::shape::{self, Position, SetRef, Shape, StreamShape};
 use areyto_api::{ByteStream, ContentType, error, formats, names as vocab};
 use areyto_kit::{Reader, chapters, from_io};
@@ -110,6 +110,7 @@ fn group(kind: &str, key: String, title: String, index: Option<String>) -> Group
         key,
         title,
         index,
+        within: None,
     }
 }
 
@@ -145,6 +146,14 @@ fn placed(name: &Name) -> (Option<GroupKey>, Vec<Position>) {
                 },
                 Some(season.to_string()),
             );
+            let season_group = GroupKey {
+                within: Some(Outer {
+                    kind: series.kind.clone(),
+                    key: series.key.clone(),
+                    title: series.title.clone(),
+                }),
+                ..season_group
+            };
             let mut positions = vec![position(&series, vocab::axis::SEASON, season)];
             positions.extend(
                 name.episodes

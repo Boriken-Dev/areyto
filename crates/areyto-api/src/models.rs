@@ -93,6 +93,20 @@ pub struct GroupKey {
     pub title: String,
     /// The group's own place in its parent, as decimal text (`"2"` for season 2).
     pub index: Option<String>,
+    /// The group this one sits in, when it has one: a season's series. Its container is made first, and this one's
+    /// is its member.
+    pub within: Option<Outer>,
+}
+
+/// The group a [`GroupKey`] sits in: the same fields, one level up.
+#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+pub struct Outer {
+    /// Its item kind: `series`.
+    pub kind: String,
+    /// What makes items members of it, in the content type's own terms.
+    pub key: String,
+    /// Its title.
+    pub title: String,
 }
 
 /// An image: a thumbnail, a tile, a cover, a rendered page.

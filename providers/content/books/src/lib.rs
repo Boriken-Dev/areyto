@@ -637,6 +637,7 @@ fn in_group(
                 key,
                 title,
                 index,
+                within: None,
             }),
             ..SetRef::default()
         },

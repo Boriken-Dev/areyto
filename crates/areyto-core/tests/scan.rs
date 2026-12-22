@@ -55,6 +55,30 @@ fn two_items_one_container_and_one_unrecognised() {
     assert_eq!(episode.positions.len(), 1);
 }
 
+#[test]
+fn a_set_within_a_set_is_a_container_in_a_container() {
+    let src = source(&[("show/one/s01e01.mock", "#title Pilot")]);
+    let providers = providers(&src);
+    let mut s = store();
+    let report = run_scan(&mut s, &providers, &library());
+    assert_eq!(report.containers.len(), 2, "{report:?}");
+    let episode = s
+        .item(&id_of(&s, "show/one/s01e01.mock"))
+        .expect("read")
+        .expect("the episode");
+    let season = s
+        .item(episode.parent.as_deref().expect("in its season"))
+        .expect("read")
+        .expect("the season");
+    assert_eq!(season.title.as_deref(), Some("one"));
+    let show = s
+        .item(season.parent.as_deref().expect("the season in its show"))
+        .expect("read")
+        .expect("the show");
+    assert_eq!(show.title.as_deref(), Some("show"));
+    assert_eq!(show.parent, None);
+}
+
 /// What each of `keys` is called after a scan by `kind`.
 fn titles(kind: TestType, files: &[(&str, &str)]) -> Vec<Option<String>> {
     let src = source(files);

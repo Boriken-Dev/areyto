@@ -947,6 +947,7 @@ fn detail(node: &Node, id: &str) -> Result<ItemAnswer, ApiError> {
         .collect();
     let chapters = item.shape.chapters();
     let mut item = artwork::answered(node, providers, item);
+    artwork::inherits(node, providers, &mut item)?;
     Ok(ItemAnswer {
         item: Referenced::from(item),
         values,
