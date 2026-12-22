@@ -240,6 +240,47 @@ fn a_scan_does_not_ask_the_service() {
 }
 
 #[test]
+fn an_item_made_before_its_provider_is_asked_about_at_the_next_scan_and_once() {
+    let src = source(&[("a.mock", "body")]);
+    let mut providers = providers(&src);
+    let library = library();
+    let mut store = store();
+    let first = run_scan(&mut store, &providers, &library);
+    let before = lookup::queue_unasked(
+        &mut store,
+        &providers,
+        &library,
+        &first.new,
+        priority::INGEST,
+    );
+    assert_eq!(before.expect("queued"), 0, "nobody to ask");
+
+    let service = Service::new(Answer::Hits(vec![("x1", 95)]));
+    let (searches, reads) = (service.searches.clone(), service.reads.clone());
+    providers
+        .add_metadata(Arc::new(service))
+        .expect("the service");
+    for (round, wanted) in [(1, 1), (2, 0)] {
+        let report = run_scan(&mut store, &providers, &library);
+        assert_eq!(report.unchanged, 1);
+        assert_eq!(report.kept, first.new, "the item of the entry left alone");
+        let queued = lookup::queue_unasked(
+            &mut store,
+            &providers,
+            &library,
+            &report.kept,
+            priority::INGEST,
+        );
+        assert_eq!(queued.expect("queued"), wanted, "scan {round}");
+        Lookups::default()
+            .run(&mut store, &providers, core::slice::from_ref(&library))
+            .expect("lookups");
+    }
+    assert_eq!(searches.load(Ordering::SeqCst), 1);
+    assert_eq!(reads.load(Ordering::SeqCst), 1, "not read again either");
+}
+
+#[test]
 fn a_sure_match_is_linked_read_and_retitles_the_item() {
     let mut f = fixture(Answer::Hits(vec![("x1", 95), ("x2", 40)]));
     let name_title = f.title();

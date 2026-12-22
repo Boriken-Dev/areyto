@@ -7,7 +7,8 @@ until their settings name a key file.
 ## Lookups
 
 A provider at location `online` or `remote` is not asked during a scan, which would wait on the network item by item.
-A scan queues a lookup job for each new or changed item and each container it is in, one per provider; the process
+A scan queues a lookup job for each new or changed item and each container it is in, one per provider, and for each
+item a provider was never asked about, so one set up later is asked at the next scan; the process
 with the `worker` role runs them, each provider's at the pace it states (`MetadataInfo::pace`: requests a second, at
 once). A lookup job is claimed only by a node asking that provider's service, so an enricher worker never takes one.
 
@@ -44,7 +45,7 @@ source here. It never guesses from a name, and it only reads.
 1. In the server's dashboard, under API keys, make a key for areyto.
 2. Put it alone in a file only the account running areyto may read: `install -m 600 /dev/null
    /etc/areyto/emby.key`, then write the key into it. A key file others may read is refused.
-3. If the server's certificate is its own (expired, or naming another host), take its SHA-256 fingerprint, for
+3. If the server's certificate is its own (expired, or naming another host), take its SHA-256 fingerprint (with an `https` address: a fingerprint and `http` are refused together), for
    example with `openssl s_client -connect media.lan:8920 </dev/null | openssl x509 -noout -fingerprint -sha256`,
    and pin it: exactly that certificate is accepted, its name and dates not asked. Otherwise leave the trust to the
    system, or name a CA file.

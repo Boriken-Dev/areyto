@@ -190,6 +190,12 @@ impl Client {
         if !(base.starts_with("https://") || base.starts_with("http://")) {
             return Err(invalid("an address starts with https:// or http://"));
         }
+        // Without TLS there is no certificate to check, and the key would go out unprotected.
+        if *trust != Trust::System && !base.starts_with("https://") {
+            return Err(invalid(
+                "a fingerprint or a CA file is for an https:// address",
+            ));
+        }
         // ring, as the rest of the workspace builds: it has no post-quantum key exchange, which the services read
         // from do not ask for.
         #[allow(deprecated)]

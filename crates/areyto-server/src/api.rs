@@ -713,6 +713,12 @@ fn scan_through(
         library,
         &found,
         areyto_core::jobs::priority::INGEST,
+    )? + areyto_core::lookup::queue_unasked(
+        store,
+        providers,
+        library,
+        &report.kept,
+        areyto_core::jobs::priority::INGEST,
     )?;
     // Without the worker role the jobs wait for a process that has it.
     let run = if node.works() {

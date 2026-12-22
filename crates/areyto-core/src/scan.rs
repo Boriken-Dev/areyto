@@ -36,6 +36,9 @@ pub struct ScanReport {
     pub changed: Vec<String>,
     /// Entries unchanged since the last scan, whose readers are unchanged too: not read again.
     pub unchanged: usize,
+    /// The items of those entries, which a metadata provider set up since has not been asked about
+    /// ([`crate::lookup::queue_unasked`]).
+    pub kept: Vec<String>,
     /// Entries no longer listed: marked gone, their items kept.
     pub gone: usize,
     /// Entries no enabled type recognised.
@@ -128,7 +131,8 @@ enum Covers<'p> {
 }
 
 /// The readers of `library`'s entries that declare a version: its enabled types and the metadata providers its
-/// profile ranks.
+/// profile ranks. One asked by lookups reads no entry: setting it up, or a newer version of it, reads no file again
+/// ([`crate::lookup::queue_unasked`] asks it).
 fn readers<'p>(providers: &'p Providers, library: &Library) -> Vec<Reader<'p>> {
     let types = providers
         .content_types
@@ -145,10 +149,11 @@ fn readers<'p>(providers: &'p Providers, library: &Library) -> Vec<Reader<'p>> {
         .metadata
         .iter()
         .filter(|m| {
-            library
-                .metadata
-                .rank(&m.info.id, &m.info.location)
-                .is_some()
+            !pair::deferred(&m.info)
+                && library
+                    .metadata
+                    .rank(&m.info.id, &m.info.location)
+                    .is_some()
         })
         .filter_map(|m| {
             Some(Reader {
@@ -304,6 +309,7 @@ pub fn scan_with(
                 && !read_again(&*store, &moved, entry, p.item.as_deref())?
             {
                 report.unchanged += 1;
+                report.kept.extend(p.item.clone());
                 continue;
             }
             let earlier = previous.and_then(|p| p.item.clone());

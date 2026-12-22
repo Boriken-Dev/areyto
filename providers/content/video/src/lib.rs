@@ -296,7 +296,7 @@ impl ContentType for Video {
             name_hints: EXTENSIONS.iter().map(|e| format!("*.{e}")).collect(),
             records: vec![VideoFile::declaration()?],
             // Raised whenever recognising or probing reads a file differently, so the next scan reads its files again.
-            reader_version: Some(4),
+            reader_version: Some(5),
             ..ContentTypeInfo::default()
         })
     }

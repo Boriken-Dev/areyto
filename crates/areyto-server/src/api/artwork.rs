@@ -272,20 +272,26 @@ fn kept_picture(dir: &Path, key: &str) -> Option<(&'static str, Vec<u8>)> {
         })
 }
 
-/// The picture `origin` names, made from what its provider or type answers and fitted to `edge`.
+/// The picture `origin` names, made from what its provider or type answers and fitted to `edge`. What a service sends
+/// is waited for before a turn at drawing is taken, so a slow one holds up nobody's thumbnails.
 fn made(
+    drawing: &Drawing,
     providers: &Providers,
     item: &Item,
     origin: &Origin,
     edge: u32,
 ) -> Result<Image, ProviderError> {
-    let image = match origin {
+    let (image, _turn) = match origin {
         Origin::Metadata(named) => {
             let mut named = named.clone();
             named.art.edge = Some(edge);
-            art::picture(providers, item, &named)?
+            let image = art::picture(providers, item, &named)?;
+            (image, drawing.turn())
         }
-        Origin::Type => art::thumbnail(providers, item, edge)?,
+        Origin::Type => {
+            let turn = drawing.turn();
+            (art::thumbnail(providers, item, edge)?, turn)
+        }
     };
     if image.bytes.as_ref().is_empty() {
         return Err(error::bad_value("an empty picture"));
@@ -384,10 +390,7 @@ fn answer(
     if let Some((mime, bytes)) = dir.and_then(|dir| kept_picture(dir, &key)) {
         return Ok(picture(StatusCode::OK, Some(mime), &etag, bytes));
     }
-    let turn = drawing.turn();
-    let image = made(providers, item, origin, edge);
-    drop(turn);
-    match image {
+    match made(drawing, providers, item, origin, edge) {
         Ok(image) => {
             let bytes = image.bytes.0;
             if let Some(dir) = dir {

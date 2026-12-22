@@ -170,7 +170,10 @@ async fn picture(
         let image = metadata
             .provider
             .artwork(item.reference(), art, &mut lookup::Nowhere)
-            .and_then(|image| areyto_kit::thumbnail::fit(image.bytes.as_ref(), edge))
+            .and_then(|image| {
+                let _turn = node.drawing().turn();
+                areyto_kit::thumbnail::fit(image.bytes.as_ref(), edge)
+            })
             .map_err(|e| {
                 ApiError::NotFound(format!("a picture of candidate {n} of {provider}: {e}"))
             })?;

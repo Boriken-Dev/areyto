@@ -388,7 +388,7 @@ pub struct DeviceLimit { pub device: String, pub concurrency: u32 }
 
 `scan(store: &mut dyn Store, providers: &Providers, library: &Library) -> Result<ScanReport>`, which is
 `scan_with(store, providers, library, &ScanOptions::default())`; `ScanOptions { full: bool }` (`#[map(default)]`,
-unknown keys refused); `ScanReport { new, changed: Vec<String>, unchanged, gone, unrecognised: usize, containers:
+unknown keys refused); `ScanReport { new, changed, kept: Vec<String>, unchanged, gone, unrecognised: usize, containers:
 Vec<String>, notices: Vec<Notice> }`.
 
 - Each source is walked whole and diffed with `entries` by key and stamp. An unchanged entry is skipped: no type is
@@ -457,6 +457,8 @@ pub const RETRIES: [Duration; 4] = [1 min, 10 min, 1 h, 6 h];
 pub fn task(provider: &str) -> String;                       // "metadata:<provider>"
 pub enum Plan { Search, Read, Nothing }
 pub fn plan(link: Option<&MetaLink>, version: u32) -> Plan;
+pub fn queue_unasked(store: &mut dyn Store, providers: &Providers, library: &Library, items: &[String], priority: i32)
+    -> Result<usize>;   // items a scan left alone (ScanReport::kept), for a provider set up since: only those never asked about
 pub fn queue(store: &mut dyn Store, providers: &Providers, library: &Library, items: &[String], priority: i32)
     -> Result<usize>;
 pub fn reference(store: &dyn Store, providers: &Providers, library: &Library, item: &Item) -> Result<ItemRef>;

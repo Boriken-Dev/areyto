@@ -164,6 +164,39 @@ pub fn queue(
     items: &[String],
     priority: i32,
 ) -> Result<usize> {
+    let changed = items.iter().map(String::as_str).collect();
+    queue_of(store, providers, library, items, &changed, priority)
+}
+
+/// Queues the lookups of `items` no provider has been asked about, and of the containers they are in: what a scan
+/// found unchanged, when a provider was set up after they were made. An item already linked, waiting for a person or
+/// declined is left as it is. Answers how many it queued.
+///
+/// # Errors
+///
+/// When the store fails.
+pub fn queue_unasked(
+    store: &mut dyn Store,
+    providers: &Providers,
+    library: &Library,
+    items: &[String],
+    priority: i32,
+) -> Result<usize> {
+    queue_of(store, providers, library, items, &BTreeSet::new(), priority)
+}
+
+/// [`queue`] of `items`, of which those in `changed` are read again when they are linked already.
+fn queue_of(
+    store: &mut dyn Store,
+    providers: &Providers,
+    library: &Library,
+    items: &[String],
+    changed: &BTreeSet<&str>,
+    priority: i32,
+) -> Result<usize> {
+    if !providers.metadata.iter().any(|m| pair::deferred(&m.info)) {
+        return Ok(0);
+    }
     let mut busy = busy(store)?;
     let mut seen = BTreeSet::new();
     let mut count = 0;
@@ -181,7 +214,7 @@ pub fn queue(
             if !seen.insert(target.id.clone()) {
                 continue;
             }
-            let asked = items.contains(&target.id);
+            let asked = changed.contains(target.id.as_str());
             let links = store.links(&target.id)?;
             for metadata in lookups_for(providers, library, &target) {
                 let id = &metadata.info.id;

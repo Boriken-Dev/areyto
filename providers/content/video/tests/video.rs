@@ -992,7 +992,7 @@ fn a_matroska_probe_names_each_track_s_codec_and_an_interlaced_picture() {
         detail_text(&tracks[2].detail, "tag").as_deref(),
         Some("WVC1")
     );
-    assert_eq!(Video.describe().unwrap().reader_version, Some(4));
+    assert_eq!(Video.describe().unwrap().reader_version, Some(5));
 }
 
 #[test]

@@ -121,6 +121,15 @@ fn a_pinned_certificate_is_accepted_whatever_its_name() {
 }
 
 #[test]
+fn a_pinned_certificate_and_an_address_without_tls_are_refused_together() {
+    let (address, seen) = plain(ok("{}"));
+    let refused = Client::new(&address, &pinned(&identity()), Vec::new()).expect_err("refused");
+    assert!(refused.to_string().contains("https://"), "{refused}");
+    assert!(seen.lock().unwrap().is_empty(), "nothing was sent");
+    assert!(Client::new(&address, &Trust::System, Vec::new()).is_ok());
+}
+
+#[test]
 fn another_certificate_is_refused_in_place_of_the_pinned_one() {
     let (server, other) = (identity(), identity());
     let address = tls(&server);
