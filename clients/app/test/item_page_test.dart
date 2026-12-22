@@ -2,12 +2,17 @@ import 'package:areyto_app/api/models.dart';
 import 'package:areyto_app/player/player_page.dart';
 import 'package:areyto_app/sections/item.dart';
 import 'package:areyto_app/strings.dart';
+import 'package:areyto_app/targets/picture.dart';
 import 'package:areyto_app/targets/registry.dart';
+import 'package:areyto_app/targets/system.dart';
 import 'package:areyto_app/theme.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'support/fake_api.dart';
+
+/// The targets of a platform that plays any stream.
+final TargetRegistry playing = TargetRegistry([SystemTarget(viewers: const PlayingViewers()), const PictureTarget()]);
 
 const Shape stream = Shape(temporality: 'recorded', structure: 'stream', stream: StreamShape(durationMs: 6000000));
 
@@ -46,7 +51,7 @@ Future<FakeApi> showPage(WidgetTester tester, {Size size = const Size(390, 844),
   await tester.pumpWidget(
     MaterialApp(
       theme: mediaTheme(),
-      home: ItemPage(item: whole, api: api, registry: TargetRegistry.standard(), catalog: fakeCatalog),
+      home: ItemPage(item: whole, api: api, registry: playing, catalog: fakeCatalog),
     ),
   );
   await tester.pumpAndSettle();
@@ -147,5 +152,75 @@ void main() {
     expect(find.byKey(const ValueKey('item-make-entry')), findsNothing);
     expect(find.byKey(const ValueKey('chapter:0')), findsNothing);
     expect(find.byKey(const ValueKey('kind-tile:x')), findsWidgets, reason: 'no pictures: the tinted face');
+  });
+
+  testWidgets('an item nothing here plays says what it is and why in one line, with no Play', (tester) async {
+    final api = FakeApi(items: [fakeItem('x', 'broad', title: 'Odd', shape: stream, format: 'video/x-odd')]);
+    api.partLists['x'] = [fakeItem('x1', 'broad', title: 'Its part')];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ItemPage(item: api.itemList.single, api: api, registry: TargetRegistry.standard(), catalog: fakeCatalog),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('item-play')), findsNothing);
+    expect(find.text(strings.cannotPlay('Broad · video/x-odd', strings.noPlayer('video/x-odd'))), findsOneWidget);
+    expect(find.byKey(const ValueKey('part:x1')), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const ValueKey('part:x1')), matching: find.byIcon(Icons.play_circle_outline)), findsNothing);
+  });
+
+  testWidgets('a container shows its members as cards, and Play plays the first not finished', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    const box = Shape(temporality: 'static', structure: 'container');
+    final members = [
+      fakeItem('m1', 'broad', title: 'One', shape: stream).listed(state: const UserState(played: 1)),
+      fakeItem('m2', 'broad', title: 'Two', shape: stream),
+      fakeItem('m3', 'broad', title: 'Three', shape: stream),
+    ];
+    final api = FakeApi(items: [fakeItem('c', 'even', title: 'The set', shape: box)]);
+    api.partLists['c'] = members;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ItemPage(item: api.itemList.single, api: api, registry: playing, catalog: fakeCatalog),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('card:m1')), findsOneWidget);
+    expect(find.byKey(const ValueKey('card-play:m2')), findsOneWidget, reason: 'a member plays from its card');
+    expect(firstToPlay(members)?.ref, 'm2');
+    await tester.tap(find.byKey(const ValueKey('item-play')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byType(PlayerPage), findsOneWidget);
+    expect(tester.widget<PlayerPage>(find.byType(PlayerPage)).item.ref, 'm2');
+  });
+
+  testWidgets('a container of stills opens straight to their grid', (tester) async {
+    const box = Shape(temporality: 'static', structure: 'container');
+    final api = FakeApi(items: [fakeItem('s', 'even', title: 'A stack', shape: box)]);
+    api.partLists['s'] = [
+      fakeItem('s1', 'even', format: 'image/png'),
+      fakeItem('s2', 'even', format: 'image/jpeg'),
+    ];
+    final opened = <(String, int)>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ItemPage(
+          item: api.itemList.single,
+          api: api,
+          registry: playing,
+          catalog: fakeCatalog,
+          onOpen: (i, {among = const []}) => opened.add((i.ref, among.length)),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('still-grid')), findsOneWidget);
+    expect(find.byKey(const ValueKey('item-play')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('card:s2')));
+    await tester.pumpAndSettle();
+    expect(opened, [('s2', 2)], reason: 'opened among the stack');
   });
 }

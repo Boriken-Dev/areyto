@@ -1,6 +1,8 @@
 import 'package:areyto_app/api/models.dart';
 import 'package:areyto_app/player/control.dart';
 import 'package:areyto_app/player/player_page.dart';
+import 'package:areyto_app/strings.dart';
+import 'package:areyto_app/targets/picture.dart';
 import 'package:areyto_app/targets/platform_viewers.dart';
 import 'package:areyto_app/targets/registry.dart';
 import 'package:areyto_app/targets/system.dart';
@@ -138,5 +140,48 @@ void main() {
     await tester.tapAt(Offset(box.left + 16 + (box.width - 32) / 2, box.center.dy));
     await tester.pump();
     expect(viewers.told, ['seek 3000'], reason: 'half of 100 minutes');
+  });
+
+  testWidgets('over a still the bars stay until a tap in the middle, which shows them again; the set steps on', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final set = [
+      for (final n in ['one', 'two', 'three']) fakeItem(n, 'even', title: 'Still $n', format: 'image/png'),
+    ];
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: mediaTheme(),
+        home: PlayerPage(
+          item: set[1],
+          api: FakeApi(items: set),
+          registry: const TargetRegistry([PictureTarget()]),
+          set: set,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pumpAndSettle();
+    expect(controlsOpacity(tester), 1, reason: 'no timer hides them over a still');
+    expect(find.byKey(const ValueKey('still-retry')), findsOneWidget, reason: 'a picture that fails says so');
+
+    await tester.tap(find.byKey(const ValueKey('player-surface')));
+    await tester.pumpAndSettle();
+    expect(controlsOpacity(tester), 0);
+    await tester.tap(find.byKey(const ValueKey('player-surface')));
+    await tester.pumpAndSettle();
+    expect(controlsOpacity(tester), 1, reason: 'Back is never lost');
+
+    expect(find.text('Still two'), findsOneWidget);
+    await tester.tap(find.byTooltip(strings.next));
+    await tester.pumpAndSettle();
+    expect(find.text('Still three'), findsOneWidget);
+    expect(find.byTooltip(strings.next), findsNothing, reason: 'the last of the set');
+    await tester.tap(find.byTooltip(strings.previous));
+    await tester.pumpAndSettle();
+    expect(find.text('Still two'), findsOneWidget);
   });
 }

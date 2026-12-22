@@ -6,6 +6,8 @@ import '../api/api.dart';
 import '../api/models.dart';
 import '../strings.dart';
 import '../views/rows.dart';
+import 'item.dart' show OpenItem;
+import 'library.dart' show topOfCatalog;
 
 /// What the home shows: the items to go on with, and the first of each library's.
 class HomeRows {
@@ -37,17 +39,21 @@ List<Item> goingOn(Iterable<Item> items) {
   return going;
 }
 
-/// Reads what the home shows: a page of everything for what the person is going on with, and a row's worth of each
-/// library.
+/// Reads what the home shows: a page of everything for what the person is going on with (members and parts too), and
+/// a row's worth of the top of each library.
 Future<HomeRows> loadHome(AreytoApi api, List<LibraryInfo> libraries, Future<Catalog> types, {int perRow = 24}) async {
   final catalog = await types;
   final everything = api.items(limit: 100);
-  final rows = [for (final l in libraries) api.items(query: l.query, limit: perRow).then((p) => (l, p.items))];
+  final top = libraries.isEmpty ? api.items(query: topOfCatalog, limit: perRow) : null;
+  final rows = [
+    for (final l in libraries)
+      api.items(query: '${l.query} $topOfCatalog'.trim(), limit: perRow).then((p) => (l, p.items)),
+  ];
   final all = await everything;
   final listed = await Future.wait(rows);
   return HomeRows(
     going: goingOn([...all.items, for (final (_, items) in listed) ...items]),
-    libraries: libraries.isEmpty ? [(LibraryInfo(id: '', name: strings.everything), all.items)] : listed,
+    libraries: top != null ? [(LibraryInfo(id: '', name: strings.everything), (await top).items)] : listed,
     catalog: catalog,
   );
 }
@@ -69,8 +75,8 @@ class HomeSection extends StatefulWidget {
   final List<LibraryInfo> libraries;
   final Future<Catalog> types;
 
-  /// Opens an item's page; the home reads again when what this answers completes.
-  final FutureOr<void> Function(Item item)? onOpen;
+  /// Opens an item's page, or a still among its row; the home reads again when what this answers completes.
+  final OpenItem? onOpen;
 
   /// Plays an item at once.
   final FutureOr<void> Function(Item item)? onPlay;
@@ -117,6 +123,11 @@ class _HomeSectionState extends State<HomeSection> {
     if (mounted) _load();
   }
 
+  Future<void> _openIn(Item item, List<Item> row) async {
+    await widget.onOpen?.call(item, among: row);
+    if (mounted) _load();
+  }
+
   @override
   Widget build(BuildContext context) {
     final rows = _rows;
@@ -136,7 +147,7 @@ class _HomeSectionState extends State<HomeSection> {
     if (hero == null) {
       return Center(child: Text(strings.empty));
     }
-    final open = widget.onOpen == null ? null : (Item i) => _then(widget.onOpen, i);
+    final open = widget.onOpen == null ? null : (Item i) => _openIn(i, const []);
     final bottom = MediaQuery.paddingOf(context).bottom;
     return RefreshIndicator(
       onRefresh: _load,
@@ -161,7 +172,7 @@ class _HomeSectionState extends State<HomeSection> {
               items: rows.going,
               catalog: rows.catalog,
               api: widget.api,
-              onOpen: open,
+              onOpen: open == null ? null : (i) => _openIn(i, rows.going),
             ),
           for (final (library, items) in rows.libraries)
             if (items.isNotEmpty)
@@ -171,7 +182,7 @@ class _HomeSectionState extends State<HomeSection> {
                 items: items,
                 catalog: rows.catalog,
                 api: widget.api,
-                onOpen: open,
+                onOpen: open == null ? null : (i) => _openIn(i, items),
                 onSeeAll: widget.onLibrary == null || library.id.isEmpty ? null : () => widget.onLibrary!(library),
               ),
         ],

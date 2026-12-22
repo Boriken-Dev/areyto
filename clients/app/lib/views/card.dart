@@ -4,6 +4,7 @@ import '../api/api.dart';
 import '../api/models.dart';
 import '../shell/scaffold_shell.dart';
 import '../strings.dart';
+import '../targets/picture.dart';
 import 'artwork.dart';
 
 /// Width over height of a card's picture, by the card shape an item kind names; square when it names none.
@@ -24,6 +25,7 @@ class MediaCard extends StatefulWidget {
     required this.aspect,
     this.subtitle,
     this.onOpen,
+    this.onPlay,
     this.width,
     this.showText = true,
   });
@@ -33,6 +35,9 @@ class MediaCard extends StatefulWidget {
   final double aspect;
   final String? subtitle;
   final ValueChanged<Item>? onOpen;
+
+  /// Plays it at once, from a button on its picture.
+  final ValueChanged<Item>? onPlay;
   final double? width;
   final bool showText;
 
@@ -84,6 +89,22 @@ class _MediaCardState extends State<MediaCard> {
                       value: progress,
                       minHeight: 4,
                       backgroundColor: scheme.surface.withValues(alpha: 0.6),
+                    ),
+                  ),
+                if (widget.onPlay != null)
+                  Positioned(
+                    right: 6,
+                    bottom: 8,
+                    child: IconButton.filled(
+                      key: ValueKey('card-play:${item.ref}'),
+                      tooltip: strings.play,
+                      iconSize: 22,
+                      style: IconButton.styleFrom(
+                        backgroundColor: scheme.surface.withValues(alpha: 0.8),
+                        foregroundColor: scheme.onSurface,
+                      ),
+                      icon: const Icon(Icons.play_arrow_rounded),
+                      onPressed: () => widget.onPlay!(item),
                     ),
                   ),
                 if (_hovered)
@@ -146,11 +167,50 @@ int gridColumns(LayoutClass layout, double width) {
   return (width / cardWidth).floor().clamp(least, 12);
 }
 
-/// The line under a card: its kind, and its year when it has one.
+/// The line under a card: its kind, and its year when it has one; a still's file format too, which tells apart the
+/// files of one shot.
 String cardSubtitle(Item item, Catalog catalog) {
   final year = item.valueOf('year');
   final kind = catalog.kindOf(item)?.title ?? item.itemKind;
-  return year.isEmpty ? kind : '$year · $kind';
+  final format = showsStill(item) ? item.format!.split('/').last.toUpperCase() : '';
+  return [if (year.isNotEmpty) year, kind, if (format.isNotEmpty) format].join(' · ');
+}
+
+/// The items as cards across the width given, wrapping, each in its kind's shape: a column holds a tall or square
+/// card, a wide card spans two. It does not scroll by itself.
+class CardWrap extends StatelessWidget {
+  const CardWrap({super.key, required this.items, required this.catalog, required this.api, this.onOpen, this.onPlay});
+
+  final List<Item> items;
+  final Catalog catalog;
+  final AreytoApi api;
+  final ValueChanged<Item>? onOpen;
+  final ValueChanged<Item>? onPlay;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) {
+      final columns = gridColumns(LayoutClass.at(context), box.maxWidth);
+      final column = (box.maxWidth - CardView.gap * (columns - 1)) / columns;
+      return Wrap(
+        spacing: CardView.gap,
+        runSpacing: 18,
+        children: [
+          for (final item in items)
+            CardView.card(
+              item,
+              catalog,
+              api,
+              column,
+              columns,
+              onOpen: onOpen,
+              // A still opens to be seen and a container to be browsed: neither has a play of its own.
+              onPlay: showsStill(item) || item.shape.structure == 'container' ? null : onPlay,
+            ),
+        ],
+      );
+    },
+  );
 }
 
 /// The items as a grid of cards, each in its kind's shape. A column holds a tall or square card; a wide card spans two.
@@ -163,6 +223,7 @@ class CardView extends StatelessWidget {
     this.onOpen,
     this.padding = const EdgeInsets.all(16),
     this.footer,
+    this.controller,
   });
 
   final List<Item> items;
@@ -171,8 +232,10 @@ class CardView extends StatelessWidget {
   final ValueChanged<Item>? onOpen;
   final EdgeInsets padding;
 
-  /// What follows the last card: a way to show more.
+  /// What follows the last card: the next page loading.
   final Widget? footer;
+
+  final ScrollController? controller;
 
   static const double gap = 12;
 
@@ -186,11 +249,16 @@ class CardView extends StatelessWidget {
         final column = (inner - gap * (columns - 1)) / columns;
         final bottom = MediaQuery.paddingOf(context).bottom;
         return SingleChildScrollView(
+          controller: controller,
           padding: padding.copyWith(bottom: padding.bottom + bottom),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Wrap(spacing: gap, runSpacing: 18, children: [for (final item in items) _card(item, column, columns)]),
+              Wrap(
+                spacing: gap,
+                runSpacing: 18,
+                children: [for (final item in items) card(item, catalog, api, column, columns, onOpen: onOpen)],
+              ),
               ?footer,
             ],
           ),
@@ -199,7 +267,16 @@ class CardView extends StatelessWidget {
     );
   }
 
-  Widget _card(Item item, double column, int columns) {
+  /// One item's card, [column] wide or two columns when its shape is wide.
+  static Widget card(
+    Item item,
+    Catalog catalog,
+    AreytoApi api,
+    double column,
+    int columns, {
+    ValueChanged<Item>? onOpen,
+    ValueChanged<Item>? onPlay,
+  }) {
     final aspect = cardAspect(catalog.kindOf(item)?.card);
     final span = aspect > 1.2 && columns > 1 ? 2 : 1;
     return MediaCard(
@@ -209,6 +286,7 @@ class CardView extends StatelessWidget {
       width: column * span + gap * (span - 1),
       subtitle: cardSubtitle(item, catalog),
       onOpen: onOpen,
+      onPlay: onPlay,
     );
   }
 }

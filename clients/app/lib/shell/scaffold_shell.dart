@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../layout_store.dart';
+
 /// How much room a window gives, by its width: a phone held upright, a tablet or a phone on its side, a desktop.
 enum LayoutClass {
   /// Under 600: a bottom bar, two or three columns.
@@ -54,6 +56,7 @@ abstract final class ShellKeys {
   static const Key bar = ValueKey('shell-bar');
   static const Key rail = ValueKey('shell-rail');
   static const Key more = ValueKey('shell-more');
+  static const Key railToggle = ValueKey('shell-rail-toggle');
 }
 
 /// An adaptive frame with a switch between sections, by [LayoutClass]: a bottom bar under a see-through top bar on a
@@ -68,6 +71,9 @@ class ScaffoldShell extends StatefulWidget {
     this.primary,
     this.actions = const [],
     this.maxBarSections = 5,
+    this.layout,
+    this.expandLabel = 'Show names',
+    this.collapseLabel = 'Icons only',
   });
 
   final String title;
@@ -82,6 +88,13 @@ class ScaffoldShell extends StatefulWidget {
   /// The most sections the bottom bar shows; the rest are under "more".
   final int maxBarSections;
 
+  /// Keeps whether the rail shows its names (`shell:rail`, `names` or `icons`); by width alone when unset.
+  final LayoutStore? layout;
+
+  /// The rail's button that shows its names, and the one that hides them.
+  final String expandLabel;
+  final String collapseLabel;
+
   @override
   State<ScaffoldShell> createState() => _ScaffoldShellState();
 }
@@ -90,6 +103,21 @@ class _ScaffoldShellState extends State<ScaffoldShell> {
   int _at = 0;
 
   void _go(int index) => setState(() => _at = index);
+
+  /// Whether the rail shows its names: the person's choice, else whether the window is wide.
+  bool _named(LayoutClass layout) => switch (widget.layout?.read(_railKey)) {
+    'names' => true,
+    'icons' => false,
+    _ => layout == LayoutClass.expanded,
+  };
+
+  static const String _railKey = 'shell:rail';
+
+  void _toggleRail(bool named) {
+    final store = widget.layout;
+    if (store == null) return;
+    setState(() => store.write(_railKey, named ? 'icons' : 'names'));
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -106,7 +134,7 @@ class _ScaffoldShellState extends State<ScaffoldShell> {
     return switch (layout) {
       _ when sections.length < 2 => _compact(context, body, at),
       LayoutClass.compact => _compact(context, body, at),
-      _ => _railed(context, body, at, extended: layout == LayoutClass.expanded),
+      _ => _railed(context, body, at, extended: _named(layout)),
     };
   }
 
@@ -120,6 +148,11 @@ class _ScaffoldShellState extends State<ScaffoldShell> {
       extendBodyBehindAppBar: true,
       appBar: AppBar(
         toolbarHeight: 56,
+        // See-through over a picture at the top; solid once the section scrolls under it, so its words stay clear.
+        backgroundColor: WidgetStateColor.resolveWith(
+          (states) =>
+              states.contains(WidgetState.scrolledUnder) ? scheme.surface.withValues(alpha: 0.94) : Colors.transparent,
+        ),
         title: Text(widget.title, style: const TextStyle(fontWeight: FontWeight.w800, letterSpacing: 0.5)),
         flexibleSpace: DecoratedBox(
           decoration: BoxDecoration(
@@ -203,6 +236,16 @@ class _ScaffoldShellState extends State<ScaffoldShell> {
               leading: Column(
                 crossAxisAlignment: extended ? CrossAxisAlignment.start : CrossAxisAlignment.center,
                 children: [
+                  if (widget.layout != null)
+                    Padding(
+                      padding: EdgeInsets.only(left: extended ? 8 : 0, top: 4),
+                      child: IconButton(
+                        key: ShellKeys.railToggle,
+                        tooltip: extended ? widget.collapseLabel : widget.expandLabel,
+                        icon: Icon(extended ? Icons.menu_open : Icons.menu),
+                        onPressed: () => _toggleRail(extended),
+                      ),
+                    ),
                   Padding(
                     padding: EdgeInsets.fromLTRB(extended ? 16 : 0, 12, 0, 12),
                     child: Text(

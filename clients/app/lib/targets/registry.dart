@@ -35,6 +35,22 @@ class TargetRegistry {
     for (final t in targets)
       if (t.fit(item).plays) t,
   ];
+
+  /// Why nothing here draws [item]: the reason of the target its shape calls for, else the first given.
+  String whyNot(Item item) {
+    final wanted = switch (item.shape.structure) {
+      'stream' => 'platform',
+      'sequence' => 'pages',
+      'single' => 'image',
+      _ => null,
+    };
+    final reasons = [
+      for (final t in targets)
+        if (t.output == wanted) t.fit(item).reason,
+      for (final t in targets) t.fit(item).reason,
+    ];
+    return reasons.whereType<String>().where((r) => r.isNotEmpty).firstOrNull ?? strings.noTarget;
+  }
 }
 
 /// Plays an item: in the first render target here that fits it, inside the chrome its shape calls for, with the
@@ -58,11 +74,14 @@ class _ItemPlayerState extends State<ItemPlayer> {
   RenderTarget? _chosen;
   String? _started;
 
-  /// The person's place in the item, written to the node as the target moves it and when the player closes.
+  /// The person's place in the item, written to the node as the target moves it, when the page is hidden and when the
+  /// player closes.
   late final ProgressKeeper _progress = ProgressKeeper(api: widget.api, item: widget.item);
+  late final AppLifecycleListener _lifecycle;
 
   @override
   void dispose() {
+    _lifecycle.dispose();
     _progress.close();
     super.dispose();
   }
@@ -70,6 +89,7 @@ class _ItemPlayerState extends State<ItemPlayer> {
   @override
   void initState() {
     super.initState();
+    _lifecycle = AppLifecycleListener(onHide: _progress.pause);
     widget.api
         .targets(widget.item.ref)
         .then(

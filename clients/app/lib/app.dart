@@ -14,6 +14,7 @@ import 'sections/search.dart';
 import 'shell/scaffold_shell.dart';
 import 'sign_in.dart';
 import 'strings.dart';
+import 'targets/picture.dart';
 import 'targets/registry.dart';
 import 'theme.dart';
 
@@ -38,7 +39,7 @@ class _AreytoAppState extends State<AreytoApp> {
   Uri? _base;
   String? _notice;
   Timer? _lapse;
-  final LayoutStore _layout = MemoryLayoutStore();
+  final LayoutStore _layout = LayoutStore.lasting();
 
   @override
   void initState() {
@@ -159,17 +160,26 @@ class _CatalogHomeState extends State<CatalogHome> {
     }, onError: (Object _) {});
   }
 
-  Future<void> _open(Item item) => Navigator.of(context).push(
-    MaterialPageRoute<void>(
-      builder: (_) =>
-          ItemPage(item: item, api: widget.api, registry: widget.registry, catalog: _catalog, onSearch: _search),
-    ),
-  );
+  /// Opens [item]: a still straight in the viewer, stepping through the stills of [among]; anything else on its page.
+  Future<void> _open(Item item, {List<Item> among = const []}) => showsStill(item)
+      ? _play(item, among: among)
+      : Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => ItemPage(
+              item: item,
+              api: widget.api,
+              registry: widget.registry,
+              catalog: _catalog,
+              onSearch: _search,
+              onOpen: _open,
+            ),
+          ),
+        );
 
-  Future<void> _play(Item item) => Navigator.of(context).push(
+  Future<void> _play(Item item, {List<Item> among = const []}) => Navigator.of(context).push(
     MaterialPageRoute<void>(
       fullscreenDialog: true,
-      builder: (_) => PlayerPage(item: item, api: widget.api, registry: widget.registry),
+      builder: (_) => PlayerPage(item: item, api: widget.api, registry: widget.registry, set: among),
     ),
   );
 
@@ -198,6 +208,9 @@ class _CatalogHomeState extends State<CatalogHome> {
   Widget build(BuildContext context) => ScaffoldShell(
     key: _shell,
     title: strings.appName,
+    layout: widget.layout,
+    expandLabel: strings.expandRail,
+    collapseLabel: strings.collapseRail,
     primary: ShellAction(key: const ValueKey('search'), title: strings.search, icon: Icons.search, onPressed: _search),
     actions: [
       if (widget.onSignOut != null)

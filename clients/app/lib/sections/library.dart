@@ -7,6 +7,7 @@ import '../api/models.dart';
 import '../layout_store.dart';
 import '../shell/scaffold_shell.dart';
 import '../strings.dart';
+import 'item.dart' show OpenItem;
 import '../views/card.dart';
 import '../views/facets.dart';
 import '../views/graph.dart';
@@ -52,9 +53,14 @@ class SortOrder {
   }
 }
 
+/// The query that leaves out what is inside something else (what a series or a stack holds): the top of the
+/// catalog, which a section browses while nothing is searched or filtered.
+const String topOfCatalog = '-parent:exists';
+
 /// A section of the catalog: its items in whichever of the views the node says apply, sorted and filtered by the
-/// result's facets (in a sheet on a narrow window, a panel beside a wide one). The view chosen is kept in the
-/// [LayoutStore] under `view:<section>`.
+/// result's facets (in a sheet on a narrow window, a panel beside a wide one that the same button shows and hides).
+/// While nothing is filtered it browses the top of the catalog. The next page loads as the end comes near. The view
+/// chosen is kept in the [LayoutStore] under `view:<section>`, whether the panel shows under `filters`.
 class LibrarySection extends StatefulWidget {
   const LibrarySection({
     super.key,
@@ -82,9 +88,9 @@ class LibrarySection extends StatefulWidget {
   /// The node's content types as the session holds them; asked of the node when unset.
   final Future<Catalog>? types;
 
-  /// Opens an item; the section reads its page again when what this answers completes (the person's state of the
-  /// item may have moved).
-  final FutureOr<void> Function(Item item)? onOpen;
+  /// Opens an item among those loaded; the section reads its first page again when what this answers completes (the
+  /// person's state of the item may have moved).
+  final OpenItem? onOpen;
 
   @override
   State<LibrarySection> createState() => _LibrarySectionState();
@@ -101,7 +107,34 @@ class _LibrarySectionState extends State<LibrarySection> {
 
   String get _layoutKey => 'view:${widget.section}';
 
-  String get _query => [widget.query, ..._picked].where((t) => t.trim().isNotEmpty).join(' ');
+  String get _query => [
+    widget.query,
+    ..._picked,
+    if (_picked.isEmpty) topOfCatalog,
+  ].where((t) => t.trim().isNotEmpty).join(' ');
+
+  /// Whether a failed next page waits for the next scroll to be asked again.
+  bool _moreFailed = false;
+
+  static const String _panelKey = 'filters';
+
+  bool get _panelShown => widget.layout.read(_panelKey) == 'shown';
+
+  void _togglePanel() => setState(() => widget.layout.write(_panelKey, _panelShown ? 'hidden' : 'shown'));
+
+  /// Asks for the next page when the end of what is loaded comes near.
+  bool _scrolled(ScrollNotification n) {
+    final page = _page;
+    if (n.metrics.axis == Axis.vertical &&
+        n.metrics.extentAfter < 800 &&
+        page != null &&
+        _items.length < page.total &&
+        !_moreFailed) {
+      _more();
+    }
+    if (n is ScrollEndNotification) _moreFailed = false;
+    return false;
+  }
 
   @override
   void initState() {
@@ -116,11 +149,12 @@ class _LibrarySectionState extends State<LibrarySection> {
   }
 
   Future<void> _open(Item item) async {
-    await widget.onOpen?.call(item);
-    if (mounted) _load();
+    await widget.onOpen?.call(item, among: _sort.apply(_items));
+    if (mounted) _load(keep: true);
   }
 
-  Future<void> _load() async {
+  /// Reads the first page; with [keep], the pages loaded after it stay, so a return from an item keeps the place.
+  Future<void> _load({bool keep = false}) async {
     try {
       final catalog = _catalog ?? await (widget.types ?? describedTypes(widget.api));
       final page = await widget.api.items(query: _query);
@@ -128,7 +162,7 @@ class _LibrarySectionState extends State<LibrarySection> {
       setState(() {
         _catalog = catalog;
         _page = page;
-        _items = page.items;
+        _items = keep ? [...page.items, ..._items.skip(page.items.length)] : page.items;
         _error = null;
       });
     } on ApiRefusal catch (e) {
@@ -142,8 +176,9 @@ class _LibrarySectionState extends State<LibrarySection> {
     try {
       final next = await widget.api.items(query: _query, offset: _items.length);
       if (mounted) setState(() => _items = [..._items, ...next.items]);
-    } on ApiRefusal catch (e) {
-      if (mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('$e')));
+    } on ApiRefusal {
+      _moreFailed = true;
+      if (mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(strings.moreFailed)));
     } finally {
       if (mounted) setState(() => _loadingMore = false);
     }
@@ -224,7 +259,8 @@ class _LibrarySectionState extends State<LibrarySection> {
     final views = page.views;
     final view = _view(views);
     final hasPanel = page.counts.isNotEmpty || _picked.isNotEmpty || _sortable(catalog).isNotEmpty;
-    final side = layout == LayoutClass.expanded && hasPanel;
+    final wide = layout == LayoutClass.expanded;
+    final side = wide && hasPanel && _panelShown;
     final theme = Theme.of(context);
     final header = Padding(
       padding: EdgeInsets.fromLTRB(16, top + 8, 8, 4),
@@ -281,16 +317,17 @@ class _LibrarySectionState extends State<LibrarySection> {
                       onSelected: (_) => _choose(v),
                     ),
                   ),
-              if (hasPanel && !side)
+              if (hasPanel)
                 IconButton(
                   key: const ValueKey('sort-filter'),
-                  tooltip: strings.sortAndFilter,
+                  tooltip: wide ? (side ? strings.hideFilters : strings.showFilters) : strings.sortAndFilter,
+                  isSelected: side,
                   icon: Badge(
                     isLabelVisible: _picked.isNotEmpty,
                     label: Text('${_picked.length}'),
                     child: const Icon(Icons.tune),
                   ),
-                  onPressed: () => _sheet(catalog),
+                  onPressed: wide ? _togglePanel : () => _sheet(catalog),
                 ),
             ],
           ),
@@ -299,19 +336,21 @@ class _LibrarySectionState extends State<LibrarySection> {
     );
     final items = _sort.apply(_items);
     final more = _items.length < page.total
-        ? Center(
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: _loadingMore
-                  ? const SizedBox(height: 48)
-                  : TextButton(onPressed: _more, child: Text(strings.moreOf(page.total - _items.length))),
-            ),
+        ? const Padding(
+            key: ValueKey('loading-more'),
+            padding: EdgeInsets.all(16),
+            child: Center(child: SizedBox.square(dimension: 28, child: CircularProgressIndicator(strokeWidth: 3))),
           )
         : null;
     final body = Column(
       children: [
         header,
-        Expanded(child: _viewOf(view, items, catalog, more)),
+        Expanded(
+          child: NotificationListener<ScrollNotification>(
+            onNotification: _scrolled,
+            child: _viewOf(view, items, catalog, more),
+          ),
+        ),
       ],
     );
     if (!side) return body;

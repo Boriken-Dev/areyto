@@ -57,6 +57,32 @@ void main() {
     expect(find.byKey(const ValueKey('search')), findsOneWidget);
   });
 
+  testWidgets('the rail collapses to icons by its button and back, and the choice is kept', (tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final layout = MemoryLayoutStore();
+    Future<void> show() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: CatalogHome(key: UniqueKey(), api: FakeApi(), layout: layout, registry: TargetRegistry.standard()),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await show();
+    expect(rail(tester).extended, isTrue);
+    await tester.tap(find.byKey(ShellKeys.railToggle));
+    await tester.pumpAndSettle();
+    expect(rail(tester).extended, isFalse, reason: 'icons only');
+    await show();
+    expect(rail(tester).extended, isFalse, reason: 'the choice kept');
+    await tester.tap(find.byKey(ShellKeys.railToggle));
+    await tester.pumpAndSettle();
+    expect(rail(tester).extended, isTrue);
+  });
+
   testWidgets('search opens from the frame', (tester) async {
     await showAt(tester, const Size(390, 844));
     await tester.tap(find.byKey(const ValueKey('search')));

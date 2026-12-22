@@ -19,8 +19,8 @@ abstract interface class PlatformViewers {
   Widget player(String url, {String? format, Duration? start, PositionCallback? onPosition, MediaControl? control});
 }
 
-/// Where a player is on its item's clock, and whether it is playing.
-typedef PositionCallback = void Function(Duration position, bool playing);
+/// Where a player is on its item's clock, whether it is playing, and the item's length when the player knows it.
+typedef PositionCallback = void Function(Duration position, bool playing, [Duration? length]);
 
 /// No player of the platform's own.
 class NoPlatformViewers implements PlatformViewers {

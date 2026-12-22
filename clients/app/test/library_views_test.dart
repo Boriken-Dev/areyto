@@ -155,6 +155,69 @@ void main() {
     await tester.pumpAndSettle();
     expect(api.asked.last, 'items layer:under:net/web');
   });
+
+  testWidgets('with nothing filtered a section browses the top of the catalog; a filter asks without it', (tester) async {
+    final api = FakeApi(
+      views: const ['card'],
+      counts: const [FacetCount(facet: 'year', value: '1999', count: 2)],
+    );
+    await tester.pumpWidget(
+      host(LibrarySection(api: api, layout: MemoryLayoutStore(), section: 'one', query: 'library:one')),
+    );
+    await tester.pumpAndSettle();
+    expect(api.asked.last, 'items library:one $topOfCatalog');
+    await tester.tap(find.byKey(const ValueKey('sort-filter')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('facet:year:1999')));
+    await tester.pumpAndSettle();
+    expect(api.asked.last, 'items library:one year:1999');
+  });
+
+  testWidgets('the next page loads as the end comes near, with no button', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final api = FakeApi(views: const ['card'], items: [for (var i = 0; i < 230; i++) fakeItem('i$i', 'even')]);
+    await tester.pumpWidget(host(LibrarySection(api: api, layout: MemoryLayoutStore(), section: 'all')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text(strings.itemsShown(100, 230)), findsOneWidget);
+    expect(find.byType(TextButton), findsNothing);
+    for (var i = 0; i < 60 && !api.pages.any((p) => p.$2 == 200); i++) {
+      await tester.drag(find.byType(Scrollable).first, const Offset(0, -2000));
+      await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    }
+    expect([for (final p in api.pages) p.$2], [0, 100, 200]);
+    expect(find.text('230'), findsOneWidget, reason: 'every item loaded');
+  });
+
+  testWidgets('a wide window hides the sort and filter panel until its button shows it, and keeps the choice', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final api = FakeApi(views: const ['card'], counts: const [FacetCount(facet: 'year', value: '1999', count: 2)]);
+    final layout = MemoryLayoutStore();
+    Future<void> show() async {
+      await tester.pumpWidget(host(LibrarySection(key: UniqueKey(), api: api, layout: layout, section: 'all')));
+      await tester.pumpAndSettle();
+    }
+
+    await show();
+    expect(find.byKey(const ValueKey('facet:year:1999')), findsNothing, reason: 'hidden at first');
+    await tester.tap(find.byKey(const ValueKey('sort-filter')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('facet:year:1999')), findsOneWidget, reason: 'the panel beside the cards');
+    expect(find.byType(BottomSheet), findsNothing);
+    await show();
+    expect(find.byKey(const ValueKey('facet:year:1999')), findsOneWidget, reason: 'the choice kept');
+    await tester.tap(find.byKey(const ValueKey('sort-filter')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('facet:year:1999')), findsNothing, reason: 'hidden again by the same button');
+    expect(layout.read('filters'), 'hidden');
+  });
 }
 
 void fallbackTests() {

@@ -8,6 +8,7 @@ import '../player/player_page.dart';
 import '../player/transport.dart';
 import '../shell/scaffold_shell.dart';
 import '../strings.dart';
+import '../targets/picture.dart';
 import '../targets/registry.dart';
 import '../theme.dart';
 import '../views/artwork.dart';
@@ -43,9 +44,19 @@ List<String> factsOf(Item item, List<FacetValue> values, ItemKindInfo? kind) {
   return facts;
 }
 
+/// Opens an item; [among] is the set it was picked from, which a still is stepped through in.
+typedef OpenItem = FutureOr<void> Function(Item item, {List<Item> among});
+
+/// Whether the person has finished [item]: played to its end and not begun again.
+bool finished(Item item) => (item.state?.played ?? 0) > 0 && !item.inProgress;
+
+/// What a container's Play plays: its first member not finished, else its first.
+Item? firstToPlay(List<Item> members) => members.where((m) => !finished(m)).firstOrNull ?? members.firstOrNull;
+
 /// One item's page: its picture behind its title, its poster, the facts, its overview, Play or Resume, then its
-/// chapters to jump to, its parts and every facet value with where it came from. A run of chapters can be made an
-/// entry of its own.
+/// chapters to jump to, a container's members as cards or a whole's parts as a list, and every facet value with where
+/// it came from. A run of chapters can be made an entry of its own. An item nothing here plays says why in one line in
+/// place of Play; a container of stills opens straight to their grid.
 class ItemPage extends StatefulWidget {
   const ItemPage({
     super.key,
@@ -54,6 +65,7 @@ class ItemPage extends StatefulWidget {
     required this.registry,
     this.catalog,
     this.onSearch,
+    this.onOpen,
   });
 
   final Item item;
@@ -61,6 +73,9 @@ class ItemPage extends StatefulWidget {
   final TargetRegistry registry;
   final Catalog? catalog;
   final VoidCallback? onSearch;
+
+  /// Opens another item (a member, a part); a page of its own when unset.
+  final OpenItem? onOpen;
 
   @override
   State<ItemPage> createState() => _ItemPageState();
@@ -70,6 +85,9 @@ class _ItemPageState extends State<ItemPage> {
   ItemDetail? _detail;
   List<Item>? _parts;
 
+  /// The node's targets that play the item; `null` until it answers.
+  List<Offer>? _offers;
+
   @override
   void initState() {
     super.initState();
@@ -77,6 +95,14 @@ class _ItemPageState extends State<ItemPage> {
   }
 
   Future<void> _load() async {
+    widget.api.targets(widget.item.ref).then(
+      (o) {
+        if (mounted) setState(() => _offers = o.where((o) => o.fit.plays).toList());
+      },
+      onError: (Object _) {
+        if (mounted) setState(() => _offers = const []);
+      },
+    );
     try {
       final detail = await widget.api.item(widget.item.ref);
       if (!mounted) return;
@@ -103,19 +129,36 @@ class _ItemPageState extends State<ItemPage> {
     return fresh.listed(values: widget.item.values, state: widget.item.state);
   }
 
-  Future<void> _open(Item other) => Navigator.of(context).push(
-    MaterialPageRoute<void>(
-      builder: (_) => ItemPage(
-        item: other,
-        api: widget.api,
-        registry: widget.registry,
-        catalog: widget.catalog,
-        onSearch: widget.onSearch,
-      ),
-    ),
-  );
+  Future<void> _open(Item other, {List<Item> among = const []}) async {
+    final open = widget.onOpen;
+    if (open != null) {
+      await open(other, among: among);
+    } else if (showsStill(other)) {
+      await _play(other, among: among);
+    } else {
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => ItemPage(
+            item: other,
+            api: widget.api,
+            registry: widget.registry,
+            catalog: widget.catalog,
+            onSearch: widget.onSearch,
+          ),
+        ),
+      );
+    }
+    if (mounted && _parts != null) await _loadParts();
+  }
 
-  Future<void> _play(Item item, {Chapter? chapter}) async {
+  /// Plays a container's first member not finished: a container among them opens its own page.
+  Future<void> _playMembers(List<Item> members) async {
+    final first = firstToPlay(members);
+    if (first == null) return;
+    first.shape.structure == 'container' ? await _open(first, among: members) : await _play(first, among: members);
+  }
+
+  Future<void> _play(Item item, {Chapter? chapter, List<Item> among = const []}) async {
     final chapters = item.ref == widget.item.ref ? (_detail?.chapters ?? const <Chapter>[]) : const <Chapter>[];
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
@@ -125,9 +168,11 @@ class _ItemPageState extends State<ItemPage> {
           api: widget.api,
           registry: widget.registry,
           chapters: chapters,
+          set: among,
         ),
       ),
     );
+    if (mounted && _parts != null) await _loadParts();
   }
 
   Future<void> _makeEntry(List<Chapter> chapters) async {
@@ -166,8 +211,17 @@ class _ItemPageState extends State<ItemPage> {
     final posterWidth = compact ? 112.0 : (layout == LayoutClass.medium ? 160.0 : 200.0);
     final summary = values.where((v) => v.facet == 'summary').map((v) => v.shown).firstOrNull ?? '';
     final container = item.shape.structure == 'container';
-    final playable = !container || (parts?.isNotEmpty ?? false);
     final pad = compact ? 16.0 : 40.0;
+    final offers = _offers;
+    // Known once the node said what it plays it with; a container plays once its members are read.
+    final bool? playable = container
+        ? parts?.isNotEmpty
+        : (widget.registry.fitting(item).isNotEmpty ? true : offers?.isNotEmpty);
+    final what = [kind?.title ?? item.itemKind, ?item.format].join(' · ');
+    final why = container ? strings.nothingInside : widget.registry.whyNot(item);
+    if (container && parts != null && parts.isNotEmpty && parts.every(showsStill)) {
+      return _StillGrid(title: item.title ?? strings.untitled, stills: parts, api: widget.api, catalog: catalog, onOpen: _open);
+    }
 
     final head = Row(
       crossAxisAlignment: CrossAxisAlignment.end,
@@ -224,10 +278,10 @@ class _ItemPageState extends State<ItemPage> {
       runSpacing: 8,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        if (playable)
+        if (playable == true)
           FilledButton.icon(
             key: const ValueKey('item-play'),
-            onPressed: () => _play(container ? parts!.first : item),
+            onPressed: () => container ? _playMembers(parts!) : _play(item),
             icon: const Icon(Icons.play_arrow_rounded),
             label: Text(item.inProgress ? strings.resume : strings.play),
           ),
@@ -245,6 +299,14 @@ class _ItemPageState extends State<ItemPage> {
           ),
       ],
     );
+
+    final cannot = playable == false
+        ? Text(
+            strings.cannotPlay(what, why),
+            key: const ValueKey('item-cannot-play'),
+            style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
+          )
+        : null;
 
     return Scaffold(
       extendBodyBehindAppBar: true,
@@ -296,6 +358,7 @@ class _ItemPageState extends State<ItemPage> {
                       head,
                       const SizedBox(height: 20),
                       actions,
+                      if (cannot != null) ...[const SizedBox(height: 8), cannot],
                       if (summary.isNotEmpty) ...[
                         const SizedBox(height: 20),
                         ConstrainedBox(
@@ -322,14 +385,37 @@ class _ItemPageState extends State<ItemPage> {
               ),
             ),
           ],
-          if (parts != null && parts.isNotEmpty) ...[
+          if (container && parts != null && parts.isNotEmpty) ...[
+            _heading(strings.partsCount(parts.length), pad, theme),
+            SliverPadding(
+              padding: EdgeInsets.symmetric(horizontal: pad),
+              sliver: SliverToBoxAdapter(
+                child: CardWrap(
+                  items: parts,
+                  catalog: catalog,
+                  api: widget.api,
+                  onOpen: (m) => _open(m, among: parts),
+                  onPlay: (m) => _play(m, among: parts),
+                ),
+              ),
+            ),
+            const SliverToBoxAdapter(child: SizedBox(height: 16)),
+          ],
+          if (!container && parts != null && parts.isNotEmpty) ...[
             _heading('${strings.parts}  ·  ${strings.partsCount(parts.length)}', pad, theme),
             SliverPadding(
               padding: EdgeInsets.symmetric(horizontal: pad - 8),
               sliver: SliverList.list(
                 children: [
                   for (var i = 0; i < parts.length; i++)
-                    PartRow(index: i, part: parts[i], api: widget.api, catalog: catalog, onOpen: _open, onPlay: _play),
+                    PartRow(
+                      index: i,
+                      part: parts[i],
+                      api: widget.api,
+                      catalog: catalog,
+                      onOpen: (p) => _open(p, among: parts),
+                      onPlay: playable == true ? (p) => _play(p, among: parts) : null,
+                    ),
                 ],
               ),
             ),
@@ -674,4 +760,33 @@ class _EntryDialogState extends State<EntryDialog> {
       ],
     );
   }
+}
+
+/// A container whose members are all stills: their grid under its title, each opening the still viewer among them.
+class _StillGrid extends StatelessWidget {
+  const _StillGrid({
+    required this.title,
+    required this.stills,
+    required this.api,
+    required this.catalog,
+    required this.onOpen,
+  });
+
+  final String title;
+  final List<Item> stills;
+  final AreytoApi api;
+  final Catalog catalog;
+  final Future<void> Function(Item item, {List<Item> among}) onOpen;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis)),
+    body: CardView(
+      key: const ValueKey('still-grid'),
+      items: stills,
+      catalog: catalog,
+      api: api,
+      onOpen: (i) => onOpen(i, among: stills),
+    ),
+  );
 }

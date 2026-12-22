@@ -95,7 +95,7 @@ void main() {
     final opened = <String>[];
     await show(
       tester,
-      HomeSection(api: api, libraries: const [one], types: Future.value(fakeCatalog), onOpen: (i) => opened.add(i.ref)),
+      HomeSection(api: api, libraries: const [one], types: Future.value(fakeCatalog), onOpen: (i, {among = const []}) => opened.add(i.ref)),
     );
     await tester.pumpAndSettle();
 

@@ -33,7 +33,7 @@ class PagesTarget implements RenderTarget {
 
   @override
   Fit fit(Item item) =>
-      item.shape.sequence != null && _source(item) != null ? const Fit(direct: true) : Fit(reason: strings.noTarget);
+      item.shape.sequence != null && _source(item) != null ? const Fit(direct: true) : Fit(reason: strings.noPages);
 
   @override
   Widget open(BuildContext context, Item item, AreytoApi api, {ProgressKeeper? progress}) {

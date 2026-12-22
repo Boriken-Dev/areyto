@@ -2,6 +2,9 @@ import 'dart:typed_data';
 
 import 'package:areyto_app/api/api.dart';
 import 'package:areyto_app/api/models.dart';
+import 'package:areyto_app/player/control.dart';
+import 'package:areyto_app/targets/platform_viewers.dart';
+import 'package:flutter/widgets.dart';
 
 Shape still() => const Shape(temporality: 'static', structure: 'single');
 
@@ -83,12 +86,20 @@ class FakeApi implements AreytoApi {
   /// The person's state of each item, by ref, listed with it as the node's page does.
   final Map<String, UserState> states = {};
 
+  /// Every items page asked, as (query, offset).
+  final List<(String, int)> pages = [];
+
   @override
   Future<ItemsPage> items({String query = '', int offset = 0, int limit = 100}) async {
     asked.add('items $query');
+    pages.add((query, offset));
+    // As the node does: at most 100 a page.
+    final end = (offset + limit.clamp(0, 100)).clamp(0, itemList.length);
     return ItemsPage(
       total: itemList.length,
-      items: [for (final i in itemList) i.listed(values: values[i.ref], state: states[i.ref])],
+      items: [
+        for (final i in itemList.sublist(offset.clamp(0, end), end)) i.listed(values: values[i.ref], state: states[i.ref]),
+      ],
       counts: counts,
       views: views,
     );
@@ -220,4 +231,16 @@ class FakeApi implements AreytoApi {
 
   @override
   Future<void> signOut() async => asked.add('sign-out');
+}
+
+/// A platform with a player for everything, which draws nothing.
+class PlayingViewers implements PlatformViewers {
+  const PlayingViewers();
+
+  @override
+  bool plays(String? format) => true;
+
+  @override
+  Widget player(String url, {String? format, Duration? start, PositionCallback? onPosition, MediaControl? control}) =>
+      const SizedBox(key: ValueKey('fake-player'));
 }

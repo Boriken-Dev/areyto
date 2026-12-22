@@ -23,7 +23,7 @@ class SystemTarget implements RenderTarget {
   @override
   Fit fit(Item item) => item.shape.structure == 'stream' && viewers.plays(item.format)
       ? const Fit(direct: true)
-      : Fit(reason: strings.noTarget);
+      : Fit(reason: item.format == null ? strings.noFormat : strings.noPlayer(item.format!));
 
   @override
   Widget open(BuildContext context, Item item, AreytoApi api, {ProgressKeeper? progress}) => FutureBuilder<Ticket>(
@@ -36,7 +36,7 @@ class SystemTarget implements RenderTarget {
           final int ms => Duration(milliseconds: ms),
           null => null,
         },
-        onPosition: progress == null ? null : (at, playing) => progress.position(at, playing: playing),
+        onPosition: progress == null ? null : (at, playing, [length]) => progress.position(at, playing: playing, length: length),
         control: MediaControlScope.maybeOf(context),
       ),
       AsyncSnapshot(hasError: true, :final error) => Center(child: Text('$error')),

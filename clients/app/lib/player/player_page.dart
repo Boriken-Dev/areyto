@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../api/api.dart';
 import '../api/models.dart';
 import '../strings.dart';
+import '../targets/picture.dart';
 import '../targets/registry.dart';
 import '../views/artwork.dart';
 import 'control.dart';
@@ -38,8 +39,10 @@ int? chapterAt(List<Chapter> chapters, Duration at) {
   return found;
 }
 
-/// Plays an item over the whole window: what plays it edge to edge, and the page's controls over it, which hide while
-/// it plays and come back on a tap. A stream the app's controls drive has a scrubber with the chapters marked on it.
+/// Plays an item over the whole window: what plays it edge to edge, and the page's bars over it. A tap in the middle
+/// shows or hides the bars over anything; over a moving picture that plays they also hide by themselves. A stream the
+/// app's controls drive has a scrubber with the chapters marked on it. A still opened from a [set] steps through the
+/// set's stills.
 class PlayerPage extends StatefulWidget {
   const PlayerPage({
     super.key,
@@ -47,6 +50,7 @@ class PlayerPage extends StatefulWidget {
     required this.api,
     required this.registry,
     this.chapters = const [],
+    this.set = const [],
     this.hideAfter = const Duration(seconds: 3),
   });
 
@@ -55,7 +59,10 @@ class PlayerPage extends StatefulWidget {
   final TargetRegistry registry;
   final List<Chapter> chapters;
 
-  /// How long the controls stay after a tap while the item plays.
+  /// The items it was opened among: a still steps to the next and previous still of them.
+  final List<Item> set;
+
+  /// How long the bars stay after a tap while a moving picture plays.
   final Duration hideAfter;
 
   @override
@@ -74,31 +81,67 @@ class _PlayerPageState extends State<PlayerPage> {
 
   Widget _makePlayer() => MediaControlScope(
     control: _control,
-    child: SafeArea(
-      child: ItemPlayer(key: ValueKey('player:$_opened'), item: _item, registry: widget.registry, api: widget.api),
+    child: StillSetScope(
+      onNext: _step(1),
+      onPrevious: _step(-1),
+      child: SafeArea(
+        child: ItemPlayer(key: ValueKey('player:$_opened'), item: _item, registry: widget.registry, api: widget.api),
+      ),
     ),
   );
+
+  /// The stills of the set, in its order.
+  late final List<Item> _stills = [
+    for (final i in widget.set)
+      if (showsStill(i)) i,
+  ];
+
+  /// Moves [by] stills through the set, or `null` when there is no still that way.
+  VoidCallback? _step(int by) {
+    final at = _stills.indexWhere((i) => i.ref == _item.ref);
+    if (at < 0 || at + by < 0 || at + by >= _stills.length) return null;
+    return () => _open(_stills[at + by]);
+  }
+
+  void _open(Item item) => setState(() {
+    _item = item;
+    _opened++;
+    _player = _makePlayer();
+  });
+
+  /// Whether a picture moves under the bars: a stream the page drives, playing, that is not sound alone.
+  bool get _moving => _control.attached && _control.playing && !_sound;
+
+  bool get _sound => (_item.format ?? '').toLowerCase().startsWith('audio/');
+
+  /// Starts the bars' timer when a picture starts moving under them.
+  void _changed() {
+    if (_shown && _moving && _hide == null) _soon();
+  }
 
   @override
   void initState() {
     super.initState();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
-    _soon();
+    _control.addListener(_changed);
   }
 
   @override
   void dispose() {
     _hide?.cancel();
-    _control.dispose();
+    _control
+      ..removeListener(_changed)
+      ..dispose();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     super.dispose();
   }
 
-  /// Hides the controls after a while, unless something is paused.
+  /// Hides the bars after a while, only over a moving picture.
   void _soon() {
     _hide?.cancel();
     _hide = Timer(widget.hideAfter, () {
-      if (mounted && (_control.playing || !_control.attached)) setState(() => _shown = false);
+      _hide = null;
+      if (mounted && _moving) setState(() => _shown = false);
     });
   }
 
@@ -118,11 +161,7 @@ class _PlayerPageState extends State<PlayerPage> {
     if (start != null && _control.attached) {
       _control.seek(start);
     } else {
-      setState(() {
-        _item = atChapter(_item, chapter);
-        _opened++;
-        _player = _makePlayer();
-      });
+      _open(atChapter(_item, chapter));
     }
     _touched();
   }
@@ -148,7 +187,7 @@ class _PlayerPageState extends State<PlayerPage> {
     final theme = Theme.of(context);
     final item = _item;
     final drives = _control.attached;
-    final sound = (item.format ?? '').toLowerCase().startsWith('audio/');
+    final sound = _sound;
     return Scaffold(
       backgroundColor: Colors.black,
       body: Stack(
@@ -169,14 +208,26 @@ class _PlayerPageState extends State<PlayerPage> {
               ),
             ),
           ?player,
-          // Over a stream the page's controls drive, any tap shows or hides them; the reader and the still view take
-          // their own taps.
+          // Over a stream the page's controls drive, any tap shows or hides the bars; over the reader and the still
+          // view, whose edges and corners hold their own buttons, a tap in the middle does.
           if (drives)
             Positioned.fill(
               child: GestureDetector(
                 key: const ValueKey('player-surface'),
                 behavior: HitTestBehavior.translucent,
                 onTap: _tap,
+              ),
+            )
+          else
+            Positioned.fill(
+              child: FractionallySizedBox(
+                widthFactor: 0.5,
+                heightFactor: 0.6,
+                child: GestureDetector(
+                  key: const ValueKey('player-surface'),
+                  behavior: HitTestBehavior.translucent,
+                  onTap: _tap,
+                ),
               ),
             ),
           IgnorePointer(

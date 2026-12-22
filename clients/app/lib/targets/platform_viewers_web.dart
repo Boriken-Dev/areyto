@@ -37,12 +37,12 @@ class _BrowserViewers implements PlatformViewers {
           }.toJS,
         );
       }
-      if (control != null) {
-        Duration? length() {
-          final d = element.duration;
-          return d.isFinite && d > 0 ? Duration(milliseconds: (d * 1000).round()) : null;
-        }
+      Duration? length() {
+        final d = element.duration;
+        return d.isFinite && d > 0 ? Duration(milliseconds: (d * 1000).round()) : null;
+      }
 
+      if (control != null) {
         void tell(web.Event _) => control.report(position: at(), duration: length(), playing: !element.paused);
         for (final event in ['timeupdate', 'play', 'pause', 'ended', 'durationchange', 'loadedmetadata']) {
           element.addEventListener(event, tell.toJS);
@@ -55,9 +55,10 @@ class _BrowserViewers implements PlatformViewers {
       }
       if (onPosition != null) {
         element
-          ..addEventListener('timeupdate', ((web.Event _) => onPosition(at(), !element.paused)).toJS)
-          ..addEventListener('pause', ((web.Event _) => onPosition(at(), false)).toJS)
-          ..addEventListener('ended', ((web.Event _) => onPosition(at(), false)).toJS);
+          ..addEventListener('timeupdate', ((web.Event _) => onPosition(at(), !element.paused, length())).toJS)
+          ..addEventListener('pause', ((web.Event _) => onPosition(at(), false, length())).toJS)
+          // A stream whose length the browser never learned still ends: its end is its length.
+          ..addEventListener('ended', ((web.Event _) => onPosition(at(), false, length() ?? at())).toJS);
       }
       element
         ..src = url

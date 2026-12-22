@@ -800,8 +800,8 @@ class LibraryInfo {
   final String name;
   final List<String> contentTypes;
 
-  /// The query that holds this library's items: its content types.
-  String get query => contentTypes.isEmpty ? '' : 'type:in:${contentTypes.join(',')}';
+  /// The query that holds this library's items.
+  String get query => 'library:$id';
 }
 
 /// What signing in with a password answers: the token to send as the bearer, how many seconds it lasts, and the

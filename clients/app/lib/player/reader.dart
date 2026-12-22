@@ -47,7 +47,7 @@ class PageReader extends StatefulWidget {
   /// The unit to open at.
   final int initial;
 
-  /// Told the first unit of the spread turned to.
+  /// Told the first unit of the spread turned to; the last unit for the last spread.
   final ValueChanged<int>? onTurn;
 
   @override
@@ -80,7 +80,8 @@ class _PageReaderState extends State<PageReader> {
     final at = (_at + by).clamp(0, _spreads.length - 1);
     if (at == _at) return;
     setState(() => _at = at);
-    widget.onTurn?.call(_spreads[at].first);
+    // The last spread reports its last unit: the sequence's end.
+    widget.onTurn?.call(at == _spreads.length - 1 ? _spreads[at].last : _spreads[at].first);
   }
 
   KeyEventResult _key(FocusNode node, KeyEvent event) {

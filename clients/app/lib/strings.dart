@@ -69,10 +69,15 @@ class AppStrings {
   String get noResults => 'Nothing matches.';
   String get sortAndFilter => 'Sort and filter';
   String get sort => 'Sort';
-  String get sortNode => 'As the node lists them';
+  String get sortNode => 'Default';
   String get sortTitle => 'Title';
   String sortBy(String what, {required bool ascending}) => ascending ? '$what, ascending' : '$what, descending';
   String get view => 'View';
+  String get showFilters => 'Show sort and filters';
+  String get hideFilters => 'Hide sort and filters';
+  String get expandRail => 'Show names';
+  String get collapseRail => 'Icons only';
+  String get moreFailed => 'The next items did not load. Scroll to try again.';
 
   // An item's page.
   String get chapters => 'Chapters';
@@ -95,6 +100,16 @@ class AppStrings {
   String get back => 'Back';
   String back10() => 'Back 10 seconds';
   String forward30() => 'Forward 30 seconds';
+  String get pictureFailed => 'This picture did not load.';
+  String get retry => 'Try again';
+
+  // Why an item does not play here, after what it is.
+  String cannotPlay(String what, String why) => '$what: $why';
+  String get noFormat => 'its format is not known, so nothing here plays it';
+  String noPlayer(String format) => 'this browser has no player for $format';
+  String get noPages => 'its pages are not drawn here yet';
+  String get nothingInside => 'it holds nothing yet';
+  String noViewer(String format) => 'nothing here shows $format';
 }
 
 /// The strings the app shows, English.

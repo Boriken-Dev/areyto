@@ -21,7 +21,7 @@ void main() {
       shape: const Shape(temporality: 'recorded', structure: 'stream', stream: StreamShape(durationMs: 600000)),
     ).listed(state: const UserState(favourite: true, rating: 4, played: 1));
     final api = FakeApi(items: [item]);
-    final keeper = ProgressKeeper(api: api, item: item);
+    final keeper = ProgressKeeper(api: api, item: item, clock: () => DateTime.utc(2026, 12, 22, 9, 30, 5));
 
     for (var s = 0; s <= 40; s++) {
       keeper.position(Duration(seconds: s));
@@ -41,9 +41,69 @@ void main() {
     final (ref, last) = api.written.last;
     expect(ref, 'a');
     expect((last.favourite, last.rating, last.played), (true, 4, 1), reason: 'the rest of the state is kept');
+    expect(last.lastPlayed, '2026-12-22T09:30:05Z', reason: 'every place written says when');
   });
 
-  testWidgets('a reader\'s place is written when it closes, not on every turn', (tester) async {
+  testWidgets('a place that settles is written 2 s after it stops moving', (tester) async {
+    final item = fakeItem(
+      'a',
+      'broad',
+      shape: const Shape(temporality: 'recorded', structure: 'stream', stream: StreamShape(durationMs: 600000)),
+    );
+    final api = FakeApi(items: [item]);
+    final keeper = ProgressKeeper(api: api, item: item);
+    keeper.position(const Duration(seconds: 100), playing: false);
+    await tester.pump();
+    api.written.clear();
+    keeper
+      ..position(const Duration(seconds: 200))
+      ..position(const Duration(seconds: 210));
+    await tester.pump(const Duration(milliseconds: 1500));
+    expect(api.written, isEmpty);
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(positions(api), [210000]);
+    await keeper.close();
+  });
+
+  testWidgets('reaching the end raises played once, sets when, and clears the place', (tester) async {
+    final item = fakeItem(
+      'a',
+      'broad',
+      shape: const Shape(temporality: 'recorded', structure: 'stream', stream: StreamShape(durationMs: 100000)),
+    ).listed(state: const UserState(positionMs: 50000, played: 2, favourite: true));
+    final api = FakeApi(items: [item]);
+    final keeper = ProgressKeeper(api: api, item: item, clock: () => DateTime.utc(2026, 1, 2, 3, 4, 5));
+    keeper.position(const Duration(seconds: 97));
+    await tester.pump();
+    keeper.position(const Duration(seconds: 99));
+    keeper.position(const Duration(seconds: 100), playing: false);
+    await tester.pump(const Duration(seconds: 3));
+    expect(api.written, hasLength(1), reason: 'counted once');
+    final (_, done) = api.written.single;
+    expect((done.played, done.positionMs, done.unit, done.favourite), (3, null, null, true));
+    expect(done.lastPlayed, '2026-01-02T03:04:05Z');
+
+    keeper.position(const Duration(seconds: 10), playing: false);
+    await tester.pump();
+    expect(positions(api), [null, 10000], reason: 'begun again, its place is kept again');
+    await keeper.close();
+  });
+
+  testWidgets('a sequence\'s last unit is its end', (tester) async {
+    final item = fakeItem(
+      'b',
+      'tall',
+      shape: const Shape(temporality: 'static', structure: 'sequence', sequence: SequenceShape(count: 4)),
+    );
+    final api = FakeApi(items: [item]);
+    final keeper = ProgressKeeper(api: api, item: item);
+    keeper.unit(3);
+    await tester.pump();
+    expect([for (final (_, s) in api.written) (s.unit, s.played)], [(null, 1)]);
+    await keeper.close();
+  });
+
+  testWidgets('a reader\'s place is written once it settles, not on every turn', (tester) async {
     final item = fakeItem(
       'b',
       'tall',
@@ -55,10 +115,11 @@ void main() {
       ..unit(1)
       ..unit(2)
       ..unit(3);
-    await tester.pump(const Duration(seconds: 5));
+    await tester.pump(const Duration(seconds: 1));
     expect(api.written, isEmpty);
-    await keeper.close();
+    await tester.pump(const Duration(seconds: 2));
     expect([for (final (_, s) in api.written) s.unit], [3]);
+    await keeper.close();
     await tester.pump(const Duration(minutes: 1));
     expect(api.written, hasLength(1));
   });
