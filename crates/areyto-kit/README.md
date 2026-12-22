@@ -29,6 +29,9 @@ What areyto's providers share, so each format crate reads a source's bytes the w
   reads a URL's body as it arrives.
 - **Thumbnails** (feature `thumbnail`): `thumbnail::fit` makes a picture no larger than an edge, as JPEG, or PNG when it
   has transparency, for a content type's thumbnails and the server's artwork; `fit_stream` reads a stream whole first.
+- **A service's client** (feature `web`): `web::Client` asks a provider's service with the system's trust, a CA file,
+  or one certificate pinned by its SHA-256; it follows no redirect, reads `Retry-After`, and never shows the key its
+  headers carry; `web::read_private` reads a key file only its owner may read.
 
 ## Installation
 
@@ -37,7 +40,8 @@ What areyto's providers share, so each format crate reads a source's bytes the w
 areyto-kit = { git = "https://github.com/Boriken-Dev/areyto" }
 ```
 
-Feature `fetch` (off by default) adds the `fetch` module, with `ureq` over rustls and `sha2`. Feature `capture` (off
+Feature `fetch` (off by default) adds the `fetch` module, with `ureq` over rustls and `sha2`. Feature `web` (off by default)
+adds the `web` module, with `ureq`, `rustls` and `sha2`. Feature `capture` (off
 by default) adds the `capture` module, with `pcap-parser`. Feature `thumbnail` (off by default) adds the `thumbnail`
 module, with `image` (JPEG, PNG, WebP, GIF and BMP).
 

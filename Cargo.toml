@@ -58,8 +58,11 @@ tls-parser = { version = "0.12", default-features = false }
 httparse = { version = "1.10", default-features = false, features = ["std"] }
 # DNS messages, for names asked and answered.
 simple-dns = { version = "0.13", default-features = false, features = ["std"] }
-# HTTP for pinned data files, over rustls.
-ureq = { version = "3.6", default-features = false, features = ["rustls"] }
+# HTTP for pinned data files and the services metadata is read from, over rustls; the system's trust through its
+# platform verifier.
+ureq = { version = "3.6", default-features = false, features = ["rustls", "platform-verifier"] }
+# TLS with a verifier of our own: a service's one certificate accepted by its fingerprint.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 # ONNX Runtime, loaded from a library file at run time: never linked or downloaded at build time.
 # `api-22` accepts ONNX Runtime 1.22 or newer; the provider features only name the providers.
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-22", "qnn", "cuda", "directml"] }
@@ -72,7 +75,7 @@ pmtiles = { version = "0.28", default-features = false }
 csv = "1.4"
 # An R*-tree, for the nearest city to a point.
 rstar = { version = "0.14", default-features = false }
-# JSON test vectors.
+# JSON: test vectors, and the answers of the services metadata is read from (their format, not ours).
 serde_json = { version = "1", default-features = false, features = ["std"] }
 # Raw frames sent and read on one Linux interface (AF_PACKET), for the replay helper.
 pnet_datalink = { version = "0.35", default-features = false, features = ["std"] }

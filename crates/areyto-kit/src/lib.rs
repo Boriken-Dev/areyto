@@ -18,10 +18,14 @@
 //!   server's artwork.
 //! - `picture` (feature `pictures`): a picture fitted to a size and written in a format the
 //!   caller draws, for a content type's `unit`.
+//! - `web` (feature `web`): HTTP to a service a provider reads from, its certificate checked by
+//!   the system, a CA file or a pinned fingerprint, its key read from a file only its owner opens.
 //!
 //! A provider depends on this crate and on `areyto-api`, never on the core.
 
 #![forbid(unsafe_code)]
+
+extern crate alloc;
 
 #[cfg(feature = "capture")]
 pub mod capture;
@@ -34,6 +38,8 @@ pub mod fetch;
 pub mod picture;
 #[cfg(feature = "thumbnail")]
 pub mod thumbnail;
+#[cfg(feature = "web")]
+pub mod web;
 
 use std::io::{self, Read, Seek, SeekFrom};
 

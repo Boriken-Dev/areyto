@@ -5,10 +5,11 @@ the crate can be used without reading its source. It ships inside the package an
 documentation lives with the source at <https://github.com/Boriken-Dev/areyto>.
 
 Feature `fetch` (off by default): the `fetch` module, adding `ureq` 3.6 (rustls) and `sha2` 0.10. Feature `capture`
-(off by default): the `capture` module, adding `pcap-parser` 0.17. Features `pictures` and `thumbnail` (which turns on `pictures`; both off by default): the
-`picture` and `thumbnail` modules, adding `image` 0.25 (JPEG, PNG, WebP, GIF and BMP; pure Rust). MSRV: Rust 1.100. Without
-them, depends on `areyto-api` only. Modules: `capture`, `chapters`, `cue`, `dates`, `fetch`, `picture`, `thumbnail`; the root
-holds the readers. No `unsafe`: `#![forbid(unsafe_code)]`.
+(off by default): the `capture` module, adding `pcap-parser` 0.17. Features `pictures` and `thumbnail` (which turns on
+`pictures`; both off by default): the `picture` and `thumbnail` modules, adding `image` 0.25 (JPEG, PNG, WebP, GIF and BMP; pure
+Rust). Feature `web` (off by default): the `web` module, adding `ureq` 3.6 (rustls, the platform's verifier), `rustls` 0.23
+(ring) and `sha2` 0.10. MSRV: Rust 1.100. Without them, depends on `areyto-api` only. Modules: `capture`, `chapters`, `cue`,
+`dates`, `fetch`, `picture`, `thumbnail`, `web`; the root holds the readers. No `unsafe`: `#![forbid(unsafe_code)]`.
 
 ## `Reader`
 
@@ -176,6 +177,35 @@ pub fn open(url: &str, bearer: Option<&str>) -> io::Result<impl Read + Send + 's
   downloads into `<dest>.part`, reading at most `max_size + 1` bytes; past `max_size` it is deleted and is
   `InvalidData`, leaving `dest` as it was. Otherwise renames it to `dest` and answers its SHA-256 and size, to record.
 - Redirects are followed (GitHub's release and LFS addresses redirect); the body is read without a gzip layer.
+
+## `web` (feature `web`)
+
+```rust
+pub enum Trust { System, Authorities(PathBuf), Pinned([u8; 32]) }   // Debug shows a pin as hex
+impl Trust { pub fn of(ca_file: &str, fingerprint: &str) -> io::Result<Trust>; }   // both given: refused
+pub fn fingerprint_of(text: &str) -> io::Result<[u8; 32]>;   // 64 hex digits, ':' between pairs allowed
+pub fn certificate_fingerprint(der: &[u8]) -> [u8; 32];      // SHA-256 of the DER bytes
+pub fn read_private(path: &Path) -> io::Result<String>;      // trimmed; Unix: refused when group or others may read
+pub enum Failure { Wait(u64, String), NotFound(String), Other(String) }   // Display; never a header or a query
+pub const WAIT_UNSAID: u64 = 60;   pub const TIMEOUT: Duration = 60 s;
+pub struct Client;   // Debug shows the address and the headers' names only
+impl Client {
+    pub fn new(base: &str, trust: &Trust, headers: Vec<(String, String)>) -> io::Result<Client>;
+    pub fn base(&self) -> &str;
+    pub fn get(&self, path: &str, limit: u64) -> Result<Answer, Failure>;
+}
+pub struct Answer { pub mime: Option<String>, pub body: Vec<u8> }
+pub fn query_value(value: &str) -> String;   // percent-encoded for a query or a path segment
+```
+
+- `Client::new`: `base` is `http://` or `https://` (else refused), no slash after it. `System`: the platform's
+  verifier, names and dates checked. `Authorities`: the PEM file's certificates in place of the system's (refused
+  when it holds none). `Pinned`: exactly the certificate whose DER bytes have that SHA-256, as the server's end
+  certificate; its name, dates and issuer are not asked, and the handshake still proves the server holds its key.
+  There is no trust that accepts anything.
+- `get`: `GET {base}{path}` with every header; no redirect followed (a `3xx` is `Other`); 60 s at most whole; the
+  body read up to `limit`. `429` and `503` are `Wait(Retry-After seconds, else WAIT_UNSAID)`, `404` `NotFound`, any
+  other status outside 2xx `Other`. Every failure names the path without its query.
 
 ## `thumbnail` (feature `thumbnail`)
 
