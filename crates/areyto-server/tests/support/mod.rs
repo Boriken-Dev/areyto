@@ -90,8 +90,20 @@ fn walk(dir: &Path, depth: u32) -> Vec<PathBuf> {
 }
 
 /// Every plugin library this test run built (the server dev-depends on each plugin crate),
-/// copied under its plain name into a fresh folder.
+/// copied under its plain name into a fresh folder, less those that ask a public service as loaded: a test
+/// reaches nothing outside this machine.
 pub fn plugins(name: &str) -> Folder {
+    let folder = every_plugin(name);
+    for lib in walk(&folder.0, 0) {
+        if lib.to_string_lossy().contains("metadata_cinemeta") {
+            std::fs::remove_file(&lib).expect("a library left out");
+        }
+    }
+    folder
+}
+
+/// [`plugins`] with every library: to load them, not to scan with.
+pub fn every_plugin(name: &str) -> Folder {
     let folder = Folder::new(name);
     let exe_dir = std::env::current_exe().expect("the test binary");
     let mut found: Vec<PathBuf> = exe_dir

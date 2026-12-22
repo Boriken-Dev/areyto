@@ -1,8 +1,9 @@
 # Metadata from other catalogs
 
-A file with no side file and no tags has only what its name says. Two providers ask catalogs that already know it:
-`emby`, an Emby or Jellyfin server that has matched the same files, and `tmdb`, TMDB by name and year. Both are off
-until their settings name a key file.
+A file with no side file and no tags has only what its name says. Three providers ask catalogs that already know it:
+`cinemeta`, a public catalog of films and series that needs no key and works as installed; `emby`, an Emby or Jellyfin
+server that has matched the same files; and `tmdb`, TMDB by name and year. The last two are off until their settings
+name a key file.
 
 ## Lookups
 
@@ -36,6 +37,23 @@ POST /api/v1/items/{ref}/matches     {"provider": "tmdb", "key": "movie/348"}
 GET  /api/v1/items/{ref}/matches/{provider}/candidates/{n}/picture?edge=256
 GET  /api/v1/notices
 ```
+
+## Cinemeta (`areyto_metadata_cinemeta`)
+
+Films, series and episodes from [Cinemeta](https://v3-cinemeta.strem.io/manifest.json), the public catalog behind
+Stremio: summaries, people, ratings, genres, posters, backgrounds, logos and episodes' stills. It asks for no account
+and no key, so there is nothing to set up: scan a library and its films and series are looked up.
+
+It sends the names of films and series (never a file, a path or a person's name), and scores what it finds as the
+table under TMDB says. An item that already carries an `imdb` id is read by it instead. An episode follows its
+series' match by its season and number; a season of its own has nothing there. To send nothing, turn it off
+(`PUT /api/v1/providers/areyto_metadata_cinemeta/settings`, or the app's form):
+
+```json
+{"enabled": false}
+```
+
+A library whose metadata order leaves out `online` never asks it either.
 
 ## An Emby or Jellyfin server (`areyto_metadata_emby`)
 

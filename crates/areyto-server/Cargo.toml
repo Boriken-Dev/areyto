@@ -79,6 +79,7 @@ areyto-tiles-pmtiles-plugin = { path = "../../providers/geo/pmtiles/plugin" }
 areyto-metadata-cue-plugin = { path = "../../providers/metadata/cue/plugin" }
 areyto-metadata-emby-plugin = { path = "../../providers/metadata/emby/plugin" }
 areyto-metadata-nfo-plugin = { path = "../../providers/metadata/nfo/plugin" }
+areyto-metadata-cinemeta-plugin = { path = "../../providers/metadata/cinemeta/plugin" }
 areyto-metadata-tmdb-plugin = { path = "../../providers/metadata/tmdb/plugin" }
 areyto-metadata-xattr-plugin = { path = "../../providers/metadata/xattr/plugin" }
 areyto-source-fs-plugin = { path = "../../providers/sources/fs/plugin" }

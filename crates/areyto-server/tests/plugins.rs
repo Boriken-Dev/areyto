@@ -11,11 +11,11 @@ use areyto_api::{ContentType, Source};
 use areyto_server::plugins::{PluginError, PluginHost};
 
 /// The provider libraries in this workspace, one per `providers/*/*/plugin` crate.
-const LIBRARIES: usize = 21;
+const LIBRARIES: usize = 22;
 
 #[test]
 fn every_provider_library_loads_from_the_plugin_path() {
-    let folder = support::plugins("all");
+    let folder = support::every_plugin("all");
     let host = PluginHost::scan(core::slice::from_ref(&folder.0));
     let summary = host.summary();
     assert_eq!(summary.loaded.len(), LIBRARIES, "{summary:#?}");
@@ -33,6 +33,7 @@ fn every_provider_library_loads_from_the_plugin_path() {
         "areyto_tiles_pmtiles",
         "areyto_metadata_emby",
         "areyto_metadata_tmdb",
+        "areyto_metadata_cinemeta",
     ] {
         assert!(ids.contains(&id.to_string()), "{id} in {ids:?}");
     }
@@ -40,7 +41,7 @@ fn every_provider_library_loads_from_the_plugin_path() {
 
 #[test]
 fn a_copy_under_another_name_is_reported_as_already_loaded_never_doubled() {
-    let folder = support::plugins("copy");
+    let folder = support::every_plugin("copy");
     let original = std::fs::read_dir(&folder.0)
         .expect("the folder")
         .flatten()

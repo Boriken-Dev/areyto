@@ -1,0 +1,22 @@
+[package]
+name = "areyto-metadata-cinemeta"
+description = "areyto metadata from Cinemeta, a catalog of films and series that asks for no account and no key"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+readme = "README.md"
+exclude = [".*", "*.local.*"]
+
+[dependencies]
+areyto-api = { workspace = true }
+areyto-kit = { workspace = true, features = ["web"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+areyto-api = { workspace = true, features = ["testing"] }
+
+[lints]
+workspace = true

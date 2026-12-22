@@ -339,6 +339,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "areyto-metadata-cinemeta"
+version = "0.0.0"
+dependencies = [
+ "areyto-api",
+ "areyto-kit",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "areyto-metadata-cinemeta-plugin"
+version = "0.0.0"
+dependencies = [
+ "areyto-api",
+ "areyto-metadata-cinemeta",
+]
+
+[[package]]
 name = "areyto-metadata-cue"
 version = "0.0.0"
 dependencies = [
@@ -450,6 +468,7 @@ dependencies = [
  "areyto-enricher-pcap-dissect-plugin",
  "areyto-geocoder-geonames-plugin",
  "areyto-kit",
+ "areyto-metadata-cinemeta-plugin",
  "areyto-metadata-cue-plugin",
  "areyto-metadata-emby-plugin",
  "areyto-metadata-nfo-plugin",

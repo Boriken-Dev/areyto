@@ -51,6 +51,7 @@ nav:
       - areyto-metadata-nfo: https://boriken-dev.github.io/areyto/rust/areyto_metadata_nfo/index.html
       - areyto-metadata-emby: https://boriken-dev.github.io/areyto/rust/areyto_metadata_emby/index.html
       - areyto-metadata-tmdb: https://boriken-dev.github.io/areyto/rust/areyto_metadata_tmdb/index.html
+      - areyto-metadata-cinemeta: https://boriken-dev.github.io/areyto/rust/areyto_metadata_cinemeta/index.html
       - areyto-content-pictures: https://boriken-dev.github.io/areyto/rust/areyto_content_pictures/index.html
       - areyto-content-books: https://boriken-dev.github.io/areyto/rust/areyto_content_books/index.html
       - areyto-content-games: https://boriken-dev.github.io/areyto/rust/areyto_content_games/index.html
