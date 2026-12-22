@@ -5,7 +5,7 @@ the crate can be used without reading its source. It ships inside the package an
 documentation lives with the source at <https://github.com/Boriken-Dev/areyto>.
 
 Feature `fetch` (off by default): the `fetch` module, adding `ureq` 3.6 (rustls) and `sha2` 0.10. Feature `capture`
-(off by default): the `capture` module, adding `pcap-parser` 0.17. Features `pictures` and `thumbnail` (off by default): the
+(off by default): the `capture` module, adding `pcap-parser` 0.17. Features `pictures` and `thumbnail` (which turns on `pictures`; both off by default): the
 `picture` and `thumbnail` modules, adding `image` 0.25 (JPEG, PNG, WebP, GIF and BMP; pure Rust). MSRV: Rust 1.100. Without
 them, depends on `areyto-api` only. Modules: `capture`, `chapters`, `cue`, `dates`, `fetch`, `picture`, `thumbnail`; the root
 holds the readers. No `unsafe`: `#![forbid(unsafe_code)]`.
@@ -202,6 +202,8 @@ pub const WEBP: &str; pub const GIF: &str;
 pub const WRITES: [&str; 3];        // image/jpeg, image/png, image/webp
 pub const MAX_EDGE: u32;            // 8192
 pub const MAX_DECODED: u64;         // 512 MiB
+pub const MAX_SIDE: u32;            // 16384, the widest or tallest picture decoded
+pub const QUALITY: u8;              // 85, JPEG written at
 pub fn format_of(bytes: &[u8]) -> Option<&'static str>;
 pub fn taken(takes: &[String], format: &str) -> bool;
 pub fn fit(bytes: &[u8], edge: Option<u32>, takes: &[String]) -> Result<Unit, ProviderError>;

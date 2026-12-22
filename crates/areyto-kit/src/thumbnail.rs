@@ -1,25 +1,18 @@
 //! A picture fitted to an edge: decoded (JPEG, PNG, WebP, GIF, BMP), made no larger than the edge on its longer side,
 //! and encoded as JPEG, or as PNG when it has transparency.
 
-use std::io::{Cursor, Read};
+use std::io::Read;
 
 use areyto_api::guatiao::Bytes;
 use areyto_api::guatiao::library::ProviderError;
 use areyto_api::models::Image;
 use areyto_api::{ByteStream, error, formats};
-use image::codecs::jpeg::JpegEncoder;
-use image::{DynamicImage, ImageFormat, ImageReader, Limits};
 
-use crate::{Reader, from_io};
+pub use crate::picture::{MAX_SIDE, QUALITY};
+use crate::{Reader, from_io, picture};
 
 /// The largest encoded picture read, in bytes.
 pub const MAX_BYTES: u64 = 64 * 1024 * 1024;
-
-/// The widest or tallest picture decoded, in pixels.
-pub const MAX_SIDE: u32 = 16_384;
-
-/// The quality JPEG is written at, 1 to 100.
-pub const QUALITY: u8 = 85;
 
 /// `bytes`, a picture, no larger than `edge` pixels on its longer side.
 ///
@@ -34,33 +27,24 @@ pub fn fit(bytes: &[u8], edge: u32) -> Result<Image, ProviderError> {
     if edge == 0 {
         return Err(error::bad_value("an edge of 0 pixels"));
     }
-    let reader = ImageReader::new(Cursor::new(bytes))
-        .with_guessed_format()
-        .map_err(|e| from_io(&e))?;
-    let format = reader
-        .format()
-        .ok_or_else(|| error::bad_value("not a picture this build decodes"))?;
-    let mut limits = Limits::default();
-    limits.max_image_width = Some(MAX_SIDE);
-    limits.max_image_height = Some(MAX_SIDE);
-    let mut reader = reader;
-    reader.limits(limits);
-    let picture = reader
-        .decode()
-        .map_err(|e| error::bad_value(&format!("a picture that does not decode: {e}")))?;
-    let fits = picture.width().max(picture.height()) <= edge;
-    if fits && format == ImageFormat::Jpeg {
+    let whole = picture::decoded(bytes)?;
+    let fits = whole.width().max(whole.height()) <= edge;
+    if fits && picture::format_of(bytes) == Some(formats::JPEG) {
         return Ok(Image {
             mime: formats::JPEG.to_string(),
             bytes: Bytes(bytes.to_vec()),
         });
     }
-    let fitted = if fits {
-        picture
+    let fitted = picture::within(whole, edge);
+    let mime = if picture::translucent(&fitted) {
+        formats::PNG
     } else {
-        picture.thumbnail(edge, edge)
+        formats::JPEG
     };
-    encode(&fitted)
+    Ok(Image {
+        mime: mime.to_string(),
+        bytes: Bytes(picture::written(&fitted, mime)?),
+    })
 }
 
 /// Reads `stream` whole, at most [`MAX_BYTES`], and [`fit`]s it.
@@ -90,25 +74,4 @@ pub fn read_capped(reader: impl Read, max: u64) -> Result<Vec<u8>, ProviderError
         )));
     }
     Ok(bytes)
-}
-
-fn encode(picture: &DynamicImage) -> Result<Image, ProviderError> {
-    let mut out = Vec::new();
-    let translucent =
-        picture.color().has_alpha() && picture.to_rgba8().pixels().any(|p| p.0[3] < u8::MAX);
-    let mime = if translucent {
-        picture
-            .write_to(&mut Cursor::new(&mut out), ImageFormat::Png)
-            .map_err(|e| error::internal(&format!("a PNG not written: {e}")))?;
-        formats::PNG
-    } else {
-        JpegEncoder::new_with_quality(&mut out, QUALITY)
-            .encode_image(&picture.to_rgb8())
-            .map_err(|e| error::internal(&format!("a JPEG not written: {e}")))?;
-        formats::JPEG
-    };
-    Ok(Image {
-        mime: mime.to_string(),
-        bytes: Bytes(out),
-    })
 }

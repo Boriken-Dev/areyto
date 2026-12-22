@@ -15,7 +15,7 @@ capture = ["dep:pcap-parser"]
 # `fetch`: pinned data files downloaded and checked (an HTTP client and SHA-256).
 fetch = ["dep:ureq", "dep:sha2"]
 # `thumbnail`: a picture decoded, fitted to an edge and encoded as JPEG or PNG.
-thumbnail = ["dep:image"]
+thumbnail = ["pictures"]
 # `pictures`: pictures fitted to a size and written as JPEG, PNG or WebP.
 pictures = ["dep:image"]
 

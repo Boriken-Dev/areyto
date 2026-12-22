@@ -6,6 +6,7 @@ use std::io::Cursor;
 use areyto_api::guatiao::library::ProviderError;
 use areyto_api::kinds::content_type::Unit;
 use areyto_api::{error, formats};
+use image::codecs::jpeg::JpegEncoder;
 use image::{DynamicImage, ImageFormat, ImageReader, Limits};
 
 /// WebP.
@@ -59,16 +60,55 @@ fn output(takes: &[String], alpha: bool) -> Option<&'static str> {
     })
 }
 
-fn decoded(bytes: &[u8]) -> Result<DynamicImage, ProviderError> {
+/// The widest or tallest picture decoded, in pixels.
+pub const MAX_SIDE: u32 = 16_384;
+
+/// The quality JPEG is written at, 1 to 100.
+pub const QUALITY: u8 = 85;
+
+/// The picture `bytes` hold, within [`MAX_SIDE`] and [`MAX_DECODED`].
+pub(crate) fn decoded(bytes: &[u8]) -> Result<DynamicImage, ProviderError> {
     let mut reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
-        .map_err(|e| error::bad_value(&format!("not a picture this can read: {e}")))?;
+        .map_err(|e| crate::from_io(&e))?;
+    if reader.format().is_none() {
+        return Err(error::bad_value("not a picture this build decodes"));
+    }
     let mut limits = Limits::default();
+    limits.max_image_width = Some(MAX_SIDE);
+    limits.max_image_height = Some(MAX_SIDE);
     limits.max_alloc = Some(MAX_DECODED);
     reader.limits(limits);
     reader
         .decode()
-        .map_err(|e| error::bad_value(&format!("not a picture this can read: {e}")))
+        .map_err(|e| error::bad_value(&format!("a picture that does not decode: {e}")))
+}
+
+/// `picture` no larger than `edge` on its longer side; never enlarged.
+pub(crate) fn within(picture: DynamicImage, edge: u32) -> DynamicImage {
+    if picture.width().max(picture.height()) > edge {
+        picture.thumbnail(edge, edge)
+    } else {
+        picture
+    }
+}
+
+/// Whether a pixel of `picture` is not fully opaque.
+pub(crate) fn translucent(picture: &DynamicImage) -> bool {
+    picture.color().has_alpha() && picture.to_rgba8().pixels().any(|p| p.0[3] < u8::MAX)
+}
+
+/// `picture` written as `format`, one of [`WRITES`]: JPEG at [`QUALITY`], without its transparency.
+pub(crate) fn written(picture: &DynamicImage, format: &str) -> Result<Vec<u8>, ProviderError> {
+    let mut out = Vec::new();
+    match format {
+        formats::PNG => picture.write_to(&mut Cursor::new(&mut out), ImageFormat::Png),
+        WEBP => DynamicImage::ImageRgba8(picture.to_rgba8())
+            .write_to(&mut Cursor::new(&mut out), ImageFormat::WebP),
+        _ => JpegEncoder::new_with_quality(&mut out, QUALITY).encode_image(&picture.to_rgb8()),
+    }
+    .map_err(|e| error::internal(&format!("the picture could not be written: {e}")))?;
+    Ok(out)
 }
 
 /// `bytes`, a picture, as [`Unit`]: as they are when no `edge` is asked and their format is one of `takes`, else
@@ -104,7 +144,7 @@ pub fn fit(bytes: &[u8], edge: Option<u32>, takes: &[String]) -> Result<Unit, Pr
         });
     }
     let picture = decoded(bytes)?;
-    let alpha = picture.color().has_alpha();
+    let alpha = translucent(&picture);
     let to = output(takes, alpha).ok_or_else(|| {
         error::refused(&format!(
             "none of the formats asked ({}) is one this writes ({})",
@@ -113,27 +153,13 @@ pub fn fit(bytes: &[u8], edge: Option<u32>, takes: &[String]) -> Result<Unit, Pr
         ))
     })?;
     let picture = match edge {
-        Some(edge) if picture.width().max(picture.height()) > edge => picture.thumbnail(edge, edge),
-        _ => picture,
+        Some(edge) => within(picture, edge),
+        None => picture,
     };
-    let (picture, kind) = match to {
-        formats::PNG => (picture, ImageFormat::Png),
-        WEBP => (
-            DynamicImage::ImageRgba8(picture.to_rgba8()),
-            ImageFormat::WebP,
-        ),
-        _ => (
-            DynamicImage::ImageRgb8(picture.to_rgb8()),
-            ImageFormat::Jpeg,
-        ),
-    };
-    let mut out = Cursor::new(Vec::new());
-    picture
-        .write_to(&mut out, kind)
-        .map_err(|e| error::internal(&format!("the picture could not be written: {e}")))?;
+    let out = written(&picture, to)?;
     Ok(Unit {
         format: to.to_string(),
-        bytes: out.into_inner().into(),
+        bytes: out.into(),
         path: None,
         width: Some(picture.width()),
         height: Some(picture.height()),
