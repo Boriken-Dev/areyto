@@ -497,7 +497,8 @@ roles it has pictures in, so a client asks for no other: `Item::art` (the roles 
 paired), and `thumb` when its content type makes thumbnails (`ContentTypeInfo::thumbnails`), it has bytes of its own
 (neither a container nor a part), and its type has not failed to make one from the entry as it is now. The picture of a
 role is the most preferred metadata layer's naming one, fetched by its provider's `artwork`; for `thumb` with none,
-the type's `thumbnail` of the item's bytes. `edge` (default `api::DEFAULT_EDGE`, 512) is rounded up to one of
+the type's `thumbnail` of the item's bytes, a container's being that of the first member able (at most four
+are tried, JPEG and PNG first). `edge` (default `api::DEFAULT_EDGE`, 512) is rounded up to one of
 `api::EDGES` (64, 128, 256, 512, 1024, 2048; past the last is the last), and a picture is never enlarged; a JPEG that
 already fits is answered as it was fetched. Each picture made is kept under `<state>/artwork/<k>/<key>.jpg` (or `.png`),
 `<k>` the key's first two characters, the key a digest of the item's id, the role, the edge, its source stamp and what
