@@ -284,6 +284,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - `areyto-metadata-cinemeta`: films, series and episodes from Cinemeta, Stremio's public catalog, with no account and
   no key: summaries, people, ratings, genres, ids, posters, backgrounds, logos and stills, found by IMDb id, else by
   name and year. It is on as loaded and sends films' and series' names; `enabled = false` turns it off.
+- A series is looked up with the year its folder gives (`Title (2007)`), and of two films with one name and year Cinemeta's
+  first, the better known, is taken.
 - A film's name is read whole when tags follow its year (`Film - Part Two (2015) [1080p]`), and a hit of the film's own
   year is surer than one a year apart.
 - The video type reads what is in an `Extras` folder (or `Featurettes`, `Trailers`, `Behind the Scenes` and alike) as a

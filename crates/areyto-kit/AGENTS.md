@@ -188,6 +188,9 @@ pub fn clean(title: &str) -> String;   // runs of non-alphanumerics → one spac
 pub fn confidences(name: &str, year: Option<i32>, hits: &[Hit]) -> Vec<u8>;   // in the hits' order
 ```
 
+`first_of_equals(name, year, &hits, &mut confidences)`: of several hits with exactly this name and year, tied at 60, the
+first becomes `FIRST` (80), for a service that lists the best known first; nothing without a year.
+
 A title or original title equal to the name after `clean`: 70; the name its first words: 35; otherwise 0 and nothing
 more. Both years known: +20 the same, +15 one apart, −20 further. No year known and the only exact hit: +10. Equal scores are
 capped at 60. Clamped to 0..=100.

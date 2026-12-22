@@ -442,9 +442,12 @@ impl Metadata for Cinemeta {
                 let mut metas = found.metas;
                 metas.retain(|m| is_title(&m.id));
                 let hits: Vec<Hit> = metas.iter().map(hit).collect();
+                let mut sure = score::confidences(name, item.year, &hits);
+                // It lists the best known first.
+                score::first_of_equals(name, item.year, &hits, &mut sure);
                 Ok(metas
                     .iter()
-                    .zip(score::confidences(name, item.year, &hits))
+                    .zip(sure)
                     .filter(|(_, confidence)| *confidence > 0)
                     .map(|(meta, confidence)| candidate(kind, meta, confidence))
                     .collect())

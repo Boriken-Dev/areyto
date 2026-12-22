@@ -351,8 +351,49 @@ pub fn reference(
     }
     if item.source.is_none() {
         reference.members = member_entries(store, &item.id)?;
+        if reference.year.is_none() {
+            reference.year = item.title.as_deref().and_then(|title| {
+                let folders = reference.members.iter().flat_map(|m| m.key.split('/'));
+                folders.filter_map(|f| year_after(title, f)).next()
+            });
+        }
     }
     Ok(reference)
+}
+
+/// The year a folder named after `title` gives it: `Title (2007)`. A container has no name of its own to read one from.
+fn year_after(title: &str, folder: &str) -> Option<i32> {
+    let (name, year) = folder.trim().strip_suffix(')')?.rsplit_once('(')?;
+    let words = |text: &str| -> String {
+        text.chars()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect()
+    };
+    (year.len() == 4 && words(name) == words(title))
+        .then(|| year.parse().ok())
+        .flatten()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::year_after;
+
+    #[test]
+    fn a_folder_named_after_a_container_gives_its_year() {
+        assert_eq!(year_after("Chuck", "Chuck (2007)"), Some(2007));
+        assert_eq!(year_after("Law & Order", "law and order (1990)"), None);
+        assert_eq!(year_after("Dr. Who", "Dr Who (2005)"), Some(2005));
+        for folder in [
+            "Chuck",
+            "Chuck (US)",
+            "Chuck (20070)",
+            "Chuck 2 (2007)",
+            "(2007)",
+        ] {
+            assert_eq!(year_after("Chuck", folder), None, "{folder}");
+        }
+    }
 }
 
 /// What a container lends a lookup: nothing to read, as it has no bytes of its own.

@@ -46,7 +46,8 @@ and no key, so there is nothing to set up: scan a library and its films and seri
 
 It sends the names of films and series (never a file, a path or a person's name), and scores what it finds as the
 table under TMDB says. An item that already carries an `imdb` id is read by it instead. An episode follows its
-series' match by its season and number; a season of its own has nothing there. To send nothing, turn it off
+series' match by its season and number. Of two films with the same name and year, the one it lists first, the better
+known, is taken; a season of its own has nothing there. To send nothing, turn it off
 (`PUT /api/v1/providers/areyto_metadata_cinemeta/settings`, or the app's form):
 
 ```json

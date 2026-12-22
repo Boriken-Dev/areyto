@@ -93,6 +93,9 @@ fn lab() -> Lab {
         "/meta/series/tt0436992.json" => json(SERIES),
         "/meta/movie/tt0000007.json" => json("{}"),
         "/meta/movie/tt0000008.json" => (429, vec![("Retry-After", "7".to_string())], Vec::new()),
+        "/catalog/movie/top/search=Heat.json" => json(
+            r#"{"metas":[{"id":"tt0000011","name":"Heat","releaseInfo":"1995"},{"id":"tt0000012","name":"Heat","releaseInfo":"1995"},{"id":"tt0000013","name":"Heat","releaseInfo":"1996"}]}"#,
+        ),
         t if t.starts_with("/catalog/") => json(r#"{"metas":[]}"#),
         _ => (404, Vec::new(), Vec::new()),
     });
@@ -197,6 +200,23 @@ fn a_film_is_found_by_name_and_year_and_a_remake_is_told_apart() {
         found.iter().all(|c| c.confidence < AUTO_ACCEPT),
         "{found:?}"
     );
+}
+
+#[test]
+fn of_two_with_one_name_and_year_the_first_listed_is_taken() {
+    let lab = lab();
+    let sure = |year| {
+        lab.provider
+            .find(item("movie", "Heat", year), &mut nothing().access(false))
+            .expect("found")
+            .iter()
+            .filter(|c| c.confidence >= AUTO_ACCEPT && c.year == year)
+            .map(|c| c.key.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(sure(Some(1995)), ["movie/tt0000011"]);
+    assert_eq!(sure(Some(1996)), ["movie/tt0000013"]);
+    assert!(sure(None).is_empty(), "with no year a person decides");
 }
 
 #[test]

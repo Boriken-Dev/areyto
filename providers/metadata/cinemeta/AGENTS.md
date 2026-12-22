@@ -31,7 +31,7 @@ impl TryFrom<CinemetaConfig> for Cinemeta;       // refused when `enabled` is fa
   `sends_content` true (names of films and series), `reader_version` 2, `pace` from the settings, `notices` `[NOTICE]`.
 - `find(item, at)` by `item.item_kind`:
   - `movie` / `series`: `ids.imdb` (`tt…`) → `/meta/{kind}/{id}.json` (100); unknown there, or without one, the title
-    → `/catalog/{kind}/top/search={title}.json`, scored by `areyto_kit::score::confidences`, hits scoring 0 or with no
+    → `/catalog/{kind}/top/search={title}.json`, scored by `areyto_kit::score::confidences` and `first_of_equals`, hits scoring 0 or with no
     IMDb id left out.
   - `episode`: its series ancestor's `ids.imdb`, its season (its own index or its season's) and `indexes.episode` →
     `series/<id>/<season>/<episode>` (100) when the series has it. The series is asked once and kept.

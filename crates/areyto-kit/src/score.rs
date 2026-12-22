@@ -39,6 +39,8 @@ pub const NEAR: i32 = 15;
 pub const ONLY: i32 = 10;
 /// The most two equal hits score.
 pub const TIED: i32 = 60;
+/// What [`first_of_equals`] makes the first of them.
+pub const FIRST: u8 = 80;
 
 /// A title as compared: every run of characters that are neither letters nor digits one space, trimmed, lowercase.
 pub fn clean(title: &str) -> String {
@@ -105,4 +107,21 @@ pub fn confidences(name: &str, year: Option<i32>, hits: &[Hit]) -> Vec<u8> {
             u8::try_from(score.clamp(0, 100)).unwrap_or(0)
         })
         .collect()
+}
+
+/// Of several hits with exactly this name and this year, makes the first [`FIRST`]: for a service that lists the best
+/// known first, where the others are films few have. Nothing changes without a year, which is what tells most apart.
+pub fn first_of_equals(name: &str, year: Option<i32>, hits: &[Hit], confidences: &mut [u8]) {
+    if year.is_none() {
+        return;
+    }
+    let name = clean(name);
+    let first = hits
+        .iter()
+        .position(|h| h.year == year && titled(&name, h) == EXACT);
+    if let Some(confidence) = first.and_then(|n| confidences.get_mut(n))
+        && i32::from(*confidence) == TIED
+    {
+        *confidence = FIRST;
+    }
 }
