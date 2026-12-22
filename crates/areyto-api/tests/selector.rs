@@ -104,3 +104,39 @@ fn a_selector_starts_where_its_slice_does() {
     );
     assert_eq!(of(names::selector::TIME, "nonsense").start(), None);
 }
+
+#[test]
+fn a_run_of_slices_is_spanned_by_one() {
+    let span = |slices: &[Selector]| selector::union(slices).map(|s| s.value);
+    assert_eq!(
+        span(&[
+            of("time", "5000-9000"),
+            of("time", "1000-2000"),
+            of("time", "2000-3000")
+        ])
+        .ok()
+        .as_deref(),
+        Some("1000-9000")
+    );
+    assert_eq!(
+        span(&[of("time", "1000-2000"), of("time", "2000-")])
+            .ok()
+            .as_deref(),
+        Some("1000-"),
+        "an open end stays open"
+    );
+    assert_eq!(
+        span(&[of("units", "7-11"), of("units", "0-6")])
+            .ok()
+            .as_deref(),
+        Some("0-11")
+    );
+    for refused in [
+        vec![],
+        vec![of("time", "1-2"), of("units", "0-1")],
+        vec![of("region", "0,0,1,1")],
+        vec![of("time", "nope")],
+    ] {
+        assert!(selector::union(&refused).is_err(), "{refused:?}");
+    }
+}

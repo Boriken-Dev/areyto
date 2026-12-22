@@ -558,18 +558,23 @@ fn epub_with_contents(sections: usize, contents: &[(&str, &str)]) -> Vec<u8> {
     zip(&entries)
 }
 
-fn chapter_parts(bytes: &[u8]) -> Vec<(String, String, String)> {
-    Books
+/// The chapters a probe puts on the shape (title, units); a probe reports no parts for them.
+fn chapter_parts(bytes: &[u8]) -> Vec<(String, String)> {
+    let probed = Books
         .probe(&mut MockStream::new(bytes.to_vec()))
-        .expect("a probe")
-        .parts
+        .expect("a probe");
+    assert!(probed.parts.is_empty(), "a chapter is not an entry");
+    probed
+        .shape
+        .expect("a shape")
+        .chapters()
         .into_iter()
-        .map(|p| (p.item_kind, p.title, p.selector.value))
+        .map(|c| (c.title, c.selector.value))
         .collect()
 }
 
 #[test]
-fn an_epub_s_contents_are_chapters_covering_its_spine() {
+fn an_epub_s_contents_are_its_table_of_contents_covering_its_spine() {
     let three = epub_with_contents(
         3,
         &[
@@ -578,8 +583,7 @@ fn an_epub_s_contents_are_chapters_covering_its_spine() {
             ("Three", "s2.xhtml"),
         ],
     );
-    let chapter =
-        |title: &str, units: &str| ("chapter".to_string(), title.to_string(), units.to_string());
+    let chapter = |title: &str, units: &str| (title.to_string(), units.to_string());
     assert_eq!(
         chapter_parts(&three),
         [
@@ -603,7 +607,8 @@ fn an_epub_s_contents_are_chapters_covering_its_spine() {
         [
             chapter("Opening", "0-0"),
             chapter("Middle", "1-2"),
-            chapter("End", "3-4")
+            chapter("End", "3-4"),
+            chapter("End, part two", "3-4")
         ]
     );
 }
@@ -622,7 +627,7 @@ fn a_book_is_cut_into_units_only() {
     );
     for (kind, selector) in [
         (kind::BOOK, Selector::time(0, None)),
-        (kind::CHAPTER, Selector::units(0, 1)),
+        ("chapter", Selector::units(0, 1)),
         (kind::BOOK_SERIES, Selector::units(0, 1)),
     ] {
         let refused = check(kind, selector).expect_err("refused");

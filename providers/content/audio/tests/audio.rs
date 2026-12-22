@@ -563,35 +563,30 @@ fn chpl_version_0(bytes: &[u8]) -> Vec<u8> {
 }
 
 #[test]
-fn an_audiobook_s_chapters_are_its_parts() {
+fn an_audiobook_s_chapters_are_its_table_of_contents_not_parts() {
     let bytes = m4b(&[(0, "Opening"), (9_000_000_000, "The Middle")]);
     let probed = probed(&bytes);
-    let found: Vec<(String, String, Selector)> = probed
-        .parts
-        .iter()
-        .map(|p| (p.item_kind.clone(), p.title.clone(), p.selector.clone()))
-        .collect();
+    assert!(probed.parts.is_empty(), "a chapter is not an entry");
+    let chapters = |p: &Probed| -> Vec<(String, Selector)> {
+        p.shape
+            .as_ref()
+            .expect("a shape")
+            .chapters()
+            .into_iter()
+            .map(|c| (c.title, c.selector))
+            .collect()
+    };
     assert_eq!(
-        found,
+        chapters(&probed),
         [
-            (
-                "chapter".to_string(),
-                "Opening".to_string(),
-                Selector::time(0, Some(900_000))
-            ),
-            (
-                "chapter".to_string(),
-                "The Middle".to_string(),
-                Selector::time(900_000, None)
-            ),
+            ("Opening".to_string(), Selector::time(0, Some(900_000))),
+            ("The Middle".to_string(), Selector::time(900_000, None)),
         ]
     );
-    assert_eq!(probed.parts[1].positions[0].axis, "chapter");
-    assert_eq!(probed.parts[1].positions[0].index, "2");
     let version_0 = Audio
         .probe(&mut MockStream::new(chpl_version_0(&bytes)))
         .expect("a probe");
-    assert_eq!(version_0.parts, probed.parts);
+    assert_eq!(chapters(&version_0), chapters(&probed));
 }
 
 #[test]
@@ -610,7 +605,7 @@ fn a_part_is_cut_by_time_only() {
     );
     for (kind, selector) in [
         (kind::ALBUM, Selector::units(0, 1)),
-        (kind::CHAPTER, Selector::time(0, None)),
+        ("chapter", Selector::time(0, None)),
         (kind::TRACK, Selector::time(10, Some(5)).with_value("10-5")),
     ] {
         let refused = check(kind, selector).expect_err("refused");

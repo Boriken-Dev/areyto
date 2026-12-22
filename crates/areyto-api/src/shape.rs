@@ -19,6 +19,7 @@
 
 use guatiao::{FromValue, Map, Schema, Timestamp, ToValue};
 
+use crate::facets::Selector;
 use crate::models::{GroupKey, ItemRef, Notice};
 
 /// How an item exists in time.
@@ -128,7 +129,7 @@ pub struct Shape {
     pub stream: Option<StreamShape>,
     /// The detail of a [`live`](temporality::LIVE) item.
     pub live: Option<LiveShape>,
-    /// Navigation inside a sequence: chapters of a book, bookmarks of a comic.
+    /// Navigation inside the item: the chapters of a book, a film or an audiobook, the bookmarks of a comic.
     #[map(default)]
     pub toc: Vec<TocEntry>,
 }
@@ -159,6 +160,35 @@ impl Shape {
             .into_iter()
             .find(|s| *s == self.structure)
             .unwrap_or(structure::SINGLE)
+    }
+
+    /// The table of contents as chapters, in order: each entry's own slice, else the units from the one it opens to
+    /// the one before the next later unit an entry opens (the last to the end of the sequence when its count is
+    /// known, else its own unit); a sub-heading in the same unit shares its chapter's range. Empty when there is no table of contents.
+    pub fn chapters(&self) -> Vec<Chapter> {
+        let count = self.sequence.as_ref().and_then(|s| s.count);
+        self.toc
+            .iter()
+            .enumerate()
+            .map(|(i, entry)| {
+                let selector = entry.selector.clone().unwrap_or_else(|| {
+                    let first = entry.unit_index;
+                    let later = self.toc[i + 1..]
+                        .iter()
+                        .find(|next| next.selector.is_none() && next.unit_index > first);
+                    let last = match later {
+                        Some(next) => next.unit_index - 1,
+                        None => count.map_or(first, |c| c.saturating_sub(1)),
+                    };
+                    Selector::units(first, last.max(first))
+                });
+                let title = match entry.label.trim() {
+                    "" => format!("Chapter {}", i + 1),
+                    label => label.to_string(),
+                };
+                Chapter { title, selector }
+            })
+            .collect()
     }
 
     /// What is wrong with this shape, as notices: an empty or unknown temporality or structure (kept as written,
@@ -294,13 +324,30 @@ pub struct LiveShape {
     pub latency_ms: Option<u64>,
 }
 
-/// One entry of a sequence's table of contents.
+/// One entry of an item's table of contents: a named span to jump to. A chapter is navigation inside the item, never
+/// an item of its own; a person may make a part of a run of them.
+///
+/// A page-based entry (a book's, a comic's) says the unit it opens in `unit_index` and runs to the next entry's; a
+/// timed one (a film's, an audiobook's) carries its slice in `selector`, and `unit_index` is 0.
 #[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
 pub struct TocEntry {
-    /// What to show.
+    /// What to show; empty for a chapter that has no title (shown as `Chapter <n>`).
     pub label: String,
     /// The unit it opens, from zero.
+    #[map(default)]
     pub unit_index: u32,
+    /// The slice of the item it spans, when the entry has its own (a `time` slice); none for an entry that opens a
+    /// unit, whose slice [`Shape::chapters`] works out.
+    pub selector: Option<Selector>,
+}
+
+/// A chapter as an item presents it: its title and the slice of the item it spans.
+#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+pub struct Chapter {
+    /// What to show: the entry's label, or `Chapter <n>` (from 1) when it has none.
+    pub title: String,
+    /// The slice: a `time` range, or a `units` range for pages.
+    pub selector: Selector,
 }
 
 /// Where an item sits in a set: volume 3 of a series, episode 2 of a season. An item may sit in several.

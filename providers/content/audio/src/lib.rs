@@ -3,9 +3,10 @@
 //! [`Audio`] is a content type for FLAC, MP3, MP4 audio (M4A, M4B), Ogg Vorbis, Opus and WAV, told
 //! by their first bytes. A file with a cue sheet (beside it, or in a FLAC as a `CUESHEET` comment
 //! or block) is an `album` whose tracks are parts; an M4B is an `audiobook` whose chapters are
-//! parts; any other file is a `track`. Its probe reads the tags and stream properties through
-//! `lofty`, and the embedded sheet or chapter list itself; its thumbnail is the cover its tags hold.
-//! A part is played by its time: the type checks a `time` selector, and cuts no bytes.
+//! the shape's table of contents, not parts; any other file is a `track`. Its probe reads the tags
+//! and stream properties through `lofty`, and the embedded sheet or chapter list itself; its
+//! thumbnail is the cover its tags hold. A part is played by its time: the type checks a `time`
+//! selector, and cuts no bytes.
 
 #![forbid(unsafe_code)]
 
@@ -21,7 +22,7 @@ use areyto_api::kinds::content_type::{
     ContentTypeInfo, ItemKindInfo, Probe, Probed, Recognition, SelectorDef,
 };
 use areyto_api::models::{IconRef, Image, ItemRecord, OwnRows, RecordDecl};
-use areyto_api::shape::{self, Shape, StreamShape, Track};
+use areyto_api::shape::{self, Shape, StreamShape, TocEntry, Track};
 use areyto_api::{ByteStream, ContentType, error, names, selector};
 use areyto_kit::{Reader, chapters, cue, from_io, thumbnail};
 use lofty::file::{AudioFile as _, FileType, TaggedFile, TaggedFileExt};
@@ -42,8 +43,6 @@ pub mod kind {
     pub const ALBUM: &str = "album";
     /// A spoken book in one file, its chapters told by the file.
     pub const AUDIOBOOK: &str = "audiobook";
-    /// One chapter of an audiobook.
-    pub const CHAPTER: &str = "chapter";
 }
 
 /// The facets it adds to areyto's common ones.
@@ -196,8 +195,9 @@ fn source() -> String {
     names::source::of(names::source::TYPE, ID)
 }
 
-fn stream_shape(track: Option<Track>, duration_ms: Option<u64>) -> Shape {
+fn stream_shape(track: Option<Track>, duration_ms: Option<u64>, toc: Vec<TocEntry>) -> Shape {
     Shape {
+        toc,
         stream: Some(StreamShape {
             tracks: track.into_iter().collect(),
             clock: shape::clock::MEDIA.to_string(),
@@ -223,7 +223,7 @@ fn kind_info(id: &str, title: &str, card: &str, cut: bool) -> ItemKindInfo {
         title: title.to_string(),
         icon: Some(IconRef::symbol(id)),
         card: Some(card.to_string()),
-        shape: stream_shape(None, None),
+        shape: stream_shape(None, None, Vec::new()),
         selectors: if cut {
             vec![time_selector()]
         } else {
@@ -273,7 +273,6 @@ impl ContentType for Audio {
                 kind_info(kind::TRACK, "Track", square, true),
                 kind_info(kind::ALBUM, "Album", square, true),
                 kind_info(kind::AUDIOBOOK, "Audiobook", names::card::PORTRAIT, true),
-                kind_info(kind::CHAPTER, "Chapter", names::card::WIDE, false),
             ],
             facets: vec![FacetDef {
                 id: facet::ALBUM.to_string(),
@@ -330,9 +329,10 @@ impl ContentType for Audio {
                 let tracks = flac::read(&mut reader)?.tracks();
                 cue::parts(&tracks, kind::TRACK, &source())
             }
-            Container::Mp4 { .. } => {
-                chapters::parts(&mp4::chapters(&mut reader)?, kind::CHAPTER, &source())
-            }
+            _ => Vec::new(),
+        };
+        let toc = match found {
+            Container::Mp4 { .. } => chapters::toc(&mp4::chapters(&mut reader)?),
             _ => Vec::new(),
         };
         reader.seek(SeekFrom::Start(0)).map_err(|e| from_io(&e))?;
@@ -370,7 +370,7 @@ impl ContentType for Audio {
             detail,
         };
         Ok(Probed {
-            shape: Some(stream_shape(Some(track), duration_ms)),
+            shape: Some(stream_shape(Some(track), duration_ms, toc)),
             parts,
             own: vec![own],
             ..Probed::default()

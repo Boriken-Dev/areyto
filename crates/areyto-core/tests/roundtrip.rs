@@ -142,6 +142,7 @@ fn full_shape() -> Shape {
         toc: vec![TocEntry {
             label: AWKWARD.to_string(),
             unit_index: 3,
+            selector: Some(Selector::time(u64::MAX - 1, None)),
         }],
         ..Shape::new(temporality::LIVE, structure::SEQUENCE)
     }

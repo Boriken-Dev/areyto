@@ -17,7 +17,7 @@ mod xml;
 
 use std::io::{Read, Seek, SeekFrom};
 
-use areyto_api::facets::{FacetDef, FacetValue, Part, Selector, id};
+use areyto_api::facets::{FacetDef, Selector, id};
 use areyto_api::guatiao::library::ProviderError;
 use areyto_api::guatiao::{FromValue, List, Map, Provider, Schema, ToValue, Value};
 use areyto_api::kinds::content_type::{
@@ -55,8 +55,6 @@ pub mod kind {
     pub const COMIC_VOLUME: &str = "comic_volume";
     /// A story told across issues.
     pub const STORY_ARC: &str = "story_arc";
-    /// One chapter of a book, as a part of it: the sections its table-of-contents entry opens.
-    pub const CHAPTER: &str = "chapter";
 }
 
 /// The kinds a person may cut into ranges of their units.
@@ -395,6 +393,7 @@ fn shape_of(book: &Book) -> Shape {
                 .map(|(label, unit_index)| TocEntry {
                     label: label.clone(),
                     unit_index: *unit_index,
+                    selector: None,
                 })
                 .collect(),
             ..base
@@ -423,6 +422,7 @@ fn shape_of(book: &Book) -> Shape {
                         f.bookmark.clone().map(|label| TocEntry {
                             label,
                             unit_index: f.index,
+                            selector: None,
                         })
                     })
                     .collect(),
@@ -688,53 +688,6 @@ fn kind_info(
     }
 }
 
-/// An EPUB's table of contents as chapter parts: each entry from the section it opens up to the
-/// next entry's, the last to the end of the spine. An entry opening a section an earlier entry
-/// already opened (a sub-heading in the same document) is folded into that one, so the parts
-/// never overlap.
-fn toc_parts(book: &epub::Epub, source: &str) -> Vec<Part> {
-    let Some(last) = book
-        .spine
-        .len()
-        .checked_sub(1)
-        .and_then(|n| u32::try_from(n).ok())
-    else {
-        return Vec::new();
-    };
-    let mut opened: Vec<&(String, u32)> = Vec::new();
-    for entry in &book.toc {
-        if opened.last().is_none_or(|before| entry.1 > before.1) {
-            opened.push(entry);
-        }
-    }
-    opened
-        .iter()
-        .enumerate()
-        .map(|(i, (label, first))| {
-            let end = opened.get(i + 1).map_or(last, |next| next.1 - 1);
-            let number = (i + 1).to_string();
-            Part {
-                key: number.clone(),
-                title: label.clone(),
-                item_kind: kind::CHAPTER.to_string(),
-                selector: Selector::units(*first, end),
-                positions: vec![Position {
-                    axis: names::axis::CHAPTER.to_string(),
-                    index: number,
-                    ..Position::default()
-                }],
-                facets: vec![FacetValue {
-                    facet: id::TITLE.to_string(),
-                    value: Value::from(label.as_str()),
-                    source: source.to_string(),
-                    ..FacetValue::default()
-                }],
-                times: Vec::new(),
-            }
-        })
-        .collect()
-}
-
 /// Books and comics, as a content type.
 #[derive(Debug, Clone, Default, Provider)]
 #[provider(ContentType, crate = ::areyto_api::guatiao, id = "areyto_content_books", name = "Books and comics")]
@@ -788,7 +741,6 @@ impl ContentType for Books {
                     Some(kind::COMIC_SERIES),
                 ),
                 kind_info(kind::STORY_ARC, "Story arc", portrait, container(), None),
-                kind_info(kind::CHAPTER, "Chapter", portrait, book, None),
             ],
             facets: facet_defs(),
             formats: [formats::EPUB, formats::CBZ, formats::CBR, formats::PDF]
@@ -837,16 +789,12 @@ impl ContentType for Books {
             Book::Opaque(Format::Pdf) => formats::PDF,
             Book::Opaque(_) => formats::CBR,
         };
-        let parts = match &book {
-            Book::Epub(e) => toc_parts(e, &source),
-            _ => Vec::new(),
-        };
         let own = OwnRows::of(FILE_RECORD, &[BookFile::of(&book, format)])
             .map_err(|e| error::bad_value(&format!("a file row: {e:?}")))?;
         Ok(Probed {
             own: vec![own],
             facts: Map::new(),
-            parts,
+            parts: Vec::new(),
             shape: Some(shape_of(&book)),
             times: published(&book, &source).into_iter().collect(),
             facets: Vec::new(),

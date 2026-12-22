@@ -157,8 +157,9 @@ pub struct Sensitivity {
     pub source: String,
 }
 
-/// A part of an item: a CD's track, a video's or a book's chapter, a capture's flow, a person's cut. It becomes an
-/// item of its own whose parent is the whole and whose bytes are the whole's, sliced by its selector.
+/// A part of an item: a CD's track, a capture's flow, a person's cut. It is an entry of the catalog, an item of its
+/// own whose parent is the whole and whose bytes are the whole's, sliced by its selector. Report one only for separate
+/// works identified inside a file; a chapter is navigation, a [`TocEntry`](crate::shape::TocEntry) of the shape.
 #[derive(Debug, Clone, Default, PartialEq, ToValue, FromValue, Schema)]
 pub struct Part {
     /// Its key, stable across runs of the provider that reports it.

@@ -154,7 +154,7 @@ pub struct Record {
     /// Its places.
     #[map(default)]
     pub places: Vec<PlaceValue>,
-    /// Its parts: a cue sheet's tracks, a catalog's track list with times, chapters.
+    /// Its parts, each an entry of the catalog: a cue sheet's tracks, a catalog's track list with times.
     #[map(default)]
     pub parts: Vec<crate::facets::Part>,
     /// Its pictures.

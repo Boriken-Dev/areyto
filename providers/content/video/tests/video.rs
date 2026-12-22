@@ -640,39 +640,27 @@ fn what_is_not_a_video_is_left_or_refused() {
     assert_eq!(names::axis::EPISODE, "episode");
 }
 
-fn chapters_of(bytes: &[u8]) -> Vec<(String, String, Selector, String)> {
-    Video
+/// The chapters a probe puts on the shape (title and slice); a probe reports no parts for them.
+fn chapters_of(bytes: &[u8]) -> Vec<(String, Selector)> {
+    let probed = Video
         .probe(&mut MockStream::new(bytes.to_vec()))
-        .expect("a probe")
-        .parts
+        .expect("a probe");
+    assert!(probed.parts.is_empty(), "a chapter is not an entry");
+    probed
+        .shape
+        .expect("a shape")
+        .chapters()
         .into_iter()
-        .map(|p| {
-            let index = p
-                .positions
-                .first()
-                .map(|x| x.index.clone())
-                .unwrap_or_default();
-            (p.item_kind, p.title, p.selector, index)
-        })
+        .map(|c| (c.title, c.selector))
         .collect()
 }
 
-fn chapter(
-    title: &str,
-    start: u64,
-    end: Option<u64>,
-    index: &str,
-) -> (String, String, Selector, String) {
-    (
-        kind::CHAPTER.to_string(),
-        title.to_string(),
-        Selector::time(start, end),
-        index.to_string(),
-    )
+fn chapter(title: &str, start: u64, end: Option<u64>) -> (String, Selector) {
+    (title.to_string(), Selector::time(start, end))
 }
 
 #[test]
-fn a_matroska_file_s_chapters_are_its_parts() {
+fn a_matroska_file_s_chapters_are_its_table_of_contents() {
     let bytes = mkv_chaptered(
         "matroska",
         &[
@@ -683,34 +671,41 @@ fn a_matroska_file_s_chapters_are_its_parts() {
     assert_eq!(
         chapters_of(&bytes),
         [
-            chapter("Opening", 0, Some(600_000), "1"),
-            chapter("The Rest", 600_000, Some(5_000_000), "2"),
+            chapter("Opening", 0, Some(600_000)),
+            chapter("The Rest", 600_000, Some(5_000_000)),
         ]
     );
     assert!(chapters_of(&mkv("matroska")).is_empty());
 }
 
 #[test]
-fn an_mp4_s_chapter_list_is_its_parts() {
+fn an_mp4_s_chapter_list_is_its_table_of_contents() {
     let bytes = mp4_chaptered(16, &[(0, "Cold Open"), (1_200_000_000, "Act One")]);
     assert_eq!(
         chapters_of(&bytes),
         [
-            chapter("Cold Open", 0, Some(120_000), "1"),
-            chapter("Act One", 120_000, None, "2"),
+            chapter("Cold Open", 0, Some(120_000)),
+            chapter("Act One", 120_000, None),
         ]
     );
 }
 
 #[test]
-fn a_video_is_cut_by_time_and_a_chapter_is_not_cut() {
+fn an_untitled_chapter_is_numbered() {
+    let bytes = mp4_chaptered(16, &[(0, ""), (1_200_000_000, "Act One")]);
+    let titles: Vec<String> = chapters_of(&bytes).into_iter().map(|c| c.0).collect();
+    assert_eq!(titles, ["Chapter 1", "Act One"]);
+}
+
+#[test]
+fn a_video_is_cut_by_time_and_no_chapter_kind_is_declared() {
     let check = |kind: &str, s: Selector| Video.check_selector(kind.to_string(), s);
     assert_eq!(
         check(kind::MOVIE, Selector::time(0, Some(60_000))).ok(),
         Some(Selector::time(0, Some(60_000)))
     );
     for (kind, selector) in [
-        (kind::CHAPTER, Selector::time(0, None)),
+        ("chapter", Selector::time(0, None)),
         (kind::SERIES, Selector::time(0, None)),
         (kind::MOVIE, Selector::units(0, 1)),
     ] {

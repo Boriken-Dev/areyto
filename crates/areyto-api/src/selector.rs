@@ -154,6 +154,51 @@ impl Selector {
     }
 }
 
+/// The one slice that spans all of `slices`: of `time` slices, from the earliest start to the latest end (open when
+/// any is); of `units` slices, from the lowest first to the highest last.
+///
+/// # Errors
+///
+/// `bad_value` for no slice, slices of different kinds, a kind other than `time` and `units`, or one that does not
+/// read.
+pub fn union(slices: &[Selector]) -> Result<Selector, ProviderError> {
+    let Some(first) = slices.first() else {
+        return Err(error::bad_value("no slice to span"));
+    };
+    if let Some(other) = slices.iter().find(|s| s.kind != first.kind) {
+        return Err(error::bad_value(&format!(
+            "'{}' and '{}' slices do not span one slice",
+            first.kind, other.kind
+        )));
+    }
+    match first.kind.as_str() {
+        names::selector::TIME => {
+            let ranges = slices
+                .iter()
+                .map(|s| time(&s.value))
+                .collect::<Result<Vec<_>, _>>()?;
+            let start = ranges.iter().map(|r| r.start_ms).min().unwrap_or(0);
+            let end = ranges
+                .iter()
+                .map(|r| r.end_ms)
+                .try_fold(0, |latest: u64, e| e.map(|e| latest.max(e)));
+            Ok(Selector::time(start, end))
+        }
+        names::selector::UNITS => {
+            let ranges = slices
+                .iter()
+                .map(|s| units(&s.value))
+                .collect::<Result<Vec<_>, _>>()?;
+            let first = ranges.iter().map(|r| r.0).min().unwrap_or(0);
+            let last = ranges.iter().map(|r| r.1).max().unwrap_or(0);
+            Ok(Selector::units(first, last))
+        }
+        other => Err(error::unsupported(&format!(
+            "'{other}' slices are not spanned"
+        ))),
+    }
+}
+
 /// A selector of one of the core's kinds read and written again in its plain form (`0010-20` is `10-20`).
 ///
 /// # Errors

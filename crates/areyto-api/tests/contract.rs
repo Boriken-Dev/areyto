@@ -149,7 +149,7 @@ fn every_model_requires_the_keys_built_extensions_send() {
         StreamShape => ["clock"],
         Track => ["kind"],
         LiveShape => [],
-        TocEntry => ["label", "unit_index"],
+        TocEntry => ["label"],
         Position => ["set", "axis", "index"],
         SetRef => [],
         // facets

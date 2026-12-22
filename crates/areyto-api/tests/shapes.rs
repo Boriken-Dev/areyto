@@ -2,6 +2,7 @@
 //! unchanged, and the value is one its own schema accepts. A shape a newer extension writes with a word this build
 //! does not know is kept, and reported.
 
+use areyto_api::facets::Selector;
 use areyto_api::guatiao::schema::{SchemaRef, validate_map};
 use areyto_api::guatiao::{FromValue, Schema, ToValue};
 use areyto_api::shape::{
@@ -35,10 +36,17 @@ fn books_and_comics() -> Vec<(&'static str, Shape)> {
         TocEntry {
             label: "One".to_string(),
             unit_index: 0,
+            selector: None,
         },
         TocEntry {
             label: "Two".to_string(),
             unit_index: 7,
+            selector: None,
+        },
+        TocEntry {
+            label: String::new(),
+            unit_index: 0,
+            selector: Some(Selector::time(5_000, Some(9_000))),
         },
     ];
     let mut comic = sequence(
@@ -128,4 +136,47 @@ fn a_sequence_without_its_detail_is_reported() {
     let mut shape = books_and_comics().remove(0).1;
     shape.sequence = None;
     assert_eq!(shape.check().len(), 1, "{:?}", shape.check());
+}
+
+#[test]
+fn chapters_are_each_entry_s_own_slice_or_the_units_to_the_next_entry() {
+    let mut book = books_and_comics().remove(0).1;
+    book.toc.pop();
+    book.sequence.as_mut().expect("a sequence").count = Some(12);
+    let chapters = book.chapters();
+    let got: Vec<_> = chapters
+        .iter()
+        .map(|c| (c.title.as_str(), c.selector.value.as_str()))
+        .collect();
+    assert_eq!(got, [("One", "0-6"), ("Two", "7-11")]);
+    assert!(chapters.iter().all(|c| c.selector.kind == "units"));
+
+    book.sequence.as_mut().expect("a sequence").count = None;
+    assert_eq!(
+        book.chapters()[1].selector.value,
+        "7-7",
+        "no count: its own unit"
+    );
+}
+
+#[test]
+fn a_timed_chapter_keeps_its_slice_and_an_untitled_one_is_numbered() {
+    let mut film = Shape::new(shape::temporality::RECORDED, shape::structure::STREAM);
+    film.toc = vec![
+        TocEntry {
+            label: "  ".to_string(),
+            selector: Some(Selector::time(0, Some(1_000))),
+            ..TocEntry::default()
+        },
+        TocEntry {
+            label: "Fight".to_string(),
+            selector: Some(Selector::time(1_000, None)),
+            ..TocEntry::default()
+        },
+    ];
+    let chapters = film.chapters();
+    assert_eq!(chapters[0].title, "Chapter 1");
+    assert_eq!(chapters[0].selector, Selector::time(0, Some(1_000)));
+    assert_eq!(chapters[1].title, "Fight");
+    assert!(Shape::default().chapters().is_empty());
 }

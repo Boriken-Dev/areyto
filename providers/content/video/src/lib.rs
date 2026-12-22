@@ -78,8 +78,6 @@ pub mod kind {
     pub const SERIES: &str = "series";
     /// Any other video: a clip, a recording.
     pub const VIDEO: &str = "video";
-    /// One chapter of a video, as a part of it.
-    pub const CHAPTER: &str = "chapter";
 }
 
 /// The kinds a person may cut by time.
@@ -195,6 +193,7 @@ fn hints(name: &Name) -> Map {
 
 fn stream_shape(streams: Streams) -> Shape {
     Shape {
+        toc: chapters::toc(&streams.chapters),
         stream: Some(StreamShape {
             tracks: streams.tracks,
             clock: shape::clock::MEDIA.to_string(),
@@ -281,7 +280,6 @@ impl ContentType for Video {
                 ),
                 kind_info(kind::SERIES, "Series", poster, container(), None),
                 kind_info(kind::VIDEO, "Video", wide, stream(), None),
-                kind_info(kind::CHAPTER, "Chapter", wide, stream(), None),
             ],
             formats: [formats::MKV, formats::MP4].map(String::from).to_vec(),
             name_hints: EXTENSIONS.iter().map(|e| format!("*.{e}")).collect(),
@@ -346,14 +344,12 @@ impl ContentType for Video {
         };
         let own = OwnRows::of(FILE_RECORD, &[file])
             .map_err(|e| error::bad_value(&format!("a file row: {e:?}")))?;
-        let source = vocab::source::of(vocab::source::TYPE, ID);
-        let parts = chapters::parts(&streams.chapters, kind::CHAPTER, &source);
         Ok(Probed {
             facts,
             shape: Some(stream_shape(streams)),
             times: Vec::new(),
             facets: Vec::new(),
-            parts,
+            parts: Vec::new(),
             own: vec![own],
         })
     }

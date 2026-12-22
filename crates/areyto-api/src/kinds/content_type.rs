@@ -211,7 +211,9 @@ pub struct Probed {
     /// Facet values with an anchor or a confidence.
     #[map(default)]
     pub facets: Vec<FacetValue>,
-    /// Parts the bytes hold: a video's chapters, a cue sheet's tracks, a book's table of contents.
+    /// Parts the bytes hold, each an entry of the catalog: report one only where separate works are identified
+    /// inside the file (a cue sheet's tracks, a capture's flows). Chapters are not parts: they go in the shape's
+    /// table of contents ([`Shape::toc`](crate::shape::Shape::toc)).
     #[map(default)]
     pub parts: Vec<Part>,
     /// Rows of its own tables, each declared in `ContentTypeInfo::records`.
