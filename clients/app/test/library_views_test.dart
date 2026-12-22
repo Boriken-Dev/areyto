@@ -5,6 +5,7 @@ import 'package:areyto_app/sections/library.dart';
 import 'package:areyto_app/shell/scaffold_shell.dart';
 import 'package:areyto_app/strings.dart';
 import 'package:areyto_app/targets/registry.dart';
+import 'package:areyto_app/views/facets.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -17,6 +18,38 @@ double aspectOf(WidgetTester tester, String ref) =>
 
 void main() {
   fallbackTests();
+
+  testWidgets('filters leave out what only names items again, and show the commonest values first', (tester) async {
+    final many = [for (var i = 0; i < 20; i++) FacetCount(facet: 'maker', value: 'maker $i', count: i + 1)];
+    final each = [for (var i = 0; i < 20; i++) FacetCount(facet: 'code', value: 'code $i', count: 1)];
+    await tester.pumpWidget(
+      host(
+        SingleChildScrollView(
+          child: FacetFilters(
+            counts: [
+              const FacetCount(facet: 'title', value: 'One', count: 2),
+              const FacetCount(facet: 'sub_label', value: 'x', count: 1),
+              ...many,
+              ...each,
+            ],
+            catalog: const Catalog([]),
+            onPick: (_) {},
+            picked: const {'maker:"maker 0"'},
+          ),
+        ),
+      ),
+    );
+    expect(find.byKey(const ValueKey('facet:title:One')), findsNothing);
+    expect(find.byKey(const ValueKey('facet:code:code 1')), findsNothing, reason: 'a value for each item');
+    expect(find.text('Sub label'), findsOneWidget, reason: 'an undescribed facet reads as words');
+    expect(find.byKey(const ValueKey('facet:maker:maker 19')), findsOneWidget);
+    expect(find.byKey(const ValueKey('facet:maker:maker 5')), findsNothing);
+    expect(find.byKey(const ValueKey('facet:maker:maker 0')), findsOneWidget, reason: 'one picked always shows');
+    await tester.ensureVisible(find.byKey(const ValueKey('facet-all:maker')));
+    await tester.tap(find.byKey(const ValueKey('facet-all:maker')));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('facet:maker:maker 5')), findsOneWidget);
+  });
 
   testWidgets('the card view lays out each item kind in its card shape', (tester) async {
     final api = FakeApi(views: const ['card', 'list']);
@@ -156,7 +189,9 @@ void main() {
     expect(api.asked.last, 'items layer:under:net/web');
   });
 
-  testWidgets('with nothing filtered a section browses the top of the catalog; a filter asks without it', (tester) async {
+  testWidgets('with nothing filtered a section browses the top of the catalog; a filter asks without it', (
+    tester,
+  ) async {
     final api = FakeApi(
       views: const ['card'],
       counts: const [FacetCount(facet: 'year', value: '1999', count: 2)],
@@ -186,7 +221,7 @@ void main() {
     for (var i = 0; i < 60 && !api.pages.any((p) => p.$2 == 200); i++) {
       await tester.drag(find.byType(Scrollable).first, const Offset(0, -2000));
       await tester.pump();
-    await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 500));
     }
     expect([for (final p in api.pages) p.$2], [0, 100, 200]);
     expect(find.text('230'), findsOneWidget, reason: 'every item loaded');
@@ -198,7 +233,10 @@ void main() {
     tester.view.physicalSize = const Size(1440, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    final api = FakeApi(views: const ['card'], counts: const [FacetCount(facet: 'year', value: '1999', count: 2)]);
+    final api = FakeApi(
+      views: const ['card'],
+      counts: const [FacetCount(facet: 'year', value: '1999', count: 2)],
+    );
     final layout = MemoryLayoutStore();
     Future<void> show() async {
       await tester.pumpWidget(host(LibrarySection(key: UniqueKey(), api: api, layout: layout, section: 'all')));

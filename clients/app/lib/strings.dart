@@ -92,7 +92,9 @@ class AppStrings {
   String entryMade(String name) => '"$name" made';
   String get notAllowed => 'You may not do that here.';
   String chapterNumber(int n) => 'Chapter $n';
-  String from(String source) => 'from $source';
+  String get setByPerson => 'set by a person';
+  String showAll(int count) => 'Show all $count';
+  String get showFewer => 'Show fewer';
   String partsCount(int n) => n == 1 ? '1 part' : '$n parts';
 
   // The player.

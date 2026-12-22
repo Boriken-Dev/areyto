@@ -42,8 +42,17 @@ String facetTerm(String facet, String value, {required bool hierarchical}) {
   return hierarchical ? '$facet:under:$quoted' : '$facet:$quoted';
 }
 
-/// The result's facet counts, a group per facet, each value a filter; it does not scroll itself.
-class FacetFilters extends StatelessWidget {
+/// How many values of a facet show before "show all".
+const int facetValuesShown = 8;
+
+/// Whether picking among [values] narrows a result: a title or a summary, or any facet with many values and each on one
+/// item, only names the items again.
+bool narrows(String facet, List<FacetCount> values) =>
+    facet != 'title' && facet != 'summary' && (values.length <= facetValuesShown || values.any((v) => v.count > 1));
+
+/// The result's facet counts, a group per facet that narrows it, each value a filter, the commonest first and the rest
+/// behind "show all"; it does not scroll itself.
+class FacetFilters extends StatefulWidget {
   const FacetFilters({
     super.key,
     required this.counts,
@@ -62,11 +71,36 @@ class FacetFilters extends StatelessWidget {
   final VoidCallback? onClear;
 
   @override
+  State<FacetFilters> createState() => _FacetFiltersState();
+}
+
+class _FacetFiltersState extends State<FacetFilters> {
+  /// The facets showing every value.
+  final Set<String> _whole = {};
+
+  List<FacetCount> get counts => widget.counts;
+  Catalog get catalog => widget.catalog;
+  ValueChanged<String> get onPick => widget.onPick;
+  Set<String> get picked => widget.picked;
+  VoidCallback? get onClear => widget.onClear;
+
+  /// [values] as shown: the commonest, those picked wherever they come, or all of them.
+  List<FacetCount> _shown(String facet, List<FacetCount> values) {
+    final sorted = [...values]..sort((a, b) => b.count != a.count ? b.count - a.count : a.value.compareTo(b.value));
+    if (_whole.contains(facet)) return sorted;
+    return [
+      for (final (i, v) in sorted.indexed)
+        if (i < facetValuesShown || picked.contains(facetTerm(facet, v.value, hierarchical: false))) v,
+    ];
+  }
+
+  @override
   Widget build(BuildContext context) {
     final byFacet = <String, List<FacetCount>>{};
     for (final c in counts) {
       byFacet.putIfAbsent(c.facet, () => []).add(c);
     }
+    byFacet.removeWhere((facet, values) => !narrows(facet, values));
     final theme = Theme.of(context);
     return Padding(
       padding: const EdgeInsets.all(8),
@@ -87,8 +121,18 @@ class FacetFilters extends StatelessWidget {
             ),
             if (catalog.hierarchical(facet))
               for (final root in facetTree(values)) ..._tree(facet, root, 0)
-            else
-              for (final v in values) _value(facet, v.value, v.value, v.count, 0, hierarchical: false),
+            else ...[
+              for (final v in _shown(facet, values)) _value(facet, v.value, v.value, v.count, 0, hierarchical: false),
+              if (values.length > facetValuesShown)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton(
+                    key: ValueKey('facet-all:$facet'),
+                    onPressed: () => setState(() => _whole.contains(facet) ? _whole.remove(facet) : _whole.add(facet)),
+                    child: Text(_whole.contains(facet) ? strings.showFewer : strings.showAll(values.length)),
+                  ),
+                ),
+            ],
           ],
         ],
       ),

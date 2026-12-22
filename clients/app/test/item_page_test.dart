@@ -103,7 +103,7 @@ void main() {
     await tester.scrollUntilVisible(find.text('Second part'), 200, scrollable: find.byType(Scrollable).first);
     expect(find.text('First part'), findsOneWidget);
     await tester.scrollUntilVisible(find.text('North'), 200, scrollable: find.byType(Scrollable).first);
-    expect(find.text(strings.from('nfo')), findsWidgets);
+    expect(find.textContaining('nfo'), findsNothing, reason: 'a provider is no concern of a reader');
   });
 
   testWidgets('a run of chapters made an entry: first and last picked, named, posted, listed', (tester) async {

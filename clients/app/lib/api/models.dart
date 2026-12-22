@@ -540,7 +540,8 @@ class Catalog {
         if (d.id == facet) return d.title;
       }
     }
-    return facet;
+    final words = facet.replaceAll('_', ' ');
+    return words.isEmpty ? facet : words[0].toUpperCase() + words.substring(1);
   }
 
   bool hierarchical(String facet) => types.any((t) => t.facets.any((d) => d.id == facet && d.hierarchical));

@@ -95,14 +95,16 @@ class _ItemPageState extends State<ItemPage> {
   }
 
   Future<void> _load() async {
-    widget.api.targets(widget.item.ref).then(
-      (o) {
-        if (mounted) setState(() => _offers = o.where((o) => o.fit.plays).toList());
-      },
-      onError: (Object _) {
-        if (mounted) setState(() => _offers = const []);
-      },
-    );
+    widget.api
+        .targets(widget.item.ref)
+        .then(
+          (o) {
+            if (mounted) setState(() => _offers = o.where((o) => o.fit.plays).toList());
+          },
+          onError: (Object _) {
+            if (mounted) setState(() => _offers = const []);
+          },
+        );
     try {
       final detail = await widget.api.item(widget.item.ref);
       if (!mounted) return;
@@ -220,7 +222,13 @@ class _ItemPageState extends State<ItemPage> {
     final what = [kind?.title ?? item.itemKind, ?item.format].join(' · ');
     final why = container ? strings.nothingInside : widget.registry.whyNot(item);
     if (container && parts != null && parts.isNotEmpty && parts.every(showsStill)) {
-      return _StillGrid(title: item.title ?? strings.untitled, stills: parts, api: widget.api, catalog: catalog, onOpen: _open);
+      return _StillGrid(
+        title: item.title ?? strings.untitled,
+        stills: parts,
+        api: widget.api,
+        catalog: catalog,
+        onOpen: _open,
+      );
     }
 
     final head = Row(
@@ -647,12 +655,21 @@ class PartRow extends StatelessWidget {
   }
 }
 
-/// Every facet value with its facet's title and, when known, where it came from.
+/// Every facet value with its facet's title, each said once whoever said it, less what the page's head shows already
+/// (its title and summary); a value a person set says so.
 class FacetTable extends StatelessWidget {
   const FacetTable({super.key, required this.values, required this.catalog});
 
   final List<FacetValue> values;
   final Catalog catalog;
+
+  static Iterable<FacetValue> _once(List<FacetValue> values) {
+    final seen = <(String, String)>{};
+    return [
+      for (final v in values)
+        if (v.facet != 'summary' && v.facet != 'title' && v.shown.isNotEmpty && seen.add((v.facet, v.shown))) v,
+    ];
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -660,19 +677,18 @@ class FacetTable extends StatelessWidget {
     final muted = theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant);
     return Column(
       children: [
-        for (final v in values)
-          if (v.facet != 'summary' && v.shown.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  SizedBox(width: 140, child: Text(catalog.facetTitle(v.facet), style: muted)),
-                  Expanded(child: Text(v.shown)),
-                  if (v.source != null) Text(strings.from(v.source!), style: muted),
-                ],
-              ),
+        for (final v in _once(values))
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(width: 140, child: Text(catalog.facetTitle(v.facet), style: muted)),
+                Expanded(child: Text(v.shown)),
+                if (v.source?.startsWith('person:') ?? false) Text(strings.setByPerson, style: muted),
+              ],
             ),
+          ),
       ],
     );
   }

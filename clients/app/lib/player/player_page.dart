@@ -198,11 +198,14 @@ class _PlayerPageState extends State<PlayerPage> {
               child: FractionallySizedBox(
                 widthFactor: 0.6,
                 heightFactor: 0.6,
-                child: AspectRatio(
-                  aspectRatio: 1,
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(16),
-                    child: ItemArt(item: item, api: widget.api, roles: ArtUse.square, iconSize: 96),
+                child: Center(
+                  child: AspectRatio(
+                    key: const ValueKey('sound-picture'),
+                    aspectRatio: 1,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(16),
+                      child: ItemArt(item: item, api: widget.api, roles: ArtUse.square, iconSize: 96),
+                    ),
                   ),
                 ),
               ),
