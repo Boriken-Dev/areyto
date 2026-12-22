@@ -751,7 +751,7 @@ impl ContentType for Books {
                 .to_vec(),
             records: vec![BookFile::declaration()?],
             // Raised whenever recognising or probing reads a file differently, so the next scan reads its files again.
-            reader_version: Some(2),
+            reader_version: Some(3),
             thumbnails: true,
             ..ContentTypeInfo::default()
         })
