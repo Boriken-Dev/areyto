@@ -29,6 +29,7 @@ pub trait Store: Send {
     fn write_layer(&mut self, item: &str, source: &str, layer: &Enrichment) -> Result<()>;
     fn put_parts(&mut self, parent: &str, layer: &str, parts: &[(Item, Enrichment)]) -> Result<Vec<String>>;
     fn parts(&self, item: &str) -> Result<Vec<Item>>;
+    fn members(&self, item: &str) -> Result<Vec<Item>>;   // whose parent it is: a container's items, a whole's parts
     fn remove_item(&mut self, id: &str) -> Result<()>;
     fn reject(&mut self, item: &str, facet: &str, value: &str, source: &str) -> Result<()>;
     fn values(&self, item: &str) -> Result<Vec<FacetValue>>;
@@ -142,7 +143,8 @@ pub trait Store: Send {
 - `put_parts` replaces the parts `layer` reported of `parent` in one transaction: each `(Item, Enrichment)` is stored
   with its values as `layer`'s, a part `layer` no longer reports is removed, and the ids of parts new to the store are
   answered, with those whose selector changed. `parts(item)` answers an item's parts by first position (decimal index),
-  then `Selector::start`, then a numeric key by number, then key.
+  then `Selector::start`, then a numeric key by number, then key; `members(item)` every item whose parent it is, in
+  that order: a container has members and no parts.
   `remove_item` removes an item, its parts, and every row about it (values, texts, relations, times, places, records
   and the rows of every provider's table, its provider loaded or not,
   links, stale marks, jobs, collection memberships, personal state).
@@ -320,7 +322,7 @@ pub fn text::parse(source: &str) -> Result<Query>;
   wholly inside), `DURING` (`2026`, `2026-12`, `2026-12-05`, or `FROM..TO`: overlaps), `TEXT` (words in a row, as below),
   `EXISTS`. An unknown operator is `Error::Invalid`.
 - `field`: `TYPE` `type`, `KIND` `kind`, `TEMPORALITY`, `STRUCTURE` (the item's own); `ANY_TEXT` `*` (with `TEXT`);
-  `ANY_TIME` `time` and `ANY_PLACE` `place`; `PART` `part`, the layer that made a part (`part exists` matches every
+  `ANY_TIME` `time` and `ANY_PLACE` `place`; `PARENT` `parent`, the item it is in (`-parent:exists` is the top of the catalog); `PART` `part`, the layer that made a part (`part exists` matches every
   part, in `not` every whole). Any other facet with `DURING` is a time's reason, with `WITHIN` a place's.
 - `field::RECORD` `@`: `@<table>.<column>` is a provider table's column (`RecordTable::table`, `r_<layer>_<record>`),
   matching the items whose rows hold a value that compares: a text column with `EQ`, `NE`, `IN`, `UNDER`; a number
@@ -402,6 +404,10 @@ Vec<String>, notices: Vec<Notice> }`.
   nested detail merges, lists are replaced). A `group` makes its container the first time (its title the group's).
   `probe`'s facets and times are the layer `type:<id>`, its parts that layer's parts; an unsupported `probe` is
   skipped. `ScanReport::new` also holds the parts of every new or changed item, for their enrichers.
+- An item's `title` is its name's (`Recognition::hints`), else the one its type read in the bytes, else the file name
+  less its extension; a paired record's or a person's then stands over it. Its `format` is `Recognition::format`, else
+  the source's `mime`, else the type's only format; a type of several leaves it unset. The other hints are values of
+  the type's layer, each only where the probe gave the facet none.
 - Then `pair::pair`, then the icon (`icon::resolve`: the preferred linked metadata provider, the type, the kind). A
   provider's failure is a notice and the scan goes on; a store failure or an unregistered source ends it.
 

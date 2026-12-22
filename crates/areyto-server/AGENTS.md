@@ -457,8 +457,8 @@ is a `Refusal` `{"error", "code"}` in the negotiated format; every answer has `X
 | `POST /api/v1/libraries/{id}/scans` [manage] | body: a `ScanOptions` (`{"full": true}` reads every entry again, unchanged ones too, their items reported `changed` and their `ingest` jobs queued again), or none for its defaults; an unknown key is 400. 202 `{task}` (the task's `about`: `library`, `full`), `Location: /api/v1/tasks/{task}`; scans run one at a time, with their enrichers when the process has `worker` |
 | `GET /api/v1/tasks/{task}` [manage] | `{task, kind, state: running\|done\|failed, report \| error, ...}`; a scan's report: `{new, changed, unchanged, gone, unrecognised, notices, jobs: {queued, done, failed, blocked}}`, items as refs; only on the process that runs the scan |
 | `GET /api/v1/items?q=&offset=&limit=` [list] | `{total, items, counts: [{facet, value, count}], views}`; each item with its `ref`, `values` (its values of the facets its kind lists as columns, none for a kind with none) and `state` (the asking person's, null when none); at most 100 a page |
-| `GET /api/v1/items/{ref}` [view] | `{item, values, parts: [{id, ref}]}` |
-| `GET /api/v1/items/{ref}/parts` [list] | `{parts}`, each with its `ref` |
+| `GET /api/v1/items/{ref}` [view] | `{item, values, parts: [{id, ref}]}`; `parts` are a container's members or a whole's parts |
+| `GET /api/v1/items/{ref}/parts` [list] | `{parts}`, a container's members or a whole's parts, each with its `ref` |
 | `POST /api/v1/items/{ref}/ticket` [play.stream] | `{ticket, seconds, url, path}`; `url` starts with the public URL |
 | `GET /api/v1/items/{ref}/stream` [ticket, or play.stream] | the bytes; a part's are its slice; `Range` → 206, past the end → 416; `Accept-Ranges` only with a known size |
 | `GET /api/v1/items/{ref}/targets` [play] | `{targets: [Offer]}` |

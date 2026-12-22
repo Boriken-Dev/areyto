@@ -66,8 +66,9 @@ pub trait ContentType: Send + Sync {
 - `recognise` is pure and cheap: no I/O beyond the `Probe { name, key, size, mime, head: Option<Bytes>, siblings }`.
   `head` is at most the first 64 KiB, sent only when a `name_hints` pattern matched. It answers `Recognition {
   item_kind, confidence: u8 (0..=100; 0 is "not mine", `Recognition::not_mine()`), group: Option<GroupKey>, positions:
-  Vec<Position>, parts: Vec<String>, shape: Option<Shape>, hints: Map }`. A recognised item kind is one `describe`
-  names.
+  Vec<Position>, parts: Vec<String>, shape: Option<Shape>, format: Option<String>, hints: Map }`. A recognised item kind is one
+  `describe` names. `format` is the file's own MIME type, as its bytes say. `hints` are facet values its name says: a
+  `title` there names the item before one read in the bytes; for any other facet what `probe` reads stands.
 - `icon` reads the item as an `ItemRecord` map (`ItemRecord::from_map`).
 - `probe` reads technical facts: `Probed { facts: Map, shape: Option<Shape>, times: Vec<TimeValue>, facets:
   Vec<FacetValue>, parts: Vec<Part>, own: Vec<OwnRows> }` (parts: a video's chapters, a book's table of contents;

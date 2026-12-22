@@ -387,6 +387,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Every scanned item has a title: what its name says (a film's, an episode's, a game's), else what its bytes say, else
+  its file name. The values a type reads in a name (`Recognition::hints`: a film's year, a game's region) are kept.
+- An item's format is the one its type recognised (`Recognition::format`), not the first its type lists: an MP3 was
+  called FLAC and a CBZ an EPUB. The next scan reads audio, books, captures, games, pictures and videos again.
+- A container opens to its members: `GET /api/v1/items/{id}` and `.../parts` answered none for a photo stack, a season
+  or a series (`Store::members`). `parent` is a query field; `-parent:exists` lists the top of the catalog.
 - A person's rejection no longer removes the layer's other values of that facet from text search: the full-text
   rows were kept per layer and facet, and a rejection dropped them all.
 - A provider's own table new to the catalog, or columns added to one, fill in for the items already catalogued:
