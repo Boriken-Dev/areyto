@@ -130,6 +130,18 @@ class HttpAreytoApi implements AreytoApi {
       Fields.of(await _send('GET', '/api/v1/items/$ref/parts')).list('parts', Item.of);
 
   @override
+  Future<Item> makePart(String ref, {required String title, required int first, required int last}) async {
+    final made = await _send('POST', '/api/v1/items/$ref/parts', body: {'title': title, 'first': first, 'last': last});
+    // The item itself, or wrapped as the item route answers it.
+    final f = Fields.of(made);
+    return Item.of(f.maybe('item') == null ? made : f.map['item']);
+  }
+
+  @override
+  String artworkUrl(String ref, String role, {int edge = 512}) =>
+      '${_uri('/api/v1/items/$ref/artwork/${Uri.encodeComponent(role)}', {'edge': '$edge'})}';
+
+  @override
   Future<String> play(String ref, {required String target, String destination = ''}) async => Fields.of(
     await _send(
       'POST',

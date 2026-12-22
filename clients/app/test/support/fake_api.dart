@@ -13,6 +13,8 @@ Item fakeItem(
   Shape? shape,
   String? symbol,
   String? format,
+  List<String> art = const [],
+  UserState? state,
 }) => Item(
   ref: ref,
   id: 'lib:src:$ref',
@@ -22,6 +24,8 @@ Item fakeItem(
   title: title ?? ref,
   format: format,
   icon: IconRef(symbol: symbol),
+  art: art,
+  state: state,
 );
 
 /// Three item kinds, one per card shape, each with its own list columns.
@@ -93,7 +97,12 @@ class FakeApi implements AreytoApi {
   @override
   Future<ItemDetail> item(String ref) async {
     asked.add('item $ref');
-    return ItemDetail(item: itemList.firstWhere((i) => i.ref == ref), values: values[ref] ?? const []);
+    return ItemDetail(
+      item: itemList.firstWhere((i) => i.ref == ref, orElse: () => fakeItem(ref, 'even')),
+      values: values[ref] ?? const [],
+      parts: [for (final p in partLists[ref] ?? const <Item>[]) p.ref],
+      chapters: chapterLists[ref] ?? const [],
+    );
   }
 
   @override
@@ -134,8 +143,33 @@ class FakeApi implements AreytoApi {
   @override
   Future<List<Offer>> targets(String ref) async => offers;
 
+  /// The parts each item has, by ref.
+  final Map<String, List<Item>> partLists = {};
+
   @override
-  Future<List<Item>> parts(String ref) async => const [];
+  Future<List<Item>> parts(String ref) async {
+    asked.add('parts $ref');
+    return partLists[ref] ?? const [];
+  }
+
+  /// The chapters each item's page carries, by ref.
+  final Map<String, List<Chapter>> chapterLists = {};
+
+  /// Refuses making an entry with this status when set.
+  int? refuseParts;
+
+  @override
+  Future<Item> makePart(String ref, {required String title, required int first, required int last}) async {
+    asked.add('make-part $ref $title $first $last');
+    if (refuseParts case final int status) throw ApiRefusal(status, 'refused');
+    final made = fakeItem('$ref-$first-$last', 'broad', title: title);
+    partLists[ref] = [...?partLists[ref], made];
+    return made;
+  }
+
+  @override
+  String artworkUrl(String ref, String role, {int edge = 512}) =>
+      'http://node.invalid/api/v1/items/$ref/artwork/$role?edge=$edge';
 
   @override
   Future<String> play(String ref, {required String target, String destination = ''}) async {

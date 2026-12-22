@@ -161,6 +161,7 @@ class Item {
     this.icon = const IconRef(),
     this.values = const [],
     this.state,
+    this.art = const [],
   });
 
   factory Item.of(Object? value) {
@@ -177,6 +178,7 @@ class Item {
       icon: IconRef.of(f.map['icon']),
       values: f.list('values', FacetValue.of),
       state: f.maybe('state') == null ? null : UserState.of(f.map['state']),
+      art: f.texts('art'),
     );
   }
 
@@ -193,6 +195,7 @@ class Item {
     icon: icon,
     values: values ?? this.values,
     state: state ?? this.state,
+    art: art,
   );
 
   final String ref;
@@ -210,6 +213,26 @@ class Item {
 
   /// As a page lists it: the asking person's own state of it, `null` when they have none.
   final UserState? state;
+
+  /// The roles of the pictures the node has of it (`poster`, `cover`, `backdrop`, `thumb`); none when it has none.
+  final List<String> art;
+
+  /// The first of [roles] it has a picture in, in their order.
+  String? artIn(List<String> roles) {
+    for (final r in roles) {
+      if (art.contains(r)) return r;
+    }
+    return null;
+  }
+
+  /// Whether the person has begun it and not reached its end.
+  bool get inProgress {
+    final p = progress;
+    final s = state;
+    if (s == null) return false;
+    if (p != null) return p > 0.01 && p < 0.97;
+    return (s.positionMs ?? 0) > 0 || (s.unit ?? 0) > 0;
+  }
 
   /// The shown values of [facet], joined.
   String valueOf(String facet) =>
@@ -344,9 +367,65 @@ class FacetValue {
   };
 }
 
-/// An item with its facet values and parts.
+/// A slice of an item, in the kinds of slice its type makes: a time range (`START_MS-END_MS`), a range of units
+/// (`FIRST-LAST`, from zero).
+class Selector {
+  const Selector({required this.kind, required this.value});
+
+  factory Selector.of(Object? value) {
+    final f = Fields.of(value);
+    return Selector(kind: f.text('kind'), value: f.text('value'));
+  }
+
+  final String kind;
+  final String value;
+
+  /// The kind of a time range.
+  static const String time = 'time';
+
+  /// The kind of a range of units.
+  static const String units = 'units';
+
+  (int, int?)? get _range {
+    final cut = value.indexOf('-');
+    if (cut < 0) {
+      final one = int.tryParse(value.trim());
+      return one == null ? null : (one, one);
+    }
+    final from = int.tryParse(value.substring(0, cut).trim());
+    if (from == null) return null;
+    return (from, int.tryParse(value.substring(cut + 1).trim()));
+  }
+
+  /// Where a time range starts; `null` for any other kind.
+  Duration? get start => kind == time && _range != null ? Duration(milliseconds: _range!.$1) : null;
+
+  /// Where a time range ends, `null` when it runs to the end or is not one.
+  Duration? get end => switch (kind == time ? _range : null) {
+    (_, final int to) => Duration(milliseconds: to),
+    _ => null,
+  };
+
+  /// The first unit of a range of units; `null` for any other kind.
+  int? get firstUnit => kind == units ? _range?.$1 : null;
+}
+
+/// A chapter of an item, in order: what it is called and the slice it is.
+class Chapter {
+  const Chapter({required this.title, required this.selector});
+
+  factory Chapter.of(Object? value) {
+    final f = Fields.of(value);
+    return Chapter(title: f.text('title'), selector: Selector.of(f.map['selector']));
+  }
+
+  final String title;
+  final Selector selector;
+}
+
+/// An item with its facet values, parts and chapters.
 class ItemDetail {
-  const ItemDetail({required this.item, this.values = const [], this.parts = const []});
+  const ItemDetail({required this.item, this.values = const [], this.parts = const [], this.chapters = const []});
 
   factory ItemDetail.of(Object? value) {
     final f = Fields.of(value);
@@ -354,12 +433,16 @@ class ItemDetail {
       item: Item.of(f.map['item']),
       values: f.list('values', FacetValue.of),
       parts: f.list('parts', (p) => Fields.of(p).text('ref')),
+      chapters: f.list('chapters', Chapter.of),
     );
   }
 
   final Item item;
   final List<FacetValue> values;
   final List<String> parts;
+
+  /// Its chapters in order; none when it has none.
+  final List<Chapter> chapters;
 
   String valueOf(String facet) =>
       values.where((v) => v.facet == facet).map((v) => v.shown).where((s) => s.isNotEmpty).join(', ');
@@ -381,7 +464,14 @@ class FacetDef {
 
 /// An item kind as its content type describes it: its card's shape and its list's columns.
 class ItemKindInfo {
-  const ItemKindInfo({required this.id, required this.title, this.card, this.listColumns = const []});
+  const ItemKindInfo({
+    required this.id,
+    required this.title,
+    this.card,
+    this.listColumns = const [],
+    this.detail = const [],
+    this.icon,
+  });
 
   factory ItemKindInfo.of(Object? value) {
     final f = Fields.of(value);
@@ -390,6 +480,8 @@ class ItemKindInfo {
       title: f.text('title', f.text('id')),
       card: f.maybeText('card'),
       listColumns: f.texts('list_columns'),
+      detail: f.texts('detail'),
+      icon: f.maybe('icon') == null ? null : IconRef.of(f.map['icon']),
     );
   }
 
@@ -397,6 +489,10 @@ class ItemKindInfo {
   final String title;
   final String? card;
   final List<String> listColumns;
+
+  /// The facets its page shows first, in order.
+  final List<String> detail;
+  final IconRef? icon;
 }
 
 /// A content type's description.

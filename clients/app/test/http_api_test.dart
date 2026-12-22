@@ -357,4 +357,98 @@ void main() {
     final api = HttpAreytoApi(base: Uri.parse('http://node.test'), token: 'k');
     expect(api.tileTemplate('osm'), 'http://node.test/api/v1/tiles/osm/{z}/{x}/{y}');
   });
+
+  test('an item says which pictures it has, and its page its chapters in order', () async {
+    final api = HttpAreytoApi(
+      base: Uri.parse('http://node.test'),
+      token: 'ck_test',
+      client: MockClient(
+        (request) async => wire({
+          'item': {
+            'id': 'lib:src:w',
+            'ref': 'w',
+            'content_type': 'kit',
+            'item_kind': 'broad',
+            'shape': {'temporality': 'recorded', 'structure': 'stream'},
+            'art': ['backdrop', 'poster'],
+          },
+          'values': <Object?>[],
+          'parts': <Object?>[],
+          'chapters': [
+            {
+              'title': 'Opening',
+              'selector': {'kind': 'time', 'value': '0-600000'},
+            },
+            {
+              'title': 'Rest',
+              'selector': {'kind': 'time', 'value': '600000-'},
+            },
+          ],
+        }),
+      ),
+    );
+
+    final detail = await api.item('w');
+
+    expect(detail.item.art, ['backdrop', 'poster']);
+    expect(detail.item.artIn(const ['thumb', 'poster']), 'poster');
+    expect(detail.chapters.map((c) => c.title), ['Opening', 'Rest']);
+    expect(detail.chapters[1].selector.start, const Duration(minutes: 10));
+    expect(detail.chapters[1].selector.end, isNull);
+  });
+
+  test('an item with no pictures and a page with no chapters read as empty', () {
+    final detail = ItemDetail.of({
+      'item': {'id': 'x', 'ref': 'x', 'content_type': 'kit', 'item_kind': 'even'},
+    });
+    expect(detail.item.art, isEmpty);
+    expect(detail.chapters, isEmpty);
+  });
+
+  test('an entry is made from a run of chapters by posting its title, first and last', () async {
+    late http.Request seen;
+    final api = HttpAreytoApi(
+      base: Uri.parse('http://node.test'),
+      token: 'ck_test',
+      client: MockClient((request) async {
+        seen = request;
+        return wire({
+          'id': 'lib:src:w:part',
+          'ref': 'wp',
+          'content_type': 'kit',
+          'item_kind': 'broad',
+          'title': 'Best bit',
+          'shape': {'temporality': 'recorded', 'structure': 'stream'},
+        }, status: 201);
+      }),
+    );
+
+    final made = await api.makePart('w', title: 'Best bit', first: 1, last: 2);
+
+    expect(seen.method, 'POST');
+    expect(seen.url.path, '/api/v1/items/w/parts');
+    expect(wireToDart(seen.bodyBytes), {'title': 'Best bit', 'first': 1, 'last': 2});
+    expect(made.ref, 'wp');
+    expect(made.title, 'Best bit');
+  });
+
+  test('making an entry without the right is a 403 refusal', () async {
+    final api = HttpAreytoApi(
+      base: Uri.parse('http://node.test'),
+      token: 'ck_test',
+      client: MockClient((request) async => wire({'error': 'not allowed', 'code': 'forbidden'}, status: 403)),
+    );
+    expect(
+      () => api.makePart('w', title: 'x', first: 0, last: 0),
+      throwsA(isA<ApiRefusal>().having((e) => e.status, 'status', 403)),
+    );
+  });
+
+  test('a picture\'s address names the item, the role and the size', () {
+    final api = HttpAreytoApi(base: Uri.parse('http://node.test:8650/base'), token: 'ck_test');
+    expect(
+      api.artworkUrl('bGli', 'poster', edge: 256),
+      'http://node.test:8650/base/api/v1/items/bGli/artwork/poster?edge=256',
+    );
+  });
 }

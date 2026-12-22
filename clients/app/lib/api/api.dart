@@ -49,6 +49,14 @@ abstract interface class AreytoApi {
   /// An item's parts (a container's members, a whole's slices), each an item of its own.
   Future<List<Item>> parts(String ref);
 
+  /// Makes the asking person an entry of [ref] spanning its chapters [first] to [last] (from 0, both included), called
+  /// [title]; answers the new item. Refused with 403 without the right.
+  Future<Item> makePart(String ref, {required String title, required int first, required int last});
+
+  /// The address of [ref]'s picture in [role] (`poster`, `backdrop`, ...), no larger than [edge] pixels on its longer
+  /// side; [headers] open it. Ask only for a role the item's `art` names.
+  String artworkUrl(String ref, String role, {int edge = 512});
+
   /// A ticket and URL to read an item's bytes.
   Future<Ticket> ticket(String ref);
 
