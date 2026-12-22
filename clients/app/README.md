@@ -1,7 +1,10 @@
 # areyto app
 
-The Flutter client of an areyto node: sign in, browse the catalog by section in the views the node says apply (cards,
-list, map, timeline, graph) with the result's facet filters beside them, and play an item in a target that fits it.
+The Flutter client of an areyto node: sign in, start from a home of rows under one item's picture, browse the catalog
+by section in the views the node says apply (cards, list, map, timeline, graph) sorted and filtered by the result's
+facets, open an item's page, and play it full screen in a target that fits it. It is drawn for a phone first: dark,
+the items' pictures carrying the screen, the frame a bottom bar below 600 logical pixels wide, a rail to 840 and an
+extended rail beyond.
 It is a project of its own, outside the Cargo workspace, and talks to one node only, in Guatiao's wire encoding
 (`application/vnd.guatiao.wire`).
 
@@ -31,11 +34,12 @@ is another view of the one app. No desktop runner is committed: generate one wit
 | Path | What |
 | --- | --- |
 | `lib/api/` | the typed client: `AreytoApi`, `HttpAreytoApi` over the wire encoding, the models it reads |
-| `lib/sections/` | a section of the catalog (search, filters, the views) and an item's page |
-| `lib/views/` | the card, list, map, timeline and graph views, the facet filters and the item icon |
-| `lib/player/` | the chrome by shape: the reader, the transport and live bars, the still view, the parts browser, the keeper of the person's place |
+| `lib/sections/` | the home (a hero and rows), a section of the catalog (its views, sort and filters), search, and an item's page (chapters, parts, facets, an entry made from chapters) |
+| `lib/views/` | cards and their pictures, rows and the hero, the list, map, timeline and graph views, the facet filters and the item icon |
+| `lib/player/` | the full-screen player and the controls it drives a platform player with; the chrome by shape: the reader, the transport and live bars, the still view, the parts browser, the keeper of the person's place |
 | `lib/targets/` | the render targets the app hosts (`system`, `picture`, `pages`, `records`), the node's render targets drawn from a session, and the registry that picks one |
-| `lib/shell/` | a plain frame with a section switch, standing in for caney's shell |
+| `lib/shell/` | the adaptive frame (bottom bar, rail, extended rail, by width), knowing nothing of the catalog, standing in for caney's shell |
+| `lib/theme.dart` | the look: dark, every colour from one seed, and the scrim text over a picture sits on |
 | `lib/sign_in.dart` | the node's address, then caney's sign-in screen: a password for a token, or a key |
 | `lib/layout_store.dart` | where the view chosen per section is kept, standing in for caney's |
 
@@ -46,8 +50,10 @@ is another view of the one app. No desktop runner is committed: generate one wit
 | `POST`/`DELETE /api/v1/sign-in` | the sign-in screen's password, for a token sent as the bearer and kept in memory; sign-out |
 | `GET /api/v1/libraries` | the sections, and the check that a key typed in the password field is accepted |
 | `GET /api/v1/types` | card shapes, list columns and facet titles, asked once a session |
-| `GET /api/v1/items` | a section's page: its items with their list values and the person's `state` (cards' progress), facet counts, the views that apply |
-| `GET /api/v1/items/{ref}`, `/parts`, `/targets` | an item's page: its facet values, a container's parts, the node's targets that fit |
+| `GET /api/v1/items` | a section's page: its items with their list values, the person's `state` (cards' progress, the home's row of what was begun) and `art`, facet counts, the views that apply |
+| `GET /api/v1/items/{ref}`, `/parts`, `/targets` | an item's page: its facet values and chapters, a container's parts, the node's targets that fit |
+| `GET /api/v1/items/{ref}/artwork/{role}?edge=N` | the pictures of cards, rows, the hero and an item's page, only in the roles the item's `art` names, at 256, 512, 1024 or 2048 pixels |
+| `POST /api/v1/items/{ref}/parts` | an entry made from a run of chapters (`title`, `first`, `last`) |
 | `POST /api/v1/items/{ref}/ticket` | the stream the browser's player and the picture target read |
 | `PUT /api/v1/items/{ref}/state` | the person's place, on pause, on close and every 30 s while it moves |
 | `POST /api/v1/items/{ref}/play`, `DELETE /api/v1/sessions/{id}` | a session of the node's targets, stopped when the player closes |

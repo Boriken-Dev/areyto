@@ -18,6 +18,10 @@ state_dir = "/var/lib/areyto"
 refused ("its database does not support several processes at once"): its play sessions and events would not reach the
 first one's clients. Several processes need a database that announces changes to every connection, as a server does. `areyto worker` processes on other hosts may still help it (below).
 
+Items' pictures, as the API fits them to the sizes clients ask, are kept under `<state_dir>/artwork`: a cache, each
+picture made again when it is missing, a changed file making new ones. Nothing prunes it; removing the folder while
+the node is stopped only costs making them again. Each process keeps its own.
+
 ## Several frontends on one database server
 
 Give every process the same catalog, a coqui-db location of a database server:

@@ -5,8 +5,9 @@ the crate can be used without reading its source. It ships inside the package an
 documentation lives with the source at <https://github.com/Boriken-Dev/areyto>.
 
 Feature `fetch` (off by default): the `fetch` module, adding `ureq` 3.6 (rustls) and `sha2` 0.10. Feature `capture`
-(off by default): the `capture` module, adding `pcap-parser` 0.17. MSRV: Rust 1.100. Without them, depends on
-`areyto-api` only. Modules: `capture`, `chapters`, `cue`, `dates`, `fetch`; the root holds the readers. No `unsafe`: `#![forbid(unsafe_code)]`.
+(off by default): the `capture` module, adding `pcap-parser` 0.17. Feature `thumbnail` (off by default): the
+`thumbnail` module, adding `image` 0.25 (JPEG, PNG, WebP, GIF and BMP). MSRV: Rust 1.100. Without them, depends on
+`areyto-api` only. Modules: `capture`, `chapters`, `cue`, `dates`, `fetch`, `thumbnail`; the root holds the readers. No `unsafe`: `#![forbid(unsafe_code)]`.
 
 ## `Reader`
 
@@ -173,6 +174,24 @@ pub fn open(url: &str, bearer: Option<&str>) -> io::Result<impl Read + Send + 's
   downloads into `<dest>.part`, reading at most `max_size + 1` bytes; past `max_size` it is deleted and is
   `InvalidData`, leaving `dest` as it was. Otherwise renames it to `dest` and answers its SHA-256 and size, to record.
 - Redirects are followed (GitHub's release and LFS addresses redirect); the body is read without a gzip layer.
+
+## `thumbnail` (feature `thumbnail`)
+
+```rust
+pub const MAX_BYTES: u64 = 64 * 1024 * 1024;   // the largest encoded picture read
+pub const MAX_SIDE: u32 = 16_384;              // the widest or tallest picture decoded
+pub const QUALITY: u8 = 85;                    // JPEG written at
+pub fn fit(bytes: &[u8], edge: u32) -> Result<Image, ProviderError>;
+pub fn fit_stream(stream: &mut dyn ByteStream, edge: u32) -> Result<Image, ProviderError>;
+pub fn read_capped(reader: impl Read, max: u64) -> Result<Vec<u8>, ProviderError>;
+```
+
+- `fit`: a picture (JPEG, PNG, WebP, GIF, BMP, told by its bytes) made no larger than `edge` on its longer side, its
+  proportions kept; a smaller one is not enlarged. A JPEG that already fits is answered as it is (`image/jpeg`);
+  anything else is encoded again, as PNG (`image/png`) when a pixel is not fully opaque, else as JPEG at `QUALITY`.
+  `bad_value` for an `edge` of 0, another format, a picture that does not decode or one past `MAX_SIDE`.
+- `fit_stream`: the stream read whole (`refused` past `MAX_BYTES`), then `fit`. `read_capped`: a reader read to its
+  end, `refused` past `max`, an io error as `from_io` turns it.
 
 ## Gotchas
 

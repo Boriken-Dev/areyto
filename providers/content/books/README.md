@@ -25,6 +25,7 @@ Documentation: <https://boriken-dev.github.io/areyto/>.
   (a manga's chapter) of a `comic_volume`, and at its place in a `story_arc`.
 - **Bounded**: entries read as text are refused over 4 MiB; CBR and PDF are recognised and given a shape, not
   opened.
+- **Covers**: an EPUB's thumbnail is its cover picture (`cover-image`, or the `cover` meta), a CBZ's its first page.
 
 ## Installation
 

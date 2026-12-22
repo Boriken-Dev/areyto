@@ -57,7 +57,9 @@ pub trait ContentType: Send + Sync {
 
 - `describe`: `ContentTypeInfo { id, title, icon: Option<IconRef>, item_kinds: Vec<ItemKindInfo>, facets:
   Vec<FacetDef>, vocabularies: Vec<String>, formats: Vec<String>, name_hints: Vec<String>, records:
-  Vec<RecordDecl>, reader_version: Option<u32> }` (the type's own tables, below). `reader_version` (`None` is 0):
+  Vec<RecordDecl>, reader_version: Option<u32>, thumbnails: bool }` (the type's own tables, below). `thumbnails`
+  (default false): whether it makes thumbnails of its items; a client lists `thumb` among an item's pictures only
+  when it does, so a type that implements `thumbnail` sets it. `reader_version` (`None` is 0):
   raise it with a change to `recognise` or `probe` that reads an entry differently, and the next scan reads again
   every entry the type covers (its name hints match, or its item is of the type), the declined and failed included.
   `ItemKindInfo { id, title, icon, card: Option<String> (names::card), parent: Option<String>, shape: Shape, list_columns: Vec<String>, detail:
@@ -73,7 +75,8 @@ pub trait ContentType: Send + Sync {
 - `probe` reads technical facts: `Probed { facts: Map, shape: Option<Shape>, times: Vec<TimeValue>, facets:
   Vec<FacetValue>, parts: Vec<Part>, own: Vec<OwnRows> }` (parts: a video's chapters, a book's table of contents;
   `own`: rows of the type's declared tables). `facts` are the type's record fields, each a value of its layer. `thumbnail` answers an `Image`
-  no larger than `edge` on its longer side.
+  no larger than `edge` on its longer side; an item it cannot draw (no cover, a format it does not decode) is an
+  error, which the server remembers until the entry changes.
 - Parts a person makes: an item kind lists the slices its type can make of it, `SelectorDef { kind (names::selector),
   title, syntax, examples }`; the core offers a person only those kinds. `check_selector(item_kind, selector)` checks a
   declared kind's value and answers it in its plain form (`bad_value` naming what is wrong; the core's kinds through

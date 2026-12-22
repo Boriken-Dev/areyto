@@ -4,7 +4,7 @@ Header-file-style reference for the `areyto-content-audio` crate: every public i
 gotchas, so the crate can be used without reading its source. It ships inside the package and is self-contained.
 Development documentation lives with the source at <https://github.com/Boriken-Dev/areyto>.
 
-No Cargo features. MSRV: Rust 1.100. Depends on `areyto-api`, `areyto-kit` and `lofty` 0.26 (no default features:
+No Cargo features. MSRV: Rust 1.100. Depends on `areyto-api`, `areyto-kit` (its `thumbnail`) and `lofty` 0.26 (no default features:
 ID3v2 frames compressed with zlib are not read). No `unsafe`. `plugin/` beside it is the `cdylib` areyto loads:
 `areyto_api::guatiao::providers!(areyto_content_audio::Audio)`.
 
@@ -55,6 +55,10 @@ impl AudioFile { pub fn declaration() -> Result<RecordDecl, ProviderError>; }   
   length, sample rate and channels are the shape's. Parts by `type:audio`. What lofty cannot read is `bad_value`.
 - `check_selector`: a `time` selector of a `track`, `album` or `audiobook`, normalised; anything else `bad_value`.
   `select` is the default (`unsupported`): a part plays by its time.
+- `thumbnail(stream, edge)`: the file read by `lofty` as `probe` reads it, cover art included; of the pictures in all
+  its tags (ID3v2 `APIC`, a FLAC's `PICTURE` blocks, MP4 `covr`, Vorbis comments), the first front cover, else the
+  first picture, through `areyto_kit::thumbnail::fit`. `not_found` when its tags hold none; `bad_value` for what is
+  not audio it reads or a picture that does not decode. `describe` says `thumbnails`.
 
 ## FLAC (`flac`)
 

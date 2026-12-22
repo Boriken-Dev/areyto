@@ -19,6 +19,9 @@ record, and written back so that only what the record speaks for changes. Docume
   the release or air date, and an episode's season and number within its series.
 - **Writes that keep the rest**: artwork, stream details, comments, attributes and elements areyto does not read stay
   byte for byte; an actor already listed keeps their picture and order; a new NFO is created when there is none.
+- **Pictures beside the item**: `poster.jpg`, `folder.jpg`, `cover.jpg`, `fanart.jpg`, `backdrop.jpg` and `logo.png`
+  in a film's or a series' folder, and `<name>-poster.jpg`, `-fanart`, `-backdrop`, `-thumb` beside the file (also
+  `.png` and `.webp`), the file's own first, are its artwork; pictures alone, with no NFO, are enough.
 - **No paths**: every read and write goes through the core's `SourceAccess`, and an NFO over 1 MiB is refused.
 
 ## Installation
@@ -56,6 +59,8 @@ assert_eq!((found[0].key.as_str(), found[0].title.as_str(), found[0].year), ("Fi
 | `kind` | the item kinds it tells apart: `movie`, `episode`, `series`, `season` |
 | `facet` | the facets it adds to areyto's common ones: `original_title`, `sort_title`, `tagline`, `age_rating`, `studio`, `country` |
 | `MAX_SIZE` | the largest NFO it reads, 1 MiB |
+| `MAX_ART`, `ART_EXTENSIONS`, `ART_ONLY` | the largest picture it reads (32 MiB), the extensions it looks for, and how sure pictures alone are |
+| `CONTENT_TYPE` | the content type it covers, `video` |
 
 The full surface is in `AGENTS.md` beside this file.
 

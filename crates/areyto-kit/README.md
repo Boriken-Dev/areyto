@@ -27,6 +27,8 @@ What areyto's providers share, so each format crate reads a source's bytes the w
 - **Pinned downloads** (feature `fetch`): a model or a data set a provider needs, downloaded once and kept only when
   its SHA-256 and size are the pinned ones; a file already there and correct is not fetched again; `fetch::open`
   reads a URL's body as it arrives.
+- **Thumbnails** (feature `thumbnail`): `thumbnail::fit` makes a picture no larger than an edge, as JPEG, or PNG when it
+  has transparency, for a content type's thumbnails and the server's artwork; `fit_stream` reads a stream whole first.
 
 ## Installation
 
@@ -36,7 +38,8 @@ areyto-kit = { git = "https://github.com/Boriken-Dev/areyto" }
 ```
 
 Feature `fetch` (off by default) adds the `fetch` module, with `ureq` over rustls and `sha2`. Feature `capture` (off
-by default) adds the `capture` module, with `pcap-parser`.
+by default) adds the `capture` module, with `pcap-parser`. Feature `thumbnail` (off by default) adds the `thumbnail`
+module, with `image` (JPEG, PNG, WebP, GIF and BMP).
 
 ## Quick start
 
@@ -67,6 +70,7 @@ assert_eq!(tail, "789");
 | `cue::parse`, `cue::tracks_of`, `cue::parts` | a cue sheet's tracks, those of one file, and each as a timed part |
 | `dates::parse`, `dates::date`, `dates::Span`, `dates::day` | a written date as the span it names: start, end, precision; a time as its day |
 | `fetch::fetch`, `Pinned`, `Fetched`, `fetch_latest`, `Latest`, `sha256`, `verify`, `open` | (feature `fetch`) a file from a pinned address, checked before it is kept; a URL's body |
+| `thumbnail::fit`, `fit_stream`, `read_capped` | (feature `thumbnail`) a picture no larger than an edge; bytes read up to a limit |
 
 The full surface is in `AGENTS.md` beside this file.
 

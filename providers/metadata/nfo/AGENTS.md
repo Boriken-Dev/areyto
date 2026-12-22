@@ -13,19 +13,33 @@ No Cargo features. MSRV: Rust 1.100. Depends on `areyto-api`, `areyto-kit` and `
 #[derive(Debug, Clone, Default, Provider)]   // Guatiao provider id `areyto_metadata_nfo`, kind Metadata
 pub struct Nfo;
 pub const ID: &str = "nfo";
+pub const CONTENT_TYPE: &str = "video";
 pub const MAX_SIZE: u64 = 1024 * 1024;
+pub const MAX_ART: u64 = 32 * 1024 * 1024;
+pub const ART_ONLY: u8 = 80;
+pub const ART_EXTENSIONS: &[(&str, &str)];   // jpg, jpeg (image/jpeg), png, webp, in that order
 pub mod kind { MOVIE = "movie", EPISODE = "episode", SERIES = "series", SEASON = "season" }
 pub mod facet { ORIGINAL_TITLE, SORT_TITLE, TAGLINE, AGE_RATING, STUDIO, COUNTRY }   // "original_title", ...
 ```
 
-- `describe`: id `nfo`, content types `video/*`, location `sidecar`, `writes`; facets title, original_title,
+- `describe`: id `nfo`, content types `video` (the type's id), location `sidecar`, `writes`, `artwork`,
+  `reader_version` 1 (the pictures beside an item became its artwork); facets title, original_title,
   sort_title, summary, tagline, age_rating, series, genre, labels, studio, country, year, people. No table of its
   own: every field it reads is a facet value, and its ids, people, times and positions have rows of their own.
 - `find(item, at)`: the NFOs that exist for the item. An item of kind `series`, or whose key is a folder:
   `<key>/tvshow.nfo` (confidence 95). Otherwise `<folder>/<stem>.nfo` (95), then `<folder>/movie.nfo` (80) unless the
   item is an `episode`. A candidate carries the NFO's `title` and `year` and `detail.root`, the root element's name.
-  One that does not parse is still named, with confidence 10 and no title, so reading it reports why.
-- `read(item, key, at)`: a key not ending `.nfo` is `bad_value`; over `MAX_SIZE` is `refused`; not UTF-8 (a BOM is
+  One that does not parse is still named, with confidence 10 and no title, so reading it reports why. When no NFO
+  exists but pictures do (below), one candidate keyed by the first picture's key, confidence `ART_ONLY` (80, the
+  default `auto_accept`), no title, `detail.art` the roles found.
+- The pictures beside an item, one for each role, the first found of its names, each tried with the extensions of
+  `ART_EXTENSIONS` in order. Beside a file `<stem>.<ext>`: `<stem>-poster`, then `poster` and `folder` (`poster`);
+  `<stem>-cover`, then `cover` (`cover`); `<stem>-fanart`, `<stem>-backdrop`, then `fanart` and `backdrop`
+  (`backdrop`); `<stem>-thumb` (`thumb`); `<stem>-logo`, then `logo` (`logo`). An `episode` takes no bare name (its
+  folder is its season's). A `series`, or an item whose key is a folder: the bare names inside it.
+- `read(item, key, at)`: a key with an extension of `ART_EXTENSIONS` answers a record of the item's pictures alone
+  (`artwork`), `not_found` when there are none; an NFO's record also holds them. Another key not ending `.nfo` is
+  `bad_value`; over `MAX_SIZE` is `refused`; not UTF-8 (a BOM is
   allowed) or not well-formed XML is `bad_value`. The record:
   - `fields`: `title`, `originaltitle`, `sorttitle`, `plot` (or `outline` when there is no plot) as `summary`,
     `tagline`, `mpaa` as `age_rating`, `showtitle` as `series`, each as text; `year` as an integer; every `genre`,
@@ -49,6 +63,9 @@ pub mod facet { ORIGINAL_TITLE, SORT_TITLE, TAGLINE, AGE_RATING, STUDIO, COUNTRY
   field is written. Anything else is skipped with a warning notice naming it. Answers the NFO's key.
 - What the record does not mention is left as it was: other elements, attributes, comments, CDATA, the XML
   declaration and whitespace. Text is written escaping only `&`, `<` and `>`.
+
+- `artwork(item, art, at)`: the picture `art.key` names, read whole, its MIME by its extension; `bad_value` for a key
+  without one of `ART_EXTENSIONS`, `refused` over `MAX_ART`, `not_found` when it is gone.
 
 ## Gotchas
 

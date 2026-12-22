@@ -5,7 +5,7 @@ signature, contract and gotchas, and every HTTP route, so the server can be used
 inside the package and is self-contained. Development documentation lives with the source at
 <https://github.com/Boriken-Dev/areyto>.
 
-No features: the catalog's database is the one its location names. MSRV: Rust 1.100. Depends on `areyto-api`, `areyto-core`, Guatiao (with its loader),
+No features: the catalog's database is the one its location names. MSRV: Rust 1.100. Depends on `areyto-api`, `areyto-core`, `areyto-kit` (its `thumbnail`), Guatiao (with its loader),
 `guatiao-serde`, `guatiao-intake`, coqui-access (`coqui-access`, `-acl`, `-key`, `-kit`,
 `-ldap`, `-mtls`, `-password`, `-signin`), coqui-peer-tls and tokio-rustls (the listener), coqui-net-acl, anycfg, axum 0.8,
 tokio, clap, serde (query strings), serde_json (JSON through guatiao-serde's bridge, the worker's client) and
@@ -372,6 +372,8 @@ impl Access {
   `node::SIGN_IN_LASTS`, 12 h; `serve` sets `[access] sign_in_s`), at most `most`; `signed_in(token) -> Option<SignIn {
   person, proof }>` is one unexpired and not revoked; `Proof::{Password, Certificate(fingerprint)}`. Whether its account,
   pin and rules still stand is asked by the API on each request.
+- `set_artwork_dir(&Path)`/`artwork_dir() -> Option<PathBuf>`: where items' pictures are kept (the first set wins;
+  `serve` sets `<state>/artwork`).
 - `set_gate(Gate)`/`gate()`: how requests are judged. `set_served(url)`: a TLS listener's URL. `public_origin()`:
   `set_public_url`'s scheme, host and port, as an `Origin` header has them.
 - `Node::with_session(id, person, manages, |&mut dyn PlaySession| ..) -> Option<R>`: the session, its owner's or
@@ -400,6 +402,8 @@ dropping it stops the server) and sets the node's base URL. `Running::start_with
 site's files; `Running::start_tls(node, listen, &Tls)` serves HTTPS there, and item streams alone over HTTP on a free
 loopback port, which is then `base()`; `Running::serve(node, listen, Option<&Tls>, site)` does either or both.
 `api::MOST_PIXELS` (4096 × 4096) bounds a rendered page and `api::PIXELS` (`bgrx`) names its pixels.
+`api::EDGES` (`[64, 128, 256, 512, 1024, 2048]`), `api::DEFAULT_EDGE` (512) and `api::edge(Option<u32>) -> u32` (the
+edge a picture is made at for one asked) and `api::KEPT_FOR` (3600 s, its `Cache-Control` max-age): an item's pictures.
 `api::item_ref(id)` is an item's ref (base64url of its id, no padding), the only form a path names an item by;
 `item_id(ref)` reverses it; `Referenced { item (flattened), reference ("ref") }` (`ToValue`, `From<Item>`) is an
 item or part as answered. `escape(text)` escapes a query value; `scrub(text)` replaces every `ticket=` value with
@@ -457,9 +461,10 @@ is a `Refusal` `{"error", "code"}` in the negotiated format; every answer has `X
 | `DELETE /api/v1/keys/{name}` [manage] | 204; 404 when the account has no key; the key is refused from the next request |
 | `POST /api/v1/libraries/{id}/scans` [manage] | body: a `ScanOptions` (`{"full": true}` reads every entry again, unchanged ones too, their items reported `changed` and their `ingest` jobs queued again), or none for its defaults; an unknown key is 400. 202 `{task}` (the task's `about`: `library`, `full`), `Location: /api/v1/tasks/{task}`; scans run one at a time, with their enrichers when the process has `worker` |
 | `GET /api/v1/tasks/{task}` [manage] | `{task, kind, state: running\|done\|failed, report \| error, ...}`; a scan's report: `{new, changed, unchanged, gone, unrecognised, notices, jobs: {queued, done, failed, blocked}}`, items as refs; only on the process that runs the scan |
-| `GET /api/v1/items?q=&offset=&limit=` [list] | `{total, items, counts: [{facet, value, count}], views}`; each item with its `ref`, `values` (its values of the facets its kind lists as columns, none for a kind with none) and `state` (the asking person's, null when none); at most 100 a page |
-| `GET /api/v1/items/{ref}` [view] | `{item, values, parts: [{id, ref}]}`; `parts` are a container's members or a whole's parts |
-| `GET /api/v1/items/{ref}/parts` [list] | `{parts}`, a container's members or a whole's parts, each with its `ref` |
+| `GET /api/v1/items?q=&offset=&limit=` [list] | `{total, items, counts: [{facet, value, count}], views}`; each item with its `ref`, `art`, `values` (its values of the facets its kind lists as columns, none for a kind with none) and `state` (the asking person's, null when none); at most 100 a page |
+| `GET /api/v1/items/{ref}` [view] | `{item, values, parts: [{id, ref}]}`; `item` with its `ref` and `art`; `parts` are a container's members or a whole's parts |
+| `GET /api/v1/items/{ref}/parts` [list] | `{parts}`, a container's members or a whole's parts, each with its `ref` and `art` |
+| `GET /api/v1/items/{ref}/artwork/{role}?edge=` [view] | the picture of `role` (`names::art`), `image/jpeg`, or `image/png` when it has transparency, no larger than the edge on its longer side; `ETag`, `Cache-Control: private, max-age=3600`; `If-None-Match` naming it → 304; 404 when the item has none in that role or it cannot be made. Below |
 | `POST /api/v1/items/{ref}/ticket` [play.stream] | `{ticket, seconds, url, path}`; `url` starts with the public URL |
 | `GET /api/v1/items/{ref}/stream` [ticket, or play.stream] | the bytes; a part's are its slice; `Range` → 206, past the end → 416; `Accept-Ranges` only with a known size |
 | `GET /api/v1/items/{ref}/targets` [play] | `{targets: [Offer]}` |
@@ -486,6 +491,21 @@ is a `Refusal` `{"error", "code"}` in the negotiated format; every answer has `X
 | `GET /api/v1/tiles` [list] | `{sets: [{set, id, title, format, min_zoom, max_zoom, attribution, offline}]}` |
 | `GET /api/v1/tiles/{set}/{z}/{x}/{y}` [list] | that set's tile, `Cache-Control: private, max-age=3600` |
 | `GET /api/v1/events` [list] | a WebSocket of JSON text events (whatever `Accept` says), each with `seq`: `item.added`, `item.changed` (`item` a ref); to managers `task.done`; to a session's owner and managers `play.state`, `play.progress`, `play.ended`, `play.failed` (`session`, `item`); `lagged` `{missed}` to one that fell behind; pinged every 30 s, when who asked is judged again and a sign-in that ended closes it |
+
+**An item's pictures.** Each item answered (a page's, `GET /api/v1/items/{ref}`'s, a part list's) carries `art`, the
+roles it has pictures in, so a client asks for no other: `Item::art` (the roles its metadata layers name, set when it is
+paired), and `thumb` when its content type makes thumbnails (`ContentTypeInfo::thumbnails`), it has bytes of its own
+(neither a container nor a part), and its type has not failed to make one from the entry as it is now. The picture of a
+role is the most preferred metadata layer's naming one, fetched by its provider's `artwork`; for `thumb` with none,
+the type's `thumbnail` of the item's bytes. `edge` (default `api::DEFAULT_EDGE`, 512) is rounded up to one of
+`api::EDGES` (64, 128, 256, 512, 1024, 2048; past the last is the last), and a picture is never enlarged; a JPEG that
+already fits is answered as it was fetched. Each picture made is kept under `<state>/artwork/<k>/<key>.jpg` (or `.png`),
+`<k>` the key's first two characters, the key a digest of the item's id, the role, the edge, its source stamp and what
+the picture came from (the metadata provider and its key for it, or the content type); the `ETag` is the key, quoted. A
+changed entry has a new key and its picture is made again; a kept one missing is made again; nothing is pruned. A
+thumbnail the type cannot make (an MP3 without a cover, a PDF) leaves `<key>.none` under a key without the edge: the
+item lists no `thumb` and the route answers 404 until the entry changes. A node without an artwork folder
+(`Node::set_artwork_dir`; `serve` sets `<state>/artwork`) makes every picture again and keeps no mark.
 
 Worker routes, each [node.work]. A job's answer is taken only from the node holding its claim; any other gets 409 and
 the next holder's answer stands.

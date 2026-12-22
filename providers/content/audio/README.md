@@ -21,6 +21,7 @@ Documentation: <https://boriken-dev.github.io/areyto/>.
   track number, bitrate as a row of the type's own table; length, sample rate and channels in its stream shape.
 - **Cut by time**: a person cuts a track, an album or an audiobook by a `time` selector; a part plays by its time,
   so no bytes are cut.
+- **Covers**: a file's thumbnail is the front cover in its tags, else their first picture.
 
 ## Installation
 

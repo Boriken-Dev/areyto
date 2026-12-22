@@ -240,6 +240,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - `?cookie=true` on either sign-in keeps it in the `__Host-areyto` cookie for a page of `[server] public_url`; every route
   and the event stream take it, anything but a read only with that page's `Origin`.
 - The documentation site's "TLS and signing in" page.
+- Items' pictures: each item answered lists `art`, the roles it has pictures in (`poster`, `cover`, `backdrop`,
+  `thumb`, `logo`), and `GET /api/v1/items/{ref}/artwork/{role}?edge=N` answers one fitted to the edge asked (rounded
+  up to 64, 128, 256, 512, 1024 or 2048), with an `ETag` and kept under the state folder's `artwork`. A metadata
+  layer's pictures come first; `thumb` is also the content type's thumbnail when `ContentTypeInfo::thumbnails` says
+  it makes them: a picture itself, the cover in an audio file's tags, an EPUB's cover, a CBZ's first page. The NFO
+  provider names the pictures beside a video (`poster.jpg`, `<name>-fanart.jpg`), with or without an NFO.
+  `areyto-kit`'s feature `thumbnail` fits a picture to an edge. The catalog's records are at version 9 (`items.art`).
 
 ### Changed
 
@@ -395,6 +402,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   called FLAC and a CBZ an EPUB. The next scan reads audio, books, captures, games, pictures and videos again.
 - A container opens to its members: `GET /api/v1/items/{id}` and `.../parts` answered none for a photo stack, a season
   or a series (`Store::members`). `parent` is a query field; `-parent:exists` lists the top of the catalog.
+- The NFO provider covers the `video` content type by its id: `video/*` named no type, so it was never asked.
 - A person's rejection no longer removes the layer's other values of that facet from text search: the full-text
   rows were kept per layer and facet, and a rejection dropped them all.
 - A provider's own table new to the catalog, or columns added to one, fill in for the items already catalogued:

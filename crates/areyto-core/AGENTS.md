@@ -165,8 +165,8 @@ pub trait Store: Send {
   the database's clock in ms. `finish` writes the job as given, keeps its `node` and clears `lease_until`, only while `node` holds it.
   `hold_lease` renews for its holder and, with `take`, takes a free or lapsed lease.
 - Waits on a lock are coqui-db's defaults (30 s for a busy file, 15 s for a lock), opening included. The records are
-  version 8 under `areyto-catalog` (version 8 keeps the events as records, copied from the table an older catalog
-  kept them in), and version 4 is the oldest this build opens: a catalog older than that, or one holding the
+  version 9 under `areyto-catalog` (version 8 keeps the events as records, copied from the table an older catalog
+  kept them in; version 9 adds `items.art`, empty for every item kept before), and version 4 is the oldest this build opens: a catalog older than that, or one holding the
   catalog's tables with no version recorded, is refused as it opens (`Error::Invalid`, saying to open it once with an
   areyto build of main at commit 03c5d7e, the last that upgrades it, then with this one) and left as it was. A newer
   build's catalog is `Error::Database` (`SchemaNewer`). A catalog an older build opened keeps its `catalog_version`
@@ -257,7 +257,8 @@ pub trait Store: Send {
 pub struct Item { pub id: String, pub content_type: String, pub item_kind: String, pub shape: Shape,
                   pub title: Option<String>, pub library: Option<String>, pub parent: Option<String>,
                   pub source: Option<SourceRef>, pub format: Option<String>, pub hash: Option<String>,
-                  pub icon: Option<IconRef>, pub positions: Vec<Position>, pub part_of: Option<PartOf> }
+                  pub icon: Option<IconRef>, pub positions: Vec<Position>, pub part_of: Option<PartOf>,
+                  pub art: Vec<String> }
 pub struct SourceRef { pub source: String, pub key: String, pub stamp: String }
 pub struct PartOf { pub layer: String, pub key: String, pub selector: Selector }
 impl Item {
@@ -271,7 +272,8 @@ pub struct Settings { pub max_zoom: u8, pub max_buckets: u32 }  // defaults Sett
 `Item`, `SourceRef`, `PartOf` and `Settings` derive `ToValue`, `FromValue` and `Schema`, `Settings`' defaults in the
 schema. A scanned item's id is `<library>:<source>:<key>`; a container's is `<library>:group:<type>:<kind>:<key>`. A
 container has no `source`. A part's id is `<whole>#<layer>#<key>` (`parts::id`); its `parent` is the whole, its
-`source` and `format` the whole's, and `part_of` says which layer made it and which slice it is.
+`source` and `format` the whole's, and `part_of` says which layer made it and which slice it is. `art` (default empty)
+holds the roles (`names::art`) of the pictures its metadata names, each once, set by `pair` (`art::refresh`).
 
 ## Parts (`parts`)
 
@@ -428,11 +430,34 @@ pub fn merge::merge(layers: &[(String, Record)]) -> Result<Merged>;      // late
 - `pair` asks each provider the profile ranks that covers the item's type (`content_types` names it or `*`) to `find`,
   through a read-only `access::Access`. The best candidate at or above `auto_accept` is linked and read: its record
   is written as layer `metadata:<id>` by `write_record`, with its times, places (named by `geocode::name_layer`) and
-  parts; a person's `edit` writes its layer alike. One below waits as `pending`. A locked link is used as chosen. Then the item's `title` is the merged one.
+  parts; a person's `edit` writes its layer alike. One below waits as `pending`. A locked link is used as chosen. Then the item's `title` is the merged one,
+  and its `art` the roles its layers name (`art::refresh`).
 - `merged` layers the records with the least preferred first and a person's (`person:<id>`) last, through Guatiao's
   `MergeMode::Substitute`; `sources` names the layer of each top-level field.
 - `edit` sets a person's field: the top layer, kept through rescans. With `write_metadata` it writes the merged record
   through every ranked provider that `writes`, once each, on a writable `Access`; a refusal is a notice.
+
+## Pictures (`art`)
+
+```rust
+pub struct Named { pub provider: String, pub art: ArtRef }
+pub fn roles(store: &dyn Store, providers: &Providers, library: &Library, item: &str) -> Result<Vec<String>>;
+pub fn named(store: &dyn Store, providers: &Providers, library: &Library, item: &str, role: &str)
+    -> Result<Option<Named>>;
+pub fn refresh(store: &mut dyn Store, providers: &Providers, library: &Library, item: &str) -> Result<()>;
+pub fn picture(providers: &Providers, item: &Item, named: &Named) -> Result<Image, ProviderError>;
+pub fn thumbnails(providers: &Providers, item: &Item) -> bool;
+pub fn thumbnail(providers: &Providers, item: &Item, edge: u32) -> Result<Image, ProviderError>;
+```
+
+- `roles`: the `kind` of every `ArtRef` in the item's layers as `pair::ordered` gives them, the most preferred layer
+  first, each once; an art with an empty kind, or in a layer that is not a metadata provider's and names no
+  `provider`, is left out. `named`: the first such art of `role`, with the provider that fetches it (its own
+  `provider`, else the layer's). `refresh` writes the stored item's `art` when it changed.
+- `picture`: the provider's `artwork` with the item's source lent read-only; `not_found` when the provider is not
+  loaded or the item has no source.
+- `thumbnails`: the item's type says `thumbnails`, and it has a source and is not a part. `thumbnail`: the type's
+  `thumbnail` of the item's bytes, opened from offset 0; `not_found` when its type or source is not loaded.
 
 ## Icons (`icon`)
 

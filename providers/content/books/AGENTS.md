@@ -4,7 +4,7 @@ Header-file-style reference for the `areyto-content-books` crate: every public i
 gotchas, so the crate can be used without reading its source. It ships inside the package and is self-contained.
 Development documentation lives with the source at <https://github.com/Boriken-Dev/areyto>.
 
-No Cargo features. MSRV: Rust 1.100. Depends on `areyto-api`, `areyto-kit`, `quick-xml` 0.42 and `zip` 9.10 (deflate
+No Cargo features. MSRV: Rust 1.100. Depends on `areyto-api`, `areyto-kit` (its `thumbnail`), `quick-xml` 0.42 and `zip` 9.10 (deflate
 through zlib-rs only). No `unsafe`. `plugin/` beside it is the `cdylib` areyto loads; it exports both providers:
 `areyto_api::guatiao::providers!(areyto_content_books::Books, areyto_content_books::BookInfo)`.
 
@@ -59,6 +59,11 @@ pub struct Books;
   `records`: the `file` table (`BookFile::declaration`): `format` a column, every other field that facet's value of
   the item. `reader_version` 1: a CBR is read by its marker block.
 - `recognise`: `sniff` on the head and name; its kind and confidence, or `not_mine`.
+- `thumbnail(stream, edge)`: the cover through `areyto_kit::thumbnail::fit`. An EPUB's (a ZIP holding
+  `META-INF/container.xml`) is the manifest item whose `properties` hold `cover-image`, else the item a `<meta
+  name="cover" content="ID">` names, when the archive holds it; a comic archive's is its first page in
+  `reading_order`. Read whole, at most 64 MiB. `unsupported` for a file that is not a ZIP (PDF, CBR); `not_found` for
+  an EPUB naming no cover and an archive without pages. `describe` says `thumbnails`.
 - `check_selector`: a `units` selector of a `book` or `comic`, normalised; anything else `bad_value`. `select` is the
   default (`unsupported`): a reader opens the whole at the part's first unit.
 - `probe`: a ZIP holding `META-INF/container.xml` is read as an EPUB, any other ZIP as a comic, whatever it is

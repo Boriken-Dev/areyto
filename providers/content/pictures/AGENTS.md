@@ -4,8 +4,8 @@ Header-file-style reference for the `areyto-content-pictures` crate: every publi
 and gotchas, so the crate can be used without reading its source. It ships inside the package and is self-contained.
 Development documentation lives with the source at <https://github.com/Boriken-Dev/areyto>.
 
-No Cargo features. MSRV: Rust 1.100. Depends on `areyto-api`, `areyto-kit` and `kamadak-exif` 0.6 (imported as
-`exif`). No `unsafe`. `plugin/` beside it is the `cdylib` areyto loads; it exports both providers:
+No Cargo features. MSRV: Rust 1.100. Depends on `areyto-api`, `areyto-kit` (its `thumbnail`) and `kamadak-exif` 0.6
+(imported as `exif`). No `unsafe`. `plugin/` beside it is the `cdylib` areyto loads; it exports both providers:
 `areyto_api::guatiao::providers!(areyto_content_pictures::Pictures, areyto_content_pictures::Exif)`.
 
 ## Constants and sniffing
@@ -55,6 +55,8 @@ pub struct Pictures;
   height from `PixelXDimension` and `PixelYDimension`, camera, lens (text), focal length, aperture (numbers), ISO
   (integer), each present when the EXIF has it. No facts and no facets of its own. A picture without EXIF answers the
   shape alone. Errors as `shot::read`.
+- `thumbnail(stream, edge)`: the picture itself through `areyto_kit::thumbnail::fit_stream` (at most 64 MiB read):
+  JPEG, PNG, WebP, GIF and BMP decode; TIFF, RAW, HEIF and AVIF are `bad_value`. `describe` says `thumbnails`.
 - `icon`: the symbol of the item's kind.
 
 ## The embedded metadata (`Exif`)
