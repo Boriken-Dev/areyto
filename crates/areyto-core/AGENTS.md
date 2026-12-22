@@ -324,7 +324,8 @@ pub fn text::parse(source: &str) -> Result<Query>;
   wholly inside), `DURING` (`2026`, `2026-12`, `2026-12-05`, or `FROM..TO`: overlaps), `TEXT` (words in a row, as below),
   `EXISTS`. An unknown operator is `Error::Invalid`.
 - `field`: `TYPE` `type`, `KIND` `kind`, `TEMPORALITY`, `STRUCTURE` (the item's own); `ANY_TEXT` `*` (with `TEXT`);
-  `ANY_TIME` `time` and `ANY_PLACE` `place`; `PARENT` `parent`, the item it is in (`-parent:exists` is the top of the catalog); `PART` `part`, the layer that made a part (`part exists` matches every
+  `ANY_TIME` `time` and `ANY_PLACE` `place`; `PARENT` `parent`, the item it is in (`-parent:exists` is the top of the catalog); `LIBRARY` `library`, the library
+  holding it; `PART` `part`, the layer that made a part (`part exists` matches every
   part, in `not` every whole). Any other facet with `DURING` is a time's reason, with `WITHIN` a place's.
 - `field::RECORD` `@`: `@<table>.<column>` is a provider table's column (`RecordTable::table`, `r_<layer>_<record>`),
   matching the items whose rows hold a value that compares: a text column with `EQ`, `NE`, `IN`, `UNDER`; a number

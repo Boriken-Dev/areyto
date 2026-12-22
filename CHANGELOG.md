@@ -247,6 +247,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   it makes them: a picture itself, the cover in an audio file's tags, an EPUB's cover, a CBZ's first page. The NFO
   provider names the pictures beside a video (`poster.jpg`, `<name>-fanart.jpg`), with or without an NFO.
   `areyto-kit`'s feature `thumbnail` fits a picture to an edge. The catalog's records are at version 9 (`items.art`).
+- `library` is a query field: `library:<id>` matches the items a library holds.
+- The app drawn for a phone first, dark and led by the items' pictures: a frame that is a bottom bar, a rail or an
+  extended rail by width (the rail folds to its icons); a home of a hero and rows (what was begun, by when it was last
+  played, then each library's top); sections that list the top of the catalog until a search or filter, load the next
+  page as they scroll, and keep their sort and filters behind one button (a sheet, or a side panel shown and hidden);
+  an item's page with chapters, parts, a container's members as cards and a line saying why nothing plays it; a
+  full-screen player whose bars a tap in the middle toggles, a still view that steps through its set and retries a
+  picture that failed. Reaching the end counts an item played; every saved place records when it was last played.
+  Layout choices outlast a reload in the browser's local storage.
 
 ### Changed
 

@@ -41,7 +41,7 @@ is another view of the one app. No desktop runner is committed: generate one wit
 | `lib/shell/` | the adaptive frame (bottom bar, rail, extended rail, by width), knowing nothing of the catalog, standing in for caney's shell |
 | `lib/theme.dart` | the look: dark, every colour from one seed, and the scrim text over a picture sits on |
 | `lib/sign_in.dart` | the node's address, then caney's sign-in screen: a password for a token, or a key |
-| `lib/layout_store.dart` | where the view chosen per section is kept, standing in for caney's |
+| `lib/layout_store.dart` | where the layout chosen is kept (a section's view, the filter panel, the rail), in the browser's local storage on the web, standing in for caney's |
 
 ## The node's API
 
@@ -50,12 +50,12 @@ is another view of the one app. No desktop runner is committed: generate one wit
 | `POST`/`DELETE /api/v1/sign-in` | the sign-in screen's password, for a token sent as the bearer and kept in memory; sign-out |
 | `GET /api/v1/libraries` | the sections, and the check that a key typed in the password field is accepted |
 | `GET /api/v1/types` | card shapes, list columns and facet titles, asked once a session |
-| `GET /api/v1/items` | a section's page: its items with their list values, the person's `state` (cards' progress, the home's row of what was begun) and `art`, facet counts, the views that apply |
+| `GET /api/v1/items` | a section's page, 100 at a time (`library:<id> -parent:exists` until a search or filter): its items with their list values, the person's `state` (cards' progress, the home's row of what was begun) and `art`, facet counts, the views that apply |
 | `GET /api/v1/items/{ref}`, `/parts`, `/targets` | an item's page: its facet values and chapters, a container's parts, the node's targets that fit |
 | `GET /api/v1/items/{ref}/artwork/{role}?edge=N` | the pictures of cards, rows, the hero and an item's page, only in the roles the item's `art` names, at 256, 512, 1024 or 2048 pixels |
 | `POST /api/v1/items/{ref}/parts` | an entry made from a run of chapters (`title`, `first`, `last`) |
 | `POST /api/v1/items/{ref}/ticket` | the stream the browser's player and the picture target read |
-| `PUT /api/v1/items/{ref}/state` | the person's place, on pause, on close and every 30 s while it moves |
+| `PUT /api/v1/items/{ref}/state` | the person's place and when it was last played: 2 s after it settles, on pause, when the page is hidden, on close and every 30 s while it moves; at the end, played once more and no place |
 | `POST /api/v1/items/{ref}/play`, `DELETE /api/v1/sessions/{id}` | a session of the node's targets, stopped when the player closes |
 | `GET /api/v1/sessions/{id}/rows` | the records table, a page of maps at a time, columns from their keys |
 | `GET /api/v1/sessions/{id}/pages/{unit}` | the reader's pages, `bgrx` pixels at the size drawn |

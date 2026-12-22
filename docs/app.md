@@ -21,7 +21,8 @@ with any name; it signs in until it is removed.
 
 The home opens on one item's picture edge to edge (one with a backdrop when any has one), its title, Play and More.
 Under it, rows scroll sideways, part of the next card showing: first what the person began and has not finished, the
-latest first, then each library's first items with a way to see the whole library.
+latest played first, then each library's first items at the top of the catalog (a stack, a series or an album, not
+each of their members) with a way to see the whole library.
 
 ## Pictures
 
@@ -36,6 +37,10 @@ Each library is a section, after the home and one for everything. A section show
 node's answer says apply: cards and a list always, a map when an item or entity has a place, a timeline when one has
 a time, a graph when relations exist. The view chosen is kept per section.
 
+With no search and no filter, a section lists the top of the catalog: a container stands for its members. Searching or
+filtering looks at every item. The node answers at most 100 items a page; the next page loads as the view nears its
+end.
+
 - **Cards** take the shape their item kind names: tall (2:3), wide (16:9), square or portrait (3:4). A bar under the
   picture shows how far the person is through it: their time over its length, or the page reached over its pages.
 - **List** columns are the facets the item kind lists, titled as its content type names them; a column header sorts.
@@ -44,9 +49,11 @@ a time, a graph when relations exist. The view chosen is kept per section.
 - **Timeline** draws the node's histogram by year; a bar opens to its months, a month to its days.
 - **Graph** lays the entities out by their relations, the most connected first, a few hundred at a time.
 
-The result's facet counts are filters, with the sort order, in a sheet behind a button on a narrow window and in a
-panel beside a wide one; a hierarchical facet is a tree, and picking a value matches the values under it too. The
-page can be put in the node's order, by title, or by a facet its kinds list as a column.
+The result's facet counts are filters, with the sort order, behind one button: a sheet on a narrow window, a panel
+beside a wide one that the button shows and hides (hidden at first). A hierarchical facet is a tree, and picking a
+value matches the values under it too. The page can be in the default order, by title, or by a facet its kinds list
+as a column. On a wide window the rail's names can be folded away to its icons. These layout choices are kept in the
+browser's local storage, so they outlast a reload; nothing else is kept there, and never a credential.
 
 ## An item's page
 
@@ -55,11 +62,16 @@ its kind shows first, the overview, then Play (Resume when begun). Its chapters 
 parts (tracks, episodes, issues) a list, and every facet value is listed with where it came from. "Make an entry" picks
 the first and last of a run of chapters and a name, and makes the person an entry spanning them.
 
+A container's page shows its members as cards, and its Play starts the first member not finished (else the first). A
+container of pictures opens straight to their grid. When nothing here can play an item, its page says what it is and
+why in one line, and has no Play.
+
 ## Playing
 
 Play opens the item over the whole window. In a browser the app's own controls drive the media element: play and
 pause, back 10 and forward 30 seconds, a scrubber with each chapter's start marked on it, and the list of chapters;
-they hide while it plays and come back on a tap.
+a tap in the middle hides and shows them, and they hide by themselves only over a moving picture. A picture opens in
+the still view with the next and previous of the set it was opened from; one that fails to load says so, with a retry.
 
 An item opens in the first target here that fits it, inside the chrome its shape calls for: a reader for a sequence
 (right to left when the item reads that way, a double page alone across a spread), a transport bar for a recorded
@@ -70,8 +82,11 @@ A target of the node's that draws in the app plays in a session on the node: the
 table (its columns are the rows' fields; a live one keeps the newest row in view) or its pages in the reader, each
 rendered by the node at the size it is drawn. The session ends when the player closes.
 
-Where the person stopped is kept on the node: written when play pauses, when the player closes and every 30 seconds
-while it moves. The reader opens at the page reached, and the browser's player at the time reached.
+Where the person stopped is kept on the node: written 2 seconds after the place settles, when play pauses, when the
+page is hidden, when the player closes and every 30 seconds while it moves; each write sets when it was last played,
+which orders the home's row of what was begun. The reader opens at the page reached, and the browser's player at the
+time reached. Reaching the end (97 % of the length, or the last page) counts the item played once and clears the
+place.
 
 ## Building
 
