@@ -1,5 +1,7 @@
 import 'package:flutter/widgets.dart';
 
+import '../player/control.dart';
+
 import 'platform_viewers_none.dart' if (dart.library.js_interop) 'platform_viewers_web.dart' as here;
 
 /// The platform's own players the app can host, by what they play: a browser's media element on the web. Media3's
@@ -12,8 +14,9 @@ abstract interface class PlatformViewers {
   bool plays(String? format);
 
   /// The platform's player over [url], a ticketed stream of the node's, starting at [start]; it tells [onPosition]
-  /// where it is as it plays, and when it pauses or ends (`playing` false).
-  Widget player(String url, {String? format, Duration? start, PositionCallback? onPosition});
+  /// where it is as it plays, and when it pauses or ends (`playing` false). Given [control], it shows no controls of
+  /// its own and takes that control's commands.
+  Widget player(String url, {String? format, Duration? start, PositionCallback? onPosition, MediaControl? control});
 }
 
 /// Where a player is on its item's clock, and whether it is playing.
@@ -27,5 +30,6 @@ class NoPlatformViewers implements PlatformViewers {
   bool plays(String? format) => false;
 
   @override
-  Widget player(String url, {String? format, Duration? start, PositionCallback? onPosition}) => const SizedBox();
+  Widget player(String url, {String? format, Duration? start, PositionCallback? onPosition, MediaControl? control}) =>
+      const SizedBox();
 }

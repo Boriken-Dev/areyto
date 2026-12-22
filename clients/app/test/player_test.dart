@@ -1,0 +1,142 @@
+import 'package:areyto_app/api/models.dart';
+import 'package:areyto_app/player/control.dart';
+import 'package:areyto_app/player/player_page.dart';
+import 'package:areyto_app/targets/platform_viewers.dart';
+import 'package:areyto_app/targets/registry.dart';
+import 'package:areyto_app/targets/system.dart';
+import 'package:areyto_app/theme.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'support/fake_api.dart';
+
+/// A platform player that plays anything, takes the page's control and remembers what it was told.
+class FakeViewers implements PlatformViewers {
+  MediaControl? control;
+  final List<String> told = [];
+  Duration? started;
+
+  @override
+  bool plays(String? format) => true;
+
+  @override
+  Widget player(String url, {String? format, Duration? start, PositionCallback? onPosition, MediaControl? control}) {
+    started = start;
+    this.control = control;
+    // As a browser's element does, the player takes the control once it is made, after the frame that drew it.
+    if (control != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        control.attach(
+          play: () {
+            told.add('play');
+            control.report(position: control.position, playing: true);
+          },
+          pause: () {
+            told.add('pause');
+            control.report(position: control.position, playing: false);
+          },
+          seek: (to) => told.add('seek ${to.inSeconds}'),
+        );
+        control.report(position: start ?? Duration.zero, duration: const Duration(minutes: 100), playing: true);
+      });
+    }
+    return const ColoredBox(key: ValueKey('fake-player'), color: Colors.black);
+  }
+}
+
+const List<Chapter> chapters = [
+  Chapter(
+    title: 'Opening',
+    selector: Selector(kind: 'time', value: '0-600000'),
+  ),
+  Chapter(
+    title: 'Middle',
+    selector: Selector(kind: 'time', value: '600000-3000000'),
+  ),
+  Chapter(
+    title: 'End',
+    selector: Selector(kind: 'time', value: '3000000-'),
+  ),
+];
+
+Future<FakeViewers> play(WidgetTester tester, {Size size = const Size(390, 844)}) async {
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  final viewers = FakeViewers();
+  final item = fakeItem(
+    'v',
+    'broad',
+    format: 'x/moving',
+    shape: const Shape(temporality: 'recorded', structure: 'stream', stream: StreamShape(durationMs: 6000000)),
+  );
+  await tester.pumpWidget(
+    MaterialApp(
+      theme: mediaTheme(),
+      home: PlayerPage(
+        item: item,
+        api: FakeApi(items: [item]),
+        registry: TargetRegistry([SystemTarget(viewers: viewers)]),
+        chapters: chapters,
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+  return viewers;
+}
+
+double controlsOpacity(WidgetTester tester) =>
+    tester.widget<AnimatedOpacity>(find.byKey(const ValueKey('player-controls'))).opacity;
+
+void main() {
+  test('the chapter a time falls in, by the chapters\' starts', () {
+    expect(chapterAt(chapters, Duration.zero), 0);
+    expect(chapterAt(chapters, const Duration(minutes: 30)), 1);
+    expect(chapterAt(chapters, const Duration(hours: 2)), 2);
+    expect(chapterMarks(chapters), [Duration.zero, const Duration(minutes: 10), const Duration(minutes: 50)]);
+  });
+
+  testWidgets('the page\'s controls drive the player, hide while it plays and come back on a tap', (tester) async {
+    final viewers = await play(tester);
+    expect(find.byKey(const ValueKey('fake-player')), findsOneWidget);
+    expect(viewers.control, isNotNull, reason: 'the page handed the player its control');
+    expect(controlsOpacity(tester), 1);
+
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    expect(controlsOpacity(tester), 0, reason: 'hidden while it plays');
+
+    await tester.tap(find.byKey(const ValueKey('player-surface')));
+    await tester.pumpAndSettle();
+    expect(controlsOpacity(tester), 1);
+
+    await tester.tap(find.byKey(const ValueKey('player-play')));
+    await tester.pump();
+    expect(viewers.told, ['pause']);
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    expect(controlsOpacity(tester), 1, reason: 'paused, they stay');
+  });
+
+  testWidgets('the scrubber marks each chapter, and the list jumps to one', (tester) async {
+    final viewers = await play(tester);
+    final scrubber = tester.widget<ChapterScrubber>(find.byType(ChapterScrubber));
+    expect(scrubber.marks, hasLength(3));
+    expect(find.text('Opening'), findsOneWidget, reason: 'the chapter playing is named over the scrubber');
+
+    await tester.tap(find.byKey(const ValueKey('player-chapters')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('chapter-row:2')));
+    await tester.pumpAndSettle();
+    expect(viewers.told, ['seek 3000']);
+    expect(find.text('End'), findsOneWidget);
+  });
+
+  testWidgets('a tap on the scrubber seeks to where it falls', (tester) async {
+    final viewers = await play(tester, size: const Size(1440, 900));
+    final box = tester.getRect(find.byKey(const ValueKey('scrubber')));
+    await tester.tapAt(Offset(box.left + 16 + (box.width - 32) / 2, box.center.dy));
+    await tester.pump();
+    expect(viewers.told, ['seek 3000'], reason: 'half of 100 minutes');
+  });
+}

@@ -1,0 +1,151 @@
+import 'package:areyto_app/api/models.dart';
+import 'package:areyto_app/player/player_page.dart';
+import 'package:areyto_app/sections/item.dart';
+import 'package:areyto_app/strings.dart';
+import 'package:areyto_app/targets/registry.dart';
+import 'package:areyto_app/theme.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'support/fake_api.dart';
+
+const Shape stream = Shape(temporality: 'recorded', structure: 'stream', stream: StreamShape(durationMs: 6000000));
+
+const List<Chapter> chapters = [
+  Chapter(
+    title: 'Opening',
+    selector: Selector(kind: 'time', value: '0-600000'),
+  ),
+  Chapter(
+    title: 'Middle',
+    selector: Selector(kind: 'time', value: '600000-3000000'),
+  ),
+  Chapter(
+    title: 'End',
+    selector: Selector(kind: 'time', value: '3000000-'),
+  ),
+];
+
+Future<FakeApi> showPage(WidgetTester tester, {Size size = const Size(390, 844), Item? item}) async {
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  final whole = item ?? fakeItem('w', 'broad', title: 'The whole', shape: stream, art: const ['backdrop', 'poster']);
+  final api = FakeApi(
+    items: [whole],
+    values: {
+      'w': const [
+        FacetValue(facet: 'year', value: 2001),
+        FacetValue(facet: 'summary', value: 'What it is about.', source: 'nfo'),
+        FacetValue(facet: 'maker', value: 'North', source: 'nfo'),
+      ],
+    },
+  );
+  api.chapterLists['w'] = chapters;
+  api.partLists['w'] = [fakeItem('p1', 'broad', title: 'First part'), fakeItem('p2', 'broad', title: 'Second part')];
+  await tester.pumpWidget(
+    MaterialApp(
+      theme: mediaTheme(),
+      home: ItemPage(item: whole, api: api, registry: TargetRegistry.standard(), catalog: fakeCatalog),
+    ),
+  );
+  await tester.pumpAndSettle();
+  return api;
+}
+
+void main() {
+  test('a time chapter opens the player at its start, a units chapter at its first unit', () {
+    final item = fakeItem('w', 'broad', shape: stream);
+    expect(atChapter(item, chapters[1]).state!.positionMs, 600000);
+    final pages = atChapter(
+      item,
+      const Chapter(
+        title: 'Two',
+        selector: Selector(kind: 'units', value: '12-30'),
+      ),
+    );
+    expect(pages.state!.unit, 12);
+    expect(chapters[2].selector.end, isNull);
+    expect(chapters[1].selector.end, const Duration(minutes: 50));
+  });
+
+  test('the facts are the year, the length, then the kind\'s own', () {
+    final item = fakeItem('w', 'broad', shape: stream);
+    expect(
+      factsOf(item, const [
+        FacetValue(facet: 'year', value: 2001),
+        FacetValue(facet: 'maker', value: 'North'),
+      ], const ItemKindInfo(id: 'broad', title: 'Broad', detail: ['maker'])),
+      ['2001', '1 h 40 min', 'North'],
+    );
+  });
+
+  testWidgets('the page shows the backdrop, title, facts, overview, chapters, parts and facets', (tester) async {
+    await showPage(tester);
+    expect(find.text('The whole'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('item-backdrop')),
+        matching: find.byKey(const ValueKey('art:w:backdrop')),
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('2001  ·  1 h 40 min'), findsOneWidget);
+    expect(find.byKey(const ValueKey('item-overview')), findsOneWidget);
+    expect(find.byKey(const ValueKey('item-play')), findsOneWidget);
+    expect(find.byKey(const ValueKey('chapter:0')), findsOneWidget);
+    expect(find.text('Opening'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Second part'), 200, scrollable: find.byType(Scrollable).first);
+    expect(find.text('First part'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('North'), 200, scrollable: find.byType(Scrollable).first);
+    expect(find.text(strings.from('nfo')), findsWidgets);
+  });
+
+  testWidgets('a run of chapters made an entry: first and last picked, named, posted, listed', (tester) async {
+    final api = await showPage(tester, size: const Size(800, 1280));
+    await tester.tap(find.byKey(const ValueKey('item-make-entry')));
+    await tester.pumpAndSettle();
+    final create = find.byKey(const ValueKey('entry-create'));
+    expect(tester.widget<FilledButton>(create).onPressed, isNull, reason: 'no name yet');
+    await tester.enterText(find.byKey(const ValueKey('entry-name')), 'Best bit');
+    await tester.tap(find.byKey(const ValueKey('entry-first')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('2. Middle').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('entry-last:1')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('3. End').last);
+    await tester.pumpAndSettle();
+    await tester.tap(create);
+    await tester.pumpAndSettle();
+
+    expect(api.asked, contains('make-part w Best bit 1 2'));
+    expect(find.text(strings.entryMade('Best bit')), findsOneWidget);
+    expect(api.asked.where((a) => a == 'parts w'), hasLength(2), reason: 'the parts are read again');
+  });
+
+  testWidgets('making an entry without the right says so', (tester) async {
+    final api = await showPage(tester);
+    api.refuseParts = 403;
+    await tester.tap(find.byKey(const ValueKey('item-make-entry')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('entry-name')), 'Mine');
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('entry-create')));
+    await tester.pumpAndSettle();
+    expect(find.text(strings.notAllowed), findsOneWidget);
+  });
+
+  testWidgets('an item with no chapters offers no entry and no strip', (tester) async {
+    final api = FakeApi(items: [fakeItem('x', 'tall')]);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ItemPage(item: api.itemList.single, api: api, registry: TargetRegistry.standard(), catalog: fakeCatalog),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('item-make-entry')), findsNothing);
+    expect(find.byKey(const ValueKey('chapter:0')), findsNothing);
+    expect(find.byKey(const ValueKey('kind-tile:x')), findsWidgets, reason: 'no pictures: the tinted face');
+  });
+}

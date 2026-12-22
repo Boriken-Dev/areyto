@@ -6,6 +6,7 @@ import 'api/api.dart';
 import 'api/http_api.dart';
 import 'api/models.dart';
 import 'layout_store.dart';
+import 'player/player_page.dart';
 import 'sections/home.dart';
 import 'sections/item.dart';
 import 'sections/library.dart';
@@ -160,7 +161,15 @@ class _CatalogHomeState extends State<CatalogHome> {
 
   Future<void> _open(Item item) => Navigator.of(context).push(
     MaterialPageRoute<void>(
-      builder: (_) => ItemPage(item: item, api: widget.api, registry: widget.registry, catalog: _catalog),
+      builder: (_) =>
+          ItemPage(item: item, api: widget.api, registry: widget.registry, catalog: _catalog, onSearch: _search),
+    ),
+  );
+
+  Future<void> _play(Item item) => Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      fullscreenDialog: true,
+      builder: (_) => PlayerPage(item: item, api: widget.api, registry: widget.registry),
     ),
   );
 
@@ -207,7 +216,7 @@ class _CatalogHomeState extends State<CatalogHome> {
                 libraries: _libraries,
                 types: _types,
                 onOpen: _open,
-                onPlay: _open,
+                onPlay: _play,
               )
             : const SizedBox(),
       ),
