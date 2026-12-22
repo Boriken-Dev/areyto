@@ -14,7 +14,7 @@ use guatiao::{List, Map, ToValue};
 use super::read_all;
 use crate::facets::{FacetDef, FacetValue, Selector, Sensitivity};
 use crate::kinds::content_type::{
-    ContentTypeInfo, ItemKindInfo, Probe, Probed, Recognition, SelectorDef,
+    ContentTypeInfo, ItemKindInfo, Probe, Probed, Recognition, SelectorDef, Unit, UnitAsk,
 };
 use crate::kinds::converter::{ConverterInfo, Cost, Edge};
 use crate::kinds::enricher::{EnricherInfo, Enrichment, FrameList, FrameSpec, Job};
@@ -200,6 +200,7 @@ impl ContentType for MockContentType {
             ],
             formats: vec![formats::MOCK.to_string()],
             name_hints: vec!["*.mock".to_string()],
+            unit_formats: vec![formats::MOCK.to_string()],
             ..ContentTypeInfo::default()
         })
     }
@@ -274,6 +275,31 @@ impl ContentType for MockContentType {
         crate::selector::normalise(&selector)
     }
 
+    /// Unit `n` of a mock book is a one-pixel PNG for each line of its bytes; a mock still is one such unit.
+    fn unit(
+        &self,
+        item_kind: String,
+        stream: &mut dyn ByteStream,
+        ask: UnitAsk,
+    ) -> Result<Unit, ProviderError> {
+        let bytes = read_all(stream)?;
+        let count = match item_kind.as_str() {
+            "mockbook" => bytes.split(|b| *b == b'\n').count(),
+            "mockstill" => 1,
+            other => return Err(error::unsupported(&format!("a {other} has no units"))),
+        };
+        if ask.path.is_some() || ask.index as usize >= count {
+            return Err(error::not_found(&format!("unit {} of {count}", ask.index)));
+        }
+        Ok(Unit {
+            format: formats::PNG.to_string(),
+            bytes: ONE_PIXEL_PNG.to_vec().into(),
+            path: None,
+            width: Some(1),
+            height: Some(1),
+        })
+    }
+
     fn probe(&self, stream: &mut dyn ByteStream) -> Result<Probed, ProviderError> {
         let bytes = read_all(stream)?;
         let mut facts = Map::new();
@@ -287,6 +313,15 @@ impl ContentType for MockContentType {
         })
     }
 }
+
+/// A PNG of one pixel.
+const ONE_PIXEL_PNG: [u8; 67] = [
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+    0x89, 0x00, 0x00, 0x00, 0x0a, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00,
+    0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae,
+    0x42, 0x60, 0x82,
+];
 
 /// A value of `v`, as an error the slot can answer.
 fn value<T: ToValue>(v: &T) -> Result<guatiao::Value, ProviderError> {

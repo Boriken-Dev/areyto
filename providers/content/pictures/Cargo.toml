@@ -11,7 +11,7 @@ exclude = [".*", "*.local.*"]
 
 [dependencies]
 areyto-api = { workspace = true }
-areyto-kit = { workspace = true, features = ["thumbnail"] }
+areyto-kit = { workspace = true, features = ["pictures", "thumbnail"] }
 kamadak-exif = { workspace = true }
 
 [dev-dependencies]

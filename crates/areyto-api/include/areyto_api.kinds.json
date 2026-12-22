@@ -2,7 +2,7 @@
   "kinds": [
     {
       "name": "areyto_content_type",
-      "floor_hash": 479291988,
+      "floor_hash": 4142436114,
       "object": false,
       "doc": "What an item is.",
       "slots": [
@@ -106,6 +106,33 @@
             "type": "value"
           },
           "doc": "`selector`, checked as a slice of an item of `item_kind` and answered in its plain form, before a part is made\nwith it. A type checks every kind its item kind declares; the core's kinds through\n[`crate::selector::normalise`]."
+        },
+        {
+          "name": "unit",
+          "required": false,
+          "fallible": true,
+          "args": [
+            {
+              "name": "item_kind",
+              "type": "value",
+              "pass": "borrowed"
+            },
+            {
+              "name": "stream",
+              "type": "object",
+              "kind": "areyto_byte_stream",
+              "pass": "lent"
+            },
+            {
+              "name": "ask",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "One unit of an item of `item_kind`, or one member of a reflowable publication, as `ask` says: a page as a\npicture (its own bytes when it is in a format `ask.takes` names and no `edge` is asked, else fitted to `edge`\nin one of those formats), a section as its document. A type that cannot answer one says why with\n`unsupported`."
         },
         {
           "name": "select",

@@ -58,6 +58,7 @@ mod personal;
 mod records;
 mod sessions;
 mod sign_in;
+mod units;
 mod views;
 
 pub use artwork::{DEFAULT_EDGE, EDGES, KEPT_FOR, edge};
@@ -124,6 +125,7 @@ pub fn router_with_site(node: Shared, site: Option<std::path::PathBuf>) -> Route
         .merge(certificates::routes())
         .route_layer(axum::middleware::from_fn(crate::negotiate::acceptable))
         .route("/api/v1/items/{id}/stream", get(stream))
+        .merge(units::routes())
         .route("/api/v1/tiles/{set}/{z}/{x}/{y}", get(tile))
         .route("/api/v1/items/{id}/artwork/{role}", get(artwork::artwork))
         .route("/api/v1/events", get(events))
@@ -178,10 +180,11 @@ async fn site_or_no_route(
 }
 
 /// What a page of the site may load: only the node's own files and API. Flutter's CanvasKit compiles WebAssembly
-/// and the engine sets inline styles; a font Flutter would fetch from Google's CDN is refused.
+/// and the engine sets inline styles; a font Flutter would fetch from Google's CDN is refused. A player plays the
+/// node's streams and the buffers it fills; a reader frames a book's sections, served under [`units::POLICY`].
 const SITE_POLICY: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; \
     style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; \
-    worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+    media-src 'self' blob:; frame-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
 
 /// Every answer: no sniffing, no referrer (a stream URL carries a ticket), not cached unless the
 /// route says so.
@@ -1023,6 +1026,33 @@ fn range(headers: &HeaderMap, size: u64) -> Result<Option<(u64, u64)>, ()> {
     Ok(Some((start, end)))
 }
 
+/// Whether a request may read `id`'s bytes: by the ticket it carries for that item, else by its person's
+/// `stream` right, whose token is a bearer or the sign-in cookie: a player, an `<img>` or a frame sends no header.
+async fn may_read(
+    node: &Shared,
+    id: &str,
+    ticket: Option<&str>,
+    asked: Result<Asked, ApiError>,
+) -> Result<(), ApiError> {
+    match ticket {
+        Some(ticket) => {
+            let (node, ticket, id) = (Arc::clone(node), ticket.to_string(), id.to_string());
+            blocking(move || {
+                node.check_ticket(&ticket, &id)
+                    .map(drop)
+                    .ok_or(ApiError::Unauthorized)
+            })
+            .await
+        }
+        None => {
+            let (node, asked) = (Arc::clone(node), asked?);
+            blocking(move || person_of(&node, &asked))
+                .await?
+                .needs(rights::STREAM)
+        }
+    }
+}
+
 async fn stream(
     State(node): State<Shared>,
     Path(id): Path<String>,
@@ -1032,23 +1062,7 @@ async fn stream(
 ) -> Answer {
     let Params(param) = param?;
     let id = item_id(&id)?;
-    match param.ticket.as_deref() {
-        Some(ticket) => {
-            let (node, ticket, id) = (Arc::clone(&node), ticket.to_string(), id.clone());
-            blocking(move || {
-                node.check_ticket(&ticket, &id)
-                    .map(drop)
-                    .ok_or(ApiError::Unauthorized)
-            })
-            .await?;
-        }
-        None => {
-            let (node, asked) = (Arc::clone(&node), asked?);
-            blocking(move || person_of(&node, &asked))
-                .await?
-                .needs(rights::STREAM)?;
-        }
-    }
+    may_read(&node, &id, param.ticket.as_deref(), asked).await?;
     let opened = blocking({
         let node = Arc::clone(&node);
         let id = id.clone();

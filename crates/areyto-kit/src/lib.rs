@@ -16,6 +16,8 @@
 //!   when its SHA-256 and size are the pinned ones.
 //! - `thumbnail` (feature `thumbnail`): a picture fitted to an edge, for a type's thumbnails and the
 //!   server's artwork.
+//! - `picture` (feature `pictures`): a picture fitted to a size and written in a format the
+//!   caller draws, for a content type's `unit`.
 //!
 //! A provider depends on this crate and on `areyto-api`, never on the core.
 
@@ -28,6 +30,8 @@ pub mod cue;
 pub mod dates;
 #[cfg(feature = "fetch")]
 pub mod fetch;
+#[cfg(feature = "pictures")]
+pub mod picture;
 #[cfg(feature = "thumbnail")]
 pub mod thumbnail;
 

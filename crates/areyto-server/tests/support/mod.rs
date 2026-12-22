@@ -300,8 +300,11 @@ impl Lab {
         node.set_artwork_dir(&state.0.join("artwork"));
         let node = Arc::new(node);
         let server = Running::start(Arc::clone(&node), "127.0.0.1:0").expect("a server");
+        // A redirect is answered as it is, so a test reads where it points.
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .http_status_as_error(false)
+            .max_redirects(0)
+            .max_redirects_will_error(false)
             .build()
             .into();
         Lab {

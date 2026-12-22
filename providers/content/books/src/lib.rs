@@ -21,7 +21,7 @@ use areyto_api::facets::{FacetDef, Selector, id};
 use areyto_api::guatiao::library::ProviderError;
 use areyto_api::guatiao::{FromValue, List, Map, Provider, Schema, ToValue, Value};
 use areyto_api::kinds::content_type::{
-    ContentTypeInfo, ItemKindInfo, Probe, Probed, Recognition, SelectorDef,
+    ContentTypeInfo, ItemKindInfo, Probe, Probed, Recognition, SelectorDef, Unit, UnitAsk,
 };
 use areyto_api::kinds::metadata::{Candidate, MetadataInfo};
 use areyto_api::models::{
@@ -33,6 +33,93 @@ use areyto_api::{ByteStream, ContentType, Metadata, SourceAccess, error, formats
 use areyto_kit::{KeyReader, Reader, dates, from_io, thumbnail};
 
 pub use archive::MAX_ENTRY;
+
+/// The most bytes a page or a member of a publication may have to be answered.
+pub const MAX_MEMBER: u64 = 64 * 1024 * 1024;
+
+/// The longest member path asked for, in bytes.
+pub const MAX_PATH: usize = 1024;
+
+/// Media types never answered as a member: a section's script would run in the reader.
+const SCRIPTS: [&str; 4] = [
+    "application/javascript",
+    "text/javascript",
+    "application/ecmascript",
+    "text/ecmascript",
+];
+
+/// Whether `path` is a member path as an archive names one: relative, `/`-separated, no step out of the
+/// publication, not empty and at most [`MAX_PATH`] bytes.
+pub fn plain_path(path: &str) -> bool {
+    !path.is_empty()
+        && path.len() <= MAX_PATH
+        && !path.starts_with('/')
+        && !path.contains('\\')
+        && !path.contains('\0')
+        && path
+            .split('/')
+            .all(|step| !step.is_empty() && step != "." && step != "..")
+}
+
+/// Unit `ask.index` of a comic: its page in reading order, as [`areyto_kit::picture::fit`] answers it.
+fn comic_page<R: Read + Seek>(
+    zip: &mut archive::Archive<R>,
+    ask: &UnitAsk,
+) -> Result<Unit, ProviderError> {
+    if ask.path.is_some() {
+        return Err(error::bad_value(
+            "a comic's units are pages by number, not members by path",
+        ));
+    }
+    let pages = reading_order(zip.names());
+    let name = pages
+        .get(ask.index as usize)
+        .ok_or_else(|| error::not_found(&format!("page {} of {}", ask.index, pages.len())))?;
+    let bytes = zip.bytes(name, MAX_MEMBER)?;
+    areyto_kit::picture::fit(&bytes, ask.edge, &ask.takes)
+}
+
+/// Section `ask.index` of an EPUB, or the member `ask.path` its manifest lists, as it is.
+fn epub_member<R: Read + Seek>(
+    zip: &mut archive::Archive<R>,
+    book: &epub::Epub,
+    ask: &UnitAsk,
+) -> Result<Unit, ProviderError> {
+    let path = match &ask.path {
+        Some(path) => {
+            if !plain_path(path) {
+                return Err(error::bad_value(
+                    "a member path is relative, without '..', and at most 1024 bytes",
+                ));
+            }
+            path.clone()
+        }
+        None => book.spine.get(ask.index as usize).cloned().ok_or_else(|| {
+            error::not_found(&format!("section {} of {}", ask.index, book.spine.len()))
+        })?,
+    };
+    let (_, media) = book
+        .manifest
+        .iter()
+        .find(|(member, _)| *member == path)
+        .ok_or_else(|| error::not_found("no such member in the publication's manifest"))?;
+    let media = if media.is_empty() {
+        "application/octet-stream"
+    } else {
+        media.as_str()
+    };
+    if SCRIPTS.iter().any(|s| formats::matches(s, media)) {
+        return Err(error::refused("a script is never answered"));
+    }
+    let bytes = zip.bytes(&path, MAX_MEMBER)?;
+    Ok(Unit {
+        format: media.to_string(),
+        bytes: bytes.into(),
+        path: Some(path),
+        width: None,
+        height: None,
+    })
+}
 pub use comic::{PAGE_EXTENSIONS, reading_order};
 
 /// The content type's id.
@@ -751,6 +838,7 @@ impl ContentType for Books {
                 .to_vec(),
             records: vec![BookFile::declaration()?],
             // Raised whenever recognising or probing reads a file differently, so the next scan reads its files again.
+            unit_formats: [formats::EPUB, formats::CBZ].map(String::from).to_vec(),
             reader_version: Some(3),
             thumbnails: true,
             ..ContentTypeInfo::default()
@@ -799,6 +887,32 @@ impl ContentType for Books {
             times: published(&book, &source).into_iter().collect(),
             facets: Vec::new(),
         })
+    }
+
+    fn unit(
+        &self,
+        item_kind: String,
+        stream: &mut dyn ByteStream,
+        ask: UnitAsk,
+    ) -> Result<Unit, ProviderError> {
+        let _ = item_kind;
+        let mut reader = Reader::new(stream);
+        let mut head = [0; 8];
+        let got = reader.read(&mut head).map_err(|e| from_io(&e))?;
+        reader.seek(SeekFrom::Start(0)).map_err(|e| from_io(&e))?;
+        if head[..got].starts_with(b"%PDF-") {
+            return Err(error::unsupported("a PDF's pages are not drawn yet"));
+        }
+        if head[..got].starts_with(b"Rar!") {
+            return Err(error::unsupported("a RAR comic archive is not opened yet"));
+        }
+        let mut zip = archive::Archive::open(reader)?;
+        if zip.find("META-INF/container.xml").is_some() {
+            let book = epub::read(&mut zip)?;
+            epub_member(&mut zip, &book, &ask)
+        } else {
+            comic_page(&mut zip, &ask)
+        }
     }
 
     fn check_selector(

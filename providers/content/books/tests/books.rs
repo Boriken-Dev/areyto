@@ -6,7 +6,7 @@ use alloc::sync::Arc;
 use std::io::{Cursor, Write};
 
 use areyto_api::guatiao::{Bytes, FromValue, Status};
-use areyto_api::kinds::content_type::{Probe, Probed};
+use areyto_api::kinds::content_type::{Probe, Probed, UnitAsk};
 use areyto_api::models::{ItemRef, Record};
 use areyto_api::names;
 use areyto_api::shape::Shape;
@@ -776,6 +776,16 @@ fn a_scanned_comic_s_row_reads_back_from_its_table_each_value_kept_once() {
     );
 }
 
+/// A picture of `width` by `height` pixels in `format`, each pixel's red its column.
+fn picture(width: u32, height: u32, format: image::ImageFormat) -> Vec<u8> {
+    let pixels = image::RgbImage::from_fn(width, height, |x, _| image::Rgb([x as u8, 0, 0]));
+    let mut out = Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgb8(pixels)
+        .write_to(&mut out, format)
+        .expect("a picture");
+    out.into_inner()
+}
+
 /// A ZIP of `(name, bytes)` entries; the first is stored, as an EPUB's `mimetype` must be.
 fn zip_bytes(entries: &[(&str, &[u8])]) -> Vec<u8> {
     let mut w = ZipWriter::new(Cursor::new(Vec::new()));
@@ -882,5 +892,159 @@ fn a_pdf_and_a_rar_have_no_thumbnail() {
             .thumbnail(&mut MockStream::new(bytes.to_vec()), 60)
             .expect_err("not drawn");
         assert_eq!(refused.status, Status::GUATIAO_ERR_UNSUPPORTED);
+    }
+}
+
+/// Three pages stored out of order, each as wide as its number times ten: `p10` a BMP, the others PNGs.
+fn picture_comic() -> Vec<u8> {
+    let p2 = picture(20, 40, image::ImageFormat::Png);
+    let p10 = picture(100, 40, image::ImageFormat::Bmp);
+    let p1 = picture(10, 40, image::ImageFormat::Png);
+    zip_bytes(&[("p2.png", &p2), ("p10.bmp", &p10), ("p1.png", &p1)])
+}
+
+fn ask(index: u32, edge: Option<u32>, takes: &[&str]) -> UnitAsk {
+    UnitAsk {
+        index,
+        edge,
+        takes: takes.iter().map(|t| t.to_string()).collect(),
+        ..UnitAsk::default()
+    }
+}
+
+fn size_of(bytes: &[u8]) -> (u32, u32) {
+    let picture = image::load_from_memory(bytes).expect("a picture");
+    (picture.width(), picture.height())
+}
+
+#[test]
+fn a_comic_s_unit_is_its_page_in_reading_order_as_it_is_or_fitted() {
+    let bytes = picture_comic();
+    let drawn = ["image/jpeg", "image/png", "image/webp"];
+    let unit = |n: u32, edge: Option<u32>, takes: &[&str]| {
+        Books.unit(
+            kind::COMIC.to_string(),
+            &mut MockStream::new(bytes.clone()),
+            ask(n, edge, takes),
+        )
+    };
+    let first = unit(0, None, &drawn).expect("page 0");
+    assert_eq!(first.format, "image/png");
+    assert_eq!(
+        first.bytes.as_ref(),
+        &picture(10, 40, image::ImageFormat::Png)[..],
+        "a page the browser draws is answered as it is"
+    );
+    assert_eq!((first.width, first.height), (Some(10), Some(40)));
+    let second = unit(1, None, &drawn).expect("page 1");
+    assert_eq!(size_of(second.bytes.as_ref()), (20, 40), "p2 comes second");
+    // A BMP is not drawn by every browser: written in the first format asked that is written.
+    let third = unit(2, None, &["image/webp", "image/png"]).expect("page 2");
+    assert_eq!(third.format, "image/webp");
+    assert_eq!(size_of(third.bytes.as_ref()), (100, 40), "p10 comes last");
+    let fitted = unit(2, Some(50), &drawn).expect("page 2 fitted");
+    assert_eq!(fitted.format, "image/jpeg");
+    assert_eq!(size_of(fitted.bytes.as_ref()), (50, 20));
+    assert_eq!((fitted.width, fitted.height), (Some(50), Some(20)));
+    let small = unit(0, Some(4000), &["image/png"]).expect("never made larger");
+    assert_eq!(size_of(small.bytes.as_ref()), (10, 40));
+    let past = unit(3, None, &drawn).expect_err("three pages");
+    assert_eq!(past.status, Status::GUATIAO_ERR_NOT_FOUND, "{past}");
+    let none = unit(0, Some(10), &["image/avif"]).expect_err("nothing it writes");
+    assert_eq!(none.status, Status::GUATIAO_ERR_REFUSED, "{none}");
+}
+
+/// An EPUB whose section links a style and a picture, and whose manifest also lists a script.
+fn linked_epub() -> Vec<u8> {
+    let opf = r#"<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Linked</dc:title></metadata>
+  <manifest>
+    <item id="s1" href="Text/one.xhtml" media-type="application/xhtml+xml"/>
+    <item id="s2" href="Text/two%20b.xhtml" media-type="application/xhtml+xml"/>
+    <item id="css" href="Styles/book.css" media-type="text/css"/>
+    <item id="js" href="Scripts/run.js" media-type="application/javascript"/>
+  </manifest>
+  <spine><itemref idref="s2"/><itemref idref="s1"/></spine>
+</package>"#;
+    zip(&[
+        ("mimetype", "application/epub+zip"),
+        ("META-INF/container.xml", CONTAINER),
+        ("OEBPS/content.opf", opf),
+        (
+            "OEBPS/Text/one.xhtml",
+            r#"<html><head><link rel="stylesheet" href="../Styles/book.css"/><script src="../Scripts/run.js"></script></head><body>One</body></html>"#,
+        ),
+        ("OEBPS/Text/two b.xhtml", "<html><body>Two</body></html>"),
+        ("OEBPS/Styles/book.css", "body { margin: 1em }"),
+        ("OEBPS/Scripts/run.js", "alert(1)"),
+        ("OEBPS/secret.txt", "not listed"),
+    ])
+}
+
+#[test]
+fn an_epub_s_units_are_its_sections_and_members_its_manifest_s_alone() {
+    let bytes = linked_epub();
+    let unit = |ask: UnitAsk| {
+        Books.unit(
+            kind::BOOK.to_string(),
+            &mut MockStream::new(bytes.clone()),
+            ask,
+        )
+    };
+    let member = |path: &str| {
+        unit(UnitAsk {
+            path: Some(path.to_string()),
+            ..UnitAsk::default()
+        })
+    };
+    let first = unit(ask(0, None, &[])).expect("section 0");
+    assert_eq!(first.path.as_deref(), Some("OEBPS/Text/two b.xhtml"));
+    assert_eq!(first.format, "application/xhtml+xml");
+    assert_eq!(first.bytes.as_ref(), b"<html><body>Two</body></html>");
+    let second = unit(ask(1, None, &[])).expect("section 1");
+    assert_eq!(second.path.as_deref(), Some("OEBPS/Text/one.xhtml"));
+    let style = member("OEBPS/Styles/book.css").expect("a listed style");
+    assert_eq!(style.format, "text/css");
+    assert_eq!(style.bytes.as_ref(), b"body { margin: 1em }");
+    let script = member("OEBPS/Scripts/run.js").expect_err("a script");
+    assert_eq!(script.status, Status::GUATIAO_ERR_REFUSED, "{script}");
+    for (path, status) in [
+        ("OEBPS/secret.txt", Status::GUATIAO_ERR_NOT_FOUND),
+        ("META-INF/container.xml", Status::GUATIAO_ERR_NOT_FOUND),
+        (
+            "OEBPS/Text/../Styles/book.css",
+            Status::GUATIAO_ERR_BAD_VALUE,
+        ),
+        ("/OEBPS/Styles/book.css", Status::GUATIAO_ERR_BAD_VALUE),
+        ("OEBPS\\Styles\\book.css", Status::GUATIAO_ERR_BAD_VALUE),
+        ("OEBPS//Styles/book.css", Status::GUATIAO_ERR_BAD_VALUE),
+    ] {
+        let refused = member(path).expect_err(path);
+        assert_eq!(refused.status, status, "{path}: {refused}");
+    }
+    let long = format!("OEBPS/{}", "a".repeat(2000));
+    assert_eq!(
+        member(&long).expect_err("too long").status,
+        Status::GUATIAO_ERR_BAD_VALUE
+    );
+    let past = unit(ask(2, None, &[])).expect_err("two sections");
+    assert_eq!(past.status, Status::GUATIAO_ERR_NOT_FOUND);
+}
+
+#[test]
+fn a_pdf_s_or_a_rar_s_units_are_unsupported_saying_so() {
+    for (bytes, says) in [
+        (b"%PDF-1.7\n".to_vec(), "PDF"),
+        (b"Rar!\x1a\x07\x01\x00".to_vec(), "RAR"),
+    ] {
+        let refused = Books
+            .unit(
+                kind::BOOK.to_string(),
+                &mut MockStream::new(bytes),
+                ask(0, None, &[]),
+            )
+            .expect_err("not drawn");
+        assert_eq!(refused.status, Status::GUATIAO_ERR_UNSUPPORTED);
+        assert!(refused.to_string().contains(says), "{refused}");
     }
 }

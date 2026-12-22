@@ -25,6 +25,8 @@ pub struct Epub {
     pub series: Option<(String, Option<String>)>,
     /// Sections in reading order, as archive paths.
     pub spine: Vec<String>,
+    /// Every member the package document lists, as an archive path and its media type.
+    pub manifest: Vec<(String, String)>,
     /// `rtl` when the spine or the language says so.
     pub rtl: bool,
     /// Fixed layout (`rendition:layout` `pre-paginated`).
@@ -145,6 +147,13 @@ pub fn read<R: Read + Seek>(archive: &mut Archive<R>) -> Result<Epub, ProviderEr
             .and_then(|i| i.attr("href"))
             .map(|h| resolve(&opf_path, h))
     };
+    epub.manifest = manifest
+        .iter()
+        .filter_map(|i| {
+            let path = resolve(&opf_path, i.attr("href")?);
+            Some((path, i.attr("media-type").unwrap_or_default().to_string()))
+        })
+        .collect();
     let spine = package.child("spine").cloned().unwrap_or_default();
     // A section the manifest names but the archive lacks cannot be read.
     let held = archive.names();

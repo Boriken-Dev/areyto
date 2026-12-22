@@ -4,7 +4,7 @@ use std::io::{Read, Seek};
 
 use areyto_api::error;
 use areyto_api::guatiao::library::ProviderError;
-use areyto_kit::{from_io, thumbnail};
+use areyto_kit::from_io;
 use zip::ZipArchive;
 use zip::result::ZipError;
 
@@ -48,32 +48,28 @@ impl<R: Read + Seek> Archive<R> {
             .find(|n| n.eq_ignore_ascii_case(name))
     }
 
-    /// An entry as UTF-8 text; `refused` over `MAX_ENTRY` bytes.
-    pub fn text(&mut self, name: &str) -> Result<String, ProviderError> {
+    /// An entry's bytes; `refused` over `most` bytes.
+    pub fn bytes(&mut self, name: &str, most: u64) -> Result<Vec<u8>, ProviderError> {
         let entry = self.zip.by_name(name).map_err(zip_error)?;
-        if entry.size() > MAX_ENTRY {
-            return Err(error::refused("an archive entry larger than 4 MiB"));
+        let too_large = || error::refused(&format!("an archive entry larger than {most} bytes"));
+        if entry.size() > most {
+            return Err(too_large());
         }
         let mut bytes = Vec::new();
         entry
-            .take(MAX_ENTRY + 1)
+            .take(most + 1)
             .read_to_end(&mut bytes)
             .map_err(|e| from_io(&e))?;
-        if bytes.len() as u64 > MAX_ENTRY {
-            return Err(error::refused("an archive entry larger than 4 MiB"));
+        if bytes.len() as u64 > most {
+            return Err(too_large());
         }
-        String::from_utf8(bytes).map_err(|_| error::bad_value("an archive entry that is not UTF-8"))
+        Ok(bytes)
     }
 
-    /// An entry's bytes; `refused` over `max` bytes.
-    pub fn bytes(&mut self, name: &str, max: u64) -> Result<Vec<u8>, ProviderError> {
-        let entry = self.zip.by_name(name).map_err(zip_error)?;
-        if entry.size() > max {
-            return Err(error::refused(&format!(
-                "an archive entry larger than {max} bytes"
-            )));
-        }
-        thumbnail::read_capped(entry, max)
+    /// An entry as UTF-8 text; `refused` over `MAX_ENTRY` bytes.
+    pub fn text(&mut self, name: &str) -> Result<String, ProviderError> {
+        let bytes = self.bytes(name, MAX_ENTRY)?;
+        String::from_utf8(bytes).map_err(|_| error::bad_value("an archive entry that is not UTF-8"))
     }
 }
 

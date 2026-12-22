@@ -62,6 +62,8 @@ etherparse = { workspace = true }
 pmtiles = { workspace = true, features = ["write"] }
 simple-dns = { workspace = true }
 tungstenite = { workspace = true }
+# Comics and books made by the tests, with pictures for pages.
+zip = { workspace = true }
 # Every provider library, so Cargo builds each beside the tests that load it.
 areyto-content-audio-plugin = { path = "../../providers/content/audio/plugin" }
 areyto-content-books-plugin = { path = "../../providers/content/books/plugin" }

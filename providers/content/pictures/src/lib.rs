@@ -12,10 +12,14 @@
 
 pub mod shot;
 
+use std::io::Read as _;
+
 use areyto_api::facets::FacetDef;
 use areyto_api::guatiao::library::ProviderError;
 use areyto_api::guatiao::{FromValue, Map, Provider, Schema, ToValue, Value};
-use areyto_api::kinds::content_type::{ContentTypeInfo, ItemKindInfo, Probe, Probed, Recognition};
+use areyto_api::kinds::content_type::{
+    ContentTypeInfo, ItemKindInfo, Probe, Probed, Recognition, Unit, UnitAsk,
+};
 use areyto_api::kinds::metadata::{Candidate, MetadataInfo};
 use areyto_api::models::{
     GroupKey, IconRef, Image, ItemRecord, ItemRef, OwnRows, Record, RecordDecl,
@@ -121,6 +125,9 @@ pub mod format {
     /// GIF.
     pub const GIF: &str = "image/gif";
 }
+
+/// The most bytes a picture may have to be answered as a unit.
+pub const MAX_PICTURE: u64 = 256 * 1024 * 1024;
 
 /// Extensions of pictures, RAW formats included: what a stack groups by.
 pub const EXTENSIONS: &[&str] = &[
@@ -272,6 +279,10 @@ impl ContentType for Pictures {
             name_hints: EXTENSIONS.iter().map(|e| format!("*.{e}")).collect(),
             records: vec![Photo::declaration()?],
             // Raised whenever recognising or probing reads a file differently, so the next scan reads its files again.
+            // TIFF is left out: RAW formats built on it read as TIFF, and are not drawn.
+            unit_formats: [formats::JPEG, formats::PNG, format::WEBP, format::GIF]
+                .map(String::from)
+                .to_vec(),
             reader_version: Some(1),
             thumbnails: true,
             ..ContentTypeInfo::default()
@@ -340,6 +351,27 @@ impl ContentType for Pictures {
     /// do not, and answer `bad_value`.
     fn thumbnail(&self, stream: &mut dyn ByteStream, edge: u32) -> Result<Image, ProviderError> {
         thumbnail::fit_stream(stream, edge)
+    }
+
+    fn unit(
+        &self,
+        item_kind: String,
+        stream: &mut dyn ByteStream,
+        ask: UnitAsk,
+    ) -> Result<Unit, ProviderError> {
+        let _ = item_kind;
+        if ask.index != 0 || ask.path.is_some() {
+            return Err(error::not_found("a picture is one unit, unit 0"));
+        }
+        let mut bytes = Vec::new();
+        Reader::new(stream)
+            .take(MAX_PICTURE + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|e| areyto_kit::from_io(&e))?;
+        if bytes.len() as u64 > MAX_PICTURE {
+            return Err(error::refused("a picture larger than 256 MiB"));
+        }
+        areyto_kit::picture::fit(&bytes, ask.edge, &ask.takes)
     }
 }
 

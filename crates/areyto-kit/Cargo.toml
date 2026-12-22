@@ -16,6 +16,8 @@ capture = ["dep:pcap-parser"]
 fetch = ["dep:ureq", "dep:sha2"]
 # `thumbnail`: a picture decoded, fitted to an edge and encoded as JPEG or PNG.
 thumbnail = ["dep:image"]
+# `pictures`: pictures fitted to a size and written as JPEG, PNG or WebP.
+pictures = ["dep:image"]
 
 [dependencies]
 areyto-api = { workspace = true }

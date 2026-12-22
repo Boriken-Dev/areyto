@@ -75,7 +75,7 @@ fn every_kind_has_the_table_built_extensions_were_built_against() {
 }
 
 const PINNED: [(&str, bool, u32); 15] = [
-    ("areyto_content_type", false, 479291988),
+    ("areyto_content_type", false, 4142436114),
     ("areyto_metadata", false, 2567925309),
     ("areyto_source", false, 3956919109),
     ("areyto_vocabulary", false, 1364776248),

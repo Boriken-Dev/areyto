@@ -55,6 +55,22 @@ pub trait ContentType: Send + Sync {
         ))
     }
 
+    /// One unit of an item of `item_kind`, or one member of a reflowable publication, as `ask` says: a page as a
+    /// picture (its own bytes when it is in a format `ask.takes` names and no `edge` is asked, else fitted to `edge`
+    /// in one of those formats), a section as its document. A type that cannot answer one says why with
+    /// `unsupported`.
+    fn unit(
+        &self,
+        item_kind: String,
+        stream: &mut dyn ByteStream,
+        ask: UnitAsk,
+    ) -> Result<Unit, ProviderError> {
+        let _ = (item_kind, stream, ask);
+        Err(crate::error::unsupported(
+            "this content type answers no units",
+        ))
+    }
+
     /// The bytes of the slice `selector` makes of an item of `item_kind`, in the item's format (the part's format is the
     /// whole's), for a type that can
     /// cut its own format (a capture's frames that match a filter).
@@ -97,6 +113,10 @@ pub struct ContentTypeInfo {
     /// Its own tables, which `Probed::own` fills.
     #[map(default)]
     pub records: Vec<RecordDecl>,
+    /// The item formats whose units [`ContentType::unit`] answers, patterns allowed: a client is offered an item's
+    /// units only when its format is one of these.
+    #[map(default)]
+    pub unit_formats: Vec<String>,
     /// The version of how it recognises and probes, `None` being 0. Raising it makes the next scan read again every
     /// entry it covers (its name hints match, or it made the item), those it failed on or declined included.
     pub reader_version: Option<u32>,
@@ -219,4 +239,36 @@ pub struct Probed {
     /// Rows of its own tables, each declared in `ContentTypeInfo::records`.
     #[map(default)]
     pub own: Vec<OwnRows>,
+}
+
+/// What [`ContentType::unit`] is asked for.
+#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+pub struct UnitAsk {
+    /// The unit, from zero, in reading order; ignored when `path` is set.
+    #[map(default)]
+    pub index: u32,
+    /// A member of a reflowable publication by its path in the publication (a section, a style, a font, a picture),
+    /// answered only when the publication's own manifest lists it.
+    pub path: Option<String>,
+    /// The most pixels a picture may have on its longer side; `None` asks for it as it is.
+    pub edge: Option<u32>,
+    /// The picture formats the caller draws, best liked first: a page in one of them is answered as it is when no
+    /// `edge` is asked; a fitted picture is written in the first of them the type can write. Empty takes any.
+    #[map(default)]
+    pub takes: Vec<String>,
+}
+
+/// One unit or member of an item, as [`ContentType::unit`] answers it.
+#[derive(Debug, Clone, Default, PartialEq, ToValue, FromValue, Schema)]
+pub struct Unit {
+    /// Its format, a MIME type: `image/jpeg`, `application/xhtml+xml`, `text/css`.
+    pub format: String,
+    /// Its bytes.
+    pub bytes: Bytes,
+    /// The member of the publication it is, for a unit that is a document whose relative links name other members.
+    pub path: Option<String>,
+    /// A picture's width in pixels, when known.
+    pub width: Option<u32>,
+    /// A picture's height in pixels, when known.
+    pub height: Option<u32>,
 }
