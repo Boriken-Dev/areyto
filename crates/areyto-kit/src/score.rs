@@ -10,7 +10,8 @@
 //! | --- | --- |
 //! | the title or the original title, cleaned, is the name | 70 |
 //! | the name is the first words of the title or the original title | 35 |
-//! | both years known, one apart at most | +20 |
+//! | both years known, the same | +20 |
+//! | both years known, one apart | +15 |
 //! | both years known, further apart | -20 |
 //! | the year of the item unknown, and no other hit has the name exactly | +10 |
 //! | another hit scores the same | at most 60 |
@@ -30,8 +31,10 @@ pub struct Hit {
 pub const EXACT: i32 = 70;
 /// The name is the title's first words.
 pub const PREFIX: i32 = 35;
-/// The years agree, one apart at most.
+/// The years are the same.
 pub const YEAR: i32 = 20;
+/// The years are one apart: a title is often filed in the next, but one filed in its own year is likelier it.
+pub const NEAR: i32 = 15;
 /// The only hit of the name, when the item's year is unknown.
 pub const ONLY: i32 = 10;
 /// The most two equal hits score.
@@ -85,7 +88,8 @@ pub fn confidences(name: &str, year: Option<i32>, hits: &[Hit]) -> Vec<u8> {
                 return 0;
             }
             match (year, hit.year) {
-                (Some(a), Some(b)) if (a - b).abs() <= 1 => score += YEAR,
+                (Some(a), Some(b)) if a == b => score += YEAR,
+                (Some(a), Some(b)) if (a - b).abs() == 1 => score += NEAR,
                 (Some(_), Some(_)) => score -= YEAR,
                 (None, _) if score == EXACT && exact == 1 => score += ONLY,
                 _ => {}

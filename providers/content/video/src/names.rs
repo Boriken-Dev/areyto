@@ -81,6 +81,21 @@ fn title_and_year(stem: &str) -> Option<(String, i32)> {
     Some((title.trim().to_string(), year.parse().ok()?))
 }
 
+/// A stem without the tags in square brackets that end it: `Film (2010) [EXTENDED] [1080p,5.1]` is `Film (2010)`.
+/// Left whole when what is before them ends in a number after a dash (`Show - 12 (2010) [1080p]`), an episode's.
+fn untagged(stem: &str) -> &str {
+    let mut bare = stem.trim_end();
+    while let Some(open) = bare.strip_suffix(']').and_then(|b| b.rfind('[')) {
+        bare = bare[..open].trim_end();
+    }
+    let numbered = title_and_year(bare).is_some_and(|(title, _)| {
+        title
+            .rsplit_once(" - ")
+            .is_some_and(|(_, n)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    });
+    if numbered { stem } else { bare }
+}
+
 /// Whether a stem numbers an episode explicitly: `S01E02` or `1x02`.
 fn marks_episode(stem: &str) -> bool {
     let b = stem.as_bytes();
@@ -153,7 +168,7 @@ pub fn parse(path: &str) -> Name {
     };
     // A movie named the way media servers name one, whatever the title holds: `2049` is no episode.
     if !marks_episode(stem)
-        && let Some((title, year)) = title_and_year(bare)
+        && let Some((title, year)) = title_and_year(untagged(bare))
     {
         name.kind = kind::MOVIE;
         name.title = Some(title);

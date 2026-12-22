@@ -53,7 +53,14 @@ fn scoring_by_table() {
             name: "Alien",
             year: Some(1980),
             hits: vec![hit("Alien", None, Some(1979))],
-            expect: vec![90],
+            expect: vec![85],
+        },
+        Case {
+            what: "two of a name a year apart: the one of its own year",
+            name: "Heat",
+            year: Some(2006),
+            hits: vec![hit("Heat", None, Some(2006)), hit("Heat", None, Some(2007))],
+            expect: vec![90, 85],
         },
         Case {
             what: "a remake: same title, the year tells them apart",

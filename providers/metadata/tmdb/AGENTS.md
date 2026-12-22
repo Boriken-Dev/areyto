@@ -28,7 +28,7 @@ impl Tmdb {
 ```
 
 - `describe`: id `tmdb`, content type `video`, location `online`, `writes` false, `artwork` true, `sends_content`
-  true (a name and a year go to TMDB), `reader_version` 1, `pace` from the settings, `notices` `[NOTICE]` (level
+  true (a name and a year go to TMDB), `reader_version` 2, `pace` from the settings, `notices` `[NOTICE]` (level
   `info`, subject `tmdb`).
 - Requests: `GET` with `Authorization: Bearer <token>` to `address`; pictures from `images` with no key. `429`/`503`
   is `busy_for(Retry-After or 60)`.

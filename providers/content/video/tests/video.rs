@@ -446,6 +446,39 @@ fn the_first_disc_claims_the_others() {
 }
 
 #[test]
+fn tags_after_a_films_year_are_no_part_of_its_name() {
+    for (path, title, year) in [
+        (
+            "Heat - The Second Part (2015) [1080p,7.1].mkv",
+            "Heat - The Second Part",
+            2015,
+        ),
+        (
+            "Heat Part 2 (2011) [EXTENDED] [BD,1080p].mkv",
+            "Heat Part 2",
+            2011,
+        ),
+        ("Heat 2049 (2017)[2160p].mkv", "Heat 2049", 2017),
+        (
+            "Heat Episode IV - A New Heat (1977) [1080p].mkv",
+            "Heat Episode IV - A New Heat",
+            1977,
+        ),
+    ] {
+        let name = parse(path);
+        assert_eq!(name.kind, "movie", "{path}");
+        assert_eq!(name.title.as_deref(), Some(title), "{path}");
+        assert_eq!(name.year, Some(year), "{path}");
+    }
+    for path in [
+        "Show S01E02 (2010) [1080p].mkv",
+        "Show - 12 (2010) [1080p].mkv",
+    ] {
+        assert_eq!(parse(path).kind, "episode", "{path}");
+    }
+}
+
+#[test]
 fn what_came_with_a_film_is_neither_a_film_nor_an_episode() {
     for (path, title) in [
         ("Heat (1995)/Extras/Concert.mkv", "Concert"),
@@ -1022,7 +1055,7 @@ fn a_matroska_probe_names_each_track_s_codec_and_an_interlaced_picture() {
         detail_text(&tracks[2].detail, "tag").as_deref(),
         Some("WVC1")
     );
-    assert_eq!(Video.describe().unwrap().reader_version, Some(6));
+    assert_eq!(Video.describe().unwrap().reader_version, Some(7));
 }
 
 #[test]

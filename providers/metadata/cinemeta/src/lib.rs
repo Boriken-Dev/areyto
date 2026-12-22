@@ -402,7 +402,7 @@ impl Metadata for Cinemeta {
             artwork: true,
             // A film's or a series' name goes to it.
             sends_content: true,
-            reader_version: Some(1),
+            reader_version: Some(2),
             pace: Some(Pace {
                 per_second: self.inner.config.per_second.max(1),
                 at_once: self.inner.config.at_once.max(1),

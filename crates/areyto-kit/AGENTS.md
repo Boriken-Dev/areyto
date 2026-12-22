@@ -182,14 +182,14 @@ pub fn open(url: &str, bearer: Option<&str>) -> io::Result<impl Read + Send + 's
 
 ```rust
 pub struct Hit { pub title: String, pub original: Option<String>, pub year: Option<i32> }
-pub const EXACT: i32 = 70; pub const PREFIX: i32 = 35; pub const YEAR: i32 = 20;
+pub const EXACT: i32 = 70; pub const PREFIX: i32 = 35; pub const YEAR: i32 = 20;   pub const NEAR: i32 = 15;
 pub const ONLY: i32 = 10;  pub const TIED: i32 = 60;
 pub fn clean(title: &str) -> String;   // runs of non-alphanumerics → one space, trimmed, lowercase
 pub fn confidences(name: &str, year: Option<i32>, hits: &[Hit]) -> Vec<u8>;   // in the hits' order
 ```
 
 A title or original title equal to the name after `clean`: 70; the name its first words: 35; otherwise 0 and nothing
-more. Both years known: +20 within one, −20 further. No year known and the only exact hit: +10. Equal scores are
+more. Both years known: +20 the same, +15 one apart, −20 further. No year known and the only exact hit: +10. Equal scores are
 capped at 60. Clamped to 0..=100.
 
 ## `web` (feature `web`)

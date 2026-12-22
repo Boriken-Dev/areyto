@@ -28,7 +28,7 @@ impl TryFrom<CinemetaConfig> for Cinemeta;       // refused when `enabled` is fa
 - **On as loaded**: with no settings it asks the public service. A test that scans films must leave it out or point
   it at a server of its own.
 - `describe`: id `cinemeta`, content type `video`, location `online`, `writes` false, `artwork` true,
-  `sends_content` true (names of films and series), `reader_version` 1, `pace` from the settings, `notices` `[NOTICE]`.
+  `sends_content` true (names of films and series), `reader_version` 2, `pace` from the settings, `notices` `[NOTICE]`.
 - `find(item, at)` by `item.item_kind`:
   - `movie` / `series`: `ids.imdb` (`tt…`) → `/meta/{kind}/{id}.json` (100); unknown there, or without one, the title
     → `/catalog/{kind}/top/search={title}.json`, scored by `areyto_kit::score::confidences`, hits scoring 0 or with no

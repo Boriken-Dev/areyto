@@ -602,7 +602,7 @@ impl Metadata for Tmdb {
             artwork: true,
             // A film's or a series' name and year go to TMDB.
             sends_content: true,
-            reader_version: Some(1),
+            reader_version: Some(2),
             pace: Some(Pace {
                 per_second: self.inner.config.per_second.max(1),
                 at_once: self.inner.config.at_once.max(1),

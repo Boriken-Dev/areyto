@@ -106,7 +106,8 @@ A hit is scored by its title and year:
 | --- | --- |
 | the title or the original title, cleaned, is the name | 70 |
 | the name is the first words of the title or the original title | 35 |
-| both years known, one apart at most | +20 |
+| both years known, the same | +20 |
+| both years known, one apart | +15 |
 | both years known, further apart | −20 |
 | no year known, and the only hit with the name exactly | +10 |
 | another hit scores the same | at most 60 |
