@@ -42,14 +42,19 @@ public_url = "https://media.example.org"
 trusted_proxies = ["10.0.0.1"]             # addresses or networks
 client_address_header = "x-forwarded-for"  # the default
 certificate_header = "x-client-cert"       # none unless named
+certificate_verified = false               # the default: the proxy checks no authority
 ```
 
 - The headers of any other peer are ignored: its own address is the client's.
 - The client's address is the last one in the header that is no trusted proxy. When the header is missing, malformed, or
   names trusted proxies only, the address is unknown, and an unknown address is inside no network.
 - `certificate_header` carries the client's certificate chain as base64 DER, the client's certificate first, comma
-  separated: at most eight certificates and 16 KiB. **The proxy must delete the header from every request it receives**
-  before setting its own: whoever can send it through the proxy can present any certificate.
+  separated (HAProxy's `ssl_c_der,base64`, Traefik), or as PEM, plain or percent-encoded (nginx's
+  `$ssl_client_escaped_cert`): at most eight certificates and 16 KiB. **The proxy must delete the header from every
+  request it receives** before setting its own: whoever can send it through the proxy can present any certificate.
+- `certificate_verified` says the proxy checks the certificate against an authority, not only that the client holds its
+  key. A pinned certificate is judged by its fingerprint and needs nothing more; matching a certificate to an account by
+  a name in it (not offered yet) will need it, since without it anyone can mint a certificate with any name.
 
 For HAProxy, asking for a client certificate and accepting any, since the node judges them by their fingerprints:
 

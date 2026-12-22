@@ -23,7 +23,7 @@ use coqui_access_kit::{Devices, Throttle, ThrottleLimits};
 use coqui_access_signin::{RuleDef, SignInRules};
 
 use crate::access::Who;
-use crate::caller::Proxies;
+use crate::caller::{self, Proxies};
 use crate::config;
 
 /// How long a known device's mark lasts after the sign-in that made it: ninety days.
@@ -68,7 +68,7 @@ impl Default for Gate {
     /// No proxy trusted, the default rules and the default limits, counted in this process under no key.
     fn default() -> Gate {
         Gate {
-            proxies: Proxies::default(),
+            proxies: caller::nobody(),
             rules: compile(&default_rules()).unwrap_or_default(),
             limits: ThrottleLimits::DEFAULT,
             throttle: Throttle::new(ThrottleLimits::DEFAULT),
@@ -124,10 +124,11 @@ impl Gate {
     /// Why, naming the key.
     pub fn new(access: &config::Access) -> Result<Gate, String> {
         Ok(Gate {
-            proxies: Proxies::new(
+            proxies: caller::proxies(
                 &access.trusted_proxies,
                 access.client_address_header.as_deref(),
                 access.certificate_header.as_deref(),
+                access.certificate_verified,
             )?,
             rules: match &access.sign_in_rules {
                 Some(rules) => compile(rules)?,

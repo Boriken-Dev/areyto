@@ -523,6 +523,7 @@ dependencies = [
  "clap",
  "coqui-access",
  "coqui-access-acl",
+ "coqui-access-claims",
  "coqui-access-key",
  "coqui-access-kit",
  "coqui-access-ldap",

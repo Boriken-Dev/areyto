@@ -23,6 +23,7 @@ axum = { workspace = true }
 clap = { workspace = true }
 coqui-access = { workspace = true }
 coqui-access-acl = { workspace = true }
+coqui-access-claims = { workspace = true }
 coqui-access-key = { workspace = true }
 coqui-access-kit = { workspace = true, features = ["db"] }
 coqui-access-ldap = { workspace = true }

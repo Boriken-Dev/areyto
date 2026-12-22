@@ -70,8 +70,12 @@ pub struct Access {
     /// The header those proxies report the client's address in; `x-forwarded-for` when absent.
     pub client_address_header: Option<String>,
     /// The header those proxies forward the client's certificate in (base64 DER, comma separated, the client's
-    /// first), which they must remove from what clients send. Absent, nobody signs in with a certificate.
+    /// first; or PEM, plain or percent-encoded), which they must remove from what clients send. Absent, nobody signs
+    /// in with a certificate.
     pub certificate_header: Option<String>,
+    /// Whether those proxies check the certificate against an authority, not only that the client holds its key;
+    /// false when absent. A certificate matched by a name in it needs this; a pinned fingerprint does not.
+    pub certificate_verified: bool,
     /// Which methods sign in from where (`[[access.sign_in_rules]]`), tried in order; when absent, a password or a
     /// certificate from 10.0.0.0/8 and this machine, a certificate from anywhere else ([`crate::gate`]).
     pub sign_in_rules: Option<Vec<crate::gate::Rule>>,

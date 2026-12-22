@@ -6,7 +6,7 @@ inside the package and is self-contained. Development documentation lives with t
 <https://github.com/Boriken-Dev/areyto>.
 
 No features: the catalog's database is the one its location names. MSRV: Rust 1.100. Depends on `areyto-api`, `areyto-core`, `areyto-kit` (its `thumbnail`), Guatiao (with its loader),
-`guatiao-serde`, `guatiao-intake`, coqui-access (`coqui-access`, `-acl`, `-key`, `-kit`,
+`guatiao-serde`, `guatiao-intake`, coqui-access (`coqui-access`, `-acl`, `-claims`, `-key`, `-kit`,
 `-ldap`, `-mtls`, `-password`, `-signin`), coqui-peer-tls and tokio-rustls (the listener), coqui-net-acl, anycfg, axum 0.8,
 tokio, clap, serde (query strings), serde_json (JSON through guatiao-serde's bridge, the worker's client) and
 base64. No `unsafe`.
@@ -68,7 +68,8 @@ pub struct Tls { pub certificate: String, pub key: String }      // PEM files be
 pub struct Access { pub grants: Option<Vec<access::Grant>>,     // `[access]`; `[[access.grants]]` subject, rights
                     pub sign_in_s: Option<u64>,                  // how long a sign-in lasts; 12 h when absent
                     pub trusted_proxies: Vec<String>, pub client_address_header: Option<String>,
-                    pub certificate_header: Option<String>, pub sign_in_rules: Option<Vec<gate::Rule>>,
+                    pub certificate_header: Option<String>, pub certificate_verified: bool,
+                    pub sign_in_rules: Option<Vec<gate::Rule>>,
                     pub throttle: Throttle,
                     pub ldap: Option<Map> }   // coqui-access-ldap's settings, read by `directory::open`
 impl Access { pub fn sign_in_lasts(&self) -> Duration; }          // sign_in_s, else node::SIGN_IN_LASTS
@@ -124,7 +125,10 @@ pub fn default_state_dir() -> PathBuf;
 - `[server] tls`: HTTPS on `listen`, which then answers no plain HTTP. A key file others than its owner can open is
   refused on Unix (Windows modes are not checked); an error names `[server] tls` and the file. Read once, at the start.
 - `[access] trusted_proxies` (addresses, networks; everyone is refused), `client_address_header` (`x-forwarded-for`),
-  `certificate_header` (none: nobody signs in with a certificate; the proxy must delete it from what clients send).
+  `certificate_header` (none: nobody signs in with a certificate; the proxy must delete it from what clients send),
+  `certificate_verified` (false: whether the proxy checks the certificate against an authority; a certificate matched
+  by a name in it needs it, a pinned fingerprint does not). They are coqui-access-claims' `ProxyTrust` (`trusted`,
+  `address_header`, `certificate_header`, `certificate_verified`) under areyto's names, and a refusal names areyto's.
 - `[[access.sign_in_rules]]`: `allow` (`password`, `certificate`, each alone), `networks`, `subjects`, `purposes`; see
   `gate`. `[access.throttle]`: coqui-access-kit's `ThrottleLimits`, every key optional and taking the kit's default
   (`window_s` 900, `per_account` 5, `per_address` 10, `per_network` 50, `per_account_all` 100, `per_device` 5,
@@ -178,15 +182,13 @@ pub mod tls { pub struct Tls; impl Tls { pub fn read(certificate: &Path, key: &P
               pub const HANDSHAKE: Duration /* 10 s */; pub const HANDSHAKES: usize /* 512 at once */; }
 pub mod caller {
     pub struct Peer(pub SocketAddr);                      // the TCP peer, as `ConnectInfo`
-    pub struct Proxies;                                   // Default: none trusted
-    impl Proxies { pub fn new(trusted: &[String], address_header: Option<&str>, certificate_header: Option<&str>)
-                       -> Result<Proxies, String>;
-                   pub fn caller(&self, peer: Option<IpAddr>, headers: &HeaderMap) -> Caller;
-                   pub fn forwards_certificates(&self) -> bool; }
+    pub use coqui_access_claims::forwarded::{Forwarded, Presented, Proxies};
+    pub fn proxies(trusted: &[String], address_header: Option<&str>, certificate_header: Option<&str>,
+                   certificate_verified: bool) -> Result<Proxies, String>;
+    pub fn nobody() -> Proxies;                           // trusting no peer
+    pub fn caller(proxies: &Proxies, peer: Option<IpAddr>, headers: &HeaderMap) -> Caller;
     pub struct Caller { pub address: Option<IpAddr>, pub certificate: Forwarded }   // an extractor
-    pub enum Forwarded { Absent, Unreadable, Certificate(Box<Presented>) }
-    pub struct Presented { pub chain: Vec<Vec<u8>>, pub leaf: CertificateFields }   // fingerprint(), expired(now)
-    pub const ADDRESS_HEADER: &str; pub const MAX_CHAIN: usize /* 8 */; pub const MAX_HEADER: usize /* 16 KiB */;
+    pub const ADDRESS_HEADER: &str;                       // "x-forwarded-for"
 }
 pub mod gate {
     pub const INSIDE: [&str; 3] = ["10.0.0.0/8", "127.0.0.0/8", "::1"];   pub const METHODS: [&str; 2];
@@ -208,9 +210,13 @@ pub mod directory { pub const PASSWORD_FILE: &str;   // "bind_password_file"
                         -> Result<LdapAccounts, String>; }   // `[access.ldap]`; asks the directory nothing
 ```
 
-- A peer that is no trusted proxy is the client, its headers ignored. Behind one, the client is the last hop that is no
-  trusted proxy; a list missing, malformed or all proxies is an unknown address (`None`), which is in no network. The
-  chain is `Unreadable` past the bounds, when any certificate in it does not parse, or when the header came twice.
+- The headers are read by coqui-access-claims' `forwarded`, each value as its bytes. A peer that is no trusted proxy is
+  the client, its headers ignored. Behind one, the client is the last hop that is no trusted proxy; a list missing,
+  malformed or all proxies is an unknown address (`None`), which is in no network. The certificate header holds base64
+  DER (comma separated, the client's first) or PEM, plain, folded or percent-encoded (nginx's
+  `$ssl_client_escaped_cert`), told apart by its content; the chain is `Unreadable` past eight certificates or 16 KiB,
+  when any certificate in it does not parse, or when the header came twice. `Presented::verified` is
+  `certificate_verified`.
 - Rules without `[[access.sign_in_rules]]`: inside `INSIDE` a password or a certificate, elsewhere a certificate, and
   `enrol` with a password inside. The first rule that applies decides; none is nobody. `certificate` is never offered or
   allowed while no proxy forwards one.

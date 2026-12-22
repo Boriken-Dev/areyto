@@ -568,6 +568,7 @@ fn presented(identity: &Identity) -> Presented {
     Presented {
         leaf: CertificateFields::parse(&der).expect("a certificate"),
         chain: vec![der],
+        verified: false,
     }
 }
 

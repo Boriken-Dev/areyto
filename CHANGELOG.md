@@ -357,6 +357,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   untouched (`Access::end_sign_ins`, which a password change will call too). Removing an account removes its
   generation, and one made again starts at a random one. Tokens made by an earlier build are refused: everyone signs in
   once more. `Node::sign_in` takes the generation and `Node::set_gate` keys the gate and answers a `Result`.
+- **Breaking:** the proxy's headers are read by coqui-access-claims' `forwarded`: `caller::Proxies` is that crate's
+  (built by `caller::proxies`, read by `caller::caller`), and `Forwarded` and `Presented` are its own, `Presented`
+  gaining `verified`; `MAX_CHAIN` and `MAX_HEADER` are gone (the bounds stay eight certificates and 16 KiB).
+  `certificate_header` also takes PEM, plain or percent-encoded (nginx's `$ssl_client_escaped_cert`). New
+  `[access] certificate_verified` (false): whether the proxy checks the certificate against an authority, which a match
+  by a name in it will need. The keys and their refusals keep areyto's names.
 - The content type kind's table changed (`unit`, `unit_formats`): every content type extension is built again.
 - `areyto-content-video`'s and `areyto-content-audio`'s `reader_version` is 4: the next scan reads their files
   again, for the codecs.
