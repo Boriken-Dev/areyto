@@ -39,6 +39,10 @@ pub struct Node {
     /// The converters it runs, by id.
     #[map(default)]
     pub converters: Vec<String>,
+    /// The services it asks for metadata lookups, by metadata provider id. A node claiming with services claims
+    /// lookups of those services only, and one claiming without any claims no lookup.
+    #[map(default)]
+    pub services: Vec<String>,
     /// When it last checked in, milliseconds since the Unix epoch.
     pub seen: Option<i64>,
 }
@@ -58,6 +62,8 @@ pub struct Needs {
     pub network: Option<String>,
     /// The converter it runs.
     pub converter: Option<String>,
+    /// The metadata provider a lookup asks: only a node claiming for it runs the job.
+    pub service: Option<String>,
 }
 
 /// Whether `device` (`gpu:1`) is `wanted` (`gpu` or `gpu:1`).
@@ -87,11 +93,16 @@ impl Node {
                     .iter()
                     .any(|i| i.networks.iter().any(|n| n == w))
         });
+        let service = match &needs.service {
+            Some(wanted) => self.services.iter().any(|s| s == wanted),
+            None => self.services.is_empty(),
+        };
         device
             && interface
             && network
             && named(&self.sources, &needs.source)
             && named(&self.converters, &needs.converter)
+            && service
     }
 }
 

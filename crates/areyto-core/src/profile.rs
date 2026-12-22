@@ -41,6 +41,7 @@ impl Default for MetadataProfile {
                 names::location::SIDECAR,
                 names::location::XATTR,
                 names::location::EMBEDDED,
+                names::location::REMOTE,
                 names::location::ONLINE,
             ]
             .map(str::to_string)

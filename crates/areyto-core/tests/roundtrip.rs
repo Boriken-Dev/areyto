@@ -87,6 +87,7 @@ fn item_ref() -> ItemRef {
         key: Some("s".to_string()),
         content_type: Some("mock".to_string()),
         item_kind: Some("mockseries".to_string()),
+        ..ItemRef::default()
     }
 }
 
@@ -156,6 +157,7 @@ fn full_icon() -> IconRef {
             key: "cover.jpg".to_string(),
             url: Some("https://example.com/c.jpg?a=1&b=2".to_string()),
             provider: Some("sidecar".to_string()),
+            edge: None,
         }),
         svg: Some("<svg xmlns=\"http://www.w3.org/2000/svg\"/>".to_string()),
     }
@@ -305,6 +307,7 @@ fn full_record() -> Record {
                 key: "poster.jpg".to_string(),
                 url: Some("https://example.com/p.jpg".to_string()),
                 provider: Some("online".to_string()),
+                edge: None,
             },
             ArtRef::default(),
         ],
@@ -320,6 +323,7 @@ fn full_needs() -> Needs {
         interface: Some("eth0".to_string()),
         network: Some("10.0.0.0/8".to_string()),
         converter: Some("pcap-to-text".to_string()),
+        service: Some("tmdb".to_string()),
     }
 }
 
@@ -338,6 +342,7 @@ fn full_job(item: &str, job_state: &str) -> Job {
         requires: vec!["enricher:faces".to_string(), "hash".to_string()],
         node: Some("node-a".to_string()),
         lease_until: Some(1_766_000_000_123),
+        not_before: Some(1_766_000_000_456),
     }
 }
 
@@ -373,6 +378,7 @@ fn full_node(id: &str) -> Node {
         networks: vec!["192.168.0.0/16".to_string()],
         converters: vec!["pcap-to-text".to_string()],
         seen: Some(5),
+        services: vec!["tmdb".to_string(), "emby".to_string()],
     }
 }
 
@@ -656,6 +662,20 @@ fn links_keep_every_field_one_per_provider() {
         chosen_by: PERSON.to_string(),
         locked: true,
         state: link_state::PENDING.to_string(),
+        version: Some(u32::MAX),
+        candidates: vec![areyto_api::kinds::metadata::Candidate {
+            key: AWKWARD.to_string(),
+            title: AWKWARD.to_string(),
+            year: Some(-1),
+            confidence: 7,
+            artwork: vec![ArtRef {
+                kind: names::art::STILL.to_string(),
+                key: AWKWARD.to_string(),
+                edge: Some(320),
+                ..ArtRef::default()
+            }],
+            ..areyto_api::kinds::metadata::Candidate::default()
+        }],
     };
     let empty = MetaLink {
         item: "a".to_string(),

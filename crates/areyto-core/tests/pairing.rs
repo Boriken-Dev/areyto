@@ -11,7 +11,9 @@ use core::sync::atomic::Ordering;
 use areyto_api::guatiao::Value;
 use areyto_api::kinds::source::Source;
 use areyto_api::testing::mocks::MockMetadata;
+use areyto_core::jobs::priority;
 use areyto_core::library::Library;
+use areyto_core::lookup::Lookups;
 use areyto_core::pair::{self, link_state};
 use areyto_core::registry::Providers;
 use areyto_core::{DbStore, Store};
@@ -49,7 +51,19 @@ fn fixture(write_metadata: bool) -> Fixture {
     library.metadata.auto_accept = 80;
     library.settings.write_metadata = write_metadata;
     let mut store = store();
-    run_scan(&mut store, &providers, &library);
+    let report = run_scan(&mut store, &providers, &library);
+    // An online provider is asked off the scan, by its lookup jobs.
+    areyto_core::lookup::queue(
+        &mut store,
+        &providers,
+        &library,
+        &report.new,
+        priority::INGEST,
+    )
+    .expect("lookups queued");
+    Lookups::default()
+        .run(&mut store, &providers, core::slice::from_ref(&library))
+        .expect("lookups run");
     Fixture {
         src,
         providers,

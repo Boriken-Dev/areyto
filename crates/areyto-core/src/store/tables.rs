@@ -35,7 +35,9 @@ const NAME: &str = "areyto-catalog";
 
 /// The record tables' version. Version 8 keeps the events as records: the catalog before it kept them in a table of
 /// its own, which the step of this version copies. Version 9 adds the roles of an item's pictures (`items.art`).
-const VERSION: i64 = 9;
+/// Version 10 adds what lookups keep: a job's `not_before` and `needs_service`, a node's `services`, a link's `version` and
+/// `candidates`, a picture's `edge`.
+const VERSION: i64 = 10;
 
 /// The oldest version this build opens: the records of a catalog older than it have no step here.
 pub(crate) const OLDEST: i64 = 4;
@@ -512,6 +514,14 @@ impl Tables {
             )
             // Every item kept before has no pictures named until it is paired again.
             .step(9, Step::add_column("items", "art"))
+            // Lookups: a job that waits, one asked of a service, a node that asks services, a link's candidates and
+            // version, a picture asked at a size. Every row kept before has none of them.
+            .step(10, Step::add_column("jobs", "not_before"))
+            .step(10, Step::add_column("jobs", "needs_service"))
+            .step(10, Step::add_column("nodes", "services"))
+            .step(10, Step::add_column("links", "version"))
+            .step(10, Step::add_column("links", "candidates"))
+            .step(10, Step::add_column("artwork", "art_edge"))
             .build()?)
     }
 

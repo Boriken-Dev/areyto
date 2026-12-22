@@ -11,7 +11,7 @@ No features: every database coqui-db supports is built, and the catalog's locati
 Imports: the root re-exports `Item`, `PartOf`, `DbStore`, `Store`, `EntryRow`, `EventRow`, `QueryResult`, `FacetCount`,
 `LayerWrite`, `RecordTable`, `Declared`, and defines
 `Error`, `Result` and `Settings`. Public modules: `access`, `collections`, `entities`, `facets`, `geocode`, `hash`, `icon`, `jobs`,
-`lease`, `library`, `merge`, `model`, `nodes`, `pair`, `parts`, `places`, `playlists`, `profile`, `query` (with `query::text`), `records`, `registry`,
+`lease`, `library`, `lookup`, `merge`, `model`, `nodes`, `pair`, `parts`, `places`, `playlists`, `profile`, `query` (with `query::text`), `records`, `registry`,
 `scan`, `state`, `store` (with `store::db`, `store::EVENTS_CHANNEL` (`"areyto_events"`), and coqui-db's
 `Location`, `Listener`, `Notification` and `Event` as `Heard`), `times`, `views`. The core names no content type: a test fails if its
 source quotes one. It takes providers as the kinds' traits, never through a loader, and never opens a path.
@@ -165,8 +165,9 @@ pub trait Store: Send {
   the database's clock in ms. `finish` writes the job as given, keeps its `node` and clears `lease_until`, only while `node` holds it.
   `hold_lease` renews for its holder and, with `take`, takes a free or lapsed lease.
 - Waits on a lock are coqui-db's defaults (30 s for a busy file, 15 s for a lock), opening included. The records are
-  version 9 under `areyto-catalog` (version 8 keeps the events as records, copied from the table an older catalog
-  kept them in; version 9 adds `items.art`, empty for every item kept before), and version 4 is the oldest this build opens: a catalog older than that, or one holding the
+  version 10 under `areyto-catalog` (version 8 keeps the events as records, copied from the table an older catalog
+  kept them in; version 9 adds `items.art`, empty for every item kept before; version 10 adds `jobs.not_before`,
+  `jobs.needs_service`, `nodes.services`, `links.version`, `links.candidates` and `artwork.art_edge`), and version 4 is the oldest this build opens: a catalog older than that, or one holding the
   catalog's tables with no version recorded, is refused as it opens (`Error::Invalid`, saying to open it once with an
   areyto build of main at commit 03c5d7e, the last that upgrades it, then with this one) and left as it was. A newer
   build's catalog is `Error::Database` (`SchemaNewer`). A catalog an older build opened keeps its `catalog_version`
@@ -377,7 +378,7 @@ pub struct DeviceLimit { pub device: String, pub concurrency: u32 }
 - `Library::content_types` empty enables every registered type. Every profile and setting derives `ToValue`,
   `FromValue` and `Schema` with its defaults, so its form comes from its schema.
 - `MetadataProfile::order` is locations (`names::location`) or provider ids, preferred first (default `sidecar`,
-  `xattr`, `embedded`, `online`); `rank(provider, location) -> Option<usize>`; a provider it names neither way is not
+  `xattr`, `embedded`, `remote`, `online`); `rank(provider, location) -> Option<usize>`; a provider it names neither way is not
   asked.
 - `ComputeProfile::default()` is local only: `cpu` at concurrency 1, idle hours 1 to 5, `sends_content` false.
   `device_for(&compute) -> Option<&DeviceLimit>` matches a device's word before any `:` (`npu:0` serves `npu`);
@@ -427,12 +428,16 @@ pub fn ordered(store: &dyn Store, providers: &Providers, library: &Library, item
 pub fn edit(store: &mut dyn Store, providers: &Providers, library: &Library, item: &str, field: &str, value: Value,
             person: &str) -> Result<Vec<Notice>>;
 pub struct MetaLink { pub item, pub provider, pub key: String, pub confidence: u8, pub chosen_by: String,
-                      pub locked: bool, pub state: String }   // link_state::{LINKED, PENDING}; pair::AUTO
+                      pub locked: bool, pub state: String, pub version: Option<u32>,
+                      pub candidates: Vec<Candidate> }   // Default; not Eq
+// link_state::{LINKED, PENDING, DECLINED, SEARCH}; pair::AUTO
+pub fn deferred(info: &MetadataInfo) -> bool;   // location `online` or `remote`: asked by lookups, not by `pair`
 pub struct Merged { pub fields: Map, pub sources: Vec<(String, String)> }  // source_of(field) -> Option<&str>
 pub fn merge::merge(layers: &[(String, Record)]) -> Result<Merged>;      // later wins; merge::MIXED
 ```
 
-- `pair` asks each provider the profile ranks that covers the item's type (`content_types` names it or `*`) to `find`,
+- `pair` asks each provider the profile ranks that covers the item's type (`content_types` names it or `*`) and is
+  not `deferred` to `find`,
   through a read-only `access::Access`. The best candidate at or above `auto_accept` is linked and read: its record
   is written as layer `metadata:<id>` by `write_record`, with its times, places (named by `geocode::name_layer`) and
   parts; a person's `edit` writes its layer alike. One below waits as `pending`. A locked link is used as chosen. Then the item's `title` is the merged one,
@@ -441,6 +446,51 @@ pub fn merge::merge(layers: &[(String, Record)]) -> Result<Merged>;      // late
   `MergeMode::Substitute`; `sources` names the layer of each top-level field.
 - `edit` sets a person's field: the top layer, kept through rescans. With `write_metadata` it writes the merged record
   through every ranked provider that `writes`, once each, on a writable `Access`; a refusal is a notice.
+
+## Lookups (`lookup`)
+
+```rust
+pub const MEMBERS: usize = 8;          // members' entries sent for a container
+pub const CANDIDATES: usize = 10;      // candidates kept on a pending link
+pub const BUSY_WAIT: Duration = 60 s;  pub const LONGEST_WAIT: Duration = 1 day;
+pub const RETRIES: [Duration; 4] = [1 min, 10 min, 1 h, 6 h];
+pub fn task(provider: &str) -> String;                       // "metadata:<provider>"
+pub enum Plan { Search, Read, Nothing }
+pub fn plan(link: Option<&MetaLink>, version: u32) -> Plan;
+pub fn queue(store: &mut dyn Store, providers: &Providers, library: &Library, items: &[String], priority: i32)
+    -> Result<usize>;
+pub fn reference(store: &dyn Store, providers: &Providers, library: &Library, item: &Item) -> Result<ItemRef>;
+pub struct Nowhere;                                          // a SourceAccess refusing everything
+pub struct Pacer;   impl Pacer { pub fn new(&Pace) -> Pacer; pub fn wait(&self); pub fn hold(&self, Duration); }
+pub struct LookupReport { pub linked: usize, pub pending: usize, pub waiting: usize, pub failed: usize }
+pub struct Lookups { pub node: String, pub lease: Duration, pub attempts: u32 }   // Default: LOCAL, LEASE, 6
+impl Lookups { pub fn run(&self, store: &mut dyn Store, providers: &Providers, libraries: &[Library])
+    -> Result<LookupReport>; }
+pub fn matches(store: &dyn Store, providers: &Providers, item: &str) -> Result<Vec<MetaLink>>;
+pub enum Choice { Candidate(String), None, Again }
+pub fn choose(store: &mut dyn Store, providers: &Providers, library: &Library, item: &str, provider: &str,
+              choice: &Choice, person: &str) -> Result<MetaLink>;
+pub fn notices(providers: &Providers) -> Vec<(String, Notice)>;
+pub fn is_lookup(job: &Job) -> bool;
+```
+
+- `plan`: no link, a `search` link, or an unlocked one found by an older `reader_version` → `Search`; a `linked`
+  one → `Read` by its key; anything else (pending, declined) → `Nothing`.
+- `queue`: for each item (a part is skipped) and the containers above it, containers first, one job per `deferred`
+  provider the library ranks for its type, `needs.service` the provider's id, unless one is queued or running. A
+  `Read` is queued only for the items given, a container only when it has something to do.
+- `reference`: the `ItemRef` a lookup sends: the item's title and year (merged), ids, indexes by axis, its
+  containers nearest first with theirs, and for a container up to `MEMBERS` members' entries.
+- `run`: for each deferred provider, claims as a node with `services: [id]`, up to `2 × at_once` at a time, run
+  `at_once` together, each request after `pacer.wait()`. A search's best candidate at or above `auto_accept` (with a
+  key) is `linked`, read and written as layer `metadata:<id>`, then the title is set again (`retitle`) and `art`
+  refreshed; a linked container queues its members that found nothing. Below it is `pending` with up to
+  `CANDIDATES` candidates; nothing written. A busy error (`error::retry_after`, or `is_busy`) holds the pacer and
+  requeues the job `not_before` now + the wait (at most `LONGEST_WAIT`); another error requeues after `RETRIES`,
+  and after `attempts` the job is `failed`. Claims are renewed while a job runs; a lapsed claim runs again.
+- `choose`: `Candidate(key)` must be one of the link's candidates (`Error::Invalid` otherwise): linked, locked, read
+  by a job at `priority::PERSON`. `None`: `declined`, locked, the layer cleared, title and art redone. `Again`:
+  `search`, unlocked, queued. `chosen_by` is the person.
 
 ## Pictures (`art`)
 
@@ -459,8 +509,9 @@ pub fn thumbnail(providers: &Providers, item: &Item, edge: u32) -> Result<Image,
   first, each once; an art with an empty kind, or in a layer that is not a metadata provider's and names no
   `provider`, is left out. `named`: the first such art of `role`, with the provider that fetches it (its own
   `provider`, else the layer's). `refresh` writes the stored item's `art` when it changed.
-- `picture`: the provider's `artwork` with the item's source lent read-only; `not_found` when the provider is not
-  loaded or the item has no source.
+- `picture`: the provider's `artwork` with the item's source lent read-only; for an item with no source (a
+  container) and a `deferred` provider, a `lookup::Nowhere` that refuses every read; `not_found` when the provider is
+  not loaded or the item has no source otherwise. `named.art.edge` is passed as given.
 - `thumbnails`: the item's type says `thumbnails`, and it has a source and is not a part. `thumbnail`: the type's
   `thumbnail` of the item's bytes, opened from offset 0; `not_found` when its type or source is not loaded.
 
@@ -476,7 +527,8 @@ the generic `IconRef::default()` passes to the next step.
 ```rust
 pub struct Job { pub id: i64, pub item: String, pub task: String, pub device: Option<String>, pub state: String,
                  pub priority: i32, pub attempts: u32, pub model_version: Option<String>, pub reason: Option<String>,
-                 pub needs: Needs, pub requires: Vec<String>, pub node: Option<String>, pub lease_until: Option<i64> }
+                 pub needs: Needs, pub requires: Vec<String>, pub node: Option<String>, pub lease_until: Option<i64>,
+                 pub not_before: Option<i64> }   // ms since the epoch: not claimed before then
 pub const LEASE: Duration = 60 s;   pub const LOCAL: &str = "local";
 pub struct Scheduler { pub profile: ComputeProfile, pub node: Node, pub lease: Duration }   // Default: new(default)
 impl Scheduler {
@@ -552,10 +604,12 @@ pub fn item_record(store: &dyn Store, providers: &Providers, library: &Library, 
 ```rust
 pub struct Node { pub id: String, pub devices: Vec<DeviceLimit>, pub sources: Vec<String>,
                   pub interfaces: Vec<Interface>, pub networks: Vec<String>, pub converters: Vec<String>,
-                  pub seen: Option<i64> }                       // ms since the epoch
+                  pub seen: Option<i64>,                        // ms since the epoch
+                  pub services: Vec<String> }                   // the lookup providers it claims for
 pub struct Interface { pub name: String, pub networks: Vec<String> }
 pub struct Needs { pub devices: Vec<String>, pub source: Option<String>, pub interface: Option<String>,
-                   pub network: Option<String>, pub converter: Option<String> }   // empty asks nothing
+                   pub network: Option<String>, pub converter: Option<String>,
+                   pub service: Option<String> }   // empty asks nothing
 impl Node { pub fn meets(&self, needs: &Needs) -> bool; }
 pub fn nodes::device_is(device: &str, wanted: &str) -> bool;   // `gpu:1` is `gpu` and `gpu:1`
 pub fn nodes::now_ms() -> i64;
@@ -567,7 +621,9 @@ pub fn lease::holder(store: &dyn Store, name: &str) -> Result<Option<String>>;
 ```
 
 `meets`: any one of `needs.devices` (by `device_is`), the named source, interface and converter among the node's,
-and the network among its networks or its interfaces'. `acquire` takes a free or lapsed lease or renews its own;
+the network among its networks or its interfaces', and the service among its `services`; a node with `services`
+meets only needs naming one of them, so an enricher worker (none) never claims a lookup and a lookup runner never
+claims anything else. `acquire` takes a free or lapsed lease or renews its own;
 `renew` only renews. The `leader` lease names the node that runs once-only work.
 
 ## Access (`access`)

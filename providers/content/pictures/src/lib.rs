@@ -399,6 +399,7 @@ impl Metadata for Exif {
             writes: false,
             artwork: false,
             sends_content: false,
+            ..MetadataInfo::default()
         })
     }
 
@@ -416,6 +417,7 @@ impl Metadata for Exif {
                 // The picture's own bytes: there is nothing to match.
                 confidence: 100,
                 detail: Map::new(),
+                ..Candidate::default()
             }]),
             _ => Ok(Vec::new()),
         }

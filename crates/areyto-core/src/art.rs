@@ -103,6 +103,14 @@ pub fn picture(providers: &Providers, item: &Item, named: &Named) -> Result<Imag
     let metadata = providers
         .metadata_provider(&named.provider)
         .ok_or_else(|| error::not_found(&format!("metadata provider '{}'", named.provider)))?;
+    // A container has no bytes; a provider that answers from elsewhere does not need them.
+    if item.source.is_none() && pair::deferred(&metadata.info) {
+        return metadata.provider.artwork(
+            item.reference(),
+            named.art.clone(),
+            &mut crate::lookup::Nowhere,
+        );
+    }
     let mut at =
         pair::access(providers, item, false).map_err(|e| error::not_found(&e.to_string()))?;
     metadata

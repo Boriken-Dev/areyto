@@ -27,6 +27,7 @@ pub mod icon;
 pub mod jobs;
 pub mod lease;
 pub mod library;
+pub mod lookup;
 pub mod merge;
 pub mod model;
 pub mod nodes;

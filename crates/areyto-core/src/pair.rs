@@ -6,7 +6,7 @@ use alloc::sync::Arc;
 
 use areyto_api::guatiao::{FromValue, Schema, ToValue, Value};
 use areyto_api::kinds::enricher::Enrichment;
-use areyto_api::kinds::metadata::MetadataInfo;
+use areyto_api::kinds::metadata::{Candidate, MetadataInfo};
 use areyto_api::models::{Notice, Record};
 use areyto_api::{Metadata, names};
 
@@ -24,13 +24,18 @@ pub mod link_state {
     pub const LINKED: &str = "linked";
     /// Below the profile's `auto_accept`: waits for a person to choose.
     pub const PENDING: &str = "pending";
+    /// A person said none of the candidates is the item: nothing is linked, and it is not searched again until a
+    /// person asks.
+    pub const DECLINED: &str = "declined";
+    /// To be searched again when its lookup next runs: a person asked.
+    pub const SEARCH: &str = "search";
 }
 
 /// Who chose a link no person chose.
 pub const AUTO: &str = "auto";
 
 /// An item linked, or waiting to be linked, to a metadata provider's candidate.
-#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Debug, Clone, Default, PartialEq, ToValue, FromValue, Schema)]
 #[map(crate = ::areyto_api::guatiao)]
 pub struct MetaLink {
     /// The item.
@@ -48,9 +53,15 @@ pub struct MetaLink {
     pub locked: bool,
     /// One of [`link_state`].
     pub state: String,
+    /// The `reader_version` of the provider when it found the link: a provider declaring a higher one searches again
+    /// for a link no person chose.
+    pub version: Option<u32>,
+    /// What it found, best first: what a person chooses among.
+    #[map(default)]
+    pub candidates: Vec<Candidate>,
 }
 
-type MetadataEntry = Registered<dyn Metadata, MetadataInfo>;
+pub(crate) type MetadataEntry = Registered<dyn Metadata, MetadataInfo>;
 
 /// Whether a metadata provider is asked about items of `content_type`.
 pub(crate) fn covers(info: &MetadataInfo, content_type: &str) -> bool {
@@ -59,8 +70,14 @@ pub(crate) fn covers(info: &MetadataInfo, content_type: &str) -> bool {
         .any(|t| t == "*" || t == content_type)
 }
 
+/// Whether `info`'s provider is asked by lookup jobs ([`crate::lookup`]), off the scan: one that reaches a service
+/// (location `online`) or another catalog (`remote`), which would make a scan wait on the network item by item.
+pub fn deferred(info: &MetadataInfo) -> bool {
+    info.location == names::location::ONLINE || info.location == names::location::REMOTE
+}
+
 /// The providers the profile uses for `item`'s type, most preferred first.
-fn ranked<'p>(
+pub(crate) fn ranked<'p>(
     providers: &'p Providers,
     library: &Library,
     item: &Item,
@@ -94,13 +111,13 @@ pub(crate) fn access(providers: &Providers, item: &Item, writable: bool) -> Resu
     ))
 }
 
-fn layer_of(provider: &str) -> String {
+pub(crate) fn layer_of(provider: &str) -> String {
     names::source::of(names::source::METADATA, provider)
 }
 
 /// `record` written whole as `layer`'s of `item`: its fields (the scalars as the layer's facet values), times, places
 /// (named by the geocoder), own rows and, when `parts` is given, its parts, in one transaction.
-fn write(
+pub(crate) fn write(
     store: &mut dyn Store,
     providers: &Providers,
     item: &str,
@@ -145,6 +162,9 @@ pub fn pair(
     let mut at = access(providers, item, false)?;
     let links = store.links(&item.id)?;
     for (_, metadata) in ranked(providers, library, item) {
+        if deferred(&metadata.info) {
+            continue;
+        }
         let id = &metadata.info.id;
         let locked = links.iter().find(|l| l.provider == *id && l.locked);
         let chosen = match locked {
@@ -168,6 +188,7 @@ pub fn pair(
                                 link_state::PENDING
                             }
                             .to_string(),
+                            ..MetaLink::default()
                         }
                     }),
                 Err(e) => {
@@ -253,23 +274,37 @@ pub fn ordered(
     Ok(layers.into_iter().map(|(_, s, r)| (s, r)).collect())
 }
 
-/// Sets `item`'s title from its merged record.
-fn retitle(
+/// Sets `item`'s title from its merged record; when no layer of it names one (a match a person refused), the one its
+/// content type's layer holds, its name's.
+pub(crate) fn retitle(
     store: &mut dyn Store,
     providers: &Providers,
     library: &Library,
     item: &str,
 ) -> Result<()> {
-    let merged = merged(store, providers, library, item)?;
-    let title = merged
-        .fields
-        .get(areyto_api::facets::id::TITLE)
-        .and_then(|v| <&str>::try_from(v).ok())
-        .map(str::to_string);
-    if let Some(mut stored) = store.item(item)?
-        && title.is_some()
-        && stored.title != title
+    let text = |fields: &areyto_api::guatiao::Map| {
+        fields
+            .get(areyto_api::facets::id::TITLE)
+            .and_then(|v| <&str>::try_from(v).ok())
+            .filter(|t| !t.is_empty())
+            .map(str::to_string)
+    };
+    let mut title = text(&merged(store, providers, library, item)?.fields);
+    let Some(mut stored) = store.item(item)? else {
+        return Ok(());
+    };
+    if title.is_none() {
+        let layer = names::source::of(names::source::TYPE, &stored.content_type);
+        title = store.record(item, &layer)?.and_then(|r| text(&r.fields));
+    }
+    // Nothing names it: the file's name less its extension, as the scan called it.
+    if title.is_none()
+        && let Some(source) = &stored.source
     {
+        let name = source.key.rsplit('/').next().unwrap_or(&source.key);
+        title = Some(crate::scan::stem(name).to_string());
+    }
+    if title.is_some() && stored.title != title {
         stored.title = title;
         store.put_item(&stored)?;
     }

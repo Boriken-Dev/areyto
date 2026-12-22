@@ -84,6 +84,9 @@ pub struct Job {
     pub node: Option<String>,
     /// When its claim lapses unless renewed, milliseconds since the Unix epoch.
     pub lease_until: Option<i64>,
+    /// Not claimed before this, milliseconds since the Unix epoch: a lookup waiting out a service that asked it to,
+    /// or a failure retried later.
+    pub not_before: Option<i64>,
 }
 
 /// What a run did.

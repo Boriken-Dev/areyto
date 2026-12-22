@@ -2057,7 +2057,12 @@ impl Store for DbStore {
                     .requires
                     .iter()
                     .any(|task| busy.contains(&(job.item.clone(), task.clone())));
-                if (job.priority <= priority::IDLE && !idle) || waits || !node.meets(&job.needs) {
+                let waiting = job.not_before.is_some_and(|t| t > now);
+                if (job.priority <= priority::IDLE && !idle)
+                    || waits
+                    || waiting
+                    || !node.meets(&job.needs)
+                {
                     continue;
                 }
                 let running = Job {

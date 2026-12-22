@@ -482,7 +482,7 @@ fn recognise<'p>(
 }
 
 /// A file name without its extension, or whole when there is nothing else.
-fn stem(name: &str) -> &str {
+pub(crate) fn stem(name: &str) -> &str {
     match name.rsplit_once('.') {
         Some((stem, _)) if !stem.is_empty() => stem,
         _ => name,

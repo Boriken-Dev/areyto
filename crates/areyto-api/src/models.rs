@@ -22,6 +22,51 @@ pub struct ItemRef {
     pub content_type: Option<String>,
     /// Its item kind's id.
     pub item_kind: Option<String>,
+    /// What the catalog calls it: the title its metadata gives, else the one its name gives. Set for a lookup.
+    pub title: Option<String>,
+    /// The year its metadata or its name gives. Set for a lookup.
+    pub year: Option<i32>,
+    /// Its ids in other catalogs that its metadata already gives (`imdb`, `tmdb`), keyed by catalog. Set for a
+    /// lookup.
+    #[map(default)]
+    pub ids: Map,
+    /// Its places in its sets, by axis (`season` to `"1"`, `episode` to `"2"`), each index as decimal text. Set for a
+    /// lookup.
+    #[map(default)]
+    pub indexes: Map,
+    /// The containers it is in, the nearest first: a season, then its series. Set for a lookup.
+    #[map(default)]
+    pub parents: Vec<Ancestor>,
+    /// For a container, the entries of some of its members: what a provider that knows items by their files finds
+    /// it by. Set for a lookup.
+    #[map(default)]
+    pub members: Vec<EntryRef>,
+}
+
+/// A container an item is in, as a lookup is told of it.
+#[derive(Debug, Clone, Default, PartialEq, ToValue, FromValue, Schema)]
+pub struct Ancestor {
+    /// The catalog's id for it.
+    pub id: String,
+    /// Its item kind's id: `season`, `series`, `album`.
+    pub item_kind: String,
+    /// What the catalog calls it.
+    pub title: Option<String>,
+    /// Its ids in other catalogs, as its metadata gives them.
+    #[map(default)]
+    pub ids: Map,
+    /// Its own places in its sets, by axis: a season's number.
+    #[map(default)]
+    pub indexes: Map,
+}
+
+/// An entry of a source: where some bytes are.
+#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+pub struct EntryRef {
+    /// The source instance.
+    pub source: String,
+    /// The entry's key in it.
+    pub key: String,
 }
 
 impl ItemRef {
@@ -91,6 +136,9 @@ pub struct ArtRef {
     pub url: Option<String>,
     /// The metadata provider that can fetch it, when not the one asked.
     pub provider: Option<String>,
+    /// The longest edge wanted, in pixels, when the core asks for it at a size: a provider that can ask its service
+    /// for a smaller picture does; `None` is the size it has.
+    pub edge: Option<u32>,
 }
 
 /// Something worth telling a person about an item, a scan or a provider, kept as data.

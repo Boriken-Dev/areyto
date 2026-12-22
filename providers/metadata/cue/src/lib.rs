@@ -104,6 +104,7 @@ impl Metadata for Cue {
             writes: false,
             artwork: false,
             sends_content: false,
+            ..MetadataInfo::default()
         })
     }
 
@@ -134,6 +135,7 @@ impl Metadata for Cue {
                 year: None,
                 confidence,
                 detail: Map::new(),
+                ..Candidate::default()
             });
         }
         Ok(found)

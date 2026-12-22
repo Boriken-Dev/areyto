@@ -1005,6 +1005,7 @@ impl Metadata for BookInfo {
             writes: false,
             artwork: false,
             sends_content: false,
+            ..MetadataInfo::default()
         })
     }
 
@@ -1033,6 +1034,7 @@ impl Metadata for BookInfo {
             // The file's own metadata: there is nothing to match.
             confidence: 100,
             detail: Map::new(),
+            ..Candidate::default()
         }])
     }
 

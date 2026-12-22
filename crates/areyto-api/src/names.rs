@@ -469,4 +469,6 @@ pub mod art {
     pub const THUMB: &str = "thumb";
     /// A logo.
     pub const LOGO: &str = "logo";
+    /// A frame of an episode or a film: a still.
+    pub const STILL: &str = "still";
 }

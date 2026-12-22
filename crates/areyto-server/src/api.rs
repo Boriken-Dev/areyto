@@ -52,6 +52,7 @@ extern crate alloc;
 mod artwork;
 mod certificates;
 mod cookie;
+mod matches;
 mod nodes;
 mod parts;
 mod personal;
@@ -122,6 +123,7 @@ pub fn router_with_site(node: Shared, site: Option<std::path::PathBuf>) -> Route
         .merge(views::routes())
         .merge(personal::routes())
         .merge(records::routes())
+        .merge(matches::routes())
         .merge(sessions::routes())
         .merge(sign_in::routes())
         .merge(certificates::routes())
@@ -703,13 +705,22 @@ fn scan_through(
     let mut found: Vec<String> = report.new.clone();
     found.extend(report.changed.iter().cloned());
     let queued = scheduler.queue_new(store, providers, &found)?;
+    // Metadata from a service or another catalog is looked up by jobs of their own, off the scan; the containers made
+    // are looked up with their members.
+    let lookups = areyto_core::lookup::queue(
+        store,
+        providers,
+        library,
+        &found,
+        areyto_core::jobs::priority::INGEST,
+    )?;
     // Without the worker role the jobs wait for a process that has it.
     let run = if node.works() {
         scheduler.run(store, providers, false)?
     } else {
         RunReport::default()
     };
-    Ok((report, queued, run))
+    Ok((report, queued + lookups, run))
 }
 
 /// Scans `library` and queues the enrichment jobs of its new and changed items, running them when this process
@@ -878,6 +889,10 @@ struct ItemAnswer {
     values: Vec<FacetValue>,
     chapters: Vec<areyto_api::shape::Chapter>,
     parts: Vec<PartRef>,
+    /// The people named by the most preferred record naming any.
+    people: Vec<areyto_api::models::Person>,
+    /// What the providers its records came from ask to be shown beside them.
+    notices: Vec<Notice>,
 }
 
 /// A part named by its id and its ref.
@@ -892,23 +907,53 @@ struct PartRef {
 /// The item `id` as `GET /api/v1/items/{id}` answers it.
 fn detail(node: &Node, id: &str) -> Result<ItemAnswer, ApiError> {
     let item = known(node, id)?;
-    let store = node.store();
-    let values = store.values(id)?;
-    let parts = store
-        .members(id)?
+    let built = node.built();
+    let providers = built.providers();
+    let library = item
+        .library
+        .as_deref()
+        .map(|l| node.library(l))
+        .transpose()?;
+    let (values, parts, layers) = {
+        let store = node.store();
+        let layers = match &library {
+            Some(library) => areyto_core::pair::ordered(&*store, providers, library, id)?,
+            None => Vec::new(),
+        };
+        (store.values(id)?, store.members(id)?, layers)
+    };
+    let parts = parts
         .into_iter()
         .map(|p| PartRef {
             reference: item_ref(&p.id),
             id: p.id,
         })
         .collect();
+    let people = layers
+        .iter()
+        .rev()
+        .map(|(_, record)| &record.people)
+        .find(|people| !people.is_empty())
+        .cloned()
+        .unwrap_or_default();
+    let notices = areyto_core::lookup::notices(providers)
+        .into_iter()
+        .filter(|(provider, _)| {
+            let layer =
+                areyto_api::names::source::of(areyto_api::names::source::METADATA, provider);
+            layers.iter().any(|(l, _)| *l == layer)
+        })
+        .map(|(_, notice)| notice)
+        .collect();
     let chapters = item.shape.chapters();
-    let item = artwork::answered(node, node.built().providers(), item);
+    let mut item = artwork::answered(node, providers, item);
     Ok(ItemAnswer {
-        chapters,
         item: Referenced::from(item),
         values,
+        chapters,
         parts,
+        people,
+        notices,
     })
 }
 

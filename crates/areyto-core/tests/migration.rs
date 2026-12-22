@@ -84,10 +84,12 @@ const BYTES_COLUMNS: &[(&str, &str)] = &[
     // A field of a record that is neither text, a number, a bool nor a list of them.
     ("layer_fields", "value"),
     ("layer_positions", "at_set"),
+    ("links", "candidates"),
     ("nodes", "converters"),
     ("nodes", "devices"),
     ("nodes", "interfaces"),
     ("nodes", "networks"),
+    ("nodes", "services"),
     ("nodes", "sources"),
     ("people", "person_ids"),
     ("places", "place_geometry"),

@@ -115,9 +115,16 @@ pub trait Metadata: Send + Sync {
 ```
 
 - `MetadataInfo { id, title, content_types: Vec<String> ("*" for any), location (names::location), facets, writes,
-  artwork, sends_content, records: Vec<RecordDecl>, reader_version: Option<u32> }` (raised with a change to `find`
-  or `read`: the next scan reads again the entries of every item of a type it covers); a record `read` answers carries its rows in `Record::own`. `Candidate { key, title, year: Option<i32>, confidence: u8, detail: Map }`. `Written {
-  keys, notices }`.
+  artwork, sends_content, records: Vec<RecordDecl>, reader_version: Option<u32>, pace: Option<Pace>, notices:
+  Vec<Notice> }` (`reader_version` raised with a change to `find` or `read`: the next scan reads again the entries of
+  every item of a type it covers, and lookups search again); a record `read` answers carries its rows in
+  `Record::own`. `Pace { per_second: u32 (4), at_once: u32 (2) }`: how fast lookups may ask a provider at location
+  `online` or `remote` (those are asked by jobs off the scan, never during it). `notices`: what its terms ask to be
+  shown wherever what it says is (an attribution). `Candidate { key, title, year: Option<i32>, confidence: u8, detail:
+  Map, artwork: Vec<ArtRef> }` (`artwork`: pictures a person chooses by). `Written { keys, notices }`.
+- A lookup's `ItemRef` carries `title`, `year`, `ids` (catalog → id the item's metadata already gives), `indexes`
+  (axis → index as text), `parents: Vec<Ancestor { id, item_kind, title, ids, indexes }>` (nearest first) and, for a
+  container, `members: Vec<EntryRef { source, key }>`; a container has no `source` or `key`, and `at` refuses it.
 - **A metadata provider never opens a path**: it reads and writes through `at`, which the core lends for the call and
   which answers `refused` when the library does not allow writing.
 
@@ -286,7 +293,8 @@ pub trait PlayEvents: Send {
 
 ## Shared models (`areyto_api::models`)
 
-- `ItemRef { id, source, key, content_type, item_kind }` (all but `id` optional); `ItemRef::for_key(key)`.
+- `ItemRef { id, source, key, content_type, item_kind, title, year, ids, indexes, parents, members }` (all but `id`
+  optional; the last six are set for a lookup); `ItemRef::for_key(key)`.
 - `ItemRecord { id, content_type, item_kind, format, shape, facts: Map, record: Record }`: the map `icon`, `fit` and
   `EnrichInput::record` carry. `facts` are the type's record fields (what its probe found) and `record` the item's
   metadata merged in its library's order, with the ids; `EnrichInput::record` fills both. `to_map() -> Result<Map,
@@ -307,7 +315,8 @@ pub trait PlayEvents: Send {
   `OwnRows::of<T: ToValue>(record, &[T]) -> Result<OwnRows, ValueError>`, `read<T: FromValue>() -> Result<Vec<T>,
   MapError>`: a layer's rows of its table, replaced whole by its next write.
 - `GroupKey { kind, key, title, index }`, `Image { mime, bytes: Bytes }`, `IconRef { symbol, art: Option<ArtRef>, svg }`
-  (one set; none: the generic icon; `IconRef::symbol(name)`), `ArtRef { kind (names::art), key, url, provider }`,
+  (one set; none: the generic icon; `IconRef::symbol(name)`), `ArtRef { kind (names::art), key, url, provider, edge:
+  Option<u32> }` (`edge`: the longer side the picture is asked at, set by the core when it fetches one),
   `Notice { level (names::level), subject, text }` (`Notice::warning(subject, text)`).
 
 ## Shape (`areyto_api::shape`)
@@ -413,7 +422,9 @@ How a client and a node agree on how an item is played, for every kind of item; 
 ## Errors
 
 `areyto_api::error` builds a `ProviderError` by meaning: `unsupported` (the slot is not offered), `not_found`,
-`bad_value`, `busy` (try later), `gone`, `refused` (a check or a setting), `internal`; `is_unsupported(&error)`.
+`bad_value`, `busy` (try later), `busy_for(seconds, msg)` (try after that long, as a service's `Retry-After` says),
+`gone`, `refused` (a check or a setting), `internal`; `is_unsupported(&error)`, `is_busy(&error)`,
+`retry_after(&error) -> Option<u64>`.
 
 ## Gotchas
 

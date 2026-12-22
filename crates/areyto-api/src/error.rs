@@ -46,3 +46,26 @@ pub fn internal(message: &str) -> ProviderError {
 pub fn is_unsupported(error: &ProviderError) -> bool {
     error.status == Status::GUATIAO_ERR_UNSUPPORTED
 }
+
+/// The words that start a [`busy_for`] message, before the seconds.
+const RETRY_AFTER: &str = "retry after ";
+
+/// Not now, and not for `seconds`: a service answered `429` or `503` with `Retry-After`. The core asks this provider
+/// nothing more until then.
+pub fn busy_for(seconds: u64, message: &str) -> ProviderError {
+    busy(&format!("{RETRY_AFTER}{seconds} s: {message}"))
+}
+
+/// How long a [`busy_for`] error asks the caller to wait, in seconds; `None` for any other error.
+pub fn retry_after(error: &ProviderError) -> Option<u64> {
+    if error.status != Status::GUATIAO_ERR_BUSY {
+        return None;
+    }
+    let rest = error.message().strip_prefix(RETRY_AFTER)?;
+    rest.split_once(" s")?.0.parse().ok()
+}
+
+/// Whether `error` says not now ([`busy`] or [`busy_for`]).
+pub fn is_busy(error: &ProviderError) -> bool {
+    error.status == Status::GUATIAO_ERR_BUSY
+}

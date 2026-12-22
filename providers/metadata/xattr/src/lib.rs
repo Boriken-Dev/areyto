@@ -139,6 +139,7 @@ impl Metadata for Xattr {
             writes: true,
             artwork: false,
             sends_content: false,
+            ..MetadataInfo::default()
         })
     }
 
@@ -164,6 +165,7 @@ impl Metadata for Xattr {
             // The attributes are on the file itself: there is nothing to match.
             confidence: 100,
             detail: Map::new(),
+            ..Candidate::default()
         }])
     }
 

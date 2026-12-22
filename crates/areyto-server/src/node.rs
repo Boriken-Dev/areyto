@@ -765,6 +765,26 @@ impl Node {
         scheduler
     }
 
+    /// The lookups this node runs: as its node id, with its lease.
+    pub fn lookups(&self) -> areyto_core::lookup::Lookups {
+        let (node, lease) = self.identity();
+        areyto_core::lookup::Lookups {
+            node: node.id,
+            lease,
+            ..areyto_core::lookup::Lookups::default()
+        }
+    }
+
+    /// Every library of the catalog; one whose record does not read is left out.
+    pub fn all_libraries(&self) -> Result<Vec<Library>, ApiError> {
+        Ok(self
+            .store()
+            .settings(family::LIBRARY)?
+            .into_iter()
+            .filter_map(|(_, v)| Library::from_value(&v).ok())
+            .collect())
+    }
+
     /// Whether this node holds the catalog's `leader` lease: until the moment its last renewal vouches for,
     /// so a renewal that stalls never leaves two nodes believing they lead.
     pub fn is_leader(&self) -> bool {

@@ -256,6 +256,7 @@ fn serve(loaded: &Loaded) -> Result<(), String> {
     if roles::has(served, roles::WORKER) {
         let idle = Duration::from_secs(loaded.config.worker.idle_s.unwrap_or(5).max(1));
         roles::work(Arc::clone(&node), opener.open()?, idle)?;
+        roles::look_up(Arc::clone(&node), opener.open()?, idle)?;
     }
     if !web {
         println!(

@@ -995,6 +995,7 @@ fn linked(s: &mut DbStore, keys: &[&str], recorded: &[&str]) -> Vec<String> {
             chosen_by: AUTO.to_string(),
             locked: false,
             state: link_state::LINKED.to_string(),
+            ..MetaLink::default()
         })
         .expect("its link");
         if recorded.contains(key) {

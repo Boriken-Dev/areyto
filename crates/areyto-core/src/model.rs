@@ -87,6 +87,7 @@ impl Item {
             key: self.source.as_ref().map(|s| s.key.clone()),
             content_type: Some(self.content_type.clone()),
             item_kind: Some(self.item_kind.clone()),
+            ..ItemRef::default()
         }
     }
 

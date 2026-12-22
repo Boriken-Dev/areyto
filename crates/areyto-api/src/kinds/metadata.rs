@@ -95,6 +95,33 @@ pub struct MetadataInfo {
     /// The version of how it finds and reads, `None` being 0. Raising it makes the next scan read again the entries of
     /// every item of a type it covers, those it found nothing for included.
     pub reader_version: Option<u32>,
+    /// How fast it may be asked, for a provider the core asks by jobs (location `online` or `remote`): `None` is
+    /// [`Pace::default`].
+    pub pace: Option<Pace>,
+    /// What its service's terms ask to be shown wherever what it says is shown: an attribution.
+    #[map(default)]
+    pub notices: Vec<Notice>,
+}
+
+/// How fast a provider that reaches a service may be asked: each `find` and each `read` is one call. A provider whose
+/// call makes several requests of its service states the pace of its calls.
+#[derive(Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema)]
+pub struct Pace {
+    /// Calls a second, at most; at least 1.
+    #[map(default = 4)]
+    pub per_second: u32,
+    /// Calls at once, at most; at least 1.
+    #[map(default = 2)]
+    pub at_once: u32,
+}
+
+impl Default for Pace {
+    fn default() -> Pace {
+        Pace {
+            per_second: 4,
+            at_once: 2,
+        }
+    }
 }
 
 /// Metadata that exists for an item.
@@ -111,6 +138,9 @@ pub struct Candidate {
     /// Anything else worth showing when a person chooses.
     #[map(default)]
     pub detail: Map,
+    /// Its pictures, to show a person who chooses: fetched through the provider's `artwork`.
+    #[map(default)]
+    pub artwork: Vec<ArtRef>,
 }
 
 /// What a write did.

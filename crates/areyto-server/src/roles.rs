@@ -73,6 +73,37 @@ pub fn work(node: Arc<Node>, mut store: DbStore, idle: Duration) -> Result<(), S
         .map_err(|e| e.to_string())
 }
 
+/// Runs the catalog's queued lookups (metadata from a service or another catalog, `areyto_core::lookup`) as `node` on
+/// `store`, a connection of its own, on a thread of its own, apart from enrichment: a lookup paced by its service never
+/// holds up a job on this machine's devices. Claims until nothing it may run now is left, then waits `idle`.
+///
+/// # Errors
+///
+/// When the thread cannot start.
+pub fn look_up(node: Arc<Node>, mut store: DbStore, idle: Duration) -> Result<(), String> {
+    std::thread::Builder::new()
+        .name("areyto-lookups".to_string())
+        .spawn(move || {
+            loop {
+                let built = node.built();
+                let run = node
+                    .all_libraries()
+                    .map_err(|e| e.to_string())
+                    .and_then(|libraries| {
+                        node.lookups()
+                            .run(&mut store, built.providers(), &libraries)
+                            .map_err(|e| e.to_string())
+                    });
+                if let Err(e) = run {
+                    eprintln!("areyto: the lookups: {e}");
+                }
+                std::thread::sleep(idle);
+            }
+        })
+        .map(drop)
+        .map_err(|e| e.to_string())
+}
+
 /// Builds `node`'s providers again every `every` when another process on the catalog changed their settings, on a
 /// thread of its own: what a web process on a shared catalog needs to stream and scan a source another added.
 ///

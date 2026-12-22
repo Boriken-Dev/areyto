@@ -653,6 +653,7 @@ impl Metadata for Nfo {
             writes: true,
             artwork: true,
             sends_content: false,
+            ..MetadataInfo::default()
         })
     }
 
@@ -681,6 +682,7 @@ impl Metadata for Nfo {
                 year,
                 confidence: if doc.is_ok() { confidence } else { 10 },
                 detail,
+                ..Candidate::default()
             });
         }
         // With no NFO, pictures alone are named, by the first one's key.
@@ -699,6 +701,7 @@ impl Metadata for Nfo {
                     year: None,
                     confidence: ART_ONLY,
                     detail,
+                    ..Candidate::default()
                 });
             }
         }
