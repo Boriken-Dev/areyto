@@ -387,6 +387,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The server answers while a library is scanned: a scan has a catalog connection of its own (`Node::set_scan_store`).
+  Every request that read the catalog waited until the scan ended.
 - Every scanned item has a title: what its name says (a film's, an episode's, a game's), else what its bytes say, else
   its file name. The values a type reads in a name (`Recognition::hints`: a film's year, a game's region) are kept.
 - An item's format is the one its type recognised (`Recognition::format`), not the first its type lists: an MP3 was

@@ -327,8 +327,9 @@ impl Access {
   Families: `LIBRARY`, `SOURCE`, `PROVIDER`, `PLAY_PROFILE` (by account id; else `PlayProfile::default()`).
 - `check_source` refuses an unknown provider, a key its schema does not name, or settings it will not build;
   `check_provider(id, settings)` the same for a provider's own settings (`NotFound` for an unknown one);
-  `check_library` an unknown source or content type; `libraries_using(source)`. `store()` locks the one catalog
-  connection.
+  `check_library` an unknown source or content type; `libraries_using(source)`. `store()` locks the node's
+  catalog connection; `set_scan_store(DbStore)` gives scans one of their own, as `serve` does, so requests are
+  answered while one runs.
 - `set_roles(&[String])` / `roles()` (default both) and `works()` (holds `worker`): a scan runs its jobs only when the
   process works. `refresh() -> Result<bool, ApiError>` rebuilds the providers only when the provider and source
   records differ from those last built from (another process changed them); `rebuild()` always.
