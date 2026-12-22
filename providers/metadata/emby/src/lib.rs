@@ -27,7 +27,7 @@ use areyto_api::models::{ArtRef, Image, ItemRef, Person, Record};
 use areyto_api::time::TimeValue;
 use areyto_api::{Metadata, SourceAccess, error, names};
 use areyto_kit::dates;
-use areyto_kit::web::{self, Client, Failure, Trust};
+use areyto_kit::web::{self, Client, Trust};
 
 use dto::{Item as Dto, Page};
 
@@ -216,14 +216,6 @@ fn below<'a>(path: &'a str, folder: &str) -> Option<&'a str> {
     path.strip_prefix(folder)?.strip_prefix('/')
 }
 
-fn from_failure(e: Failure) -> ProviderError {
-    match e {
-        Failure::Wait(seconds, text) => error::busy_for(seconds, &text),
-        Failure::NotFound(text) => error::not_found(&text),
-        Failure::Other(text) => error::internal(&text),
-    }
-}
-
 impl Emby {
     /// A provider of the server `config` names, its key `key`.
     ///
@@ -279,11 +271,7 @@ impl Emby {
                 "{}?Recursive=true&IncludeItemTypes={TYPES}&Fields={FIELDS}&StartIndex={start}&Limit={size}&EnableTotalRecordCount=true",
                 self.items_path()
             );
-            let answer = self
-                .inner
-                .client
-                .get(&path, MAX_ANSWER)
-                .map_err(from_failure)?;
+            let answer = self.inner.client.get(&path, MAX_ANSWER)?;
             let page: Page = serde_json::from_slice(&answer.body)
                 .map_err(|e| error::internal(&format!("the list's page at {start}: {e}")))?;
             let count = page.items.len() as u64;
@@ -688,11 +676,7 @@ impl Metadata for Emby {
             return Err(error::bad_value("not an item id of this server"));
         }
         let path = format!("{}?Ids={key}&Fields={FIELDS}", self.items_path());
-        let answer = self
-            .inner
-            .client
-            .get(&path, MAX_ANSWER)
-            .map_err(from_failure)?;
+        let answer = self.inner.client.get(&path, MAX_ANSWER)?;
         let page: Page =
             serde_json::from_slice(&answer.body).map_err(|e| error::internal(&e.to_string()))?;
         page.items
@@ -716,11 +700,7 @@ impl Metadata for Emby {
         if let Some(edge) = art.edge.filter(|e| *e > 0) {
             path.push_str(&format!("&maxWidth={edge}&maxHeight={edge}"));
         }
-        let answer = self
-            .inner
-            .client
-            .get(&path, MAX_ANSWER)
-            .map_err(from_failure)?;
+        let answer = self.inner.client.get(&path, MAX_ANSWER)?;
         let mime = answer
             .mime
             .filter(|m| m.starts_with("image/"))

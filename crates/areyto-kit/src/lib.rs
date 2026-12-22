@@ -12,6 +12,7 @@
 //!   an embedded sheet and a metadata provider reading one beside the file.
 //! - [`dates`]: a calendar date written in metadata (`2010`, `2010-07`, `2010-07-16`,
 //!   `2010:07:16 12:30:00`) as the span of time it names.
+//! - [`score`]: how sure a search's hits are the item asked for, by title and year.
 //! - `fetch` (feature `fetch`): a data file downloaded once from a pinned address, kept only
 //!   when its SHA-256 and size are the pinned ones.
 //! - `thumbnail` (feature `thumbnail`): a picture fitted to an edge, for a type's thumbnails and the
@@ -36,6 +37,7 @@ pub mod dates;
 pub mod fetch;
 #[cfg(feature = "pictures")]
 pub mod picture;
+pub mod score;
 #[cfg(feature = "thumbnail")]
 pub mod thumbnail;
 #[cfg(feature = "web")]

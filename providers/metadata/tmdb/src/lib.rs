@@ -2,7 +2,7 @@
 //!
 //! [`Tmdb`] is a metadata provider at location `online`: it sends a film's or a series' name and year to TMDB, so it
 //! says `sends_content`, and it is off until a key file is set. A film or a series is found by an id its metadata
-//! already gives (`tmdb`, then `imdb`), else by a search scored as [`score`] says; a season and an episode by their
+//! already gives (`tmdb`, then `imdb`), else by a search scored as [`areyto_kit::score`] says; a season and an episode by their
 //! series' match and their numbers. Its pictures are references, fetched at the size asked when shown. TMDB's terms
 //! ask for a notice wherever what it says is shown: [`NOTICE`], in its description's `notices`.
 
@@ -11,7 +11,6 @@
 extern crate alloc;
 
 pub mod dto;
-pub mod score;
 
 use alloc::sync::Arc;
 use std::path::Path;
@@ -24,10 +23,10 @@ use areyto_api::models::{ArtRef, Image, ItemRef, Notice, Person, Record};
 use areyto_api::time::TimeValue;
 use areyto_api::{Metadata, SourceAccess, error, names};
 use areyto_kit::dates;
-use areyto_kit::web::{self, Client, Failure, Trust};
+use areyto_kit::score::{self, Hit};
+use areyto_kit::web::{self, Client, Trust};
 
 use dto::{Details, FindAnswer, Found, Search};
-use score::Hit;
 
 /// This provider's id.
 pub const ID: &str = "tmdb";
@@ -156,14 +155,6 @@ impl TryFrom<TmdbConfig> for Tmdb {
     }
 }
 
-fn from_failure(e: Failure) -> ProviderError {
-    match e {
-        Failure::Wait(seconds, text) => error::busy_for(seconds, &text),
-        Failure::NotFound(text) => error::not_found(&text),
-        Failure::Other(text) => error::internal(&text),
-    }
-}
-
 /// The year a date `YYYY-MM-DD` names.
 fn year_of(date: Option<&str>) -> Option<i32> {
     date?.get(..4)?.parse().ok()
@@ -223,7 +214,7 @@ impl Tmdb {
     }
 
     fn get<T: serde::de::DeserializeOwned>(&self, path: &str) -> Result<T, ProviderError> {
-        let answer = self.inner.api.get(path, MAX_ANSWER).map_err(from_failure)?;
+        let answer = self.inner.api.get(path, MAX_ANSWER)?;
         let shown = path.split_once('?').map_or(path, |(p, _)| p);
         serde_json::from_slice(&answer.body).map_err(|e| error::internal(&format!("{shown}: {e}")))
     }
@@ -723,8 +714,7 @@ impl Metadata for Tmdb {
         let answer = self
             .inner
             .images
-            .get(&format!("/t/p/{size}{path}"), MAX_ANSWER)
-            .map_err(from_failure)?;
+            .get(&format!("/t/p/{size}{path}"), MAX_ANSWER)?;
         let mime = answer
             .mime
             .filter(|m| m.starts_with("image/"))

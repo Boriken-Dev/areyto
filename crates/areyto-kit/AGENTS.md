@@ -9,7 +9,7 @@ Feature `fetch` (off by default): the `fetch` module, adding `ureq` 3.6 (rustls)
 `pictures`; both off by default): the `picture` and `thumbnail` modules, adding `image` 0.25 (JPEG, PNG, WebP, GIF and BMP; pure
 Rust). Feature `web` (off by default): the `web` module, adding `ureq` 3.6 (rustls, the platform's verifier), `rustls` 0.23
 (ring) and `sha2` 0.10. MSRV: Rust 1.100. Without them, depends on `areyto-api` only. Modules: `capture`, `chapters`, `cue`,
-`dates`, `fetch`, `picture`, `thumbnail`, `web`; the root holds the readers. No `unsafe`: `#![forbid(unsafe_code)]`.
+`dates`, `fetch`, `picture`, `score`, `thumbnail`, `web`; the root holds the readers. No `unsafe`: `#![forbid(unsafe_code)]`.
 
 ## `Reader`
 
@@ -178,6 +178,20 @@ pub fn open(url: &str, bearer: Option<&str>) -> io::Result<impl Read + Send + 's
   `InvalidData`, leaving `dest` as it was. Otherwise renames it to `dest` and answers its SHA-256 and size, to record.
 - Redirects are followed (GitHub's release and LFS addresses redirect); the body is read without a gzip layer.
 
+## `score`
+
+```rust
+pub struct Hit { pub title: String, pub original: Option<String>, pub year: Option<i32> }
+pub const EXACT: i32 = 70; pub const PREFIX: i32 = 35; pub const YEAR: i32 = 20;
+pub const ONLY: i32 = 10;  pub const TIED: i32 = 60;
+pub fn clean(title: &str) -> String;   // runs of non-alphanumerics → one space, trimmed, lowercase
+pub fn confidences(name: &str, year: Option<i32>, hits: &[Hit]) -> Vec<u8>;   // in the hits' order
+```
+
+A title or original title equal to the name after `clean`: 70; the name its first words: 35; otherwise 0 and nothing
+more. Both years known: +20 within one, −20 further. No year known and the only exact hit: +10. Equal scores are
+capped at 60. Clamped to 0..=100.
+
 ## `web` (feature `web`)
 
 ```rust
@@ -187,10 +201,12 @@ pub fn fingerprint_of(text: &str) -> io::Result<[u8; 32]>;   // 64 hex digits, '
 pub fn certificate_fingerprint(der: &[u8]) -> [u8; 32];      // SHA-256 of the DER bytes
 pub fn read_private(path: &Path) -> io::Result<String>;      // trimmed; Unix: refused when group or others may read
 pub enum Failure { Wait(u64, String), NotFound(String), Other(String) }   // Display; never a header or a query
-pub const WAIT_UNSAID: u64 = 60;   pub const TIMEOUT: Duration = 60 s;
-pub struct Client;   // Debug shows the address and the headers' names only
+impl From<Failure> for ProviderError;   // busy_for, not_found, internal
+pub const REDIRECTS: usize = 3;   pub const WAIT_UNSAID: u64 = 60;   pub const TIMEOUT: Duration = 60 s;
+pub struct Client;   // Clone; Debug shows the address and the headers' names only
 impl Client {
     pub fn new(base: &str, trust: &Trust, headers: Vec<(String, String)>) -> io::Result<Client>;
+    pub fn following(self, addresses: &[String]) -> Client;   // redirects to these, or within its own address
     pub fn base(&self) -> &str;
     pub fn get(&self, path: &str, limit: u64) -> Result<Answer, Failure>;
 }
@@ -203,7 +219,8 @@ pub fn query_value(value: &str) -> String;   // percent-encoded for a query or a
   when it holds none). `Pinned`: exactly the certificate whose DER bytes have that SHA-256, as the server's end
   certificate; its name, dates and issuer are not asked, and the handshake still proves the server holds its key.
   There is no trust that accepts anything.
-- `get`: `GET {base}{path}` with every header; no redirect followed (a `3xx` is `Other`); 60 s at most whole; the
+- `get`: `GET {base}{path}` with every header; no redirect followed (a `3xx` is `Other`) unless
+  `following` names where: then at most `REDIRECTS`, the headers sent to `base` alone; 60 s at most whole; the
   body read up to `limit`. `429` and `503` are `Wait(Retry-After seconds, else WAIT_UNSAID)`, `404` `NotFound`, any
   other status outside 2xx `Other`. Every failure names the path without its query.
 

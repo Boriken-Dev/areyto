@@ -36,7 +36,7 @@ impl Tmdb {
   - `movie` / `series`: `ids.tmdb` → `GET /3/{movie|tv}/{id}` (100); else `ids.imdb` (`tt…`) → `/3/find/{id}
     ?external_source=imdb_id`, one result (100); else, with a title, `/3/search/{movie|tv}?query=…` with
     `primary_release_year` / `first_air_date_year` when the year is known, again without it when no hit scores 80,
-    every hit scored by `score::confidences`. Candidates: key `movie/<id>` or `tv/<id>`, title, year, poster as
+    every hit scored by `areyto_kit::score::confidences`. Candidates: key `movie/<id>` or `tv/<id>`, title, year, poster as
     `artwork`, `detail.original_title` and `detail.summary`.
   - `season`: the series ancestor's `ids.tmdb` and its own `indexes.season` → `tv/<s>/season/<n>` (100), no request.
   - `episode`: the series' id, its season (own index or its season ancestor's) and `indexes.episode` →
@@ -69,20 +69,6 @@ pub struct TmdbConfig {
     pub at_once: u32,        // default 2
 }
 ```
-
-## `score`
-
-```rust
-pub struct Hit { pub title: String, pub original: Option<String>, pub year: Option<i32> }
-pub const EXACT: i32 = 70; pub const PREFIX: i32 = 35; pub const YEAR: i32 = 20;
-pub const ONLY: i32 = 10;  pub const TIED: i32 = 60;
-pub fn clean(title: &str) -> String;   // runs of non-alphanumerics → one space, trimmed, lowercase
-pub fn confidences(name: &str, year: Option<i32>, hits: &[Hit]) -> Vec<u8>;   // in the hits' order
-```
-
-A title or original title equal to the name after `clean`: 70; the name its first words: 35; otherwise 0 and nothing
-more. Both years known: +20 within one, −20 further. No year known and the only exact hit: +10. Equal scores are
-capped at 60. Clamped to 0..=100.
 
 ## `dto`
 

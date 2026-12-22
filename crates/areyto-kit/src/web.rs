@@ -2,8 +2,8 @@
 //! carry its key, and answers read whole up to a limit.
 //!
 //! The key lives in a file of its own ([`read_private`]), refused on Unix when others than its owner may open it, and
-//! is sent only as a header: never in an address, so neither an error nor a log can show it. A request is never
-//! redirected, so a header meant for one server is never sent to another. Only `GET` is sent: a provider that reads
+//! is sent only as a header: never in an address, so neither an error nor a log can show it. A redirect is
+//! followed only where [`Client::following`] says, and a header meant for one server is never sent to another. Only `GET` is sent: a provider that reads
 //! changes nothing where it reads.
 
 use alloc::sync::Arc;
@@ -12,6 +12,8 @@ use core::time::Duration;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
+use areyto_api::error;
+use areyto_api::guatiao::library::ProviderError;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::WebPkiSupportedAlgorithms;
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
@@ -154,14 +156,29 @@ impl fmt::Display for Failure {
     }
 }
 
+impl From<Failure> for ProviderError {
+    fn from(failure: Failure) -> ProviderError {
+        match failure {
+            Failure::Wait(seconds, text) => error::busy_for(seconds, &text),
+            Failure::NotFound(text) => error::not_found(&text),
+            Failure::Other(text) => error::internal(&text),
+        }
+    }
+}
+
+/// How many redirects in a row a client told to follow them follows.
+pub const REDIRECTS: usize = 3;
+
 /// How long to wait when a service says "not now" without saying how long, in seconds.
 pub const WAIT_UNSAID: u64 = 60;
 
 /// One service: its address, the trust it is checked against, and the headers each request carries.
+#[derive(Clone)]
 pub struct Client {
     agent: ureq::Agent,
     base: String,
     headers: Vec<(String, String)>,
+    follow: Vec<String>,
 }
 
 impl fmt::Debug for Client {
@@ -262,7 +279,40 @@ impl Client {
             agent,
             base,
             headers,
+            follow: Vec::new(),
         })
+    }
+
+    /// This client, also following a redirect to one of `addresses` (`https://pictures.example`) or within its own,
+    /// at most [`REDIRECTS`] in a row. The headers, and so a key, never go to another address.
+    #[must_use]
+    pub fn following(mut self, addresses: &[String]) -> Client {
+        self.follow = addresses
+            .iter()
+            .map(|a| a.trim().trim_end_matches('/').to_string())
+            .collect();
+        self
+    }
+
+    /// Where a redirect from `url` to `location` goes, when it may.
+    fn followed(&self, url: &str, location: &str) -> Option<String> {
+        let within = |address: &str, target: &str| {
+            target
+                .strip_prefix(address)
+                .is_some_and(|rest| rest.starts_with('/'))
+        };
+        if self.follow.is_empty() {
+            return None;
+        }
+        let target = if location.starts_with('/') && !location.starts_with("//") {
+            let host = url.find("://")? + 3;
+            let end = url[host..].find('/').map_or(url.len(), |n| host + n);
+            format!("{}{location}", &url[..end])
+        } else {
+            location.to_string()
+        };
+        (within(&self.base, &target) || self.follow.iter().any(|a| within(a, &target)))
+            .then_some(target)
     }
 
     /// Its address.
@@ -277,15 +327,33 @@ impl Client {
     /// [`Failure`]: naming the path without its query, never a header.
     pub fn get(&self, path: &str, limit: u64) -> Result<Answer, Failure> {
         let shown = path.split_once('?').map_or(path, |(p, _)| p);
-        let url = format!("{}{path}", self.base);
-        let mut request = self.agent.get(&url);
-        for (name, value) in &self.headers {
-            request = request.header(name.as_str(), value.as_str());
-        }
-        let mut response = request
-            .call()
-            .map_err(|e| Failure::Other(format!("{shown}: {}", plain(&e))))?;
-        let status = response.status().as_u16();
+        let mut url = format!("{}{path}", self.base);
+        let mut left = REDIRECTS;
+        let (mut response, status) = loop {
+            let mut request = self.agent.get(&url);
+            if url.starts_with(&format!("{}/", self.base)) {
+                for (name, value) in &self.headers {
+                    request = request.header(name.as_str(), value.as_str());
+                }
+            }
+            let response = request
+                .call()
+                .map_err(|e| Failure::Other(format!("{shown}: {}", plain(&e))))?;
+            let status = response.status().as_u16();
+            let next = response
+                .headers()
+                .get("location")
+                .filter(|_| (300..400).contains(&status) && left > 0)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|location| self.followed(&url, location));
+            match next {
+                Some(next) => {
+                    left -= 1;
+                    url = next;
+                }
+                None => break (response, status),
+            }
+        };
         if status == 429 || status == 503 {
             let wait = response
                 .headers()

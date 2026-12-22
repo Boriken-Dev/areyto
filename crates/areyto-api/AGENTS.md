@@ -425,7 +425,7 @@ How a client and a node agree on how an item is played, for every kind of item; 
 
 `areyto_api::error` builds a `ProviderError` by meaning: `unsupported` (the slot is not offered), `not_found`,
 `bad_value`, `busy` (try later), `busy_for(seconds, msg)` (try after that long, as a service's `Retry-After` says),
-`gone`, `refused` (a check or a setting), `internal`; `is_unsupported(&error)`, `is_busy(&error)`,
+`gone`, `refused` (a check or a setting), `internal`; `is_unsupported(&error)`, `is_not_found(&error)`, `is_busy(&error)`,
 `retry_after(&error) -> Option<u64>`.
 
 ## Gotchas

@@ -47,6 +47,11 @@ pub fn is_unsupported(error: &ProviderError) -> bool {
     error.status == Status::GUATIAO_ERR_UNSUPPORTED
 }
 
+/// Whether `error` says what was asked for does not exist.
+pub fn is_not_found(error: &ProviderError) -> bool {
+    error.status == Status::GUATIAO_ERR_NOT_FOUND
+}
+
 /// The words that start a [`busy_for`] message, before the seconds.
 const RETRY_AFTER: &str = "retry after ";
 

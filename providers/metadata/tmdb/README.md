@@ -13,7 +13,7 @@ TMDB as a source of films and series, found by name and year, off until a key fi
 
 - **Ids first**: an item whose metadata already gives a `tmdb` or `imdb` id is read by it, not searched.
 - **Scored searches**: a film or a series is searched by its name in its year, then in any year when no hit is sure;
-  each hit is scored by its title, original title and year (the table is in `score`), and a hit under the library's
+  each hit is scored by its title, original title and year (the table is in `areyto_kit::score`), and a hit under the library's
   `auto_accept` waits for a person.
 - **Seasons and episodes** follow their series' match: `tv/<id>/season/<n>/episode/<e>`, never a search.
 - **What it says**: title, original title, summary, tagline, year, the release or air date, genres, studios or
@@ -40,7 +40,7 @@ No Cargo features.
 ## Quick start
 
 ```rust
-use areyto_metadata_tmdb::score::{Hit, confidences};
+use areyto_kit::score::{Hit, confidences};
 
 let hit = |title: &str, year| Hit { title: title.to_string(), original: None, year: Some(year) };
 // A remake: the same title, told apart by the year.
@@ -54,7 +54,6 @@ assert_eq!(sure, [50, 90]);
 | --- | --- |
 | `Tmdb` | the metadata provider `tmdb` (a Guatiao provider built from `TmdbConfig`) |
 | `TmdbConfig` | its settings: key file, addresses, trust, language, country, pace |
-| `score` | how sure a hit is: `confidences`, `Hit`, the points |
 | `NOTICE` | the notice TMDB's terms ask for |
 | `dto` | TMDB's answers, as its reference documents them |
 

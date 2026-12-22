@@ -17,7 +17,7 @@ use areyto_api::kinds::metadata::Metadata;
 use areyto_api::models::{Ancestor, ArtRef, ItemRef};
 use areyto_api::names;
 use areyto_api::testing::mocks::MemorySource;
-use areyto_metadata_tmdb::score::{Hit, confidences};
+use areyto_kit::score::{Hit, confidences};
 use areyto_metadata_tmdb::{NOTICE, Tmdb, TmdbConfig};
 
 const TOKEN: &str = "eyJhbGciOiJIUzI1NiJ9.token-never-seen.sig";

@@ -11,7 +11,7 @@ use std::net::TcpListener;
 use std::sync::Mutex;
 use std::thread;
 
-use areyto_kit::web::{Client, Failure, Trust, certificate_fingerprint, fingerprint_of};
+use areyto_kit::web::{Client, Failure, REDIRECTS, Trust, certificate_fingerprint, fingerprint_of};
 use coqui_peer_tls::Identity;
 
 const SECRET: &str = "s3cr3t-key-never-shown";
@@ -39,15 +39,19 @@ fn serve<S: Read + Write>(stream: S, canned: &Canned, seen: &Mutex<Vec<String>>)
     if reader.read_line(&mut first).is_err() {
         return;
     }
+    let mut keyed = "";
     loop {
         let mut line = String::new();
         match reader.read_line(&mut line) {
             Ok(0) | Err(_) => return,
             Ok(_) if line == "\r\n" => break,
+            Ok(_) if line.contains(SECRET) => keyed = " with the key",
             Ok(_) => {}
         }
     }
-    seen.lock().expect("seen").push(first.trim().to_string());
+    seen.lock()
+        .expect("seen")
+        .push(format!("{}{keyed}", first.trim()));
     let mut head = format!(
         "HTTP/1.1 {} X\r\nContent-Length: {}\r\nConnection: close\r\n",
         canned.status,
@@ -211,6 +215,41 @@ fn a_redirect_is_not_followed_and_only_gets_are_sent() {
     assert!(matches!(client.get("/x", 10), Err(Failure::Other(_))));
     let seen = seen.lock().expect("seen");
     assert_eq!(seen.as_slice(), ["GET /x HTTP/1.1"]);
+}
+
+#[test]
+fn a_redirect_is_followed_only_where_said_and_the_key_stays_home() {
+    let (there, seen) = plain(ok("moved"));
+    let (address, _) = plain(Canned {
+        status: 301,
+        headers: vec![("Location", format!("{there}/picture"))],
+        body: "",
+    });
+    let headers = vec![("X-Key".to_string(), SECRET.to_string())];
+    let client = Client::new(&address, &Trust::System, headers).expect("a client");
+    let followed = client.clone().following(core::slice::from_ref(&there));
+    assert_eq!(followed.get("/x", 10).expect("an answer").body, b"moved");
+    let seen = seen.lock().expect("seen").clone();
+    assert_eq!(seen, ["GET /picture HTTP/1.1"], "and no key with it");
+    // An address that only starts like the one allowed is another server.
+    let near = there
+        .trim_end_matches(|c: char| c.is_ascii_digit())
+        .to_string();
+    for other in ["http://127.0.0.1".to_string(), near] {
+        let client = client.clone().following(&[other]);
+        assert!(matches!(client.get("/x", 10), Err(Failure::Other(_))));
+    }
+    // One that goes round in its own address is given up on.
+    let (round, seen) = plain(Canned {
+        status: 302,
+        headers: vec![("Location", "/again".to_string())],
+        body: "",
+    });
+    let client = Client::new(&round, &Trust::System, Vec::new())
+        .expect("a client")
+        .following(core::slice::from_ref(&there));
+    assert!(matches!(client.get("/x", 10), Err(Failure::Other(_))));
+    assert_eq!(seen.lock().expect("seen").len(), REDIRECTS + 1);
 }
 
 #[test]
