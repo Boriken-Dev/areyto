@@ -17,6 +17,7 @@ use areyto_api::kinds::enricher::{
     Applies, EnrichInput, Enricher, EnricherInfo, Enrichment, Job, ModelInfo,
 };
 use areyto_api::models::IconRef;
+use areyto_api::shape::{self, Shape, TocEntry};
 use areyto_api::testing::mocks::{MockContentType, MockEnricher};
 use areyto_api::{ByteStream, ContentType, names};
 use areyto_core::jobs::{HASH, Scheduler};
@@ -535,10 +536,12 @@ fn an_enricher_for_parts_runs_once_per_part_told_its_slice() {
     assert!(!tasks.iter().any(|t| t == HASH));
 }
 
-/// The mock type, whose probe of a clip reports two chapters, or fails once `fail` is set.
+/// The mock type, whose probe of a clip reports two chapters as parts, or fails once `fail` is set; once
+/// `navigation` is set it keeps them as the shape's table of contents and reports no parts.
 #[derive(Default)]
 struct Chaptered {
     fail: Arc<core::sync::atomic::AtomicBool>,
+    navigation: Arc<core::sync::atomic::AtomicBool>,
 }
 
 impl ContentType for Chaptered {
@@ -567,6 +570,23 @@ impl ContentType for Chaptered {
             return Err(areyto_api::error::internal("the probe failed"));
         }
         let mut probed = MockContentType.probe(stream)?;
+        if self.navigation.load(core::sync::atomic::Ordering::SeqCst) {
+            let mut shape = Shape::new(shape::temporality::RECORDED, shape::structure::STREAM);
+            shape.toc = vec![
+                TocEntry {
+                    label: "One".to_string(),
+                    selector: Some(Selector::time(0, Some(500))),
+                    ..TocEntry::default()
+                },
+                TocEntry {
+                    label: "Two".to_string(),
+                    selector: Some(Selector::time(500, Some(1000))),
+                    ..TocEntry::default()
+                },
+            ];
+            probed.shape = Some(shape);
+            return Ok(probed);
+        }
         probed.parts = vec![
             Part {
                 times: vec![common::time(
@@ -826,6 +846,7 @@ fn a_probe_that_fails_on_a_rescan_keeps_the_type_s_parts() {
         .add_content_type(
             Arc::new(Chaptered {
                 fail: Arc::clone(&fail),
+                ..Chaptered::default()
             }),
             0,
         )
@@ -917,4 +938,68 @@ fn a_metadata_record_s_parts_are_parts_of_the_paired_item() {
         "{:?}",
         report.notices
     );
+}
+
+#[test]
+fn a_rescan_that_reports_chapters_as_navigation_removes_the_chapter_parts_and_keeps_a_person_s() {
+    let src = source(&[("clip.mock", "red fox")]);
+    let mut providers = Providers::default();
+    providers
+        .add_source(SOURCE, Arc::new(src.clone()))
+        .expect("the source");
+    let navigation = Arc::new(core::sync::atomic::AtomicBool::new(false));
+    providers
+        .add_content_type(
+            Arc::new(Chaptered {
+                navigation: Arc::clone(&navigation),
+                ..Chaptered::default()
+            }),
+            0,
+        )
+        .expect("the type");
+    let mut s = store();
+    run_scan(&mut s, &providers, &library());
+    let clip = id_of(&s, "clip.mock");
+    let mine = parts::create(
+        &mut s,
+        &providers,
+        PERSON,
+        &clip,
+        "My cut",
+        Selector::time(0, Some(1000)),
+    )
+    .expect("a person's part");
+    let layer = names::source::of(names::source::TYPE, "mock");
+    assert_eq!(
+        s.parts(&clip).expect("parts").len(),
+        3,
+        "the catalog an older build wrote holds the provider's chapters"
+    );
+
+    navigation.store(true, core::sync::atomic::Ordering::SeqCst);
+    areyto_api::Source::write(&src, "clip.mock", b"red fox, edited").expect("rewritten");
+    let report = run_scan(&mut s, &providers, &library());
+    assert_eq!(report.changed, core::slice::from_ref(&clip));
+
+    let left = s.parts(&clip).expect("parts");
+    assert_eq!(keys(&left), ["1"], "only the person's part is left");
+    assert_eq!(left[0].id, mine.id);
+    assert!(
+        left.iter()
+            .all(|p| p.part_of.as_ref().is_some_and(|o| o.layer == PERSON))
+    );
+    assert!(
+        s.item(&parts::id(&clip, &layer, "1"))
+            .expect("an item")
+            .is_none(),
+        "the provider's chapter is no longer an item"
+    );
+    let whole = s.item(&clip).expect("an item").expect("the whole");
+    let titles: Vec<String> = whole
+        .shape
+        .chapters()
+        .into_iter()
+        .map(|c| c.title)
+        .collect();
+    assert_eq!(titles, ["One", "Two"], "the chapters are on the item");
 }

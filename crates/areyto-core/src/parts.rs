@@ -1,5 +1,8 @@
-//! Parts: entries inside an item (a CD's track, a video's chapter, a capture's flow), reported by a provider's
+//! Parts: entries inside an item (a CD's track, a capture's flow, a person's cut), reported by a provider's
 //! layer or made by a person.
+//!
+//! A part is an entry of the catalog, not a chapter: a chapter is navigation inside the item (its shape's table of
+//! contents). Only separate works a provider identifies in a file, or a person, make parts.
 //!
 //! A part is an item whose parent is the whole and whose bytes are the whole's, sliced by its selector. Its id is
 //! derived from the whole's, its layer's and its key, so a rerun that reports it again finds the same item, and a
@@ -211,6 +214,23 @@ pub fn create(
     title: &str,
     selector: Selector,
 ) -> Result<Item> {
+    create_of(store, providers, person, parent, title, selector, None)
+}
+
+/// [`create`], of item kind `item_kind` when given (the whole's when `None`): a kind its type describes.
+///
+/// # Errors
+///
+/// As [`create`]; `Invalid` too for an item kind the whole's type does not describe.
+pub fn create_of(
+    store: &mut dyn Store,
+    providers: &Providers,
+    person: &str,
+    parent: &str,
+    title: &str,
+    selector: Selector,
+    item_kind: Option<&str>,
+) -> Result<Item> {
     if !person.starts_with(&format!("{}:", names::source::PERSON)) {
         return Err(Error::Invalid(format!(
             "'{person}' is not a person's layer: person:<id>"
@@ -225,6 +245,21 @@ pub fn create(
         )));
     }
     let selector = check(providers, &whole, selector)?;
+    let item_kind = match item_kind {
+        Some(kind) if kind != whole.item_kind => {
+            let described = providers
+                .content_type(&whole.content_type)
+                .is_some_and(|t| t.info.item_kinds.iter().any(|k| k.id == kind));
+            if !described {
+                return Err(Error::Invalid(format!(
+                    "a {} has no item kind '{kind}' to make a part of",
+                    whole.content_type
+                )));
+            }
+            kind.to_string()
+        }
+        _ => whole.item_kind.clone(),
+    };
     let next = store
         .parts(parent)?
         .iter()
@@ -236,7 +271,7 @@ pub fn create(
     let part = Part {
         key: next.to_string(),
         title: title.to_string(),
-        item_kind: whole.item_kind.clone(),
+        item_kind,
         selector,
         ..Part::default()
     };

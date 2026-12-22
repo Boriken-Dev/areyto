@@ -53,6 +53,7 @@ mod artwork;
 mod certificates;
 mod cookie;
 mod nodes;
+mod parts;
 mod personal;
 mod records;
 mod sessions;
@@ -99,8 +100,11 @@ pub fn router_with_site(node: Shared, site: Option<std::path::PathBuf>) -> Route
         .route("/api/v1/libraries/{id}/scans", post(scan))
         .route("/api/v1/tasks/{id}", get(task))
         .route("/api/v1/items", get(items))
-        .route("/api/v1/items/{id}", get(item))
-        .route("/api/v1/items/{id}/parts", get(parts))
+        .route(
+            "/api/v1/items/{id}",
+            get(item).patch(parts::edit).delete(parts::remove),
+        )
+        .route("/api/v1/items/{id}/parts", get(part_list).post(parts::make))
         .route("/api/v1/items/{id}/ticket", post(ticket))
         .route("/api/v1/items/{id}/targets", get(targets))
         .route("/api/v1/items/{id}/play", post(start_play))
@@ -865,12 +869,14 @@ fn known(node: &Node, id: &str) -> Result<Item, ApiError> {
         .ok_or_else(|| ApiError::NotFound(format!("item {id}")))
 }
 
-/// `GET /api/v1/items/{id}`: the item, its facet values, and its parts' ids and refs.
+/// `GET /api/v1/items/{id}`: the item, its facet values, its chapters (navigation inside it, in order, each a title
+/// and the slice it spans; empty when it has none) and its parts' ids and refs.
 #[derive(Debug, ToValue)]
 #[map(crate = ::areyto_api::guatiao)]
 struct ItemAnswer {
     item: Referenced,
     values: Vec<FacetValue>,
+    chapters: Vec<areyto_api::shape::Chapter>,
     parts: Vec<PartRef>,
 }
 
@@ -883,29 +889,33 @@ struct PartRef {
     reference: String,
 }
 
+/// The item `id` as `GET /api/v1/items/{id}` answers it.
+fn detail(node: &Node, id: &str) -> Result<ItemAnswer, ApiError> {
+    let item = known(node, id)?;
+    let store = node.store();
+    let values = store.values(id)?;
+    let parts = store
+        .members(id)?
+        .into_iter()
+        .map(|p| PartRef {
+            reference: item_ref(&p.id),
+            id: p.id,
+        })
+        .collect();
+    let chapters = item.shape.chapters();
+    let item = artwork::answered(node, node.built().providers(), item);
+    Ok(ItemAnswer {
+        chapters,
+        item: Referenced::from(item),
+        values,
+        parts,
+    })
+}
+
 async fn item(State(node): State<Shared>, person: Person, Path(id): Path<String>) -> Answer {
     person.needs(rights::VIEW)?;
     let id = item_id(&id)?;
-    blocking(move || {
-        let item = known(&node, &id)?;
-        let store = node.store();
-        let values = store.values(&id)?;
-        let parts = store
-            .members(&id)?
-            .into_iter()
-            .map(|p| PartRef {
-                reference: item_ref(&p.id),
-                id: p.id,
-            })
-            .collect();
-        let item = artwork::answered(&node, node.built().providers(), item);
-        Ok(answer(ItemAnswer {
-            item: Referenced::from(item),
-            values,
-            parts,
-        }))
-    })
-    .await
+    blocking(move || Ok(answer(detail(&node, &id)?))).await
 }
 
 /// `GET /api/v1/items/{id}/parts`: what is in it, a container's members or the parts cut from a whole.
@@ -915,7 +925,7 @@ struct PartList {
     parts: Vec<Referenced>,
 }
 
-async fn parts(State(node): State<Shared>, person: Person, Path(id): Path<String>) -> Answer {
+async fn part_list(State(node): State<Shared>, person: Person, Path(id): Path<String>) -> Answer {
     person.needs(rights::LIST)?;
     let id = item_id(&id)?;
     blocking(move || {
