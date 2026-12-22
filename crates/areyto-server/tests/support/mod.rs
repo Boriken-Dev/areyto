@@ -2,18 +2,79 @@
 
 #![allow(dead_code, reason = "each test file uses part of it")]
 
+use core::time::Duration;
+use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 pub mod ldap;
 
-/// A fresh folder under the system's temporary folder, removed when dropped.
+/// The start of the name of every folder these tests make; the process's number follows.
+const FOLDERS: &str = "areyto-server-";
+
+/// How old a folder of a process that left no lock is before it is taken for a leftover.
+const LEFT: Duration = Duration::from_secs(60 * 60);
+
+fn lock_of(process: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("{FOLDERS}{process}.lock"))
+}
+
+/// Locks this process's number for as long as it runs, and removes the folders of processes that ended. Windows
+/// deletes no library while it is loaded, and a killed test removes nothing, so what one run leaves the next clears.
+fn sweep() {
+    static HELD: OnceLock<Option<File>> = OnceLock::new();
+    HELD.get_or_init(|| {
+        let own = std::process::id().to_string();
+        let held = File::create(lock_of(&own)).ok()?;
+        held.lock().ok()?;
+        let entries = std::fs::read_dir(std::env::temp_dir()).ok()?;
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let Some(rest) = name.to_str().and_then(|n| n.strip_prefix(FOLDERS)) else {
+                continue;
+            };
+            let process = rest.split(['-', '.']).next().unwrap_or_default();
+            if process == own || process.is_empty() || !process.bytes().all(|b| b.is_ascii_digit())
+            {
+                continue;
+            }
+            let lock = lock_of(process);
+            let ended = match File::open(&lock).map(|f| f.try_lock()) {
+                Ok(Ok(())) => true,
+                Ok(Err(TryLockError::WouldBlock | TryLockError::Error(_))) => false,
+                Err(_) => entry
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .is_ok_and(|at| at.elapsed().is_ok_and(|age| age > LEFT)),
+            };
+            if ended && entry.path() != lock {
+                let _ = std::fs::remove_dir_all(entry.path());
+            } else if ended && !leaves_folders(process) {
+                let _ = std::fs::remove_file(&lock);
+            }
+        }
+        Some(held)
+    });
+}
+
+/// Whether a folder of `process` is still there.
+fn leaves_folders(process: &str) -> bool {
+    let start = format!("{FOLDERS}{process}-");
+    std::fs::read_dir(std::env::temp_dir()).is_ok_and(|entries| {
+        entries
+            .flatten()
+            .any(|e| e.file_name().to_string_lossy().starts_with(&start))
+    })
+}
+
+/// A fresh folder under the system's temporary folder, removed when dropped, or by the next run of the tests.
 #[derive(Debug)]
 pub struct Folder(pub PathBuf);
 
 impl Folder {
     pub fn new(name: &str) -> Folder {
-        let path =
-            std::env::temp_dir().join(format!("areyto-server-{}-{name}", std::process::id()));
+        sweep();
+        let path = std::env::temp_dir().join(format!("{FOLDERS}{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&path);
         std::fs::create_dir_all(&path).expect("a temporary folder");
         Folder(path)
