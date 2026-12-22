@@ -272,7 +272,7 @@ pub struct Node {
     seq: AtomicU64,
     sessions: Mutex<BTreeMap<String, Kept>>,
     tasks: Mutex<VecDeque<Task>>,
-    scanning: Mutex<()>,
+    scanning: Mutex<Option<DbStore>>,
     rebuilding: Mutex<()>,
     base: OnceLock<String>,
     served: OnceLock<String>,
@@ -305,7 +305,7 @@ impl Node {
             seq: AtomicU64::new(0),
             sessions: Mutex::new(BTreeMap::new()),
             tasks: Mutex::new(VecDeque::new()),
-            scanning: Mutex::new(()),
+            scanning: Mutex::new(None),
             rebuilding: Mutex::new(()),
             base: OnceLock::new(),
             served: OnceLock::new(),
@@ -910,9 +910,16 @@ impl Node {
             .cloned()
     }
 
-    /// Holds scans to one at a time.
-    pub fn scanning(&self) -> MutexGuard<'_, ()> {
+    /// Holds scans to one at a time, with the connection they write through when they have one of their own
+    /// ([`Node::set_scan_store`]).
+    pub fn scanning(&self) -> MutexGuard<'_, Option<DbStore>> {
         unpoisoned(self.scanning.lock())
+    }
+
+    /// Gives scans `store`, a connection of their own to this node's catalog: requests are then answered while one
+    /// runs. Without it a scan holds the node's one connection ([`Node::store`]) until it ends.
+    pub fn set_scan_store(&self, store: DbStore) {
+        *self.scanning() = Some(store);
     }
 
     /// A receiver for the events sent from now on.

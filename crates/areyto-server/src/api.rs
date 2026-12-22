@@ -17,11 +17,13 @@ use areyto_api::guatiao::{FromValue, Map, ToValue, Value, Walk};
 use areyto_api::kinds::play_target::{Input, SessionState};
 use areyto_api::models::Notice;
 use areyto_api::{ByteStream, PlayEvents};
+use areyto_core::jobs::RunReport;
 use areyto_core::library::Library;
 use areyto_core::places::{Cluster, Line};
 use areyto_core::play::{self, Offer, Opening};
 use areyto_core::query::{Query, Term, text};
-use areyto_core::scan::ScanOptions;
+use areyto_core::registry::Providers;
+use areyto_core::scan::{ScanOptions, ScanReport};
 use areyto_core::{FacetCount, Item, Store};
 use axum::Router;
 use axum::body::Body;
@@ -681,29 +683,43 @@ struct JobCounts {
     blocked: usize,
 }
 
+/// A scan of `library` through `store`, its jobs queued and run: the report, how many were queued, and the run.
+fn scan_through(
+    store: &mut areyto_core::DbStore,
+    node: &Node,
+    providers: &Providers,
+    library: &Library,
+    options: &ScanOptions,
+) -> Result<(ScanReport, usize, RunReport), ApiError> {
+    let report = areyto_core::scan::scan_with(store, providers, library, options)?;
+    let scheduler = node.scheduler();
+    let mut found: Vec<String> = report.new.clone();
+    found.extend(report.changed.iter().cloned());
+    let queued = scheduler.queue_new(store, providers, &found)?;
+    // Without the worker role the jobs wait for a process that has it.
+    let run = if node.works() {
+        scheduler.run(store, providers, false)?
+    } else {
+        RunReport::default()
+    };
+    Ok((report, queued, run))
+}
+
 /// Scans `library` and queues the enrichment jobs of its new and changed items, running them when this process
 /// works ([`Node::works`]); one scan at a time. The report: `{new, changed, unchanged, gone, unrecognised, notices,
 /// jobs: {queued, done, failed, blocked}}`.
 fn run_scan(node: &Node, library: &Library, options: &ScanOptions) -> Result<Value, ApiError> {
-    let _one = node.scanning();
+    let mut own = node.scanning();
     let built = node.built();
     let providers = built.providers();
-    let (report, run) = {
-        let mut store = node.store();
-        let report = areyto_core::scan::scan_with(&mut *store, providers, library, options)?;
-        let scheduler = node.scheduler();
-        let mut queued: Vec<String> = report.new.clone();
-        queued.extend(report.changed.iter().cloned());
-        let queued = scheduler.queue_new(&mut *store, providers, &queued)?;
-        // Without the worker role the jobs wait for a process that has it.
-        let run = if node.works() {
-            scheduler.run(&mut *store, providers, false)?
-        } else {
-            areyto_core::jobs::RunReport::default()
-        };
-        (report, (queued, run))
+    let (report, queued, run) = match own.as_mut() {
+        Some(store) => {
+            // This connection learns of a provider's tables here: a rebuild declares them on the node's own.
+            areyto_core::records::register(store, providers)?;
+            scan_through(store, node, providers, library, options)?
+        }
+        None => scan_through(&mut node.store(), node, providers, library, options)?,
     };
-    let (queued, run) = run;
     for id in &report.new {
         node.send(
             Audience::Everyone,

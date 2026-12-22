@@ -137,6 +137,7 @@ extern crate alloc;
 
 use alloc::sync::Arc;
 
+use areyto_core::store::Location;
 use areyto_core::{DbStore, Settings};
 use areyto_kit::capture::{Frame, write};
 use areyto_server::access::Access;
@@ -221,6 +222,8 @@ pub struct Lab {
     pub plugins: Folder,
     pub media: Folder,
     agent: ureq::Agent,
+    /// Where the catalog's file is, when it is one; last, so it goes after what has it open.
+    catalog: Option<Folder>,
 }
 
 /// A response: status and body.
@@ -258,17 +261,37 @@ impl Lab {
         Lab::built(name, Access::in_memory(), link)
     }
 
+    /// As [`Lab::linking`], its catalog a file whose scans have a connection of their own, as `areyto serve` gives them.
+    pub fn scanning_apart(name: &str, link: fn(&mut PluginHost)) -> Lab {
+        let catalog = Folder::new(&format!("{name}-catalog"));
+        let open = || {
+            DbStore::open(
+                Location::file(&catalog.0.join("catalog.db")),
+                Settings::default(),
+            )
+            .expect("a catalog")
+        };
+        let mut lab = Lab::on(name, open(), Access::in_memory(), link);
+        lab.node.set_scan_store(open());
+        lab.catalog = Some(catalog);
+        lab
+    }
+
     /// A node with no library yet over the people and rights `access`.
     pub fn over(name: &str, access: Access) -> Lab {
         Lab::built(name, access, |_| {})
     }
 
     fn built(name: &str, access: Access, link: fn(&mut PluginHost)) -> Lab {
+        let store = DbStore::in_memory(Settings::default()).expect("a catalog");
+        Lab::on(name, store, access, link)
+    }
+
+    fn on(name: &str, store: DbStore, access: Access, link: fn(&mut PluginHost)) -> Lab {
         let plugins = plugins(&format!("{name}-plugins"));
         let media = Folder::new(&format!("{name}-media"));
         let mut host = PluginHost::scan(core::slice::from_ref(&plugins.0));
         link(&mut host);
-        let store = DbStore::in_memory(Settings::default()).expect("a catalog");
         let admin = access.add_key("admin", &["admin"]).expect("an admin key");
         let node = Arc::new(Node::new(store, host, access));
         let server = Running::start(Arc::clone(&node), "127.0.0.1:0").expect("a server");
@@ -283,6 +306,7 @@ impl Lab {
             plugins,
             media,
             agent,
+            catalog: None,
         }
     }
 

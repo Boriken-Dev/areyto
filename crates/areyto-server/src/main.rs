@@ -241,6 +241,7 @@ fn serve(loaded: &Loaded) -> Result<(), String> {
     }
     node.set_sign_in_lasts(loaded.config.access.sign_in_lasts());
     node.set_gate(Gate::new(&loaded.config.access)?);
+    node.set_scan_store(opener.open()?);
     let node = Arc::new(node);
     let web = roles::has(served, roles::WEB);
     if shared {
