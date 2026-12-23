@@ -95,6 +95,21 @@ impl Audience {
     }
 }
 
+/// How many events the node holds for its listeners: one further behind hears `lagged`. A scan tells of every item
+/// it made or changed at once, faster than a listener relays them.
+const EVENTS_HELD: usize = 4096;
+
+/// Event `seq`, a map, as JSON text.
+fn json(seq: u64, event: &Map) -> Option<String> {
+    match crate::negotiate::Format::Json.render(event) {
+        Ok(bytes) => Some(String::from_utf8_lossy(&bytes).into_owned()),
+        Err(why) => {
+            eprintln!("areyto: event {seq} has no JSON form: {why}");
+            None
+        }
+    }
+}
+
 /// What an event says, by its `type`; [`Node::send`] numbers it with `seq`.
 #[derive(Debug, Clone, PartialEq, ToValue)]
 #[map(crate = ::areyto_api::guatiao, tag = "type")]
@@ -108,6 +123,13 @@ pub enum Happening {
     /// An item's entry changed.
     #[map(rename = "item.changed")]
     ItemChanged {
+        /// The item's ref.
+        item: String,
+    },
+    /// An item changed out of the listener's view: an `item.changed` as one who no longer sees the item hears it,
+    /// with nothing but its ref. The relay sends it in place of an `item.changed`; never sent through [`Node::send`].
+    #[map(rename = "item.left")]
+    ItemLeft {
         /// The item's ref.
         item: String,
     },
@@ -177,6 +199,12 @@ pub struct Event {
     pub audience: Audience,
     /// The event with its `seq`, as JSON text.
     pub text: String,
+    /// The id of the item an `item.added` or `item.changed` is about: one out of a listener's view is not sent to
+    /// them as it is.
+    pub item: Option<String>,
+    /// For an `item.changed`, what a listener who does not see the item hears instead: `item.left`, with the same
+    /// `seq`, as JSON text.
+    pub left: Option<String>,
 }
 
 /// A task, as `GET /api/v1/tasks/{id}` answers it.
@@ -310,7 +338,7 @@ impl Node {
 
     /// A node over `store`, `host`'s plugins and `access`; providers are built at once.
     pub fn new(store: DbStore, host: PluginHost, access: Access) -> Node {
-        let (events, _) = broadcast::channel(256);
+        let (events, _) = broadcast::channel(EVENTS_HELD);
         let node = Node {
             store: Mutex::new(store),
             host,
@@ -600,17 +628,34 @@ impl Node {
             return;
         };
         event.set("seq", seq);
-        let text = match crate::negotiate::Format::Json.render(&event) {
-            Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
-            Err(why) => {
-                eprintln!("areyto: event {seq} has no JSON form: {why}");
-                return;
-            }
+        let kind = event.get("type").and_then(|t| <&str>::try_from(t).ok());
+        let changed = kind == Some("item.changed");
+        let item_ref = match kind {
+            Some("item.added" | "item.changed") => event
+                .get("item")
+                .and_then(|r| <&str>::try_from(r).ok())
+                .map(str::to_string),
+            _ => None,
         };
+        let item = item_ref
+            .as_deref()
+            .and_then(|r| crate::api::item_id(r).ok());
+        let Some(text) = json(seq, &event) else {
+            return;
+        };
+        let left = item_ref
+            .filter(|_| changed && item.is_some())
+            .and_then(|item| {
+                let mut left = Map::try_from(Happening::ItemLeft { item }.to_value().ok()?).ok()?;
+                left.set("seq", seq);
+                json(seq, &left)
+            });
         let _ = self.events.send(Arc::new(Event {
             seq,
             audience,
             text,
+            item,
+            left,
         }));
     }
 

@@ -64,7 +64,7 @@ async fn timeline(
     person.needs(rights::LIST)?;
     let Params(p) = p?;
     blocking(move || {
-        let query = parsed(p.q.as_deref())?;
+        let query = parsed(p.q.as_deref(), &person)?;
         let unit = p.unit.unwrap_or_else(|| times::unit::YEAR.to_string());
         let buckets = node.store().histogram(&query, &unit, p.reason.as_deref())?;
         Ok(answer(Timeline { unit, buckets }))
@@ -86,7 +86,7 @@ async fn graph(
     person.needs(rights::LIST)?;
     let Params(p) = p?;
     blocking(move || {
-        let query = parsed(p.q.as_deref())?;
+        let query = parsed(p.q.as_deref(), &person)?;
         let graph: Graph = node.store().graph(&query)?;
         Ok(answer(graph))
     })

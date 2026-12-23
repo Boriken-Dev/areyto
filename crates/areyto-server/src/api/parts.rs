@@ -120,7 +120,10 @@ pub(super) async fn make(
                 item: item_ref(&made.id),
             },
         );
-        Ok(answer_with(StatusCode::CREATED, detail(&node, &made.id)?))
+        Ok(answer_with(
+            StatusCode::CREATED,
+            detail(&node, &made.id, &person)?,
+        ))
     })
     .await
 }
@@ -170,7 +173,7 @@ pub(super) async fn edit(
                 item: item_ref(&id),
             },
         );
-        Ok(answer(detail(&node, &id)?))
+        Ok(answer(detail(&node, &id, &person)?))
     })
     .await
 }

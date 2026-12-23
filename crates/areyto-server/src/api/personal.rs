@@ -1,5 +1,7 @@
 //! A person's own state of an item: where they stopped (a time or a unit), how often they finished it, their
-//! favourites, ratings and what they hid. Each person reads and writes only their own, with `view`.
+//! favourites, ratings and what they hid. Each person reads and writes only their own, with `view`. `PUT
+//! /api/v1/items/{id}/state` replaces the whole state; `PUT /api/v1/items/{id}/state/hidden` hides the item from the
+//! person's view, or brings it back, and changes nothing else.
 
 use areyto_api::guatiao::{FromValue, Timestamp};
 use areyto_core::Store as _;
@@ -11,8 +13,10 @@ use super::{
 
 /// The routes, merged into the API's.
 pub(super) fn routes() -> axum::Router<Shared> {
-    use axum::routing::get;
-    axum::Router::new().route("/api/v1/items/{id}/state", get(state).put(put_state))
+    use axum::routing::{get, put};
+    axum::Router::new()
+        .route("/api/v1/items/{id}/state", get(state).put(put_state))
+        .route("/api/v1/items/{id}/state/hidden", put(put_hidden))
 }
 
 /// What a person's state is kept under: `person:<id>`.
@@ -87,6 +91,32 @@ async fn put_state(
             hidden: body.hidden,
         };
         node.store().put_user_state(&state)?;
+        Ok(answer(state))
+    })
+    .await
+}
+
+/// `PUT /api/v1/items/{id}/state/hidden`: whether the person hid the item, alone.
+#[derive(Debug, FromValue)]
+#[map(crate = ::areyto_api::guatiao, deny_unknown_fields)]
+struct HiddenBody {
+    hidden: bool,
+}
+
+async fn put_hidden(
+    State(node): State<Shared>,
+    person: Person,
+    Path(id): Path<String>,
+    body: Result<Model<HiddenBody>, ApiError>,
+) -> Answer {
+    person.needs(rights::VIEW)?;
+    let id = item_id(&id)?;
+    let Model(body) = body?;
+    blocking(move || {
+        known(&node, &id)?;
+        let state = node
+            .store()
+            .set_hidden(&person_key(&person), &id, body.hidden)?;
         Ok(answer(state))
     })
     .await

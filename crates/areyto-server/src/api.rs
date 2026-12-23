@@ -7,7 +7,7 @@
 //! a client never reaches a source. An item is named in a path by its ref ([`item_ref`]), and
 //! every refusal is a [`Refusal`](crate::error::Refusal), `{"error", "code"}`.
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::sync::Arc;
 use core::net::SocketAddr;
 use core::time::Duration;
@@ -63,6 +63,7 @@ mod sign_in;
 mod site;
 pub mod units;
 mod views;
+mod visibility;
 
 pub use artwork::{DEFAULT_EDGE, EDGES, KEPT_FOR, edge};
 pub use sessions::{MOST_PIXELS, PIXELS};
@@ -121,6 +122,7 @@ pub fn router_with_site(node: Shared, site: Option<std::path::PathBuf>) -> Route
         .merge(crate::health::routes())
         .merge(nodes::routes())
         .merge(views::routes())
+        .merge(visibility::routes())
         .merge(personal::routes())
         .merge(records::routes())
         .merge(matches::routes())
@@ -788,8 +790,12 @@ struct Page {
     limit: Option<usize>,
 }
 
-fn parsed(q: Option<&str>) -> Result<Query, ApiError> {
-    q.map_or_else(|| Ok(Query::default()), |q| Ok(text::parse(q)?))
+/// The text query `q` as `person` asks it: what is out of their view is left out unless it says otherwise. Every
+/// route that gathers items reads its query here.
+fn parsed(q: Option<&str>, person: &Person) -> Result<Query, ApiError> {
+    let mut query = q.map_or_else(|| Ok(Query::default()), text::parse)?;
+    query.person = Some(personal::person_key(person));
+    Ok(query)
 }
 
 /// `GET /api/v1/items`: how many items the query matches, a page of them, their facet counts and views.
@@ -838,7 +844,7 @@ async fn items(
     person.needs(rights::LIST)?;
     let Params(page) = page?;
     blocking(move || {
-        let query = parsed(page.q.as_deref())?;
+        let query = parsed(page.q.as_deref(), &person)?;
         let columns = list_columns(&node);
         let built = node.built();
         let store = node.store();
@@ -886,8 +892,9 @@ fn known(node: &Node, id: &str) -> Result<Item, ApiError> {
         .ok_or_else(|| ApiError::NotFound(format!("item {id}")))
 }
 
-/// `GET /api/v1/items/{id}`: the item, its facet values, its chapters (navigation inside it, in order, each a title
-/// and the slice it spans; empty when it has none) and its parts' ids and refs.
+/// `GET /api/v1/items/{id}`: the item (its visibility with it), its facet values, its chapters (navigation inside it,
+/// in order, each a title and the slice it spans; empty when it has none) and the ids and refs of its parts in view
+/// of the one asking. An item out of view answers as any other.
 #[derive(Debug, ToValue)]
 #[map(crate = ::areyto_api::guatiao)]
 struct ItemAnswer {
@@ -910,8 +917,8 @@ struct PartRef {
     reference: String,
 }
 
-/// The item `id` as `GET /api/v1/items/{id}` answers it.
-fn detail(node: &Node, id: &str) -> Result<ItemAnswer, ApiError> {
+/// The item `id` as `GET /api/v1/items/{id}` answers it to `person`.
+fn detail(node: &Node, id: &str, person: &Person) -> Result<ItemAnswer, ApiError> {
     let item = known(node, id)?;
     let built = node.built();
     let providers = built.providers();
@@ -926,7 +933,12 @@ fn detail(node: &Node, id: &str) -> Result<ItemAnswer, ApiError> {
             Some(library) => areyto_core::pair::ordered(&*store, providers, library, id)?,
             None => Vec::new(),
         };
-        (store.values(id)?, store.members(id)?, layers)
+        let within = parsed(None, person)?;
+        (
+            store.values(id)?,
+            areyto_core::query::members(&*store, id, &within)?,
+            layers,
+        )
     };
     let parts = parts
         .into_iter()
@@ -967,22 +979,30 @@ fn detail(node: &Node, id: &str) -> Result<ItemAnswer, ApiError> {
 async fn item(State(node): State<Shared>, person: Person, Path(id): Path<String>) -> Answer {
     person.needs(rights::VIEW)?;
     let id = item_id(&id)?;
-    blocking(move || Ok(answer(detail(&node, &id)?))).await
+    blocking(move || Ok(answer(detail(&node, &id, &person)?))).await
 }
 
-/// `GET /api/v1/items/{id}/parts`: what is in it, a container's members or the parts cut from a whole.
+/// `GET /api/v1/items/{id}/parts?q=`: what is in it, a container's members or the parts cut from a whole, that the
+/// text query `q` answers too (`visibility:any` for those out of view as well).
 #[derive(Debug, ToValue)]
 #[map(crate = ::areyto_api::guatiao)]
 struct PartList {
     parts: Vec<Referenced>,
 }
 
-async fn part_list(State(node): State<Shared>, person: Person, Path(id): Path<String>) -> Answer {
+async fn part_list(
+    State(node): State<Shared>,
+    person: Person,
+    Path(id): Path<String>,
+    page: Result<Params<Page>, QueryRejection>,
+) -> Answer {
     person.needs(rights::LIST)?;
     let id = item_id(&id)?;
+    let Params(page) = page?;
     blocking(move || {
         known(&node, &id)?;
-        let parts = node.store().members(&id)?;
+        let within = parsed(page.q.as_deref(), &person)?;
+        let parts = areyto_core::query::members(&*node.store(), &id, &within)?;
         let built = node.built();
         Ok(answer(PartList {
             parts: parts
@@ -1483,7 +1503,7 @@ async fn map(
     person.needs(rights::LIST)?;
     let Params(p) = p?;
     blocking(move || {
-        let mut query = parsed(p.q.as_deref())?;
+        let mut query = parsed(p.q.as_deref(), &person)?;
         if let Some(bounds) = &p.bounds {
             query.all.push(Term::new(
                 areyto_core::query::field::ANY_PLACE,
@@ -1570,6 +1590,56 @@ async fn events(State(node): State<Shared>, asked: Asked, upgrade: WebSocketUpgr
     Ok(upgrade.on_upgrade(move |socket| relay(socket, receiver, node, asked, person)))
 }
 
+/// The most events a listener relays at once: what is waiting for it, up to this many, is told apart with one query.
+const RELAY_BATCH: usize = 256;
+
+/// What `person` hears of `events`, in order, as JSON text: those for their audience, and of those about an item out
+/// of their view, an `item.changed` as `item.left` and nothing of an `item.added`. One query for the whole batch;
+/// when it cannot be told, every event is sent as it is.
+async fn heard(
+    node: &Shared,
+    person: &Person,
+    events: Vec<Arc<crate::node::Event>>,
+) -> Vec<String> {
+    let events: Vec<_> = events
+        .into_iter()
+        .filter(|e| e.audience.hears(&person.who.person, &person.rights))
+        .collect();
+    let items: Vec<String> = events
+        .iter()
+        .filter_map(|e| e.item.clone())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let seen = if items.is_empty() {
+        None
+    } else {
+        let (node, person) = (Arc::clone(node), person.clone());
+        blocking(move || {
+            let within = parsed(None, &person)?;
+            Ok(node.store().seen(&within, &items)?)
+        })
+        .await
+        .ok()
+        .map(|seen| seen.into_iter().collect::<BTreeSet<_>>())
+    };
+    events
+        .iter()
+        .filter_map(|e| match (&e.item, &seen) {
+            (Some(item), Some(seen)) if !seen.contains(item) => e.left.clone(),
+            _ => Some(e.text.clone()),
+        })
+        .collect()
+}
+
+/// `lagged`, as JSON text.
+fn lagged(missed: u64) -> Option<String> {
+    Format::Json
+        .render(&Happening::Lagged { missed })
+        .ok()
+        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+}
+
 /// Who a request to hear events is now, when they may.
 async fn still(node: &Shared, asked: &Asked) -> Result<Person, ApiError> {
     let (node, asked) = (Arc::clone(node), asked.clone());
@@ -1578,8 +1648,8 @@ async fn still(node: &Shared, asked: &Asked) -> Result<Person, ApiError> {
     Ok(person)
 }
 
-/// Sends `person` the events they hear, each as the JSON text it was rendered as once; a client that falls behind
-/// hears `lagged` with how many it missed. A socket is pinged every [`PING`], when who `asked` is judged again: a
+/// Sends `person` the events they hear ([`heard`]), each as the JSON text it was rendered as once; a client that falls
+/// behind hears `lagged` with how many it missed. A socket is pinged every [`PING`], when who `asked` is judged again: a
 /// sign-in that ended ends it, as a close or a read error does.
 async fn relay(
     mut socket: WebSocket,
@@ -1588,24 +1658,30 @@ async fn relay(
     asked: Asked,
     mut person: Person,
 ) {
-    use tokio::sync::broadcast::error::RecvError;
+    use tokio::sync::broadcast::error::{RecvError, TryRecvError};
     let mut ping = tokio::time::interval(PING);
     ping.tick().await;
     loop {
-        let text = tokio::select! {
+        let texts: Vec<String> = tokio::select! {
             event = receiver.recv() => match event {
                 Ok(event) => {
-                    if !event.audience.hears(&person.who.person, &person.rights) {
-                        continue;
+                    let mut events = vec![event];
+                    let mut missed = None;
+                    while events.len() < RELAY_BATCH {
+                        match receiver.try_recv() {
+                            Ok(event) => events.push(event),
+                            Err(TryRecvError::Lagged(n)) => {
+                                missed = Some(n);
+                                break;
+                            }
+                            Err(_) => break,
+                        }
                     }
-                    event.text.clone()
+                    let mut texts = heard(&node, &person, events).await;
+                    texts.extend(missed.and_then(lagged));
+                    texts
                 }
-                Err(RecvError::Lagged(missed)) => {
-                    match Format::Json.render(&Happening::Lagged { missed }) {
-                        Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
-                        Err(_) => continue,
-                    }
-                }
+                Err(RecvError::Lagged(missed)) => lagged(missed).into_iter().collect(),
                 Err(RecvError::Closed) => return,
             },
             incoming = socket.recv() => match incoming {
@@ -1625,8 +1701,10 @@ async fn relay(
                 continue;
             }
         };
-        if socket.send(Message::Text(text.into())).await.is_err() {
-            return;
+        for text in texts {
+            if socket.send(Message::Text(text.into())).await.is_err() {
+                return;
+            }
         }
     }
 }

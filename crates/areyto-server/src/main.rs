@@ -277,7 +277,8 @@ fn serve(loaded: &Loaded) -> Result<(), String> {
 }
 
 /// Holds the catalog's `leader` lease for this node on a connection of its own, so a scan holding the catalog
-/// does not let it lapse: tried every third of `ttl`, taken when free or lapsed.
+/// does not let it lapse: tried every third of `ttl`, taken when free or lapsed. While it holds it, it ends the
+/// temporary entries whose end passed ([`areyto_core::visibility::sweep`]).
 fn hold_leader(
     node: Arc<Node>,
     mut store: DbStore,
@@ -298,6 +299,13 @@ fn hold_leader(
                     });
                 // Vouch for two thirds of the lease: the next try comes at one third.
                 node.set_leader(held.then(|| asked + ttl * 2 / 3));
+                if held {
+                    let swept = areyto_core::visibility::now()
+                        .and_then(|now| areyto_core::visibility::sweep(&mut store, now));
+                    if let Err(e) = swept {
+                        eprintln!("areyto: the temporary entries: {e}");
+                    }
+                }
                 if held != leading {
                     eprintln!(
                         "areyto: {id} {} the leader",
