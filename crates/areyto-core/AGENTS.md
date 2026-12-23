@@ -22,8 +22,11 @@ No `unsafe`: `#![forbid(unsafe_code)]`.
 
 ```rust
 pub trait Store: Send {
-    fn put_item(&mut self, item: &Item) -> Result<()>;
-    fn item(&self, id: &str) -> Result<Option<Item>>;
+    fn put_item(&mut self, item: &Item) -> Result<()>;   // keeps the stored visibility
+    fn item(&self, id: &str) -> Result<Option<Item>>;     // in view or not
+    fn set_visibility(&mut self, items: &[String], visibility: &Visibility) -> Result<()>; // one write; NotFound: none set
+    fn temporary_ended(&self, now: Timestamp) -> Result<Vec<Item>>;
+    fn seen(&self, within: &Query, ids: &[String]) -> Result<Vec<String>>; // those of `ids` `within` answers, in order
     fn declare_facets(&mut self, type_id: &str, defs: &[FacetDef]) -> Result<Vec<Notice>>;
     fn facet_def(&self, id: &str) -> Result<Option<FacetDef>>;
     fn write_layer(&mut self, item: &str, source: &str, layer: &Enrichment) -> Result<()>;
@@ -43,7 +46,7 @@ pub trait Store: Send {
     fn put_collection(&mut self, collection: &Collection) -> Result<()>;
     fn collection(&self, id: &str) -> Result<Option<Collection>>;
     fn set_members(&mut self, id: &str, items: &[String]) -> Result<()>;
-    fn collection_items(&self, id: &str) -> Result<Vec<String>>;
+    fn collection_items(&self, id: &str, within: &Query) -> Result<Vec<String>>;
     fn entries(&self, source: &str) -> Result<Vec<EntryRow>>;
     fn put_entry(&mut self, entry: &EntryRow) -> Result<()>;
     fn write_record(&mut self, item: &str, layer: &str, write: &LayerWrite) -> Result<(Vec<String>, Vec<Notice>)>;
@@ -60,10 +63,11 @@ pub trait Store: Send {
     fn put_job(&mut self, job: &Job) -> Result<i64>;
     fn jobs(&self, state: Option<&str>) -> Result<Vec<Job>>;
     fn job(&self, id: i64) -> Result<Option<Job>>;
-    fn duplicates(&self) -> Result<Vec<Vec<String>>>;
+    fn duplicates(&self, within: &Query) -> Result<Vec<Vec<String>>>;
     fn put_playlist(&mut self, playlist: &Playlist) -> Result<()>;
     fn playlist(&self, id: &str) -> Result<Option<Playlist>>;
     fn put_user_state(&mut self, state: &UserState) -> Result<()>;
+    fn set_hidden(&mut self, person: &str, item: &str, hidden: bool) -> Result<UserState>; // that alone, one write
     fn user_state(&self, person: &str, item: &str) -> Result<Option<UserState>>;
     fn put_audit(&mut self, line: &AuditLine) -> Result<()>;            // appended; outlives its item
     fn audit(&self, item: Option<&str>) -> Result<Vec<AuditLine>>;       // oldest first; all, or one item's
@@ -135,7 +139,7 @@ pub trait Store: Send {
 - `graph` answers `Graph { nodes: Vec<Entity>, edges: Vec<Relation> }` (`ToValue`): every relation the items report, and each
   entity they name once, by id.
 - `collection_items` answers a smart collection's query, or a manual one's members (in their order when
-  `ordered`, else by id); an unknown id is `Error::NotFound`; `set_members` on a smart collection is
+  `ordered`, else by id), only those `within` answers too; an unknown id is `Error::NotFound`; `set_members` on a smart collection is
   `Error::Invalid`.
 - `EntryRow { source, key, stamp, item: Option<String>, gone: Option<i64> }` (`ToValue`, `FromValue`, `Schema`): a
   source's entry as the last scan saw it; `item` is absent when nothing recognised it, `gone` (Unix seconds) when it
@@ -152,8 +156,8 @@ pub trait Store: Send {
 - Settings are a server's records (libraries, sources' settings, profiles): one `Value` per family and id, kept
   as one column; the core reads none of them.
 - `put_job` inserts a job whose `id` is 0 and answers its id, else writes it under its id (never given to a later new
-  job); an id is never given twice, a removed job's included. `jobs` orders by priority (highest first), then id. `duplicates` groups items with the same `hash`, ids
-  sorted, groups sorted.
+  job); an id is never given twice, a removed job's included. `jobs` orders by priority (highest first), then id. `duplicates` groups the items `within` answers with the same `hash`, ids
+  sorted, groups sorted (a group of one is none).
 - `claim`: first every claim that lapsed, and every `running` job with no claim (left by a process that stopped),
   returns its job to `queued`; then up to `limit` queued jobs, highest
   priority then oldest, whose `needs` `node` meets and none of whose `requires` is queued or running for its item
@@ -169,7 +173,9 @@ pub trait Store: Send {
   version 11 under `areyto-catalog` (version 8 keeps the events as records, copied from the table an older catalog
   kept them in; version 9 adds `items.art`, empty for every item kept before; version 10 adds `jobs.not_before`,
   `jobs.needs_service`, `nodes.services`, `links.version`, `links.candidates` and `artwork.art_edge`; version 11 adds
-  `access_records.account` and its index, empty for every record kept before), and version 4 is the oldest this build opens: a catalog older than that, or one holding the
+  `access_records.account` and its index, empty for every record kept before; version 12 adds `items.visibility_*`,
+  `items.out_of_view`, the `veils` table and indexes on them and on `user_state.item`: every item kept before is shown,
+  and its people's `hidden` states are gathered into `veils` as it opens), and version 4 is the oldest this build opens: a catalog older than that, or one holding the
   catalog's tables with no version recorded, is refused as it opens (`Error::Invalid`, saying to open it once with an
   areyto build of main at commit 03c5d7e, the last that upgrades it, then with this one) and left as it was. A newer
   build's catalog is `Error::Database` (`SchemaNewer`). A catalog an older build opened keeps its `catalog_version`
@@ -247,7 +253,9 @@ pub struct Item { pub id: String, pub content_type: String, pub item_kind: Strin
                   pub title: Option<String>, pub library: Option<String>, pub parent: Option<String>,
                   pub source: Option<SourceRef>, pub format: Option<String>, pub hash: Option<String>,
                   pub icon: Option<IconRef>, pub positions: Vec<Position>, pub part_of: Option<PartOf>,
-                  pub art: Vec<String> }
+                  pub art: Vec<String>, pub visibility: Visibility, pub out_of_view: Option<String> }
+pub struct Visibility { pub word: String, pub by: Option<String>, pub at: Option<Timestamp>, pub until: Option<Timestamp> }
+// Visibility::default(): `shown`, set by no one
 pub struct SourceRef { pub source: String, pub key: String, pub stamp: String }
 pub struct PartOf { pub layer: String, pub key: String, pub selector: Selector }
 impl Item {
@@ -263,6 +271,11 @@ schema. A scanned item's id is `<library>:<source>:<key>`; a container's is `<li
 container has no `source`. A part's id is `<whole>#<layer>#<key>` (`parts::id`); its `parent` is the whole, its
 `source` and `format` the whole's, and `part_of` says which layer made it and which slice it is. `art` (default empty)
 holds the roles (`names::art`) of the pictures its metadata names, each once, set by `pair` (`art::refresh`).
+`visibility` (default `shown`, set by no one) is the word (`names::visibility`, an open list) someone set with `set_visibility`, who
+(`person:<id>`) and when, and for `temporary` when it ends; `put_item` keeps the stored one, so a rescan, a full
+rescan, pairing again or a changed file leave it. `out_of_view` is the store's: the word that keeps the item out of
+view, its own when not `shown`, else the nearest container's or whole's above it at any depth; none when in view.
+The same holds per person for `UserState::hidden`, kept as `veils` (person, item) for the item and all below it.
 
 ## Parts (`parts`)
 
@@ -302,7 +315,16 @@ pub fn delete(store: &mut dyn Store, person: &str, id: &str) -> Result<()>;
 ## Queries (`query`, `query::text`)
 
 ```rust
-pub struct Query { pub all: Vec<Term>, pub any: Vec<Term>, pub not: Vec<Term> }   // each defaults to empty
+pub struct Query { pub all: Vec<Term>, pub any: Vec<Term>, pub not: Vec<Term>,     // each defaults to empty
+                   pub person: Option<String> }                                      // `person:<id>` who looks
+impl Query {
+    pub fn seen_by(person: Option<&str>) -> Query;   // every item that person has in view
+    pub fn everything() -> Query;                    // `visibility:any`: every item, out of view or not
+    pub fn names_visibility(&self) -> bool;
+    pub fn and(&self, other: &Query) -> Result<Query>; // both hold; `any` on both sides is Error::Invalid
+}
+pub fn in_view(word: &str) -> bool;                  // `shown` only
+pub fn members(store: &dyn Store, item: &str, within: &Query) -> Result<Vec<Item>>; // Store::members `within` answers
 pub struct Term { pub facet: String, pub op: String, pub value: String }
 impl Term { pub fn new(facet: &str, op: &str, value: &str) -> Term; }
 pub fn text::parse(source: &str) -> Result<Query>;
@@ -325,6 +347,13 @@ pub fn text::parse(source: &str) -> Result<Query>;
   or map column, a column kept as a facet's value (query the facet), another operator or a value of the wrong kind
   is `Error::Invalid` naming it. Each term reads the table's `item` column where the column compares, inside the query's one statement; a real
   number compared with an integer column compares as a real one, and one no integer equals equals none.
+- In view: every query, its counts, views, clusters, lines, histogram and graph, answers only items in view (no
+  `out_of_view`, and none `person` hid) unless a term names `field::VISIBILITY` `visibility`: `visibility:hidden`,
+  `visibility:temporary` (any other word likewise: those out of view by it), `visibility:shown` (in view),
+  `visibility:any` (`query::visibility::ANY`, all) and `visibility:mine` (`MINE`, what `person` hid), with `EQ`,
+  `NE`, `IN`; another operator is `Error::Invalid`. This is the one place that decides: a route gathers through a
+  `Query`, and what does not (`item`, `members`, `parts`, `entries`, jobs, scans, pairing, pictures) sees every
+  item. It is tidiness, not access: an item asked for by id answers as it is.
 - Text form: `facet:value`, `facet:op:value` (`under`, `within`, `during`, `in`, `text`, `exists`), `facet>=value`
   and the other comparisons, `-term` for `not`, a bare word for `* text word`, double quotes around spaces. An
   unterminated quote or a term with no facet is `Error::Invalid`.
@@ -704,7 +733,25 @@ pub fn exceeds(is: &Limits, limits: &Limits) -> Option<String>;
 
 `Playlist { id, owner: Option<String>, name, entries: Vec<PlaylistEntry { item, start_ms: Option<u64>, end_ms:
 Option<u64> }> }`: entries in play order. `UserState { person, item, position_ms: Option<u64>, unit: Option<u32>,
-played: u32, last_played: Option<Timestamp>, favourite: bool, rating: Option<u8>, hidden: bool }`.
+played: u32, last_played: Option<Timestamp>, favourite: bool, rating: Option<u8>, hidden: bool }`; `hidden` takes
+the item and all below it out of that person's view. `playlists::entries(store, id, within) -> Result<Vec<PlaylistEntry>>`
+answers a playlist's entries whose items `within` answers.
+
+## Visibility (`visibility`)
+
+```rust
+pub fn asked(word: &str, until: Option<Timestamp>, by: &str, at: Timestamp) -> Result<Visibility>;
+pub fn set(store: &mut dyn Store, items: &[String], visibility: &Visibility) -> Result<()>; // all or none
+pub struct Swept { pub forgotten: Vec<String>, pub hidden: Vec<String> }
+pub fn sweep(store: &mut dyn Store, now: Timestamp) -> Result<Swept>;
+pub fn now() -> Result<Timestamp>;
+```
+
+- `asked` refuses a word outside `names::visibility::ALL` and an `until` with any word but `temporary`
+  (`Error::Invalid`); `set` with an unknown item is `Error::NotFound` and sets none.
+- `sweep` takes each `temporary` item whose `until` has passed: one with no file of its own (no `source`, or a part)
+  that holds no other item is removed; any other is `hidden`, by the same person, from now. No file is ever touched.
+  A server runs it while it holds the leader lease.
 
 ## Collections and views (`collections`, `views`)
 

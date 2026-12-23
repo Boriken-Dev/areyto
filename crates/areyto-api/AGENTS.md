@@ -394,7 +394,8 @@ How a client and a node agree on how an item is played, for every kind of item; 
 - `names` has one module per open word list: `location`, `card`, `axis`, `entity`, `relation`, `selector`, `value`,
   `use_for`, `source` (with `source::of(prefix, id)`), `input`, `when`, `compute`, `capability`, `change`, `seek`,
   `mode` (`mode::ALL`), `runs_in`, `output`, `destination`, `right`, `state`, `command`, `level`, `sensitivity`
-  (`sensitivity::ALL`, least first), `anchor`, `geometry`, `place_reason`, `time_reason`, `precision`, `art`.
+  (`sensitivity::ALL`, least first), `anchor`, `geometry`, `place_reason`, `time_reason`, `precision`, `art`, `visibility` (`SHOWN`, `HIDDEN`,
+  `TEMPORARY`, `ALL`: whether an item is in view for everyone; tidiness, not access).
 - `formats` has MIME constants (`PCAP`, `PCAPNG`, `FLOWS_NDJSON`, `CBZ`, `CBR`, `EPUB`, `PDF`, `JPEG`, `PNG`, `SVG`,
   `MP4`, `MKV`, `TEXT_UTF8`, `MOCK`, `MOCK_UPPER`) and `matches(pattern, format) -> bool`: equal ignoring the type's
   case and any parameter the pattern does not name; `type/*` and `*` match a whole family.

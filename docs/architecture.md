@@ -52,10 +52,17 @@ records in its catalog.
   client certificate where the sign-in rules offer it and answers a token signed with the catalog's key, lasting
   `[access] sign_in_s`; the account and the rules are asked again on each request ([TLS and signing in](proxy.md)). The
   server writes no file but the catalog.
+- **Out of view.** An item is `shown`, `hidden` or `temporary` for everyone (`PUT /api/v1/items/{ref}/visibility`,
+  with `edit_metadata`), and each person can hide one for themselves. An item out of view takes everything under it
+  along, and is left out of every listing, count, view, collection, playlist and event, unless the query asks with
+  `visibility:hidden`, `visibility:any` or `visibility:mine`. A `temporary` item comes back when shown again; when its
+  time is up, one with no file of its own is forgotten and one with a file stays hidden; no file is touched. This is
+  tidiness, not access control: an item opened by its ref answers as the person's rights allow, hidden or not.
 - **Nodes and claims.** A node is what one process has: its devices, sources, interfaces, networks and converters
   (`[node]` in `areyto.cfg`). A job records what it needs and the jobs it waits for; a node claims only jobs it can
   run, for a lease it renews while they run, so nodes sharing a catalog never run one job twice and a job whose node
-  stops runs again elsewhere. One node at a time holds the `leader` lease for work that must run once. A worker (`areyto worker`) is a node with
+  stops runs again elsewhere. One node at a time holds the `leader` lease for work that must run once, such as
+  forgetting the `temporary` items whose time is up. A worker (`areyto worker`) is a node with
   no catalog: it claims through the server's API with a key holding `node.work`, reads bytes from a mount it shares
   or through the stream API, and sends results back; a GPU box beside a NAS needs no shared database.
 - **The catalog.** In the database a coqui-db location names (a file, memory, a server), through coqui-db's records
@@ -96,7 +103,8 @@ records in its catalog.
   an older build in a mixed fleet reads nothing again. An operator reads every entry again with
   `POST /api/v1/libraries/{id}/scans` and the body `{"full": true}`; no body, or `{}`, is a normal scan.
 - **Events** (an item added or changed, a task done, a play session's state) go out on a WebSocket, numbered so a
-  client can tell it missed some; a session's events reach only its owner and managers.
+  client can tell it missed some; a session's events reach only its owner and managers. One who no longer sees an
+  item that changed hears only that it left their view (`item.left`), with its ref and nothing more.
 
 ## Layout
 

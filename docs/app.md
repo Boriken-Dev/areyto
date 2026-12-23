@@ -55,6 +55,13 @@ value matches the values under it too. The page can be in the default order, by 
 as a column. On a wide window the rail's names can be folded away to its icons. These layout choices are kept in the
 browser's local storage, so they outlast a reload; nothing else is kept there, and never a credential.
 
+## Hiding
+
+An item's menu (the button on its page; a long press, a right click, the menu key or Shift+F10 on a card or a row)
+hides it for the person, or shows it again; a person who may change metadata can also hide it for everyone. A notice
+says what was done, with Undo. Hiding a container or a whole hides everything under it. "Show hidden", at the foot of
+the filters, lists hidden items too, each marked hidden.
+
 ## An item's page
 
 An item's page shows its backdrop behind its title, its poster, its year, its length or count of pages and the facts

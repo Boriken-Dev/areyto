@@ -372,7 +372,8 @@ impl Access {
 - `set_identity(node, lease)` / `identity()`: this node as the catalog records it (from `[node]`, default the host's name, 60 s);
   `scheduler()` a `Scheduler` with the compute profile, that identity and lease, as every scan's jobs run.
   `set_leader(until)`/`is_leader()`: whether it holds the `leader` lease, true only until two thirds of the lease
-  after the try that won it; `serve` keeps it on a connection of its own, tried every third of the lease. `try_store()` the catalog unless someone holds it now. `serve` records the node
+  after the try that won it; `serve` keeps it on a connection of its own, tried every third of the lease, and while it
+  holds it forgets or hides the `temporary` items whose end passed (`areyto_core::visibility::sweep`). `try_store()` the catalog unless someone holds it now. `serve` records the node
   (`put_node`) before it listens.
 - `base()` is where the node reaches itself (loopback for a wildcard bind): play targets' inputs. `public_base()`
   is `set_public_url`'s, else `set_served`'s, else `base()`: the URLs handed to clients.
@@ -380,10 +381,12 @@ impl Access {
   Managers}`, `hears(person, rights)`: an owner's events reach the owner and `manage` holders. After
   `share_events(Feed)` (once) it keeps the event in the catalog instead, and every web process delivers it with its
   catalog id as `seq`; a failure to keep it is logged. `Happening` (`ToValue`, tagged by `type`): `ItemAdded { item }`
-  (`item.added`), `ItemChanged { item }`, `TaskDone { task, state }`, `PlayState { session, item, state }`,
+  (`item.added`), `ItemChanged { item }`, `ItemLeft { item }` (`item.left`, only as the relay says an `item.changed`
+  to one who does not see the item), `TaskDone { task, state }`, `PlayState { session, item, state }`,
   `PlayProgress { session, item, done, of }`, `PlayEnded { session, item }`, `PlayFailed { session, item, reason }`,
-  `Lagged { missed }`. An event reaches the listeners as `Event { seq, audience, text }`, `text` its JSON rendered
-  once with `seq` for every client.
+  `Lagged { missed }`. An event reaches the listeners as `Event { seq, audience, text, item, left }`, `text` its JSON
+  rendered once with `seq` for every client, `left` the `item.left` an `item.changed` becomes; the node holds 4096 for
+  its listeners.
 - Sessions are `Kept { owner, item, ticket, session }` under a random id (`new_id()`, 32 hex digits).
   `session_states(person, manages)` answers the ones the person may see and forgets an ended or failed one after
   answering it; `stop_session(id, person, manages)` sends `cancel`, drops it and revokes its ticket.
@@ -505,9 +508,9 @@ is a `Refusal` `{"error", "code"}` in the negotiated format; every answer has `X
 | `DELETE /api/v1/keys/{name}` [manage] | 204; 404 when the account has no key; the key is refused from the next request |
 | `POST /api/v1/libraries/{id}/scans` [manage] | body: a `ScanOptions` (`{"full": true}` reads every entry again, unchanged ones too, their items reported `changed` and their `ingest` jobs queued again), or none for its defaults; an unknown key is 400. 202 `{task}` (the task's `about`: `library`, `full`), `Location: /api/v1/tasks/{task}`; scans run one at a time, with their enrichers when the process has `worker` |
 | `GET /api/v1/tasks/{task}` [manage] | `{task, kind, state: running\|done\|failed, report \| error, ...}`; a scan's report: `{new, changed, unchanged, gone, unrecognised, notices, jobs: {queued, done, failed, blocked}}`, items as refs; only on the process that runs the scan |
-| `GET /api/v1/items?q=&offset=&limit=` [list] | `{total, items, counts: [{facet, value, count}], views}`; each item with its `ref`, `art`, `values` (its values of the facets its kind lists as columns, none for a kind with none) and `state` (the asking person's, null when none); at most 100 a page |
+| `GET /api/v1/items?q=&offset=&limit=` [list] | `{total, items, counts: [{facet, value, count}], views}`; each item with its `ref`, `art`, `values` (its values of the facets its kind lists as columns, none for a kind with none) and `state` (the asking person's, null when none); at most 100 a page. Every route that gathers items (this, `map`, `timeline`, `graph`, `parts`, an item's `parts`, the events) answers only those in the asking person's view, unless `q` names `visibility` (`visibility:hidden`, `visibility:any`, `visibility:mine`); an item opened by its ref answers as the rights allow, out of view or not |
 | `GET /api/v1/items/{ref}` [view] | `{item, values, chapters: [{title, selector: {kind, value}}], parts: [{id, ref}]}`; `chapters` are navigation inside the item, in order (`time` slices for video and audio, `units` ranges for books and comics, `Chapter <n>` for an untitled one), empty when it has none; `item` with its `ref` and `art`; `parts` are a container's members or a whole's parts |
-| `GET /api/v1/items/{ref}/parts` [list] | `{parts}`, a container's members or a whole's parts, each with its `ref` and `art` |
+| `GET /api/v1/items/{ref}/parts?q=` [list] | `{parts}`, a container's members or a whole's parts in the asking person's view (`q` as `items`' says otherwise), each with its `ref` and `art` |
 | `POST /api/v1/items/{ref}/parts` [edit_metadata] | a person's part, an entry of the catalog: body `{title, first, last}` (chapter positions from 0, both included; the part's selector spans them) or `{title, selector: {kind, value}}`, and optionally `item_kind` (default the whole's); unknown keys, an empty title, positions out of range or only one, both ways at once or neither, a selector its kind is not cut by, a kind its type lacks: 400. 201, the new item as `GET /api/v1/items/{ref}` answers it |
 | `PATCH`/`DELETE /api/v1/items/{ref}` [edit_metadata] | on a part the asking person made: `PATCH` body `{title?, first?, last?, selector?}` (as above; what is not said stays), 200 the item; `DELETE` 204. A part another person or a provider made: 409; an item that is not a part: 400 |
 | `GET /api/v1/items/{ref}/artwork/{role}?edge=` [view] | the picture of `role` (`names::art`), `image/jpeg`, or `image/png` when it has transparency, no larger than the edge on its longer side; `ETag`, `Cache-Control: private, max-age=3600`; `If-None-Match` naming it → 304; 404 when the item has none in that role or it cannot be made. Below |
@@ -524,7 +527,10 @@ is a `Refusal` `{"error", "code"}` in the negotiated format; every answer has `X
 | `GET /api/v1/types` [list] | `{types: [ContentTypeInfo]}` by id: item kinds (card, shape, list columns), facets (titles), formats |
 | `GET /api/v1/timeline?q=&unit=&reason=` [list] | `{unit, buckets: [{label, count}]}`; `unit` year (default), month or day; an item counts once in each bucket its times touch; 400 for another unit |
 | `GET /api/v1/graph?q=` [list] | `{nodes: [Entity], edges: [Relation]}`: the relations of the query's items and the entities they name |
-| `GET`/`PUT /api/v1/items/{ref}/state` [view] | the asking person's own `UserState` `{person, item, position_ms, unit, played, last_played, favourite, rating, hidden}` (`person` is `person:<id>`; empty when none); `PUT` body the same without `person` and `item`, unknown keys and a rating outside 1 to 5 refused with 400 |
+| `PUT /api/v1/items/{ref}/visibility` [edit_metadata] | body `{visibility, until?}`: `shown`, `hidden` or `temporary` (with an optional end); an unknown word, `until` with another word or an unknown key: 400; 200 the item as `GET /api/v1/items/{ref}` answers it, its `visibility` `{word, by, at, until}` and `out_of_view` |
+| `PUT /api/v1/visibility` [edit_metadata] | body `{items: [ref], visibility, until?}`, all or none (an unknown ref: 404, none set); 200 `{items}` |
+| `GET`/`PUT /api/v1/items/{ref}/state` [view] | the asking person's own `UserState` `{person, item, position_ms, unit, played, last_played, favourite, rating, hidden}` (`person` is `person:<id>`; empty when none); `PUT` body the same without `person` and `item`, unknown keys and a rating outside 1 to 5 refused with 400; it replaces the whole state |
+| `PUT /api/v1/items/{ref}/state/hidden` [view] | `{hidden}`: the item out of the asking person's own view, or back in it, the rest of their state as it was; answers the state as kept |
 | `GET /api/v1/items/{ref}/records` [view] | `{records: [{layer, record: Record}]}`: the item's record as each layer wrote it, own rows included |
 | `GET /api/v1/records` [list] | `{tables: [RecordTable]}`: providers' tables the catalog keeps, loaded or not, not the dropped |
 | `DELETE /api/v1/records/{table}` [manage] | 204, else 404; `{table}` is its name in the database or its record schema's name (escaped); its rows and their facet values go at once |
@@ -541,7 +547,7 @@ is a `Refusal` `{"error", "code"}` in the negotiated format; every answer has `X
 | `POST /api/v1/sign-out?everywhere=` [a sign-in, or a key with `everywhere`] | 204: as `DELETE /api/v1/sign-in`; `everywhere=true` also raises the account's generation, ending every sign-in of it in every process and making every device's mark nobody's (`end_sign_ins`); its keys are untouched |
 | `GET /api/v1/tiles` [list] | `{sets: [{set, id, title, format, min_zoom, max_zoom, attribution, offline}]}` |
 | `GET /api/v1/tiles/{set}/{z}/{x}/{y}` [list] | that set's tile, `Cache-Control: private, max-age=3600` |
-| `GET /api/v1/events` [list] | a WebSocket of JSON text events (whatever `Accept` says), each with `seq`: `item.added`, `item.changed` (`item` a ref); to managers `task.done`; to a session's owner and managers `play.state`, `play.progress`, `play.ended`, `play.failed` (`session`, `item`); `lagged` `{missed}` to one that fell behind; pinged every 30 s, when who asked is judged again and a sign-in that ended closes it |
+| `GET /api/v1/events` [list] | a WebSocket of JSON text events (whatever `Accept` says), each with `seq`: `item.added`, `item.changed` (`item` a ref; to a person who has the item out of view, an `item.changed` is `item.left` `{item, seq}` and an `item.added` is not sent; what waits for a listener, up to 256 events, is told apart with one query); to managers `task.done`; to a session's owner and managers `play.state`, `play.progress`, `play.ended`, `play.failed` (`session`, `item`); `lagged` `{missed}` to one that fell behind; pinged every 30 s, when who asked is judged again and a sign-in that ended closes it |
 
 **An item's pictures.** Each item answered (a page's, `GET /api/v1/items/{ref}`'s, a part list's) carries `art`, the
 roles it has pictures in, so a client asks for no other: `Item::art` (the roles its metadata layers name, set when it is

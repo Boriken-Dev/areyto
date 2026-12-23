@@ -327,9 +327,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Codec strings: the video probe reads `avcC`, `hvcC`, `av1C`, VP9, MPEG-2, AAC and the codecs behind Matroska's
   `V_MS/VFW/FOURCC` and `A_MS/ACM` into each track's `codecs`, `profile`, `level`, `bit_depth` and `interlaced`
   (`areyto_api::shape::detail`); the audio probe names its codec.
+- Hiding items: an item is `shown` (every item kept before), `hidden` or `temporary` for everyone
+  (`areyto_api::names::visibility`), kept with who set it, when and, for `temporary`, until when, through rescans,
+  pairing and changed files; a person's `UserState::hidden` hides it for them alone. Out of view takes everything under
+  an item along, parts included, and leaves it out of every listing, count, view, collection, playlist, duplicate group
+  and item event, decided in one place, the query (`Query::person`, the `visibility:` term: `hidden`, `temporary`,
+  `shown`, `any`, `mine`). `PUT /api/v1/items/{ref}/visibility` and `PUT /api/v1/visibility` set it with
+  `edit_metadata` in one write, all or none; `PUT /api/v1/items/{ref}/state/hidden` hides an item for the asking person
+  alone, the rest of their state untouched (`Store::set_hidden`); a listener for whom an item changed out of view hears
+  `item.left`, its ref alone. `GET /api/v1/items/{ref}/parts` takes `q`. The leader forgets a `temporary` item with no file of its
+  own when its time is up and hides one with a file (`areyto_core::visibility::sweep`). It is tidiness, not access
+  control. The app hides and shows again from an item's menu (with Undo) and lists hidden items with "Show hidden".
 
 ### Changed
 
+- **Breaking:** `Store::collection_items` and `Store::duplicates` take the `Query` whose view they answer, `Item` has
+  `visibility` and `out_of_view`, and `Query` has `person`. The catalog's records are version 12 (a version 11 catalog
+  is upgraded as it opens, every item shown).
 - The pins move together: Guatiao at 2e2de02 (the server and the app), coqui-access at 6be470f and coqui-db at 02411b6,
   the revisions coqui-access itself pins, so a build holds one of each; coqui-peer, coqui-peer-tls, coqui-net-acl,
   coqui-builder and anycfg stay where they were (anycfg pins no Guatiao). The app is on caney 8e9adc7 and finds the
