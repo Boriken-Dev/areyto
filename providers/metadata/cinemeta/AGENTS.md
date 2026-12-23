@@ -28,10 +28,11 @@ impl TryFrom<CinemetaConfig> for Cinemeta;       // refused when `enabled` is fa
 - **On as loaded**: with no settings it asks the public service. A test that scans films must leave it out or point
   it at a server of its own.
 - `describe`: id `cinemeta`, content type `video`, location `online`, `writes` false, `artwork` true,
-  `sends_content` true (names of films and series), `reader_version` 2, `pace` from the settings, `notices` `[NOTICE]`.
+  `sends_content` true (names of films and series), `reader_version` 3, `pace` from the settings, `notices` `[NOTICE]`.
 - `find(item, at)` by `item.item_kind`:
   - `movie` / `series`: `ids.imdb` (`tt…`) → `/meta/{kind}/{id}.json` (100); unknown there, or without one, the title
-    → `/catalog/{kind}/top/search={title}.json`, scored by `areyto_kit::score::confidences` and `first_of_equals`, hits scoring 0 or with no
+    → `/catalog/{kind}/top/search={title}.json`, scored by `areyto_kit::score::confidences`, `first_of_equals` and
+    `known_otherwise`, hits scoring 0 or with no
     IMDb id left out.
   - `episode`: its series ancestor's `ids.imdb`, its season (its own index or its season's) and `indexes.episode` →
     `series/<id>/<season>/<episode>` (100) when the series has it. The series is asked once and kept.

@@ -402,7 +402,7 @@ impl Metadata for Cinemeta {
             artwork: true,
             // A film's or a series' name goes to it.
             sends_content: true,
-            reader_version: Some(2),
+            reader_version: Some(3),
             pace: Some(Pace {
                 per_second: self.inner.config.per_second.max(1),
                 at_once: self.inner.config.at_once.max(1),
@@ -445,6 +445,8 @@ impl Metadata for Cinemeta {
                 let mut sure = score::confidences(name, item.year, &hits);
                 // It lists the best known first.
                 score::first_of_equals(name, item.year, &hits, &mut sure);
+                // It finds a film by names it does not answer.
+                score::known_otherwise(name, item.year, &hits, &mut sure);
                 Ok(metas
                     .iter()
                     .zip(sure)

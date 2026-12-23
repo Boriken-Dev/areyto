@@ -15,6 +15,11 @@
 //! | both years known, further apart | -20 |
 //! | the year of the item unknown, and no other hit has the name exactly | +10 |
 //! | another hit scores the same | at most 60 |
+//!
+//! A service that lists its best answer first, or finds a title by names it does not answer, is read further by
+//! [`first_of_equals`] and [`known_otherwise`].
+
+use alloc::collections::BTreeSet;
 
 /// A hit of a search, as scored.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -39,7 +44,7 @@ pub const NEAR: i32 = 15;
 pub const ONLY: i32 = 10;
 /// The most two equal hits score.
 pub const TIED: i32 = 60;
-/// What [`first_of_equals`] makes the first of them.
+/// What [`first_of_equals`] and [`known_otherwise`] make the hit they take.
 pub const FIRST: u8 = 80;
 
 /// A title as compared: every run of characters that are neither letters nor digits one space, trimmed, lowercase.
@@ -123,5 +128,37 @@ pub fn first_of_equals(name: &str, year: Option<i32>, hits: &[Hit], confidences:
         && i32::from(*confidence) == TIED
     {
         *confidence = FIRST;
+    }
+}
+
+/// Whether two cleaned titles are one film's under two names: every word of the shorter is in the longer, or they
+/// share two thirds of the longer's words.
+fn alike(a: &str, b: &str) -> bool {
+    let a: BTreeSet<&str> = a.split(' ').filter(|w| !w.is_empty()).collect();
+    let b: BTreeSet<&str> = b.split(' ').filter(|w| !w.is_empty()).collect();
+    let shared = a.intersection(&b).count();
+    let (shorter, longer) = (a.len().min(b.len()), a.len().max(b.len()));
+    shorter > 0 && (shared == shorter || shared * 3 >= longer * 2)
+}
+
+/// When no hit is sure, makes the first [`FIRST`] if it is of this very year, its title is much like the name and no
+/// other hit is both: for a service that finds a film by its other names and answers only one of them (`Harry Potter
+/// and the Philosopher's Stone` is listed as `... the Sorcerer's Stone`). Nothing changes without a year.
+pub fn known_otherwise(name: &str, year: Option<i32>, hits: &[Hit], confidences: &mut [u8]) {
+    if year.is_none() || confidences.iter().any(|&c| c >= FIRST) {
+        return;
+    }
+    let name = clean(name);
+    let mut fit = hits.iter().enumerate().filter(|(_, h)| {
+        h.year == year
+            && (alike(&name, &clean(&h.title))
+                || h.original
+                    .as_deref()
+                    .is_some_and(|o| alike(&name, &clean(o))))
+    });
+    if let (Some((0, _)), None) = (fit.next(), fit.next())
+        && let Some(first) = confidences.first_mut()
+    {
+        *first = FIRST;
     }
 }

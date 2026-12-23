@@ -96,6 +96,9 @@ fn lab() -> Lab {
         "/catalog/movie/top/search=Heat.json" => json(
             r#"{"metas":[{"id":"tt0000011","name":"Heat","releaseInfo":"1995"},{"id":"tt0000012","name":"Heat","releaseInfo":"1995"},{"id":"tt0000013","name":"Heat","releaseInfo":"1996"}]}"#,
         ),
+        "/catalog/movie/top/search=The%20Great%20Clock%20of%20Ponce.json" => json(
+            r#"{"metas":[{"id":"tt0000021","name":"The Old Clock of Ponce","releaseInfo":"2001"},{"id":"tt0000022","name":"Clock Repairs","releaseInfo":"2001"}]}"#,
+        ),
         t if t.starts_with("/catalog/") => json(r#"{"metas":[]}"#),
         _ => (404, Vec::new(), Vec::new()),
     });
@@ -216,6 +219,26 @@ fn of_two_with_one_name_and_year_the_first_listed_is_taken() {
     };
     assert_eq!(sure(Some(1995)), ["movie/tt0000011"]);
     assert_eq!(sure(Some(1996)), ["movie/tt0000013"]);
+    assert!(sure(None).is_empty(), "with no year a person decides");
+}
+
+#[test]
+fn a_film_listed_under_its_other_name_is_taken_in_its_own_year() {
+    let lab = lab();
+    let sure = |year| {
+        lab.provider
+            .find(
+                item("movie", "The Great Clock of Ponce", year),
+                &mut nothing().access(false),
+            )
+            .expect("found")
+            .iter()
+            .filter(|c| c.confidence >= AUTO_ACCEPT)
+            .map(|c| c.key.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(sure(Some(2001)), ["movie/tt0000021"]);
+    assert!(sure(Some(1999)).is_empty(), "another year is another film");
     assert!(sure(None).is_empty(), "with no year a person decides");
 }
 
