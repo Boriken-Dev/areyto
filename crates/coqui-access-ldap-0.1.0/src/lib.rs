@@ -9,6 +9,8 @@ mod pool;
 mod primary;
 pub mod search;
 mod session;
+#[cfg(feature = "test-support")]
+pub mod test_support;
 
 pub use bind::{BindMethod, UserBind};
 
@@ -511,7 +513,7 @@ impl Ldap {
         let mut connection = self.connect()?;
         if let Some(result) = self.bind_service(&mut connection)? {
             result.success().map_err(|_| {
-                coqui_access::error::internal(&format!(
+                ProviderError::internal(&format!(
                     "directory {}: refused the configured search account",
                     self.target.name
                 ))
@@ -860,8 +862,7 @@ impl TryFrom<LdapAccountsConfig> for LdapAccounts {
     type Error = ProviderError;
 
     fn try_from(config: LdapAccountsConfig) -> Result<Self, Self::Error> {
-        Self::new(config)
-            .map_err(|_| coqui_access::error::bad_value("LDAP configuration is invalid"))
+        Self::new(config).map_err(|_| ProviderError::bad_value("LDAP configuration is invalid"))
     }
 }
 impl TryFrom<Described<LdapAccountsConfig>> for LdapAccounts {
@@ -916,7 +917,7 @@ impl Authenticator for Ldap {
                 ..Lookup::default()
             })),
             INVALID_CREDENTIALS => Ok(Verdict::Invalid),
-            _ => Err(coqui_access::error::internal(&format!(
+            _ => Err(ProviderError::internal(&format!(
                 "directory {}: could not verify the account (result {})",
                 self.target.name, result.rc
             ))),
@@ -933,7 +934,7 @@ impl Ldap {
         given: &str,
     ) -> Result<Option<Person>, ProviderError> {
         if !search::one_group(given) {
-            return Err(coqui_access::error::bad_value(
+            return Err(ProviderError::bad_value(
                 "a filter lookup is one parenthesised filter",
             ));
         }
@@ -973,12 +974,12 @@ impl Directory for Ldap {
     fn lookup(&self, lookup: Lookup) -> Result<Option<Person>, ProviderError> {
         if lookup.by == "filter" {
             if !self.config.allow_filter_lookups {
-                return Err(coqui_access::error::unsupported(
+                return Err(ProviderError::unsupported(
                     "this directory does not take filter lookups",
                 ));
             }
             if !search::one_group(&lookup.value) {
-                return Err(coqui_access::error::bad_value(
+                return Err(ProviderError::bad_value(
                     "a filter lookup is one parenthesised filter",
                 ));
             }

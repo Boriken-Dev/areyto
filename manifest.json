@@ -1,6 +1,6 @@
 {
-  "cargoLockSha256": "db8df540020bebe45a78b066d57acb0478c08f152297fb026ae209541684b361",
-  "crates": 414,
+  "cargoLockSha256": "ee709a4f6949be5e570d192a979d3f865e5d0ab985eb2609e47c6c0a66fb7857",
+  "crates": 425,
   "format": 1,
   "gitSources": 8,
   "pub": {
@@ -12,7 +12,7 @@
         "doc": 705,
         "docs": 2,
         "example": 1831,
-        "test": 5489,
+        "test": 5498,
         "unrecognised binary": 1,
         "zip": 2
       },
@@ -51,14 +51,14 @@
         "mode": "checkout",
         "package": "caney",
         "path": ".",
-        "ref": "6b8f0cc01ab9629c89e02fe2653a129262654ce1",
+        "ref": "8e9adc7ddde21add014c6d2a5a6eb2be9e4d8859",
         "url": "https://github.com/Boriken-Dev/caney.git"
       },
       {
         "mode": "checkout",
         "package": "guatiao",
         "path": "bindings/dart/guatiao",
-        "ref": "087bb76f425398939936736ceb89f56945b88793",
+        "ref": "2e2de028905cf9d5d272761a632d1281363987d0",
         "url": "https://github.com/Boriken-Dev/guatiao.git"
       }
     ],
@@ -215,5 +215,5 @@
     "require": [],
     "systemPackages": []
   },
-  "sourceCommit": "b13a398f42b7f952d17c2d1e0f039abd88f69ddb"
+  "sourceCommit": "2e40ef71a354d43e84e5e54a88becfe73ca22f43"
 }
