@@ -669,3 +669,63 @@ fn seen(s: &areyto_core::DbStore) -> Readers {
         .expect("the source's readers are recorded");
     Readers::from_value(&value).expect("a record of readers")
 }
+
+/// The mock type, reading at `version`: from version 2 it puts nothing in a set, and it never can read the bytes.
+struct NameOnly(u32);
+
+impl areyto_api::ContentType for NameOnly {
+    fn describe(&self) -> Result<ContentTypeInfo, ProviderError> {
+        let mut info = MockContentType.describe()?;
+        info.reader_version = Some(self.0);
+        Ok(info)
+    }
+
+    fn recognise(&self, probe: Probe) -> Result<Recognition, ProviderError> {
+        let mut recognition = MockContentType.recognise(probe)?;
+        recognition
+            .hints
+            .set(areyto_api::facets::id::TITLE, "In the name");
+        if self.0 > 1 {
+            recognition.group = None;
+        }
+        Ok(recognition)
+    }
+
+    fn icon(&self, item: &areyto_api::guatiao::Map) -> Result<IconRef, ProviderError> {
+        MockContentType.icon(item)
+    }
+
+    fn probe(&self, _: &mut dyn ByteStream) -> Result<Probed, ProviderError> {
+        Err(areyto_api::error::bad_value("unreadable"))
+    }
+}
+
+#[test]
+fn a_file_whose_bytes_cannot_be_read_keeps_what_its_name_says() {
+    let src = source(&[("film [tags].mock", "")]);
+    let mut s = store();
+    run_scan(&mut s, &with_type(&src, Arc::new(NameOnly(1))), &library());
+    let item = s
+        .item(&id_of(&s, "film [tags].mock"))
+        .expect("read")
+        .expect("the item");
+    assert_eq!(item.title.as_deref(), Some("In the name"));
+}
+
+#[test]
+fn a_set_whose_items_leave_it_goes_with_the_set_it_was_in() {
+    let src = source(&[("show/one/s01e01.mock", "")]);
+    let mut s = store();
+    let first = run_scan(&mut s, &with_type(&src, Arc::new(NameOnly(1))), &library());
+    assert_eq!(first.containers.len(), 2, "{first:?}");
+    let second = run_scan(&mut s, &with_type(&src, Arc::new(NameOnly(2))), &library());
+    assert_eq!(second.changed.len(), 1, "{second:?}");
+    for id in &first.containers {
+        assert!(s.item(id).expect("read").is_none(), "{id} stays, empty");
+    }
+    let alone = s
+        .item(&second.changed[0])
+        .expect("read")
+        .expect("the item stays");
+    assert_eq!(alone.parent, None);
+}

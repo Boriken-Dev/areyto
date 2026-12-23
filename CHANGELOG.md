@@ -287,6 +287,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - A series is looked up with the year its folder gives (`Title (2007)`), and of two films with one name and year Cinemeta's
   first, the better known, is taken.
 - A film Cinemeta lists under another of its names is matched when it is of the film's own year and no other hit is like it.
+- A file whose contents cannot be read keeps the title and the year its name gives, and a series left with no episode when
+  its files are read as something else is removed by the scan.
 - A film's name is read whole when tags follow its year (`Film - Part Two (2015) [1080p]`), and a hit of the film's own
   year is surer than one a year apart.
 - The video type reads what is in an `Extras` folder (or `Featurettes`, `Trailers`, `Behind the Scenes` and alike) as a

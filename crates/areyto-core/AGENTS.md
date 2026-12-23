@@ -31,6 +31,7 @@ pub trait Store: Send {
     fn parts(&self, item: &str) -> Result<Vec<Item>>;
     fn members(&self, item: &str) -> Result<Vec<Item>>;   // whose parent it is: a container's items, a whole's parts
     fn remove_item(&mut self, id: &str) -> Result<()>;
+    fn empty_groups(&self, library: &str) -> Result<Vec<String>>;   // containers a scan made that hold no item
     fn reject(&mut self, item: &str, facet: &str, value: &str, source: &str) -> Result<()>;
     fn values(&self, item: &str) -> Result<Vec<FacetValue>>;
     fn query(&self, query: &Query) -> Result<QueryResult>;

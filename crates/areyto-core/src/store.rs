@@ -226,6 +226,9 @@ pub trait Store: Send {
     /// Removes an item, all that was said about it, its jobs and its parts.
     fn remove_item(&mut self, id: &str) -> Result<()>;
 
+    /// The containers a scan of `library` made that hold no item, by id: not a file's, nor a part.
+    fn empty_groups(&self, library: &str) -> Result<Vec<String>>;
+
     /// A person (`source`, `person:<id>`) says `item`'s `facet` is not `value`.
     fn reject(&mut self, item: &str, facet: &str, value: &str, source: &str) -> Result<()>;
 

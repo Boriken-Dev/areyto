@@ -1196,6 +1196,31 @@ impl Store for DbStore {
         Ok(members)
     }
 
+    fn empty_groups(&self, library: &str) -> Result<Vec<String>> {
+        let t = &self.tables;
+        let made = records::Query::table(&t.items)
+            .columns(&["id"])
+            .filter(
+                Filter::eq("library", library)
+                    .and(Filter::prefix("id", &format!("{library}:group:"))),
+            )
+            .order(Order::asc("id"));
+        let holding = records::Query::table(&t.items)
+            .columns(&["parent"])
+            .filter(Filter::not_null("parent"))
+            .group_by(&["parent"]);
+        // Compared here: the database is not asked for a "not in" over a column that may be empty.
+        let (made, holding): (Vec<(String,)>, Vec<(String,)>) = self
+            .records
+            .read(|tx| Ok::<_, Error>((tx.select(&made)?, tx.select(&holding)?)))?;
+        let holding: BTreeSet<String> = holding.into_iter().map(|(id,)| id).collect();
+        Ok(made
+            .into_iter()
+            .map(|(id,)| id)
+            .filter(|id| !holding.contains(id))
+            .collect())
+    }
+
     fn remove_item(&mut self, id: &str) -> Result<()> {
         let (t, owns) = (&self.tables, &self.owns);
         self.records.write(|tx| remove_in(tx, t, owns, id))

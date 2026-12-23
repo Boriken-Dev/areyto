@@ -350,6 +350,17 @@ pub fn scan_with(
             store.put_setting(READERS, source_id, &raised.to_value()?)?;
         }
     }
+    // A set whose last item was read as something else goes, then the set it was in.
+    loop {
+        let empty = store.empty_groups(&library.id)?;
+        if empty.is_empty() {
+            break;
+        }
+        for id in &empty {
+            store.remove_item(id)?;
+        }
+        report.containers.retain(|id| !empty.contains(id));
+    }
     Ok(report)
 }
 
@@ -541,7 +552,7 @@ fn index(
     let mut probed = Enrichment::default();
     // The probe's facts and own rows: the type layer's record.
     let mut facts = Record::default();
-    // A probe that failed says nothing: the type's layer and parts from before stay.
+    // A probe that failed says nothing: the type's layer and parts from before stay, or its name alone speaks.
     let mut probe_failed = false;
     match source
         .provider
@@ -611,7 +622,8 @@ fn index(
     };
     store.put_item(&item)?;
     let layer = names::source::of(names::source::TYPE, &t.info.id);
-    if !probe_failed {
+    let kept = probe_failed && (facts.fields.is_empty() || store.record(&id, &layer)?.is_some());
+    if !kept {
         let (parts, notices) = crate::parts::prepare(store, providers, &id, &layer, &probed.parts)?;
         report.notices.extend(notices);
         let write = LayerWrite {
