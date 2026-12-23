@@ -147,8 +147,12 @@ class HttpAreytoApi implements AreytoApi {
       Fields.of(await _send('GET', '/api/v1/items/$ref/targets')).list('targets', Offer.of);
 
   @override
-  Future<List<Item>> parts(String ref) async =>
-      Fields.of(await _send('GET', '/api/v1/items/$ref/parts')).list('parts', Item.of);
+  Future<List<Item>> parts(String ref, {String query = ''}) async =>
+      Fields.of(await _send('GET', '/api/v1/items/$ref/parts', query: _q(query))).list('parts', Item.of);
+
+  @override
+  Future<Item> setVisibility(String ref, String visibility) async =>
+      ItemDetail.of(await _send('PUT', '/api/v1/items/$ref/visibility', body: {'visibility': visibility})).item;
 
   @override
   Future<Item> makePart(String ref, {required String title, required int first, required int last}) async {
@@ -201,6 +205,10 @@ class HttpAreytoApi implements AreytoApi {
   @override
   Future<UserState> putState(String ref, UserState state) async =>
       UserState.of(await _send('PUT', '/api/v1/items/$ref/state', body: state.body));
+
+  @override
+  Future<UserState> setHidden(String ref, bool hidden) async =>
+      UserState.of(await _send('PUT', '/api/v1/items/$ref/state/hidden', body: {'hidden': hidden}));
 
   @override
   Future<List<Map<String, Object?>>> rows(String session, {int offset = 0, int count = 100}) async => Fields.of(

@@ -64,7 +64,9 @@ class FakeApi implements AreytoApi {
     this.offers = const [],
     this.catalogAnswer = fakeCatalog,
     this.describesTypes = true,
-  }) : itemList = items ?? [fakeItem('a', 'tall'), fakeItem('b', 'even'), fakeItem('c', 'broad')];
+  }) : itemList = [
+         ...(items ?? [fakeItem('a', 'tall'), fakeItem('b', 'even'), fakeItem('c', 'broad')]),
+       ];
 
   final List<Item> itemList;
   final List<String> views;
@@ -197,9 +199,36 @@ class FakeApi implements AreytoApi {
   final Map<String, List<Item>> partLists = {};
 
   @override
-  Future<List<Item>> parts(String ref) async {
-    asked.add('parts $ref');
+  Future<List<Item>> parts(String ref, {String query = ''}) async {
+    asked.add(query.isEmpty ? 'parts $ref' : 'parts $ref $query');
     return partLists[ref] ?? const [];
+  }
+
+  /// Every visibility set, in order; a set is refused with this status when it is set.
+  final List<(String, String)> visibilities = [];
+  int? refuseVisibility;
+
+  @override
+  Future<Item> setVisibility(String ref, String visibility) async {
+    asked.add('visibility $ref $visibility');
+    if (refuseVisibility case final int status) throw ApiRefusal(status, 'refused');
+    visibilities.add((ref, visibility));
+    final i = itemList.indexWhere((i) => i.ref == ref);
+    final was = i < 0 ? fakeItem(ref, 'even') : itemList[i];
+    final now = Item(
+      ref: was.ref,
+      id: was.id,
+      contentType: was.contentType,
+      itemKind: was.itemKind,
+      shape: was.shape,
+      title: was.title,
+      icon: was.icon,
+      art: was.art,
+      visibility: visibility,
+      outOfView: visibility == 'shown' ? null : visibility,
+    );
+    if (i >= 0) itemList[i] = now;
+    return now;
   }
 
   /// The chapters each item's page carries, by ref.
@@ -236,6 +265,24 @@ class FakeApi implements AreytoApi {
   @override
   Future<UserState> putState(String ref, UserState state) async {
     asked.add('state $ref');
+    written.add((ref, state));
+    states[ref] = state;
+    return state;
+  }
+
+  @override
+  Future<UserState> setHidden(String ref, bool hidden) async {
+    asked.add('hidden $ref $hidden');
+    final was = states[ref] ?? const UserState();
+    final state = UserState(
+      positionMs: was.positionMs,
+      unit: was.unit,
+      played: was.played,
+      lastPlayed: was.lastPlayed,
+      favourite: was.favourite,
+      rating: was.rating,
+      hidden: hidden,
+    );
     written.add((ref, state));
     states[ref] = state;
     return state;

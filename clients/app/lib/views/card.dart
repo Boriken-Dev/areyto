@@ -6,6 +6,10 @@ import '../shell/scaffold_shell.dart';
 import '../strings.dart';
 import '../targets/picture.dart';
 import 'artwork.dart';
+import 'hiding.dart';
+
+/// Opens an item's menu where a long press or a secondary click was.
+typedef ItemMenuAt = void Function(Item item, Offset at);
 
 /// Width over height of a card's picture, by the card shape an item kind names; square when it names none.
 double cardAspect(String? card) => switch (card) {
@@ -16,7 +20,8 @@ double cardAspect(String? card) => switch (card) {
 };
 
 /// One item as a card: its picture in its kind's shape, the person's progress over its foot, its title and one line
-/// under it. [width] fixes its width; its height follows its shape.
+/// under it. [width] fixes its width; its height follows its shape. One out of the person's view is dimmed and marked
+/// hidden; a long press or a secondary click opens its menu ([onMenu]).
 class MediaCard extends StatefulWidget {
   const MediaCard({
     super.key,
@@ -28,6 +33,7 @@ class MediaCard extends StatefulWidget {
     this.onPlay,
     this.width,
     this.showText = true,
+    this.onMenu,
   });
 
   final Item item;
@@ -35,6 +41,9 @@ class MediaCard extends StatefulWidget {
   final double aspect;
   final String? subtitle;
   final ValueChanged<Item>? onOpen;
+
+  /// Opens its menu.
+  final ItemMenuAt? onMenu;
 
   /// Plays it at once, from a button on its picture.
   final ValueChanged<Item>? onPlay;
@@ -73,12 +82,17 @@ class _MediaCardState extends State<MediaCard> {
             child: Stack(
               fit: StackFit.expand,
               children: [
-                ItemArt(
-                  item: item,
-                  api: widget.api,
-                  roles: ArtUse.forAspect(widget.aspect),
-                  fallback: KindTile(item: item, label: item.art.isEmpty && widget.aspect < 1 ? title : null),
+                Opacity(
+                  opacity: item.outOfSight ? 0.45 : 1,
+                  child: ItemArt(
+                    item: item,
+                    api: widget.api,
+                    roles: ArtUse.forAspect(widget.aspect),
+                    fallback: KindTile(item: item, label: item.art.isEmpty && widget.aspect < 1 ? title : null),
+                  ),
                 ),
+                if (item.outOfSight)
+                  Positioned(left: 6, top: 6, child: HiddenMark(key: ValueKey('card-hidden:${item.ref}'))),
                 if (progress != null)
                   Positioned(
                     left: 0,
@@ -125,13 +139,15 @@ class _MediaCardState extends State<MediaCard> {
       width: widget.width,
       child: Semantics(
         button: widget.onOpen != null,
-        label: title,
+        label: item.outOfSight ? '$title, ${strings.hiddenMark}' : title,
         child: MouseRegion(
           onEnter: (_) => setState(() => _hovered = true),
           onExit: (_) => setState(() => _hovered = false),
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: widget.onOpen == null ? null : () => widget.onOpen!(item),
+            onLongPressStart: widget.onMenu == null ? null : (d) => widget.onMenu!(item, d.globalPosition),
+            onSecondaryTapUp: widget.onMenu == null ? null : (d) => widget.onMenu!(item, d.globalPosition),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
@@ -224,12 +240,14 @@ class CardView extends StatelessWidget {
     this.padding = const EdgeInsets.all(16),
     this.footer,
     this.controller,
+    this.onMenu,
   });
 
   final List<Item> items;
   final Catalog catalog;
   final AreytoApi api;
   final ValueChanged<Item>? onOpen;
+  final ItemMenuAt? onMenu;
   final EdgeInsets padding;
 
   /// What follows the last card: the next page loading.
@@ -257,7 +275,9 @@ class CardView extends StatelessWidget {
               Wrap(
                 spacing: gap,
                 runSpacing: 18,
-                children: [for (final item in items) card(item, catalog, api, column, columns, onOpen: onOpen)],
+                children: [
+                  for (final item in items) card(item, catalog, api, column, columns, onOpen: onOpen, onMenu: onMenu),
+                ],
               ),
               ?footer,
             ],
@@ -276,6 +296,7 @@ class CardView extends StatelessWidget {
     int columns, {
     ValueChanged<Item>? onOpen,
     ValueChanged<Item>? onPlay,
+    ItemMenuAt? onMenu,
   }) {
     final aspect = cardAspect(catalog.kindOf(item)?.card);
     final span = aspect > 1.2 && columns > 1 ? 2 : 1;
@@ -287,6 +308,7 @@ class CardView extends StatelessWidget {
       subtitle: cardSubtitle(item, catalog),
       onOpen: onOpen,
       onPlay: onPlay,
+      onMenu: onMenu,
     );
   }
 }

@@ -91,6 +91,20 @@ class AppStrings {
   String get cancel => 'Cancel';
   String entryMade(String name) => '"$name" made';
   String get notAllowed => 'You may not do that here.';
+
+  // Hiding.
+  String get hideForMe => 'Hide for me';
+  String get hideForEveryone => 'Hide for everyone';
+  String get showForMe => 'Show again for me';
+  String get showForEveryone => 'Show again for everyone';
+  String get hiddenForMe => 'Hidden for you';
+  String get hiddenForEveryone => 'Hidden for everyone';
+  String get shownForMe => 'Shown again for you';
+  String get shownForEveryone => 'Shown again for everyone';
+  String get hiddenMark => 'Hidden';
+  String get showHidden => 'Show hidden';
+  String get undo => 'Undo';
+  String get itemMenu => 'More for this item';
   String chapterNumber(int n) => 'Chapter $n';
   String get setByPerson => 'set by a person';
   String showAll(int count) => 'Show all $count';

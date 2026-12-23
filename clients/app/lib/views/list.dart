@@ -1,8 +1,11 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api/api.dart';
 import '../api/models.dart';
 import '../strings.dart';
+import 'card.dart' show ItemMenuAt;
+import 'hiding.dart';
 import 'icon.dart';
 
 /// The columns a set of items shows: every list column their kinds name, in the order first named.
@@ -17,14 +20,22 @@ List<String> listColumns(List<Item> items, Catalog catalog) {
 }
 
 /// The items as rows: the title, then the columns their kinds name, with the values the page listed each item with;
-/// sortable.
+/// sortable. One out of the person's view is marked hidden; a long press or a secondary click opens its menu.
 class ItemListView extends StatefulWidget {
-  const ItemListView({super.key, required this.items, required this.catalog, required this.api, this.onOpen});
+  const ItemListView({
+    super.key,
+    required this.items,
+    required this.catalog,
+    required this.api,
+    this.onOpen,
+    this.onMenu,
+  });
 
   final List<Item> items;
   final Catalog catalog;
   final AreytoApi api;
   final ValueChanged<Item>? onOpen;
+  final ItemMenuAt? onMenu;
 
   @override
   State<ItemListView> createState() => _ItemListViewState();
@@ -93,22 +104,54 @@ class _ItemListViewState extends State<ItemListView> {
             itemCount: rows.length,
             itemBuilder: (context, i) {
               final item = rows[i];
-              return InkWell(
-                key: ValueKey('list-row:${item.ref}'),
-                onTap: widget.onOpen == null ? null : () => widget.onOpen!(item),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                  child: Row(
-                    children: [
-                      SizedBox(
-                        width: 40,
-                        child: ItemIcon(icon: item.icon, size: 20, headers: widget.api.headers),
+              final menu = widget.onMenu;
+              // The keyboard opens a row's menu, at the row's corner, as a long press does.
+              return Builder(
+                builder: (row) {
+                  void menuHere() {
+                    final box = row.findRenderObject();
+                    menu?.call(item, box is RenderBox ? box.localToGlobal(Offset.zero) : Offset.zero);
+                  }
+
+                  return CallbackShortcuts(
+                    bindings: {
+                      if (menu != null) const SingleActivator(LogicalKeyboardKey.contextMenu): menuHere,
+                      if (menu != null) const SingleActivator(LogicalKeyboardKey.f10, shift: true): menuHere,
+                    },
+                    child: InkWell(
+                      key: ValueKey('list-row:${item.ref}'),
+                      onTap: widget.onOpen == null ? null : () => widget.onOpen!(item),
+                      onSecondaryTapUp: menu == null ? null : (d) => menu(item, d.globalPosition),
+                      onLongPress: menu == null ? null : menuHere,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                        child: Row(
+                          children: [
+                            SizedBox(
+                              width: 40,
+                              child: ItemIcon(icon: item.icon, size: 20, headers: widget.api.headers),
+                            ),
+                            Expanded(
+                              child: Row(
+                                children: [
+                                  Flexible(
+                                    child: Text(item.title ?? strings.untitled, overflow: TextOverflow.ellipsis),
+                                  ),
+                                  if (item.outOfSight) ...[
+                                    const SizedBox(width: 6),
+                                    HiddenMark(key: ValueKey('list-hidden:${item.ref}')),
+                                  ],
+                                ],
+                              ),
+                            ),
+                            for (final c in columns)
+                              Expanded(child: Text(_cell(item, c), overflow: TextOverflow.ellipsis)),
+                          ],
+                        ),
                       ),
-                      Expanded(child: Text(item.title ?? strings.untitled, overflow: TextOverflow.ellipsis)),
-                      for (final c in columns) Expanded(child: Text(_cell(item, c), overflow: TextOverflow.ellipsis)),
-                    ],
-                  ),
-                ),
+                    ),
+                  );
+                },
               );
             },
           ),

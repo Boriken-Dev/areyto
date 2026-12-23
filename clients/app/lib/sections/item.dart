@@ -14,6 +14,7 @@ import '../targets/registry.dart';
 import '../theme.dart';
 import '../views/artwork.dart';
 import '../views/card.dart';
+import '../views/hiding.dart';
 
 /// A length as a person reads it: `1 h 42 min`, `3 min`, `40 s`.
 String runningTime(Duration d) {
@@ -61,7 +62,8 @@ Item? firstToPlay(List<Item> members) => members.where((m) => !finished(m)).firs
 /// One item's page: its picture behind its title, its poster, the facts, its overview, Play or Resume, then its
 /// chapters to jump to, a container's members as cards or a whole's parts as a list, and every facet value with where
 /// it came from. A run of chapters can be made an entry of its own. An item nothing here plays says why in one line in
-/// place of Play; a container of stills opens straight to their grid.
+/// place of Play; a container of stills opens straight to their grid. Its menu hides it, or shows it again, for the
+/// person and, with the right to change metadata, for everyone; one out of view is marked hidden.
 class ItemPage extends StatefulWidget {
   const ItemPage({
     super.key,
@@ -95,6 +97,9 @@ class _ItemPageState extends State<ItemPage> {
 
   /// What the node's lookups found the item may be; `null` until it answers, or when it cannot say.
   ItemMatches? _matches;
+
+  /// The person's state as this page last wrote it; the listing's until then.
+  UserState? _state;
 
   @override
   void initState() {
@@ -156,11 +161,27 @@ class _ItemPageState extends State<ItemPage> {
     }
   }
 
-  /// The item as its page knows it: the node's fresh copy, with the person's state the listing carried.
+  /// The item as its page knows it: the node's fresh copy, with the person's state the listing carried or this page
+  /// wrote.
   Item get _item {
     final fresh = _detail?.item;
-    if (fresh == null || fresh.ref.isEmpty) return widget.item;
-    return fresh.listed(values: widget.item.values, state: widget.item.state);
+    final state = _state ?? widget.item.state;
+    if (fresh == null || fresh.ref.isEmpty) return widget.item.listed(state: state);
+    return fresh.listed(values: widget.item.values, state: state);
+  }
+
+  /// After the item was hidden or shown again: the person's state as the node kept it, or the node's copy read again.
+  Future<void> _hidden(HideChoice done, UserState? state) async {
+    if (state != null) {
+      setState(() => _state = state);
+      return;
+    }
+    try {
+      final detail = await widget.api.item(widget.item.ref);
+      if (mounted) setState(() => _detail = detail);
+    } on ApiRefusal catch (e) {
+      if (e.unauthorized) rethrow;
+    }
   }
 
   Future<void> _open(Item other, {List<Item> among = const []}) async {
@@ -301,9 +322,17 @@ class _ItemPageState extends State<ItemPage> {
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(
-                (kind?.title ?? item.itemKind).toUpperCase(),
-                style: theme.textTheme.labelMedium?.copyWith(color: scheme.primary, letterSpacing: 1.4),
+              Row(
+                children: [
+                  Flexible(
+                    child: Text(
+                      (kind?.title ?? item.itemKind).toUpperCase(),
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelMedium?.copyWith(color: scheme.primary, letterSpacing: 1.4),
+                    ),
+                  ),
+                  if (item.outOfSight) ...[const SizedBox(width: 8), const HiddenMark(key: ValueKey('item-hidden'))],
+                ],
               ),
               const SizedBox(height: 4),
               Text(
@@ -367,6 +396,7 @@ class _ItemPageState extends State<ItemPage> {
         actions: [
           if (widget.onSearch != null)
             IconButton(tooltip: strings.search, icon: const Icon(Icons.search), onPressed: widget.onSearch),
+          ItemMenuButton(item: item, api: widget.api, forEveryone: matches?.mayChoose ?? false, onChanged: _hidden),
           const SizedBox(width: 4),
         ],
       ),

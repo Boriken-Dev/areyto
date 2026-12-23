@@ -46,8 +46,14 @@ abstract interface class AreytoApi {
   /// The node's targets that can take an item.
   Future<List<Offer>> targets(String ref);
 
-  /// An item's parts (a container's members, a whole's slices), each an item of its own.
-  Future<List<Item>> parts(String ref);
+  /// An item's parts (a container's members, a whole's slices) that [query] (the text form) answers too, each an item
+  /// of its own: those in view unless it says otherwise (`visibility:any`).
+  Future<List<Item>> parts(String ref, {String query = ''});
+
+  /// Sets whether [ref] is in view for everyone: [visibility] is `shown` or `hidden` (`PUT
+  /// /api/v1/items/{ref}/visibility`); answers the item as it is now. Refused with 403 without the right to change
+  /// metadata. A person's own hiding is [setHidden].
+  Future<Item> setVisibility(String ref, String visibility);
 
   /// Makes the asking person an entry of [ref] spanning its chapters [first] to [last] (from 0, both included), called
   /// [title]; answers the new item. Refused with 403 without the right.
@@ -78,6 +84,10 @@ abstract interface class AreytoApi {
 
   /// Writes the asking person's own state of an item, whole (`PUT /api/v1/items/{ref}/state`); answers it as kept.
   Future<UserState> putState(String ref, UserState state);
+
+  /// Takes [ref] out of the asking person's own view, or brings it back, changing nothing else of their state (`PUT
+  /// /api/v1/items/{ref}/state/hidden`); answers their state as kept.
+  Future<UserState> setHidden(String ref, bool hidden);
 
   /// A `records` session's rows from [offset], at most [count] (the node keeps it to 100), each a map of column to
   /// value; fewer, or none, at the end so far. A live item's grow.

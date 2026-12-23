@@ -162,6 +162,8 @@ class Item {
     this.values = const [],
     this.state,
     this.art = const [],
+    this.visibility = 'shown',
+    this.outOfView,
   });
 
   factory Item.of(Object? value) {
@@ -179,6 +181,8 @@ class Item {
       values: f.list('values', FacetValue.of),
       state: f.maybe('state') == null ? null : UserState.of(f.map['state']),
       art: f.texts('art'),
+      visibility: f.maybe('visibility')?.text('word', 'shown') ?? 'shown',
+      outOfView: f.maybeText('out_of_view'),
     );
   }
 
@@ -196,6 +200,8 @@ class Item {
     values: values ?? this.values,
     state: state ?? this.state,
     art: art,
+    visibility: visibility,
+    outOfView: outOfView,
   );
 
   final String ref;
@@ -216,6 +222,22 @@ class Item {
 
   /// The roles of the pictures the node has of it (`poster`, `cover`, `backdrop`, `still`, `thumb`); none when it has none.
   final List<String> art;
+
+  /// Its own visibility for everyone: `shown`, `hidden`, `temporary`, or a word a later node knows.
+  final String visibility;
+
+  /// What keeps it out of view for everyone (its own visibility's word, or that of something it is in); `null` while
+  /// it is in view. Out of view is tidiness: it is listed only when asked for.
+  final String? outOfView;
+
+  /// Whether it is out of view for everyone.
+  bool get hiddenForEveryone => outOfView != null;
+
+  /// Whether the asking person hid it for themselves.
+  bool get hiddenForMe => state?.hidden ?? false;
+
+  /// Whether it is out of the asking person's view, for either reason.
+  bool get outOfSight => hiddenForEveryone || hiddenForMe;
 
   /// The first of [roles] it has a picture in, in their order.
   String? artIn(List<String> roles) {

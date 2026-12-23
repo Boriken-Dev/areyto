@@ -12,6 +12,7 @@ import 'item.dart' show OpenItem;
 import '../views/card.dart';
 import '../views/facets.dart';
 import '../views/graph.dart';
+import '../views/hiding.dart';
 import '../views/list.dart';
 import '../views/map.dart' deferred as map;
 import '../views/timeline.dart';
@@ -57,6 +58,9 @@ class SortOrder {
 /// The query that leaves out what is inside something else (what a series or a stack holds): the top of the
 /// catalog, which a section browses while nothing is searched or filtered.
 const String topOfCatalog = '-parent:exists';
+
+/// The term that lists what is out of view too: what the node hid for everyone and what the person hid.
+const String showHiddenTerm = 'visibility:any';
 
 /// A section of the catalog: its items in whichever of the views the node says apply, sorted and filtered by the
 /// result's facets (in a sheet on a narrow window, a panel beside a wide one that the same button shows and hides).
@@ -106,10 +110,17 @@ class _LibrarySectionState extends State<LibrarySection> {
   final List<String> _picked = [];
   SortOrder _sort = const SortOrder(null);
 
+  /// Whether items out of view are listed too, marked.
+  bool _showHidden = false;
+
   String get _layoutKey => 'view:${widget.section}';
 
-  String get _query =>
-      [widget.query, ..._picked, if (_picked.isEmpty) topOfCatalog].where((t) => t.trim().isNotEmpty).join(' ');
+  String get _query => [
+    widget.query,
+    ..._picked,
+    if (_picked.isEmpty) topOfCatalog,
+    if (_showHidden) showHiddenTerm,
+  ].where((t) => t.trim().isNotEmpty).join(' ');
 
   /// Whether a failed next page waits for the next scroll to be asked again.
   bool _moreFailed = false;
@@ -201,6 +212,15 @@ class _LibrarySectionState extends State<LibrarySection> {
     _load();
   }
 
+  void _setShowHidden(bool show) {
+    setState(() => _showHidden = show);
+    _load();
+  }
+
+  /// An item's menu: hiding it, or showing it again, for the person or everyone; the page is read again after.
+  void _menu(Item item, Offset at) =>
+      showItemMenu(context, widget.api, item, at, forEveryone: true, onChanged: (_, _) => _load(keep: true));
+
   /// The facets a page can be sorted by: those its kinds show as list columns.
   List<String> _sortable(Catalog catalog) => listColumns(_items, catalog);
 
@@ -210,6 +230,11 @@ class _LibrarySectionState extends State<LibrarySection> {
     picked: _picked.toSet(),
     sortable: _sortable(catalog),
     sort: _sort,
+    showHidden: _showHidden,
+    onShowHidden: (show) {
+      _setShowHidden(show);
+      onChanged?.call();
+    },
     onSort: (s) {
       setState(() => _sort = s);
       onChanged?.call();
@@ -256,7 +281,8 @@ class _LibrarySectionState extends State<LibrarySection> {
     final layout = LayoutClass.at(context);
     final views = page.views;
     final view = _view(views);
-    final hasPanel = page.counts.isNotEmpty || _picked.isNotEmpty || _sortable(catalog).isNotEmpty;
+    // The panel holds Show hidden whatever else it holds.
+    const hasPanel = true;
     final wide = layout == LayoutClass.expanded;
     final side = wide && hasPanel && _panelShown;
     final theme = Theme.of(context);
@@ -321,8 +347,8 @@ class _LibrarySectionState extends State<LibrarySection> {
                   tooltip: wide ? (side ? strings.hideFilters : strings.showFilters) : strings.sortAndFilter,
                   isSelected: side,
                   icon: Badge(
-                    isLabelVisible: _picked.isNotEmpty,
-                    label: Text('${_picked.length}'),
+                    isLabelVisible: _picked.isNotEmpty || _showHidden,
+                    label: Text('${_picked.length + (_showHidden ? 1 : 0)}'),
                     child: const Icon(Icons.tune),
                   ),
                   onPressed: wide ? _togglePanel : () => _sheet(catalog),
@@ -368,7 +394,7 @@ class _LibrarySectionState extends State<LibrarySection> {
   }
 
   Widget _viewOf(String view, List<Item> items, Catalog catalog, Widget? more) => switch (view) {
-    'list' => ItemListView(items: items, catalog: catalog, api: widget.api, onOpen: _open),
+    'list' => ItemListView(items: items, catalog: catalog, api: widget.api, onOpen: _open, onMenu: _menu),
     'map' => DeferredView(
       name: 'map',
       load: map.loadLibrary,
@@ -376,7 +402,7 @@ class _LibrarySectionState extends State<LibrarySection> {
     ),
     'timeline' => TimelineView(api: widget.api, query: _query),
     'graph' => GraphView(api: widget.api, query: _query),
-    _ => CardView(items: items, catalog: catalog, api: widget.api, onOpen: _open, footer: more),
+    _ => CardView(items: items, catalog: catalog, api: widget.api, onOpen: _open, onMenu: _menu, footer: more),
   };
 }
 
@@ -388,10 +414,16 @@ class _SortAndFilter extends StatelessWidget {
     required this.picked,
     required this.sortable,
     required this.sort,
+    required this.showHidden,
+    required this.onShowHidden,
     required this.onSort,
     required this.onPick,
     required this.onClear,
   });
+
+  /// Whether items out of view are listed, marked.
+  final bool showHidden;
+  final ValueChanged<bool> onShowHidden;
 
   final Catalog catalog;
   final List<FacetCount> counts;
@@ -437,7 +469,6 @@ class _SortAndFilter extends StatelessWidget {
                       ),
                   ],
                 ),
-                const SizedBox(height: 8),
               ],
             ),
           ),
@@ -446,6 +477,19 @@ class _SortAndFilter extends StatelessWidget {
           SliverToBoxAdapter(
             child: FacetFilters(counts: counts, catalog: catalog, onPick: onPick, picked: picked, onClear: onClear),
           ),
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+          sliver: SliverToBoxAdapter(
+            child: SwitchListTile(
+              key: const ValueKey('show-hidden'),
+              contentPadding: EdgeInsets.zero,
+              secondary: const Icon(Icons.visibility_off_outlined),
+              title: Text(strings.showHidden),
+              value: showHidden,
+              onChanged: onShowHidden,
+            ),
+          ),
+        ),
       ],
     );
   }
