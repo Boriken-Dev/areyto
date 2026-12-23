@@ -46,6 +46,7 @@ pub mod state;
 pub mod store;
 pub mod times;
 pub mod views;
+pub mod visibility;
 pub mod wire;
 
 use areyto_api::guatiao::{FromValue, Schema, ToValue};

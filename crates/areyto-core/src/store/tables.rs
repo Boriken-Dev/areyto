@@ -38,7 +38,9 @@ const NAME: &str = "areyto-catalog";
 /// its own, which the step of this version copies. Version 9 adds the roles of an item's pictures (`items.art`).
 /// Version 10 adds what lookups keep: a job's `not_before` and `needs_service`, a node's `services`, a link's `version` and
 /// `candidates`, a picture's `edge`. Version 11 adds whose each of the people's records is (`access_records.account`).
-const VERSION: i64 = 11;
+/// Version 12 adds an item's visibility and what keeps it out of view (`items.visibility_*`, `items.out_of_view`),
+/// and what each person's own hiding keeps out of their view (`veils`).
+const VERSION: i64 = 12;
 
 /// The oldest version this build opens: the records of a catalog older than it have no step here.
 pub(crate) const OLDEST: i64 = 4;
@@ -69,6 +71,12 @@ pub(crate) mod column {
     pub(crate) const TIME_SOURCE: &str = "time_source";
     /// A text value's words, which the text index keeps.
     pub(crate) const WORDS: &str = "words";
+    /// An item's own visibility word; empty for one never set, which is shown.
+    pub(crate) const VISIBILITY: &str = "visibility_word";
+    /// When an item's `temporary` visibility ends.
+    pub(crate) const VISIBILITY_UNTIL: &str = "visibility_until";
+    /// What keeps an item out of view for everyone; empty while it is in view.
+    pub(crate) const OUT_OF_VIEW: &str = "out_of_view";
 }
 
 /// `text` as both sides of a text search compare it: canonically decomposed, its non-spacing marks dropped, then
@@ -292,6 +300,17 @@ pub(crate) struct LeaseRow {
     pub until: i64,
 }
 
+/// That an item is out of one person's view: they hid it ([`UserState::hidden`]), or something it is in or a part
+/// of. Worked out by the store from the people's states as items and states are written; never written otherwise.
+#[derive(Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(crate = ::areyto_api::guatiao)]
+pub(crate) struct Veil {
+    /// The person (`person:<id>`).
+    pub person: String,
+    /// The item.
+    pub item: String,
+}
+
 /// One setting, by family and id: a server's record, whose shape the core never reads.
 #[derive(Debug, Clone, PartialEq, ToValue, FromValue, Schema)]
 #[map(crate = ::areyto_api::guatiao)]
@@ -323,6 +342,8 @@ pub(crate) struct Tables {
     pub places: Table<PlaceRow>,
     pub links: Table<MetaLink>,
     pub user_state: Table<UserState>,
+    /// What each person's own hiding keeps out of their view.
+    pub veils: Table<Veil>,
     pub stale: Table<StaleRow>,
     pub members: Table<Member>,
     pub leases: Table<LeaseRow>,
@@ -382,8 +403,12 @@ impl Tables {
                 .flatten("part_of")
                 .flatten("part_of_selector")
                 .flatten("source")
+                .flatten("visibility")
                 .index(&["hash"])
-                .index(&["parent"]),
+                .index(&["parent"])
+                // A page of what is in view reads this index in id order; the sweep finds a temporary end by the other.
+                .index(&[column::OUT_OF_VIEW, "id"])
+                .index(&[column::VISIBILITY, column::VISIBILITY_UNTIL]),
             entities: Table::new::<Entity>("entities").key(&["id"]),
             relations: Table::new::<RelationRow>("relations")
                 .assigned_key(ROW_ID)
@@ -395,7 +420,12 @@ impl Tables {
                 .index(&["item", "source"])
                 .bounds_index(PLACE_BOX),
             links: Table::new::<MetaLink>("links").key(&["item", "provider"]),
-            user_state: Table::new::<UserState>("user_state").key(&["person", "item"]),
+            user_state: Table::new::<UserState>("user_state")
+                .key(&["person", "item"])
+                .index(&["item"]),
+            veils: Table::new::<Veil>("veils")
+                .key(&["person", "item"])
+                .index(&["item"]),
             stale: Table::new::<StaleRow>("stale").key(&["item", "source"]),
             members: Table::new::<Member>("members").key(&["collection", "position"]),
             leases: Table::new::<LeaseRow>("leases").key(&["name"]),
@@ -497,7 +527,28 @@ impl Tables {
             .step(10, Step::add_column("links", "candidates"))
             .step(10, Step::add_column("artwork", "art_edge"));
         // Whose each of the people's records is, so an account's go together.
-        Ok(AccessTables::step_account(schema, &TableNames::default(), 11).build()?)
+        let schema = AccessTables::step_account(schema, &TableNames::default(), 11);
+        // Visibility: every item kept before is shown, and nobody's own hiding was read; the store works out the
+        // veils of the states kept hidden when it opens.
+        let schema = [
+            "visibility_word",
+            "visibility_by",
+            "visibility_at",
+            column::VISIBILITY_UNTIL,
+            column::OUT_OF_VIEW,
+        ]
+        .into_iter()
+        .fold(schema, |schema, c| {
+            schema.step(12, Step::add_column("items", c))
+        })
+        .step(12, Step::add_index("items", &[column::OUT_OF_VIEW, "id"]))
+        .step(
+            12,
+            Step::add_index("items", &[column::VISIBILITY, column::VISIBILITY_UNTIL]),
+        )
+        .step(12, Step::add_index("user_state", &["item"]))
+        .step(12, Step::add_table("veils"));
+        Ok(schema.build()?)
     }
 
     /// The events as the table before version 8 kept them: each whole, in the wire encoding.
@@ -507,6 +558,16 @@ impl Tables {
 
     /// Every table of the catalog but the events, in a schema at `version`.
     pub(crate) fn builder(&self, version: i64) -> coqui_db::records::RecordSchemaBuilder {
+        self.builder_of(version, &self.items)
+    }
+
+    /// Every table of the catalog but the events, with `items` as given: a test makes a catalog of an older build
+    /// with the items it kept.
+    pub(crate) fn builder_of<I>(
+        &self,
+        version: i64,
+        items: &Table<I>,
+    ) -> coqui_db::records::RecordSchemaBuilder {
         // The people's records are the kit's two tables, in the catalog's own schema so they are made and stepped with it.
         let schema = RecordSchema::builder(NAME, version)
             .table(&self.nodes)
@@ -517,12 +578,13 @@ impl Tables {
             .table(&self.entries)
             .table(&self.audit)
             .table(&self.collections)
-            .table(&self.items)
+            .table(items)
             .table(&self.entities)
             .table(&self.relations)
             .table(&self.places)
             .table(&self.links)
             .table(&self.user_state)
+            .table(&self.veils)
             .table(&self.stale)
             .table(&self.members)
             .table(&self.leases)
@@ -638,6 +700,7 @@ mod tests {
             instants(&t.places),
             instants(&t.links),
             instants(&t.user_state),
+            instants(&t.veils),
             instants(&t.stale),
             instants(&t.members),
             instants(&t.leases),
@@ -649,6 +712,8 @@ mod tests {
         assert_eq!(
             second,
             [
+                "items.visibility_at",
+                "items.visibility_until",
                 "user_state.last_played",
                 "facet_values.value_at",
                 "times.time_start",
@@ -707,6 +772,9 @@ mod tests {
             column::TEMPORALITY,
             column::STRUCTURE,
             column::PART_LAYER,
+            column::VISIBILITY,
+            column::VISIBILITY_UNTIL,
+            column::OUT_OF_VIEW,
         ] {
             assert!(
                 items.contains(&name),

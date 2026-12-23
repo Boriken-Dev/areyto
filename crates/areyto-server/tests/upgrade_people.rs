@@ -11,6 +11,9 @@ use coqui_db::testing::TestSchema;
 use coqui_db::{Database, Location};
 use coqui_peer_tls::{CertificateFields, Identity};
 
+/// The version of the records a catalog opened by this build is at.
+const RECORDS: i64 = 12;
+
 /// A catalog for one test: a file, or a schema of the test PostgreSQL.
 struct Catalog {
     file: PathBuf,
@@ -66,27 +69,48 @@ impl Catalog {
         (version, number(columns) > 0)
     }
 
-    /// The catalog as version 10 left it: the people's records without `account` (nor its index), at that version.
+    /// The catalog as version 10 left it: the people's records without `account` (nor its index), and the items
+    /// without what version 12 added (their visibility, `veils`), at that version.
     fn back_to_version_10(&self) {
         let raw = self.raw();
-        if self.schema.is_none() {
+        let names = |sql: &str| -> Vec<String> {
+            raw.read_one(sql, &[])
+                .expect("the names")
+                .into_iter()
+                .map(|row| row.text(0).expect("a name").to_string())
+                .collect()
+        };
+        let visibility = if self.schema.is_some() {
+            names(
+                "SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() \
+                 AND table_name = 'items' AND (column_name LIKE 'visibility%' OR column_name = 'out_of_view')",
+            )
+        } else {
             // SQLite drops no column an index names.
-            let indexes = raw
-                .read_one(
-                    "SELECT name FROM sqlite_master WHERE type = 'index' \
-                     AND tbl_name = 'access_records' AND sql LIKE '%account%'",
-                    &[],
-                )
-                .expect("the indexes");
-            for row in indexes {
-                let name = row.text(0).expect("a name");
+            let indexes = names(
+                "SELECT name FROM sqlite_master WHERE type = 'index' AND \
+                 ((tbl_name = 'access_records' AND sql LIKE '%account%') OR \
+                 (tbl_name = 'items' AND (sql LIKE '%visibility%' OR sql LIKE '%out_of_view%')))",
+            );
+            for name in indexes {
                 raw.write(|tx| tx.batch(&format!("DROP INDEX \"{name}\"")))
                     .expect("dropped");
             }
+            names(
+                "SELECT name FROM pragma_table_xinfo('items') \
+                 WHERE name LIKE 'visibility%' OR name = 'out_of_view'",
+            )
+        };
+        assert!(!visibility.is_empty(), "the items' visibility columns");
+        for column in visibility {
+            raw.write(|tx| tx.batch(&format!("ALTER TABLE items DROP COLUMN \"{column}\"")))
+                .expect("dropped");
         }
         raw.write(|tx| {
             tx.batch(
                 "ALTER TABLE access_records DROP COLUMN account; \
+                 DROP TABLE veils; \
+                 DELETE FROM coqui_db_revisions WHERE tbl = 'veils'; \
                  UPDATE coqui_db_schema SET version = 10 WHERE name = 'areyto-catalog'",
             )
         })
@@ -137,12 +161,12 @@ fn a_catalog_made_before_the_account_column_keeps_its_people_and_rights() {
         .grant(&format!("person:{}", robot.person), &[rights::DOWNLOAD])
         .expect("granted");
     drop(access);
-    assert_eq!(catalog.records(), (11, true));
+    assert_eq!(catalog.records(), (RECORDS, true));
     catalog.back_to_version_10();
     assert_eq!(catalog.records(), (10, false), "taken back");
 
     let access = Access::open(catalog.open(), None).expect("upgraded");
-    assert_eq!(catalog.records(), (11, true), "upgraded");
+    assert_eq!(catalog.records(), (RECORDS, true), "upgraded");
     let robot = access
         .by_key(&key)
         .expect("read")

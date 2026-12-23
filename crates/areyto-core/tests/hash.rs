@@ -5,6 +5,7 @@ mod common;
 use areyto_core::Store;
 use areyto_core::jobs::Scheduler;
 use areyto_core::profile::ComputeProfile;
+use areyto_core::query::Query;
 use common::index::*;
 use common::store;
 
@@ -39,5 +40,5 @@ fn identical_entries_are_duplicates() {
     assert_ne!(a, b);
     let mut same = vec![id_of(&s, "a.mock"), id_of(&s, "copy.mock")];
     same.sort();
-    assert_eq!(s.duplicates().expect("duplicates"), [same]);
+    assert_eq!(s.duplicates(&Query::default()).expect("duplicates"), [same]);
 }

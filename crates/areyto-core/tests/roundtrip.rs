@@ -10,7 +10,7 @@ mod common;
 use core::time::Duration;
 
 use areyto_api::facets::{Anchor, Entity, FacetDef, FacetValue, Part, Relation, Selector};
-use areyto_api::guatiao::{List, Map, ToValue, Value};
+use areyto_api::guatiao::{List, Map, Timestamp, ToValue, Value};
 use areyto_api::kinds::enricher::Enrichment;
 use areyto_api::models::{ArtRef, GroupKey, IconRef, ItemRef, Person, Record};
 use areyto_api::names;
@@ -22,13 +22,13 @@ use areyto_api::shape::{
 use areyto_api::time::TimeValue;
 use areyto_core::collections::Collection;
 use areyto_core::jobs::{Job, priority, state};
-use areyto_core::model::SourceRef;
+use areyto_core::model::{SourceRef, Visibility};
 use areyto_core::nodes::{Interface, Needs, Node};
 use areyto_core::pair::{MetaLink, link_state};
 use areyto_core::play::AuditLine;
 use areyto_core::playlists::{Playlist, PlaylistEntry};
 use areyto_core::profile::DeviceLimit;
-use areyto_core::query::{Query, Term, field, op};
+use areyto_core::query::{self, Query, Term, field, op};
 use areyto_core::registry::Providers;
 use areyto_core::state::UserState;
 use areyto_core::store::EntryRow;
@@ -189,6 +189,14 @@ fn full_item(id: &str, parent: &str, layer: &str) -> Item {
         icon: Some(full_icon()),
         positions: vec![full_position(), Position::default()],
         art: vec!["poster".to_string(), AWKWARD.to_string()],
+        visibility: Visibility {
+            word: names::visibility::TEMPORARY.to_string(),
+            by: Some("person:a".to_string()),
+            at: Some(Timestamp::from_unix(1_800_000_000, 0).expect("a time")),
+            until: Some(Timestamp::from_unix(1_900_000_000, 0).expect("a time")),
+        },
+        // Its own word keeps it out of view.
+        out_of_view: Some(names::visibility::TEMPORARY.to_string()),
     }
 }
 
@@ -498,10 +506,16 @@ fn a_part_keeps_every_field_its_layer_and_its_values() {
     );
     assert_eq!(s.places(&full.id).expect("places"), [full_place()]);
     assert!(layer_of(&s, &empty.id).is_empty());
+    // The full part is temporary: out of view unless asked for.
+    let parts_of_layer = Query {
+        all: vec![
+            Term::new(field::PART, op::EQ, "enricher:cutter"),
+            Term::new(field::VISIBILITY, op::EQ, query::visibility::ANY),
+        ],
+        ..Query::default()
+    };
     assert_eq!(
-        s.query(&every(Term::new(field::PART, op::EQ, "enricher:cutter")))
-            .expect("a query")
-            .ids,
+        s.query(&parts_of_layer).expect("a query").ids,
         [empty.id.clone(), full.id.clone()]
     );
 
@@ -1004,6 +1018,7 @@ fn collections_keep_every_field_and_their_members_in_order() {
                     Term::new("year", op::GE, "1990"),
                 ],
                 not: vec![Term::new(field::PART, op::EXISTS, "")],
+                person: None,
             },
         )
     };
@@ -1020,25 +1035,42 @@ fn collections_keep_every_field_and_their_members_in_order() {
     let members = ["c".to_string(), "a".to_string(), "b".to_string()];
     s.set_members(&ordered.id, &members).expect("members");
     s.set_members(&unordered.id, &members).expect("members");
-    assert_eq!(s.collection_items(&ordered.id).expect("items"), members);
     assert_eq!(
-        s.collection_items(&unordered.id).expect("items"),
+        s.collection_items(&ordered.id, &Query::default())
+            .expect("items"),
+        members
+    );
+    assert_eq!(
+        s.collection_items(&unordered.id, &Query::default())
+            .expect("items"),
         ["a", "b", "c"]
     );
-    assert!(s.collection_items(&empty.id).expect("items").is_empty());
-    assert_eq!(s.collection_items(&smart.id).expect("items"), ["b"]);
+    assert!(
+        s.collection_items(&empty.id, &Query::default())
+            .expect("items")
+            .is_empty()
+    );
+    assert_eq!(
+        s.collection_items(&smart.id, &Query::default())
+            .expect("items"),
+        ["b"]
+    );
     assert!(matches!(
         s.set_members(&smart.id, &members),
         Err(Error::Invalid(_))
     ));
     assert!(matches!(
-        s.collection_items("none"),
+        s.collection_items("none", &Query::default()),
         Err(Error::NotFound(_))
     ));
     assert_eq!(s.collection("none").expect("read"), None);
     s.set_members(&ordered.id, &["b".to_string()])
         .expect("replaced");
-    assert_eq!(s.collection_items(&ordered.id).expect("items"), ["b"]);
+    assert_eq!(
+        s.collection_items(&ordered.id, &Query::default())
+            .expect("items"),
+        ["b"]
+    );
 }
 
 #[test]

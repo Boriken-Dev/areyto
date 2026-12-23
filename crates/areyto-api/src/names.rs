@@ -472,3 +472,18 @@ pub mod art {
     /// A frame of an episode or a film: a still.
     pub const STILL: &str = "still";
 }
+
+/// Whether an entry of the catalog is in view: listed, counted and searched. Only [`SHOWN`](visibility::SHOWN) is in
+/// view; every other word, one this build has not heard of included, keeps the entry and everything under it out of
+/// view. Being out of view is tidiness, not access: an entry opened by its id answers as the rights allow.
+pub mod visibility {
+    /// In view: every entry unless someone says otherwise.
+    pub const SHOWN: &str = "shown";
+    /// Out of view until someone shows it again.
+    pub const HIDDEN: &str = "hidden";
+    /// Out of view until someone keeps it (sets it shown) or its end passes: then an entry with no file of its own is
+    /// forgotten, and one with a file stays, hidden.
+    pub const TEMPORARY: &str = "temporary";
+    /// The words this build knows.
+    pub const ALL: [&str; 3] = [SHOWN, HIDDEN, TEMPORARY];
+}

@@ -21,7 +21,7 @@ use areyto_api::{ContentType, error, names};
 use crate::access::{HEAD, read_up_to, walk};
 use crate::icon::{IconChain, resolve};
 use crate::library::Library;
-use crate::model::{Item, SourceRef};
+use crate::model::{Item, SourceRef, Visibility};
 use crate::pair::{self, link_state};
 use crate::registry::{Providers, Registered, RegisteredSource};
 use crate::store::{EntryRow, LayerWrite, Store, facets_given};
@@ -619,6 +619,8 @@ fn index(
         icon: None,
         positions: recognition.positions,
         art: Vec::new(),
+        visibility: Visibility::default(),
+        out_of_view: None,
     };
     store.put_item(&item)?;
     let layer = names::source::of(names::source::TYPE, &t.info.id);

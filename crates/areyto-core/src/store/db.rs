@@ -30,7 +30,7 @@ use crate::collections::Collection;
 use crate::entities::Graph;
 use crate::facets::{filed_as, indexed};
 use crate::jobs::{Job, priority, state};
-use crate::model::Item;
+use crate::model::{Item, Visibility};
 use crate::nodes::Node;
 use crate::pair::{MetaLink, link_state};
 use crate::places::{Bounds, Cluster, Line, cell, lines};
@@ -45,6 +45,7 @@ use crate::store::tables::{
     self, AUDIT_ID, EVENT_ID, JOB_ID, LeaseRow, Member, OLDEST, PlaceRow, ROW_ID, RelationRow,
     Setting, StaleRow, Tables, TimeRow, ValueRow, column, words_of,
 };
+use crate::store::visible;
 use crate::store::{
     Declared, EVENTS_CHANNEL, EntryRow, EventRow, FacetCount, LayerWrite, Listener, QueryResult,
     RecordTable, Store,
@@ -233,6 +234,10 @@ impl DbStore {
             held: Vec::new(),
         };
         store.open_owns()?;
+        let t = &store.tables;
+        if store.records.read(|tx| visible::behind(tx, t))? {
+            store.records.write(|tx| visible::catch_up_in(tx, t))?;
+        }
         Ok(store)
     }
 
@@ -654,13 +659,13 @@ fn all_items(t: &Tables) -> records::Query {
     records::Query::table(&t.items)
 }
 
-/// The item ids one term matches.
-fn term_ids(t: &Tables, owns: &Owns, term: &Term) -> Result<records::Query> {
+/// The item ids one term matches, for `person`.
+fn term_ids(t: &Tables, owns: &Owns, person: Option<&str>, term: &Term) -> Result<records::Query> {
+    if let Some(filter) = item_filter(t, person, term)? {
+        return Ok(all_items(t).filter(filter));
+    }
     if let Some(query) = joined::term(owns, term, all_items(t))? {
         return Ok(query);
-    }
-    if let Some(column) = item_column(term) {
-        return Ok(all_items(t).filter(item_term(column, term)?));
     }
     let facet = term.facet.as_str();
     let value = term.value.as_str();
@@ -796,22 +801,44 @@ fn item_term(column: &str, term: &Term) -> Result<Filter> {
     Ok(filter)
 }
 
-/// The query as one set operation of item ids: the items, intersected with each `all` term's and with the union of
-/// the `any` terms', less each `not` term's. An `all` or `not` term on an item's own column filters the items
-/// instead: each set operation reads its side again and sorts what it merges, and a database may sort the derived
-/// table an intersection becomes when a difference follows it.
-fn compile(t: &Tables, owns: &Owns, q: &Query) -> Result<records::Query> {
-    let mut ids = all_items(t);
+/// A term on one of the item's own columns or its visibility, as a filter of the items; `None` for any other term.
+fn item_filter(t: &Tables, person: Option<&str>, term: &Term) -> Result<Option<Filter>> {
+    if term.facet == field::VISIBILITY {
+        return visible::term(t, person, term).map(Some);
+    }
+    item_column(term)
+        .map(|column| item_term(column, term))
+        .transpose()
+}
+
+/// Every caller's query goes through here ([`DbStore::compiled`]): unless a term names the visibility, only what is
+/// in view of the query's person is answered. `anything_out` says whether anything is out of their view at all: when
+/// nothing is, the rule is left out, and a page of everything costs what it did before items had a visibility.
+fn compile(t: &Tables, owns: &Owns, q: &Query, anything_out: bool) -> Result<records::Query> {
+    let mut items = all_items(t);
+    if anything_out && !q.names_visibility() {
+        items = items.filter(visible::in_view(t, q.person.as_deref()));
+    }
+    terms(t, owns, q, items)
+}
+
+/// The ids `q`'s terms answer from `items`, as one set operation: the items, intersected with each `all`
+/// term's and with the union of the `any` terms', less each `not` term's. An `all` or `not` term on an item's own
+/// column filters the items instead: each set operation reads its side again and sorts what it merges, and a
+/// database may sort the derived table an intersection becomes when a difference follows it.
+fn terms(t: &Tables, owns: &Owns, q: &Query, items: records::Query) -> Result<records::Query> {
+    let person = q.person.as_deref();
+    let mut ids = items;
     let mut intersected = Vec::new();
     for term in &q.all {
-        match item_column(term) {
-            Some(column) => ids = ids.filter(item_term(column, term)?),
-            None => intersected.push(term_ids(t, owns, term)?),
+        match item_filter(t, person, term)? {
+            Some(filter) => ids = ids.filter(filter),
+            None => intersected.push(term_ids(t, owns, person, term)?),
         }
     }
     let mut any: Option<records::Query> = None;
     for term in &q.any {
-        let next = term_ids(t, owns, term)?;
+        let next = term_ids(t, owns, person, term)?;
         any = Some(match any {
             None => next,
             Some(earlier) => earlier.union(next),
@@ -819,10 +846,10 @@ fn compile(t: &Tables, owns: &Owns, q: &Query) -> Result<records::Query> {
     }
     let mut excepted = Vec::new();
     for term in &q.not {
-        match item_column(term) {
+        match item_filter(t, person, term)? {
             // An item whose column is empty is not one the term answers, so it stays.
-            Some(column) => ids = ids.filter(item_term(column, term)?.not()),
-            None => excepted.push(term_ids(t, owns, term)?),
+            Some(filter) => ids = ids.filter(filter.not()),
+            None => excepted.push(term_ids(t, owns, person, term)?),
         }
     }
     for term in intersected {
@@ -838,8 +865,7 @@ fn compile(t: &Tables, owns: &Owns, q: &Query) -> Result<records::Query> {
 }
 
 fn put_item_in(tx: &mut RecordTx<'_>, t: &Tables, item: &Item) -> Result<()> {
-    tx.put(&t.items, item)?;
-    Ok(())
+    visible::put_item_in(tx, t, item)
 }
 
 /// Removes `id` and what is said about it, its rows in every provider's table this store has attached included; its
@@ -861,7 +887,7 @@ fn remove_in(tx: &mut RecordTx<'_>, t: &Tables, owns: &Owns, id: &str) -> Result
     tx.delete_where(&t.user_state, &of_item)?;
     tx.delete_where(&t.jobs, &of_item)?;
     tx.delete(&t.items, &[DbValue::from(id)])?;
-    Ok(())
+    visible::removed_in(tx, t, id)
 }
 
 /// The items with rows in the providers' table `own`, in order.
@@ -1057,6 +1083,17 @@ fn write_values_in(
     Ok(())
 }
 
+impl DbStore {
+    /// `q` as one set operation of item ids ([`compile`]), having asked whether anything is out of its person's view.
+    fn compiled(&self, q: &Query) -> Result<records::Query> {
+        let t = &self.tables;
+        let anything_out = self
+            .records
+            .read(|tx| Ok::<_, Error>(tx.exists(&visible::out_of_view(t, q.person.as_deref()))?))?;
+        compile(t, &self.owns, q, anything_out)
+    }
+}
+
 impl Store for DbStore {
     fn put_item(&mut self, item: &Item) -> Result<()> {
         let t = &self.tables;
@@ -1070,6 +1107,60 @@ impl Store for DbStore {
                 .get(&t.items, &[DbValue::from(id)])?
                 .map(|stored| stored.row))
         })
+    }
+
+    fn set_visibility(&mut self, items: &[String], visibility: &Visibility) -> Result<()> {
+        let t = &self.tables;
+        self.records.write(|tx| {
+            for item in items {
+                let mut row = tx
+                    .get(&t.items, &[DbValue::from(item.as_str())])?
+                    .ok_or_else(|| Error::NotFound(format!("item '{item}'")))?
+                    .row;
+                row.visibility = visibility.clone();
+                tx.put(&t.items, &row)?;
+                visible::refresh_in(tx, t, item)?;
+            }
+            Ok(())
+        })
+    }
+
+    fn temporary_ended(&self, now: Timestamp) -> Result<Vec<Item>> {
+        let t = &self.tables;
+        self.records.read(|tx| {
+            Ok(rows(
+                tx.find(
+                    &t.items,
+                    &Filter::eq(column::VISIBILITY, names::visibility::TEMPORARY)
+                        .and(Filter::le(column::VISIBILITY_UNTIL, now)),
+                    &Order::by_key(),
+                    usize::MAX,
+                )?,
+            ))
+        })
+    }
+
+    fn seen(&self, within: &Query, ids: &[String]) -> Result<Vec<String>> {
+        let t = &self.tables;
+        let answered = self.compiled(within)?;
+        let mut kept = BTreeSet::new();
+        self.records.read(|tx| -> Result<()> {
+            for chunk in ids.chunks(RESCAN_BATCH) {
+                let found: Vec<(String,)> = tx.select(
+                    &all_items(t).columns(&["id"]).filter(
+                        Filter::in_list("id", chunk.iter().map(String::as_str))
+                            .and(Filter::in_query("id", answered.clone())),
+                    ),
+                )?;
+                kept.extend(found.into_iter().map(|(id,)| id));
+            }
+            Ok(())
+        })?;
+        Ok(ids
+            .iter()
+            .filter(|id| kept.contains(*id))
+            .cloned()
+            .collect())
     }
 
     fn declare_facets(&mut self, type_id: &str, defs: &[FacetDef]) -> Result<Vec<Notice>> {
@@ -1279,7 +1370,7 @@ impl Store for DbStore {
 
     fn query(&self, query: &Query) -> Result<QueryResult> {
         let t = &self.tables;
-        let ids = compile(t, &self.owns, query)?;
+        let ids = self.compiled(query)?;
         let answered = || Filter::in_query("item", ids.clone());
         self.records.read(|tx| {
             let found: Vec<(String,)> = tx.select(&ids.clone().order(Order::asc("id")))?;
@@ -1321,7 +1412,7 @@ impl Store for DbStore {
             )));
         }
         let t = &self.tables;
-        let ids = compile(t, &self.owns, query)?;
+        let ids = self.compiled(query)?;
         let (width, height) = cell(zoom);
         let last = i64::from((1u32 << zoom) - 1);
         let col = Expr::column;
@@ -1371,7 +1462,7 @@ impl Store for DbStore {
 
     fn lines(&self, query: &Query) -> Result<Vec<Line>> {
         let t = &self.tables;
-        let ids = compile(t, &self.owns, query)?;
+        let ids = self.compiled(query)?;
         self.records.read(|tx| {
             let places: Vec<PlaceValue> = rows(
                 tx.find(
@@ -1425,7 +1516,7 @@ impl Store for DbStore {
 
     fn histogram(&self, query: &Query, unit: &str, reason: Option<&str>) -> Result<Vec<Bucket>> {
         let t = &self.tables;
-        let mut filter = Filter::in_query("item", compile(t, &self.owns, query)?);
+        let mut filter = Filter::in_query("item", self.compiled(query)?);
         if let Some(reason) = reason {
             filter = filter.and(Filter::eq(column::TIME_REASON, reason));
         }
@@ -1446,7 +1537,7 @@ impl Store for DbStore {
 
     fn graph(&self, query: &Query) -> Result<Graph> {
         let t = &self.tables;
-        let answered = Filter::in_query("item", compile(t, &self.owns, query)?);
+        let answered = Filter::in_query("item", self.compiled(query)?);
         self.records.read(|tx| {
             let edges: Vec<Relation> = rows(tx.find(
                 &t.relations,
@@ -1516,12 +1607,16 @@ impl Store for DbStore {
         })
     }
 
-    fn collection_items(&self, id: &str) -> Result<Vec<String>> {
+    fn collection_items(&self, id: &str, within: &Query) -> Result<Vec<String>> {
         let collection = self
             .collection(id)?
             .ok_or_else(|| Error::NotFound(format!("collection '{id}'")))?;
         if let Some(query) = &collection.query {
-            return Ok(self.query(query)?.ids);
+            let ids = self.compiled(&query.and(within)?)?;
+            let found: Vec<(String,)> = self
+                .records
+                .read(|tx| tx.select(&ids.order(Order::asc("id"))))?;
+            return Ok(found.into_iter().map(|(id,)| id).collect());
         }
         let order = if collection.ordered {
             Order::asc("position")
@@ -1529,7 +1624,7 @@ impl Store for DbStore {
             Order::asc("item")
         };
         let t = &self.tables;
-        self.records.read(|tx| {
+        let members: Vec<String> = self.records.read(|tx| -> Result<Vec<String>> {
             Ok(rows(tx.find(
                 &t.members,
                 &Filter::eq("collection", id),
@@ -1539,7 +1634,8 @@ impl Store for DbStore {
             .into_iter()
             .map(|member| member.item)
             .collect())
-        })
+        })?;
+        self.seen(within, &members)
     }
 
     fn entries(&self, source: &str) -> Result<Vec<EntryRow>> {
@@ -1689,19 +1785,23 @@ impl Store for DbStore {
         })
     }
 
-    fn duplicates(&self) -> Result<Vec<Vec<String>>> {
+    fn duplicates(&self, within: &Query) -> Result<Vec<Vec<String>>> {
         let t = &self.tables;
-        // The hashes more than one item has.
+        let answered = {
+            let ids = self.compiled(within)?;
+            move || Filter::in_query("id", ids.clone())
+        };
+        // The hashes more than one item answered has.
         let repeated = records::Query::table(&t.items)
             .columns(&["hash"])
-            .filter(Filter::not_null("hash"))
+            .filter(Filter::not_null("hash").and(answered()))
             .group_by(&["hash"])
             .having(Expr::count().gt(Expr::value(1)));
         let rows: Vec<(String, String)> = self.records.read(|tx| {
             tx.select(
                 &records::Query::table(&t.items)
                     .columns(&["hash", "id"])
-                    .filter(Filter::in_query("hash", repeated))
+                    .filter(Filter::in_query("hash", repeated).and(answered()))
                     .order(Order::asc("hash").then_asc("id")),
             )
         })?;
@@ -1737,8 +1837,42 @@ impl Store for DbStore {
     fn put_user_state(&mut self, state: &UserState) -> Result<()> {
         let t = &self.tables;
         self.records.write(|tx| {
+            let hid = tx
+                .get(
+                    &t.user_state,
+                    &[
+                        DbValue::from(state.person.as_str()),
+                        DbValue::from(state.item.as_str()),
+                    ],
+                )?
+                .is_some_and(|kept| kept.row.hidden);
             tx.put(&t.user_state, state)?;
+            if hid != state.hidden {
+                visible::refresh_in(tx, t, &state.item)?;
+            }
             Ok(())
+        })
+    }
+
+    fn set_hidden(&mut self, person: &str, item: &str, hidden: bool) -> Result<UserState> {
+        let t = &self.tables;
+        self.records.write(|tx| {
+            let mut state = tx
+                .get(&t.user_state, &[DbValue::from(person), DbValue::from(item)])?
+                .map_or_else(
+                    || UserState {
+                        person: person.to_string(),
+                        item: item.to_string(),
+                        ..UserState::default()
+                    },
+                    |kept| kept.row,
+                );
+            let was = core::mem::replace(&mut state.hidden, hidden);
+            tx.put(&t.user_state, &state)?;
+            if was != hidden {
+                visible::refresh_in(tx, t, item)?;
+            }
+            Ok(state)
         })
     }
 
@@ -2037,7 +2171,8 @@ impl Store for DbStore {
 
 #[cfg(test)]
 mod tests {
-    use areyto_api::guatiao::{Bytes, Map};
+    use areyto_api::guatiao::{Bytes, FromValue, Map, Schema, ToValue};
+    use coqui_db::records::Table;
     use coqui_db::testing::{Alone, Scratch};
 
     use super::*;
@@ -2164,6 +2299,102 @@ mod tests {
         };
         store.put_item(&named).expect("written");
         assert_eq!(store.item(&named.id).expect("read"), Some(named));
+    }
+
+    /// An item as a build before records version 12 kept it: no visibility, nothing out of view.
+    #[derive(Debug, Clone, ToValue, FromValue, Schema)]
+    #[map(crate = ::areyto_api::guatiao)]
+    struct ItemV11 {
+        id: String,
+        content_type: String,
+        item_kind: String,
+        shape: areyto_api::shape::Shape,
+        title: Option<String>,
+        library: Option<String>,
+        parent: Option<String>,
+        part_of: Option<crate::model::PartOf>,
+        source: Option<crate::model::SourceRef>,
+        format: Option<String>,
+        hash: Option<String>,
+        icon: Option<areyto_api::models::IconRef>,
+        #[map(default)]
+        positions: Vec<areyto_api::shape::Position>,
+        #[map(default)]
+        art: Vec<String>,
+    }
+
+    fn kept_before_twelve(id: &str, parent: Option<&str>) -> ItemV11 {
+        ItemV11 {
+            id: id.to_string(),
+            content_type: "mock".to_string(),
+            item_kind: "mockstill".to_string(),
+            shape: areyto_api::shape::Shape::default(),
+            title: Some(id.to_string()),
+            library: None,
+            parent: parent.map(str::to_string),
+            part_of: None,
+            source: None,
+            format: None,
+            hash: None,
+            icon: None,
+            positions: Vec::new(),
+            art: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn the_items_of_a_version_11_catalog_are_in_view_and_its_hidden_states_hide_them() {
+        let scratch =
+            Scratch::new(SERVER, Alone::File("catalog.db")).expect("a database of the test's own");
+        let tables = Tables::new();
+        let items = Table::new::<ItemV11>("items")
+            .key(&["id"])
+            .flatten("shape")
+            .flatten("part_of")
+            .flatten("part_of_selector")
+            .flatten("source")
+            .index(&["hash"])
+            .index(&["parent"]);
+        let schema = tables
+            .builder_of(11, &items)
+            .table(&tables.events)
+            .build()
+            .expect("the old schema");
+        let old = records::Store::open(scratch.location(), &schema, coqui_db::Settings::default())
+            .expect("the old catalog");
+        old.write(|tx| {
+            tx.put(&items, &kept_before_twelve("c", None))?;
+            tx.put(&items, &kept_before_twelve("m", Some("c")))?;
+            tx.put(&items, &kept_before_twelve("x", None))?;
+            tx.put(
+                &tables.user_state,
+                &UserState {
+                    person: "person:a".to_string(),
+                    item: "c".to_string(),
+                    hidden: true,
+                    ..UserState::default()
+                },
+            )?;
+            Ok::<_, Error>(())
+        })
+        .expect("the old rows");
+        drop(old);
+        let store = DbStore::open(scratch.location(), Settings::default()).expect("upgraded");
+        let c = store.item("c").expect("read").expect("kept");
+        assert_eq!((c.visibility, c.out_of_view), (Visibility::default(), None));
+        assert_eq!(c.title.as_deref(), Some("c"));
+        assert_eq!(
+            store.query(&Query::default()).expect("a query").ids,
+            ["c", "m", "x"]
+        );
+        assert_eq!(
+            store
+                .query(&Query::seen_by(Some("person:a")))
+                .expect("a query")
+                .ids,
+            ["x"],
+            "the state kept hidden hides the container and its member"
+        );
     }
 
     #[test]

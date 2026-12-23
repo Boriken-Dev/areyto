@@ -24,11 +24,16 @@ fn a_smart_collection_answers_its_query() {
         },
     );
     s.put_collection(&dogs).expect("stored");
-    assert_eq!(s.collection_items("dogs").expect("members"), ["a", "c"]);
+    assert_eq!(
+        s.collection_items("dogs", &Query::default())
+            .expect("members"),
+        ["a", "c"]
+    );
     s.write_layer("b", ENRICHER, &facets(vec![text("label", "dog")]))
         .expect("b is a dog now");
     assert_eq!(
-        s.collection_items("dogs").expect("members"),
+        s.collection_items("dogs", &Query::default())
+            .expect("members"),
         ["a", "b", "c"]
     );
 }
@@ -45,7 +50,11 @@ fn a_manual_collection_keeps_its_order_after_a_reopen() {
             .expect("members");
     }
     let s = db.open();
-    assert_eq!(s.collection_items("mix").expect("members"), ["c", "a", "b"]);
+    assert_eq!(
+        s.collection_items("mix", &Query::default())
+            .expect("members"),
+        ["c", "a", "b"]
+    );
     assert_eq!(
         s.collection("mix").expect("read").map(|c| c.name),
         Some("Mix".to_string())
@@ -55,5 +64,5 @@ fn a_manual_collection_keeps_its_order_after_a_reopen() {
 #[test]
 fn an_unknown_collection_is_not_found() {
     let s = store();
-    assert!(s.collection_items("nothing").is_err());
+    assert!(s.collection_items("nothing", &Query::default()).is_err());
 }

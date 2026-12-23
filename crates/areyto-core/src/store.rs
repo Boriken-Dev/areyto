@@ -6,6 +6,7 @@ mod layers;
 mod own;
 pub(crate) use own::facets_given;
 mod tables;
+mod visible;
 
 /// Where a catalog is: coqui-db's location, made by `Location::file` or `Location::memory` or read from text.
 pub use coqui_db::Location;
@@ -19,7 +20,7 @@ pub const EVENTS_CHANNEL: &str = "areyto_events";
 use core::time::Duration;
 
 use areyto_api::facets::{FacetDef, FacetValue};
-use areyto_api::guatiao::{FromValue, Schema, ToValue, Value};
+use areyto_api::guatiao::{FromValue, Schema, Timestamp, ToValue, Value};
 use areyto_api::kinds::enricher::Enrichment;
 use areyto_api::models::{Notice, Record, RecordDecl};
 use areyto_api::place::PlaceValue;
@@ -28,7 +29,7 @@ use crate::Result;
 use crate::collections::Collection;
 use crate::entities::Graph;
 use crate::jobs::Job;
-use crate::model::Item;
+use crate::model::{Item, Visibility};
 use crate::nodes::Node;
 use crate::pair::MetaLink;
 use crate::places::{Cluster, Line};
@@ -159,12 +160,29 @@ pub struct EventRow {
 ///
 /// A layer is everything one source said about one item: writing it again replaces it, and leaves every other
 /// source's alone. A person's rejection of a value hides it whoever wrote it, and survives their reruns.
+///
+/// What is gathered for people takes a [`Query`], which answers only what is in view unless it asks otherwise
+/// ([`crate::query`]); a method that takes none sees every item, for the catalog's own work (scans, jobs, pairing,
+/// pictures).
 pub trait Store: Send {
-    /// Adds or replaces an item.
+    /// Adds or replaces an item. A new item takes the [`visibility`](Item::visibility) it is given; an item kept
+    /// already keeps its own, whatever is given. What keeps it out of view is worked out here.
     fn put_item(&mut self, item: &Item) -> Result<()>;
 
-    /// The item `id`.
+    /// The item `id`, in view or not.
     fn item(&self, id: &str) -> Result<Option<Item>>;
+
+    /// Sets the visibility of each of `items` in one write, all or none, and works out again what keeps each and
+    /// everything under it out of view. [`Error::NotFound`](crate::Error::NotFound) names the first item the catalog
+    /// has not got, nothing set.
+    fn set_visibility(&mut self, items: &[String], visibility: &Visibility) -> Result<()>;
+
+    /// The items whose visibility is `temporary` with an end at `now` or before, by id.
+    fn temporary_ended(&self, now: Timestamp) -> Result<Vec<Item>>;
+
+    /// Those of `ids` that `within` answers, in the order given: a query's narrowing of a list kept elsewhere (a
+    /// manual collection's, a playlist's, a container's members).
+    fn seen(&self, within: &Query, ids: &[String]) -> Result<Vec<String>>;
 
     /// Files the facets a type declares, answering a notice for each id it means differently from a type before it;
     /// that facet is filed as `<type>.<id>`.
@@ -217,10 +235,12 @@ pub trait Store: Send {
         parts: &[(Item, Enrichment)],
     ) -> Result<Vec<String>>;
 
-    /// The parts of `item`, in order: by their first position, then where their selector starts, then by key.
+    /// The parts of `item`, in view or not, in order: by their first position, then where their selector starts,
+    /// then by key.
     fn parts(&self, item: &str) -> Result<Vec<Item>>;
 
-    /// Every item whose parent is `item`: a container's members and a whole's parts, ordered as [`Store::parts`] is.
+    /// Every item whose parent is `item`, in view or not: a container's members and a whole's parts, ordered as
+    /// [`Store::parts`] is. What a person is shown of them is [`crate::query::members`].
     fn members(&self, item: &str) -> Result<Vec<Item>>;
 
     /// Removes an item, all that was said about it, its jobs and its parts.
@@ -263,8 +283,9 @@ pub trait Store: Send {
     /// Sets a manual collection's members, in order.
     fn set_members(&mut self, id: &str, items: &[String]) -> Result<()>;
 
-    /// A collection's items: a smart one's query answers, a manual one's members (in their order when ordered).
-    fn collection_items(&self, id: &str) -> Result<Vec<String>>;
+    /// A collection's items that `within` answers too: of a smart one, what its query and `within` answer together
+    /// ([`Query::and`]); of a manual one, its members (in their order when ordered).
+    fn collection_items(&self, id: &str, within: &Query) -> Result<Vec<String>>;
 
     /// The entries of `source` the last scan saw, gone ones included.
     fn entries(&self, source: &str) -> Result<Vec<EntryRow>>;
@@ -305,8 +326,8 @@ pub trait Store: Send {
     /// The job `id`, when there is one.
     fn job(&self, id: i64) -> Result<Option<Job>>;
 
-    /// Items with the same content hash, each group's ids in order, groups in order.
-    fn duplicates(&self) -> Result<Vec<Vec<String>>>;
+    /// Items `within` answers with the same content hash, each group's ids in order, groups in order.
+    fn duplicates(&self, within: &Query) -> Result<Vec<Vec<String>>>;
 
     /// Adds or replaces a playlist.
     fn put_playlist(&mut self, playlist: &Playlist) -> Result<()>;
@@ -314,8 +335,13 @@ pub trait Store: Send {
     /// The playlist `id`.
     fn playlist(&self, id: &str) -> Result<Option<Playlist>>;
 
-    /// Adds or replaces a person's state of an item.
+    /// Adds or replaces a person's state of an item: hiding it, or showing it again, works out what is out of their
+    /// view under it.
     fn put_user_state(&mut self, state: &UserState) -> Result<()>;
+
+    /// Sets whether `person` hid `item`, in one write that changes nothing else of their state (an empty one when
+    /// they had none), and works out what is out of their view under it; answers the state as kept.
+    fn set_hidden(&mut self, person: &str, item: &str, hidden: bool) -> Result<UserState>;
 
     /// `person`'s state of `item`.
     fn user_state(&self, person: &str, item: &str) -> Result<Option<UserState>>;

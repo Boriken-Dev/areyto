@@ -11,10 +11,23 @@
 //! | [`field::ANY_TEXT`] (`*`) | any text value, with [`op::TEXT`] |
 //! | a time's reason (`captured`, `taken`), or [`field::ANY_TIME`] | its times, with [`op::DURING`] or [`op::EXISTS`] |
 //! | a place's reason (`taken_at`), or [`field::ANY_PLACE`] | its places, with [`op::WITHIN`] or [`op::EXISTS`] |
+//! | [`field::VISIBILITY`] | whether it is in view, by a word of [`visibility`], with [`op::EQ`], [`op::NE`] or [`op::IN`] |
+//!
+//! A query answers only what is in view of the one asking: an item whose visibility, or that of anything it is in
+//! or a part of, is not `shown` ([`Item::out_of_view`](crate::Item::out_of_view)), and one the [`Query::person`]
+//! hid, or that is under one they hid, are left out of every answer: the items, their counts, the views, the map,
+//! the timeline, the graph, a collection's items, a whole's parts and the duplicates. A query with a term on
+//! [`field::VISIBILITY`] decides that itself. Being out of view is tidiness, not access: the store's methods that take
+//! no query ([`Store::item`], [`Store::members`], [`Store::parts`]) see every item, for the catalog's own work.
 
 pub mod text;
 
 use areyto_api::guatiao::{FromValue, Schema, ToValue};
+use areyto_api::names;
+
+use crate::model::Item;
+use crate::store::Store;
+use crate::{Error, Result};
 
 /// The operators.
 pub mod op {
@@ -74,10 +87,28 @@ pub mod field {
     pub const ANY_TIME: &str = "time";
     /// A place of any reason.
     pub const ANY_PLACE: &str = "place";
+    /// Whether it is in view ([`visibility`](super::visibility)): naming it in any term lifts the rule that a query
+    /// answers only what is in view.
+    pub const VISIBILITY: &str = "visibility";
     /// What starts a provider column's term, `@<table>.<column>`: `<table>` is the table's name in the database
     /// ([`RecordTable::table`](crate::store::RecordTable::table)), `<column>` one of its columns of text, a number
     /// or a bool. A column kept as a facet's value is queried as that facet.
     pub const RECORD: &str = "@";
+}
+
+/// What a term on [`field::VISIBILITY`] compares with: a word of
+/// [`names::visibility`], or one of these.
+///
+/// - `shown`: what is in view of the one asking, as a query without such a term answers;
+/// - another word (`hidden`, `temporary`, or one a later build knows): what that word keeps out of view for everyone,
+///   on the item itself or on something it is in;
+/// - [`ANY`](visibility::ANY): every item;
+/// - [`MINE`](visibility::MINE): what the [`Query::person`] hid, and what is under it.
+pub mod visibility {
+    /// Every item, in view or not.
+    pub const ANY: &str = "any";
+    /// What the person asking hid.
+    pub const MINE: &str = "mine";
 }
 
 /// A query.
@@ -93,6 +124,83 @@ pub struct Query {
     /// None holds.
     #[map(default)]
     pub not: Vec<Term>,
+    /// Whose own hiding ([`UserState::hidden`](crate::state::UserState::hidden)) keeps items out of the answer:
+    /// `person:<id>`, set by whoever asks on that person's behalf; none for no one's. The text form never sets it.
+    pub person: Option<String>,
+}
+
+impl Query {
+    /// What is in view of `person` (`person:<id>`), or of everyone: the query to narrow what is gathered for them.
+    pub fn seen_by(person: Option<&str>) -> Query {
+        Query {
+            person: person.map(str::to_string),
+            ..Query::default()
+        }
+    }
+
+    /// Every item, in view or not.
+    pub fn everything() -> Query {
+        Query {
+            all: vec![Term::new(field::VISIBILITY, op::EQ, visibility::ANY)],
+            ..Query::default()
+        }
+    }
+
+    /// Whether a term names [`field::VISIBILITY`]: the query then decides itself what it answers of what is out of
+    /// view.
+    pub fn names_visibility(&self) -> bool {
+        self.all
+            .iter()
+            .chain(&self.any)
+            .chain(&self.not)
+            .any(|t| t.facet == field::VISIBILITY)
+    }
+
+    /// The items both `self` and `other` answer, as one query: their terms together, with `other`'s person when it
+    /// names one.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Invalid`] when both have `any` terms, which one query cannot hold apart.
+    pub fn and(&self, other: &Query) -> Result<Query> {
+        let any = match (self.any.is_empty(), other.any.is_empty()) {
+            (_, true) => self.any.clone(),
+            (true, false) => other.any.clone(),
+            (false, false) => {
+                return Err(Error::Invalid(
+                    "two queries that both have `any` terms are not joined into one".to_string(),
+                ));
+            }
+        };
+        Ok(Query {
+            all: [self.all.as_slice(), other.all.as_slice()].concat(),
+            any,
+            not: [self.not.as_slice(), other.not.as_slice()].concat(),
+            person: other.person.clone().or_else(|| self.person.clone()),
+        })
+    }
+}
+
+/// Whether an item whose own visibility is `word` is in view: only [`names::visibility::SHOWN`] is.
+pub fn in_view(word: &str) -> bool {
+    word == names::visibility::SHOWN
+}
+
+/// The members of `item` (a container's or a whole's parts) that `within` answers, in the store's order: what a
+/// person is shown of what is in it.
+///
+/// # Errors
+///
+/// When the store fails, or `within` is not a query it answers.
+pub fn members(store: &dyn Store, item: &str, within: &Query) -> Result<Vec<Item>> {
+    let members = store.members(item)?;
+    let ids: Vec<String> = members.iter().map(|m| m.id.clone()).collect();
+    let seen: alloc::collections::BTreeSet<String> =
+        store.seen(within, &ids)?.into_iter().collect();
+    Ok(members
+        .into_iter()
+        .filter(|m| seen.contains(&m.id))
+        .collect())
 }
 
 /// One condition on one facet.

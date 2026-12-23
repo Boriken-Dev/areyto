@@ -1,7 +1,7 @@
 //! An item, as the catalog holds it.
 
 use areyto_api::facets::Selector;
-use areyto_api::guatiao::{FromValue, Schema, ToValue};
+use areyto_api::guatiao::{FromValue, Schema, Timestamp, ToValue};
 use areyto_api::models::{IconRef, ItemRecord, ItemRef};
 use areyto_api::shape::{Position, Shape};
 
@@ -41,6 +41,43 @@ pub struct Item {
     /// is paired ([`crate::art::roles`]).
     #[map(default)]
     pub art: Vec<String>,
+    /// Whether it is in view, as someone set it ([`crate::visibility`]); by default
+    /// [`shown`](areyto_api::names::visibility::SHOWN), set by no one, as every item kept before. Given when the item
+    /// is new; after that the store keeps it whatever is written over the item, and only
+    /// [`Store::set_visibility`](crate::Store::set_visibility) changes it.
+    #[map(default)]
+    pub visibility: Visibility,
+    /// What keeps it out of view for everyone: the word of its own visibility, or else of the nearest container or
+    /// whole above it whose visibility is not `shown`; `None` while it is in view. The store works it out; what is
+    /// written here is not read.
+    pub out_of_view: Option<String>,
+}
+
+/// An item's visibility, and who set it when. The default is `shown`, set by no one.
+#[derive(Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(crate = ::areyto_api::guatiao)]
+pub struct Visibility {
+    /// One of [`names::visibility`](areyto_api::names::visibility), or a word a later build knows: only `shown` is
+    /// in view.
+    #[map(default = String::from(areyto_api::names::visibility::SHOWN))]
+    pub word: String,
+    /// Who set it: `person:<id>`, or the layer of a provider that made the item; none for an item never set.
+    pub by: Option<String>,
+    /// When; none for an item never set.
+    pub at: Option<Timestamp>,
+    /// For `temporary`, when it ends; none for no end.
+    pub until: Option<Timestamp>,
+}
+
+impl Default for Visibility {
+    fn default() -> Self {
+        Self {
+            word: String::from(areyto_api::names::visibility::SHOWN),
+            by: None,
+            at: None,
+            until: None,
+        }
+    }
 }
 
 /// What makes an item a part: its bytes are its parent's, sliced by its selector.

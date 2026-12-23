@@ -16,7 +16,7 @@ use areyto_api::kinds::enricher::Enrichment;
 use areyto_api::models::Notice;
 use areyto_api::names;
 
-use crate::model::{Item, PartOf};
+use crate::model::{Item, PartOf, Visibility};
 use crate::registry::Providers;
 use crate::store::Store;
 use crate::{Error, Result};
@@ -52,6 +52,8 @@ pub fn item(providers: &Providers, parent: &Item, layer: &str, part: &Part) -> (
         icon: None,
         positions: part.positions.clone(),
         art: Vec::new(),
+        visibility: Visibility::default(),
+        out_of_view: None,
     };
     let values = Enrichment {
         facets: part.facets.clone(),

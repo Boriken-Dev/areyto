@@ -182,6 +182,7 @@ fn whole_catalog_queries_and_their_facet_counts_stay_far_below_quadratic() {
             Term::new("year", op::GE, "2015"),
         ],
         not: vec![Term::new("genre", op::EQ, "g1")],
+        person: None,
     };
     let (in_mixed, by_mixed) = timed(&s, &mixed);
     let expected = (0..ITEMS)

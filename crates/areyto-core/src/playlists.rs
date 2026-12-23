@@ -28,3 +28,26 @@ pub struct PlaylistEntry {
     /// Where to stop, in milliseconds.
     pub end_ms: Option<u64>,
 }
+
+/// The entries of playlist `id` whose items `within` answers, in play order: what a person is shown of it.
+///
+/// # Errors
+///
+/// [`Error::NotFound`](crate::Error::NotFound) for no such playlist; when the store fails.
+pub fn entries(
+    store: &dyn crate::Store,
+    id: &str,
+    within: &crate::query::Query,
+) -> crate::Result<Vec<PlaylistEntry>> {
+    let playlist = store
+        .playlist(id)?
+        .ok_or_else(|| crate::Error::NotFound(format!("playlist '{id}'")))?;
+    let items: Vec<String> = playlist.entries.iter().map(|e| e.item.clone()).collect();
+    let seen: alloc::collections::BTreeSet<String> =
+        store.seen(within, &items)?.into_iter().collect();
+    Ok(playlist
+        .entries
+        .into_iter()
+        .filter(|e| seen.contains(&e.item))
+        .collect())
+}
