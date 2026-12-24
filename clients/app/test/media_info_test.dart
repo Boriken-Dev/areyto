@@ -158,6 +158,23 @@ Future<void> reachMedia(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('an instant is shown as people read it, and text that is none as it is', (tester) async {
+    late BuildContext at;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) {
+            at = context;
+            return const SizedBox();
+          },
+        ),
+      ),
+    );
+    final noon = DateTime(2026, 11, 2, 12).toUtc().toIso8601String();
+    expect(instantShown(at, noon), 'Nov 2, 2026 12:00 PM');
+    expect(instantShown(at, 'some day'), 'some day');
+  });
+
   for (final id in answers.keys) {
     for (final (name, size) in [('a phone', phone), ('a wide screen', wide)]) {
       testWidgets('$id: badges under the title and Media info, on $name', (tester) async {

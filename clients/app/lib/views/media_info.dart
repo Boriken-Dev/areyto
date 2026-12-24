@@ -62,6 +62,14 @@ String _hertz(int rate) {
 
 String _rate(double fps) => '${fps == fps.roundToDouble() ? fps.round() : fps.toStringAsFixed(3)} fps';
 
+/// An instant as people read it here (`Nov 2, 2026 10:00 AM`), in their own time zone; [text] itself when it is none.
+String instantShown(BuildContext context, String text) {
+  final at = DateTime.tryParse(text)?.toLocal();
+  if (at == null) return text;
+  final words = MaterialLocalizations.of(context);
+  return '${words.formatShortDate(at)} ${words.formatTimeOfDay(TimeOfDay.fromDateTime(at))}';
+}
+
 /// What one track line says, in order, every part the node knows.
 List<String> trackParts(MediaTrack t) {
   final codec = t.codecName ?? t.codec;
@@ -124,7 +132,7 @@ class MediaInfoPart extends StatelessWidget {
             if (file?.formatName != null || file?.format != null)
               (strings.mediaContainer, file!.formatName ?? file.format!),
             if (file?.size != null) (strings.mediaSize, bytesShown(file!.size!)),
-            if (file?.modified != null) (strings.mediaModified, file!.modified!),
+            if (file?.modified != null) (strings.mediaModified, instantShown(context, file!.modified!)),
             if (file?.bitRate != null) (strings.mediaBitRate, bitRateShown(file!.bitRate!)),
             if (media.pages != null) (strings.mediaPages, '${media.pages}'),
             if (media.width != null && media.height != null)
