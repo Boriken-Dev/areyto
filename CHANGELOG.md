@@ -351,10 +351,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   source to those with `edit_metadata` or `manage`, format, size and modified as its source says now, the bit rate over
   the whole file), a line for each video, audio and subtitle track (codec, size, profile and level, frame rate, bit
   depth, interlaced, HDR, bit rate; language, channels as `5.1`, sample rate, default; forced; subtitles in files beside
-  it too, as its content type pairs them, `external`), a book's pages or a picture's size, and badges (`1080p`, `H.264`,
-  `DTS 7.1`). `areyto_api::codecs` holds the names people read for codecs, layouts, resolutions, formats and subtitle
-  files; `shape::detail` gains `forced`, `bit_rate` and `hdr`. The app shows the badges under the title and a Media info
-  part.
+  it too, as its content type pairs them from the names the last scan saw in its folder (`Store::entries_in`),
+  `external`), a book's pages or a picture's size, and badges (`1080p`, `H.264`, `DTS 7.1`). `areyto_api::codecs` holds
+  the names people read for codecs, layouts, resolutions, formats and subtitle files; `shape::detail` gains `forced`,
+  `bit_rate` and `hdr`. The app shows the badges under the title and a Media info part.
 - `ContentTypeInfo::thumbnail_formats`: the formats a type makes thumbnails of; an item of another lists no `thumb`.
 
 ### Changed
