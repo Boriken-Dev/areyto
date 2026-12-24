@@ -39,8 +39,9 @@ pub const EDGES: [u32; 6] = [64, 128, 256, 512, 1024, 2048];
 /// The edge when none is asked.
 pub const DEFAULT_EDGE: u32 = 512;
 
-/// How long a client may keep a picture before asking again, in seconds.
-pub const KEPT_FOR: u64 = 3600;
+/// How long a client may keep a picture before asking again, in seconds: a day. Asking again is cheap, the `ETag`
+/// being worked out without the picture, and a 304 carries no bytes.
+pub const KEPT_FOR: u64 = 24 * 3600;
 
 /// How many of a container's members are tried for a picture to stand for it.
 pub const MOST_TRIED: usize = 4;

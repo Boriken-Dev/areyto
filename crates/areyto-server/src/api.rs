@@ -142,6 +142,7 @@ pub fn router_with_site(node: Shared, site: Option<std::path::PathBuf>) -> Route
             },
         )
         .layer(axum::middleware::from_fn(crate::negotiate::render))
+        .layer(crate::negotiate::compression())
         .layer(axum::middleware::map_response(guarded))
         .with_state(node)
 }
@@ -782,12 +783,29 @@ async fn task(State(node): State<Shared>, person: Person, Path(id): Path<String>
         .ok_or_else(|| ApiError::NotFound(format!("task {id}")))
 }
 
-/// `q` (the text query), `offset` and `limit`.
+/// `q` (the text query), `offset`, `limit`, `sort` (`areyto_core::query::sort`: `id`, the default, or `played`,
+/// the asking person's latest played first) and `full` (each item whole, as its own page has it, not as a list
+/// shows it: [`listed`]).
 #[derive(Debug, Default, serde::Deserialize)]
 struct Page {
     q: Option<String>,
     offset: Option<usize>,
     limit: Option<usize>,
+    sort: Option<String>,
+    #[serde(default)]
+    full: bool,
+}
+
+/// `item` as a list shows it, unless `full`: without its chapters (`shape.toc`) and its stream's tracks, which no
+/// list reads and which make most of a film's bytes. Its own page (`GET /api/v1/items/{ref}`) has them.
+fn listed(mut item: Item, full: bool) -> Item {
+    if !full {
+        item.shape.toc = Vec::new();
+        if let Some(stream) = &mut item.shape.stream {
+            stream.tracks = Vec::new();
+        }
+    }
+    item
 }
 
 /// The text query `q` as `person` asks it: what is out of their view is left out unless it says otherwise. Every
@@ -848,30 +866,43 @@ async fn items(
         let columns = list_columns(&node);
         let built = node.built();
         let store = node.store();
-        let result = store.query(&query)?;
+        let sort = page.sort.as_deref().unwrap_or(areyto_core::query::sort::ID);
+        let result = store.query_sorted(&query, sort)?;
         let offset = page.offset.unwrap_or(0);
         let limit = page.limit.unwrap_or(PAGE).min(PAGE);
         let person_key = personal::person_key(&person);
-        let mut items = Vec::new();
-        for id in result.ids.iter().skip(offset).take(limit) {
-            let Some(item) = store.item(id)? else {
-                continue;
-            };
-            let listed = columns
+        let ids: Vec<String> = result.ids.iter().skip(offset).take(limit).cloned().collect();
+        let found = store.items(&ids)?;
+        let any_columns = found.iter().any(|item| {
+            columns
+                .get(&(item.content_type.clone(), item.item_kind.clone()))
+                .is_some_and(|c| !c.is_empty())
+        });
+        let mut values = if any_columns {
+            store.values_of(&ids)?
+        } else {
+            BTreeMap::new()
+        };
+        let mut states = store.user_states(&person_key, &ids)?;
+        drop(store);
+        let mut items = Vec::with_capacity(found.len());
+        for item in found {
+            let shown = columns
                 .get(&(item.content_type.clone(), item.item_kind.clone()))
                 .filter(|c| !c.is_empty());
-            let values = match listed {
-                Some(listed) => store
-                    .values(id)?
+            let values = match shown {
+                Some(shown) => values
+                    .remove(&item.id)
+                    .unwrap_or_default()
                     .into_iter()
-                    .filter(|v| listed.contains(&v.facet))
+                    .filter(|v| shown.contains(&v.facet))
                     .collect(),
                 None => Vec::new(),
             };
-            let state = store.user_state(&person_key, id)?;
+            let state = states.remove(&item.id);
             items.push(Listed {
                 reference: item_ref(&item.id),
-                item: artwork::answered(&node, built.providers(), item),
+                item: listed(artwork::answered(&node, built.providers(), item), page.full),
                 values,
                 state,
             });
@@ -1007,7 +1038,12 @@ async fn part_list(
         Ok(answer(PartList {
             parts: parts
                 .into_iter()
-                .map(|p| Referenced::from(artwork::answered(&node, built.providers(), p)))
+                .map(|p| {
+                    Referenced::from(listed(
+                        artwork::answered(&node, built.providers(), p),
+                        page.full,
+                    ))
+                })
                 .collect(),
         }))
     })

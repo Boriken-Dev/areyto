@@ -36,7 +36,7 @@ use crate::pair::{MetaLink, link_state};
 use crate::places::{Bounds, Cluster, Line, cell, lines};
 use crate::play::AuditLine;
 use crate::playlists::Playlist;
-use crate::query::{Query, Term, field, op};
+use crate::query::{self, Query, Term, field, op};
 use crate::state::UserState;
 use crate::store::joined;
 use crate::store::layers::{self, Owns, Placed};
@@ -801,10 +801,71 @@ fn item_term(column: &str, term: &Term) -> Result<Filter> {
     Ok(filter)
 }
 
+/// The items whose state `person` keeps answers one word of a [`field::STATE`] term ([`query::state`]).
+fn state_word(t: &Tables, person: &str, word: &str) -> Result<Filter> {
+    let kept = match word.trim() {
+        query::state::GOING => Filter::gt("position_ms", 0i64).or(Filter::gt("unit", 0i64)),
+        query::state::PLAYED => Filter::gt("played", 0i64),
+        query::state::FAVOURITE => Filter::eq("favourite", true),
+        query::state::RATED => Filter::not_null("rating"),
+        other => {
+            return Err(Error::Invalid(format!(
+                "'{other}' is no word of '{}': {}",
+                field::STATE,
+                query::state::ALL.join(", ")
+            )));
+        }
+    };
+    Ok(Filter::in_query(
+        "id",
+        records::Query::table(&t.user_state)
+            .columns(&["item"])
+            .filter(Filter::eq("person", person).and(kept)),
+    ))
+}
+
+/// A term on [`field::STATE`], as a filter of the items: what the query's person has done with them, `=`, `!=` or
+/// `in` a list of words. A query with no person answers no item for it.
+fn state_term(t: &Tables, person: Option<&str>, term: &Term) -> Result<Filter> {
+    let words: Vec<&str> = match term.op.as_str() {
+        op::EQ | op::NE => vec![term.value.as_str()],
+        op::IN => term.value.split(',').collect(),
+        other => {
+            return Err(Error::Invalid(format!(
+                "'{other}' does not apply to '{}'",
+                field::STATE
+            )));
+        }
+    };
+    let mut filter: Option<Filter> = None;
+    for word in words {
+        let one = match person {
+            Some(person) => state_word(t, person, word)?,
+            None => {
+                state_word(t, "", word)?;
+                Filter::in_list("id", Vec::<DbValue>::new())
+            }
+        };
+        filter = Some(match filter {
+            Some(earlier) => earlier.or(one),
+            None => one,
+        });
+    }
+    let filter = filter.unwrap_or_else(|| Filter::in_list("id", Vec::<DbValue>::new()));
+    Ok(if term.op == op::NE {
+        filter.not()
+    } else {
+        filter
+    })
+}
+
 /// A term on one of the item's own columns or its visibility, as a filter of the items; `None` for any other term.
 fn item_filter(t: &Tables, person: Option<&str>, term: &Term) -> Result<Option<Filter>> {
     if term.facet == field::VISIBILITY {
         return visible::term(t, person, term).map(Some);
+    }
+    if term.facet == field::STATE {
+        return state_term(t, person, term).map(Some);
     }
     item_column(term)
         .map(|column| item_term(column, term))
@@ -1098,6 +1159,105 @@ impl Store for DbStore {
     fn put_item(&mut self, item: &Item) -> Result<()> {
         let t = &self.tables;
         self.records.write(|tx| put_item_in(tx, t, item))
+    }
+
+    fn items(&self, ids: &[String]) -> Result<Vec<Item>> {
+        let t = &self.tables;
+        let mut found: BTreeMap<String, Item> = self.records.read(|tx| {
+            Ok::<_, Error>(
+                rows(tx.find(
+                    &t.items,
+                    &Filter::in_list("id", ids.iter().map(String::as_str)),
+                    &Order::by_key(),
+                    usize::MAX,
+                )?)
+                .into_iter()
+                .map(|item| (item.id.clone(), item))
+                .collect(),
+            )
+        })?;
+        Ok(ids.iter().filter_map(|id| found.remove(id)).collect())
+    }
+
+    fn values_of(&self, ids: &[String]) -> Result<BTreeMap<String, Vec<FacetValue>>> {
+        let t = &self.tables;
+        let found = self.records.read(|tx| {
+            Ok::<_, Error>(rows(tx.find(
+                &t.facet_values,
+                &Filter::in_list("item", ids.iter().map(String::as_str)).and(t.effective()),
+                &Order::asc("item")
+                    .then_asc(column::FACET)
+                    .then_asc("text")
+                    .then_asc(column::VALUE_SOURCE),
+                usize::MAX,
+            )?))
+        })?;
+        let mut by_item: BTreeMap<String, Vec<FacetValue>> = BTreeMap::new();
+        for row in found {
+            by_item.entry(row.item).or_default().push(row.value);
+        }
+        Ok(by_item)
+    }
+
+    fn user_states(&self, person: &str, ids: &[String]) -> Result<BTreeMap<String, UserState>> {
+        let t = &self.tables;
+        self.records.read(|tx| {
+            Ok(rows(tx.find(
+                &t.user_state,
+                &Filter::eq("person", person)
+                    .and(Filter::in_list("item", ids.iter().map(String::as_str))),
+                &Order::by_key(),
+                usize::MAX,
+            )?)
+            .into_iter()
+            .map(|state| (state.item.clone(), state))
+            .collect())
+        })
+    }
+
+    fn query_sorted(&self, query: &Query, sort: &str) -> Result<QueryResult> {
+        let mut result = self.query(query)?;
+        match sort {
+            query::sort::ID => {}
+            query::sort::PLAYED => {
+                let Some(person) = query.person.as_deref() else {
+                    return Ok(result);
+                };
+                let t = &self.tables;
+                let ids = self.compiled(query)?;
+                let played: Vec<(String,)> = self.records.read(|tx| {
+                    tx.select(
+                        &records::Query::table(&t.user_state)
+                            .columns(&["item"])
+                            .filter(
+                                Filter::eq("person", person)
+                                    .and(Filter::not_null("last_played"))
+                                    .and(Filter::in_query("item", ids)),
+                            )
+                            .order(Order::desc("last_played").then_asc("item")),
+                    )
+                })?;
+                let first: BTreeSet<&str> = played.iter().map(|(id,)| id.as_str()).collect();
+                let rest = result
+                    .ids
+                    .iter()
+                    .filter(|id| !first.contains(id.as_str()))
+                    .cloned();
+                let ordered: Vec<String> = played
+                    .iter()
+                    .map(|(id,)| id.clone())
+                    .chain(rest)
+                    .collect();
+                result.ids = ordered;
+            }
+            other => {
+                return Err(Error::Invalid(format!(
+                    "'{other}' is no order: {}",
+                    query::sort::ALL.join(", ")
+                )));
+            }
+        }
+        Ok(result)
     }
 
     fn item(&self, id: &str) -> Result<Option<Item>> {

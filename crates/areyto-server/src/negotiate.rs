@@ -249,8 +249,49 @@ pub async fn render(request: Request, next: Next) -> Response {
         header::CONTENT_TYPE,
         HeaderValue::from_static(format.media_type()),
     );
-    headers.append(header::VARY, HeaderValue::from_static("Accept"));
+    headers.append(header::VARY, HeaderValue::from_static("Accept, Accept-Encoding"));
     Response::from_parts(parts, Body::from(bytes))
+}
+
+/// The media types answers are compressed in when the client accepts it: the formats models are written in, and CSV.
+/// Nothing else is: media, pictures and archives are packed already, a range is a slice of bytes as they are, and the
+/// event stream is a WebSocket, which no answer body carries.
+pub const COMPRESSED: [&str; 4] = [
+    "application/json",
+    "application/vnd.guatiao.wire",
+    "application/yaml",
+    "text/csv",
+];
+
+/// The fewest bytes an answer has before it is compressed: below it, the gzip header outweighs what it saves.
+pub const SMALLEST_COMPRESSED: u64 = 256;
+
+/// Which answers [`compression`] compresses: those of a type in [`COMPRESSED`] and at least [`SMALLEST_COMPRESSED`]
+/// bytes long, when that is known.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Compressible;
+
+impl tower_http::compression::Predicate for Compressible {
+    fn should_compress<B: axum::body::HttpBody>(&self, response: &Response<B>) -> bool {
+        let named = response
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default();
+        let essence = named.split(';').next().unwrap_or_default().trim();
+        let large = response
+            .body()
+            .size_hint()
+            .exact()
+            .is_none_or(|n| n >= SMALLEST_COMPRESSED);
+        large && COMPRESSED.iter().any(|t| t.eq_ignore_ascii_case(essence))
+    }
+}
+
+/// Compresses with gzip the answers [`Compressible`] takes, when the request's `Accept-Encoding` takes gzip; the
+/// answer then says `Vary: Accept-Encoding`, as [`render`] says of every model it writes.
+pub fn compression() -> tower_http::compression::CompressionLayer<Compressible> {
+    tower_http::compression::CompressionLayer::new().compress_when(Compressible)
 }
 
 #[cfg(test)]

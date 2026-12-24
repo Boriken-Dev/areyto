@@ -17,6 +17,7 @@ pub use coqui_db::{Event as Heard, Listener, Notification};
 /// whole database, not to a schema.
 pub const EVENTS_CHANNEL: &str = "areyto_events";
 
+use alloc::collections::BTreeMap;
 use core::time::Duration;
 
 use areyto_api::facets::{FacetDef, FacetValue};
@@ -168,6 +169,19 @@ pub trait Store: Send {
     /// Adds or replaces an item. A new item takes the [`visibility`](Item::visibility) it is given; an item kept
     /// already keeps its own, whatever is given. What keeps it out of view is worked out here.
     fn put_item(&mut self, item: &Item) -> Result<()>;
+
+    /// The items of `ids` the store has, in that order, in one read: a page's.
+    fn items(&self, ids: &[String]) -> Result<Vec<Item>>;
+
+    /// The standing facet values of each item of `ids`, by item, in one read; an item with none is not a key.
+    fn values_of(&self, ids: &[String]) -> Result<BTreeMap<String, Vec<FacetValue>>>;
+
+    /// `person`'s states of the items of `ids` they have one of, by item, in one read.
+    fn user_states(&self, person: &str, ids: &[String]) -> Result<BTreeMap<String, UserState>>;
+
+    /// What [`query`](Store::query) answers, its ids in the order `sort` names ([`crate::query::sort`]): by id, or
+    /// what the query's person played latest first. An unknown order is [`Error::Invalid`](crate::Error::Invalid).
+    fn query_sorted(&self, query: &Query, sort: &str) -> Result<QueryResult>;
 
     /// The item `id`, in view or not.
     fn item(&self, id: &str) -> Result<Option<Item>>;

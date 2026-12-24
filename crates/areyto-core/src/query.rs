@@ -12,6 +12,7 @@
 //! | a time's reason (`captured`, `taken`), or [`field::ANY_TIME`] | its times, with [`op::DURING`] or [`op::EXISTS`] |
 //! | a place's reason (`taken_at`), or [`field::ANY_PLACE`] | its places, with [`op::WITHIN`] or [`op::EXISTS`] |
 //! | [`field::VISIBILITY`] | whether it is in view, by a word of [`visibility`], with [`op::EQ`], [`op::NE`] or [`op::IN`] |
+//! | [`field::STATE`] | what the query's person did with it, by a word of [`state`], with [`op::EQ`], [`op::NE`] or [`op::IN`] |
 //!
 //! A query answers only what is in view of the one asking: an item whose visibility, or that of anything it is in
 //! or a part of, is not `shown` ([`Item::out_of_view`](crate::Item::out_of_view)), and one the [`Query::person`]
@@ -90,6 +91,9 @@ pub mod field {
     /// Whether it is in view ([`visibility`](super::visibility)): naming it in any term lifts the rule that a query
     /// answers only what is in view.
     pub const VISIBILITY: &str = "visibility";
+    /// What the query's person has done with it ([`state`](super::state)): `state:going` is what they have begun and
+    /// not finished. A query with no person answers none.
+    pub const STATE: &str = "state";
     /// What starts a provider column's term, `@<table>.<column>`: `<table>` is the table's name in the database
     /// ([`RecordTable::table`](crate::store::RecordTable::table)), `<column>` one of its columns of text, a number
     /// or a bool. A column kept as a facet's value is queried as that facet.
@@ -109,6 +113,32 @@ pub mod visibility {
     pub const ANY: &str = "any";
     /// What the person asking hid.
     pub const MINE: &str = "mine";
+}
+
+/// The words a term on [`field::STATE`] compares with, each about the [`Query::person`]'s own
+/// [`UserState`](crate::state::UserState) of an item.
+pub mod state {
+    /// Begun and not finished: a place kept, a time past the start or a unit past the first. Reaching the end clears
+    /// the place, so a finished item is not going on.
+    pub const GOING: &str = "going";
+    /// Finished at least once.
+    pub const PLAYED: &str = "played";
+    /// A favourite.
+    pub const FAVOURITE: &str = "favourite";
+    /// Rated.
+    pub const RATED: &str = "rated";
+    /// Every word.
+    pub const ALL: [&str; 4] = [GOING, PLAYED, FAVOURITE, RATED];
+}
+
+/// How a query's items are ordered ([`Store::query_sorted`](crate::Store::query_sorted)).
+pub mod sort {
+    /// By id: what [`Store::query`](crate::Store::query) answers.
+    pub const ID: &str = "id";
+    /// What the query's person played latest first, then the rest by id.
+    pub const PLAYED: &str = "played";
+    /// Every order.
+    pub const ALL: [&str; 2] = [ID, PLAYED];
 }
 
 /// A query.

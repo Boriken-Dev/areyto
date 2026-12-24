@@ -61,6 +61,8 @@ areyto-kit = { workspace = true, features = ["capture", "thumbnail"] }
 # Pictures made and read back by the tests.
 image = { workspace = true }
 etherparse = { workspace = true }
+# Compressed answers read back by the tests.
+flate2 = { workspace = true }
 pmtiles = { workspace = true, features = ["write"] }
 simple-dns = { workspace = true }
 tungstenite = { workspace = true }

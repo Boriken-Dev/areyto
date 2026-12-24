@@ -112,7 +112,7 @@ fn a_pictures_thumbnail_is_listed_and_answered_fitted_with_its_validator_from_th
     assert_eq!(fitted.header("content-type"), Some("image/jpeg"));
     assert_eq!(
         fitted.header("cache-control"),
-        Some("private, max-age=3600")
+        Some("private, max-age=86400")
     );
     assert_eq!(size(&fitted), (256, 128));
     let etag = fitted.header("etag").expect("an ETag").to_string();
