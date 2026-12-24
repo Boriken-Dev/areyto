@@ -6,6 +6,7 @@ import 'package:areyto_app/player/player_page.dart';
 import 'package:areyto_app/routes.dart';
 import 'package:areyto_app/sections/item.dart';
 import 'package:areyto_app/strings.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -269,6 +270,25 @@ void main() {
     await tester.pumpAndSettle();
     expect(tabTitle(tester), strings.titled('One'));
     expect(find.text(strings.notHere), findsNothing);
+  });
+
+  testWidgets('signing out names the tab for the app, not for the page left', (tester) async {
+    await wide(tester);
+    // What the browser is told the tab is called, as it is told it: the last name sent.
+    String? named;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'SystemChrome.setApplicationSwitcherDescription') {
+        named = (call.arguments as Map)['label'] as String?;
+      }
+      return null;
+    });
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    await tester.pumpWidget(catalogApp(api: FakeApi(), address: TestAddress('/library/one')));
+    await tester.pumpAndSettle();
+    expect(named, strings.titled('One'));
+    await tester.tap(find.byTooltip(strings.signOut));
+    await tester.pumpAndSettle();
+    expect(named, strings.appName);
   });
 
   test('a list\'s state is the same whatever order its query comes in', () {

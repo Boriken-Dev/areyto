@@ -217,11 +217,16 @@ class _AreytoAppState extends State<AreytoApp> {
         signIn: widget.signIn ?? signInWithPassword,
       ),
     };
-    // The door's own navigator: its fields and dialogs need an overlay, and it has no address of its own.
-    return Navigator(
-      key: const ValueKey('door'),
-      pages: [MaterialPage<void>(key: const ValueKey('door'), child: door)],
-      onDidRemovePage: (_) {},
+    // The door's own navigator: its fields and dialogs need an overlay, and it has no address of its own. The tab is
+    // named for the app again, not for the page last shown before signing out.
+    return Title(
+      title: strings.appName,
+      color: seed,
+      child: Navigator(
+        key: const ValueKey('door'),
+        pages: [MaterialPage<void>(key: const ValueKey('door'), child: door)],
+        onDidRemovePage: (_) {},
+      ),
     );
   }
 
