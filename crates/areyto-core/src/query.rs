@@ -131,7 +131,7 @@ pub mod state {
     pub const ALL: [&str; 4] = [GOING, PLAYED, FAVOURITE, RATED];
 }
 
-/// How a query's items are ordered ([`Store::query_sorted`](crate::Store::query_sorted)).
+/// How a query's items are ordered ([`Store::query_sorted`]).
 pub mod sort {
     /// By id: what [`Store::query`](crate::Store::query) answers.
     pub const ID: &str = "id";
