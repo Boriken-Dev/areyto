@@ -226,3 +226,46 @@ fn a_container_shows_the_first_of_its_members_that_can_be_drawn() {
     assert_eq!(answer.status, 200, "{}", answer.text());
     assert_eq!(size(&answer), (128, 64));
 }
+
+#[test]
+fn a_format_its_type_draws_no_cover_of_lists_no_thumb() {
+    use areyto_api::formats;
+    use areyto_api::shape::{self, Shape};
+    use areyto_core::model::SourceRef;
+    use areyto_core::{Item, Store as _};
+    let lab = Lab::empty("artwork-formats");
+    let comic = |id: &str, format: &str| Item {
+        source: Some(SourceRef {
+            source: "lab".to_string(),
+            key: format!("{id}.cb"),
+            stamp: "s".to_string(),
+        }),
+        format: Some(format.to_string()),
+        ..Item::new(
+            id,
+            "books",
+            "comic",
+            Shape::new(shape::temporality::STATIC, shape::structure::SEQUENCE),
+        )
+    };
+    {
+        let mut store = lab.node.store();
+        store.put_item(&comic("zipped", formats::CBZ)).expect("an item");
+        store.put_item(&comic("rarred", formats::CBR)).expect("an item");
+        store.put_item(&comic("printed", formats::PDF)).expect("an item");
+    }
+    let listed = lab.get("/api/v1/items?q=type:books&full=true").json();
+    let art = |id: &str| {
+        let item = listed["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .find(|i| i["id"] == id)
+            .unwrap_or_else(|| panic!("{id} in {listed}"))
+            .clone();
+        roles(&item)
+    };
+    assert_eq!(art("zipped"), ["thumb"]);
+    assert!(art("rarred").is_empty(), "an RAR comic offers no cover");
+    assert!(art("printed").is_empty(), "a PDF offers no cover");
+}

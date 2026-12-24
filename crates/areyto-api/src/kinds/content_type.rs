@@ -123,6 +123,10 @@ pub struct ContentTypeInfo {
     /// Whether it makes thumbnails of its items ([`ContentType::thumbnail`]).
     #[map(default)]
     pub thumbnails: bool,
+    /// The item formats it makes thumbnails of, patterns allowed; none: every format it has. An item of another
+    /// format is offered no `thumb`, so a client never asks for a picture that cannot be made.
+    #[map(default)]
+    pub thumbnail_formats: Vec<String>,
 }
 
 /// One kind of item of a content type.

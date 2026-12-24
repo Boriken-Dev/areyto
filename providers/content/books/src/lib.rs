@@ -842,6 +842,8 @@ impl ContentType for Books {
             unit_formats: [formats::EPUB, formats::CBZ].map(String::from).to_vec(),
             reader_version: Some(3),
             thumbnails: true,
+            // A cover is drawn from a ZIP alone: an RAR comic and a PDF have none to offer.
+            thumbnail_formats: [formats::EPUB, formats::CBZ].map(String::from).to_vec(),
             ..ContentTypeInfo::default()
         })
     }
