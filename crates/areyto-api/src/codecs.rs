@@ -9,6 +9,7 @@
 //! assert_eq!(codecs::shown("eac3"), Some("Dolby Digital Plus"));
 //! assert_eq!(codecs::channels(6), "5.1");
 //! assert_eq!(codecs::resolution(1920, 800), Some("1080p"));
+//! assert_eq!(codecs::subtitle_file("SRT"), Some("subrip"));
 //! ```
 
 /// The name a person reads for `codec`, as a track names it (any case); `None` for one this table does not know.
@@ -45,6 +46,20 @@ pub fn shown(codec: &str) -> Option<&'static str> {
         "webvtt" | "vtt" => "WebVTT",
         "pgs" | "sup" => "PGS",
         "vobsub" | "sub" | "idx" => "VobSub",
+        _ => return None,
+    })
+}
+
+/// The codec a subtitle file beside a video is in, by its extension (any case), as a track names it: `srt` is
+/// `subrip`, `vtt` `webvtt`, `sup` `pgs`, `sub` and `idx` `vobsub`; `None` for a file that holds no subtitles.
+pub fn subtitle_file(extension: &str) -> Option<&'static str> {
+    Some(match extension.to_ascii_lowercase().as_str() {
+        "srt" => "subrip",
+        "ass" => "ass",
+        "ssa" => "ssa",
+        "vtt" => "webvtt",
+        "sup" => "pgs",
+        "sub" | "idx" => "vobsub",
         _ => return None,
     })
 }

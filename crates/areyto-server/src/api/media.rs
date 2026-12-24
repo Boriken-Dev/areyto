@@ -2,10 +2,12 @@
 //! large, and a line for each picture, sound and subtitle track, from what the catalog holds (the item's tracks,
 //! shape and format, its type's own rows) and the source's `stat`. No content type is named: what a line says comes
 //! from the track's kind and the detail keys every type shares ([`shape::detail`]); codec and format names from
-//! [`areyto_api::codecs`].
+//! [`areyto_api::codecs`]. Subtitles in files beside the item's are those its content type pairs with it from the
+//! folder's names, read when the page is asked for.
 
 use areyto_api::codecs;
 use areyto_api::guatiao::{FromValue, Map, Timestamp, ToValue};
+use areyto_api::kinds::content_type::Probe;
 use areyto_api::shape::{self, Track, detail};
 use areyto_core::Item;
 use areyto_core::registry::Providers;
@@ -187,6 +189,85 @@ fn subtitle(track: &Track) -> SubtitleLine {
     }
 }
 
+/// A subtitle line for `file`, a name beside the video `name` in a subtitle format. What lies between the video's
+/// stem and the extension (`Film.en.forced.srt`) says the rest: `forced`, `default`, else the first two or three
+/// letters are the language.
+fn subtitle_file(name: &str, file: &str) -> Option<SubtitleLine> {
+    let (rest, extension) = file.rsplit_once('.')?;
+    let codec = codecs::subtitle_file(extension)?;
+    let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+    let mut line = SubtitleLine {
+        codec: Some(codec.to_string()),
+        codec_name: codecs::shown(codec).map(str::to_string),
+        external: true,
+        ..SubtitleLine::default()
+    };
+    for tag in rest.strip_prefix(stem).unwrap_or_default().split('.') {
+        match tag.to_ascii_lowercase().as_str() {
+            "forced" => line.forced = true,
+            "default" => line.default = true,
+            "sdh" | "cc" => {}
+            word if line.language.is_none()
+                && (2..=3).contains(&word.len())
+                && word.bytes().all(|b| b.is_ascii_alphabetic()) =>
+            {
+                line.language = Some(word.to_string());
+            }
+            _ => {}
+        }
+    }
+    Some(line)
+}
+
+/// The subtitles in files beside `item`'s file `name` in `folder` of its source: the names its content type pairs
+/// with it ([`Recognition::parts`](areyto_api::kinds::content_type::Recognition::parts)) that are in a subtitle format,
+/// a pair of VobSub files once.
+fn beside(
+    item: &Item,
+    providers: &Providers,
+    folder: Option<&str>,
+    name: &str,
+) -> Vec<SubtitleLine> {
+    let (Some(source), Some(kind)) = (&item.source, providers.content_type(&item.content_type))
+    else {
+        return Vec::new();
+    };
+    let Some(Ok(listed)) = providers
+        .source(&source.source)
+        .map(|s| s.provider.list_dir(folder.unwrap_or_default()))
+    else {
+        return Vec::new();
+    };
+    let siblings: Vec<String> = listed
+        .into_iter()
+        .filter(|e| !e.dir && e.name != name)
+        .map(|e| e.name)
+        .collect();
+    if siblings.is_empty() {
+        return Vec::new();
+    }
+    let probe = Probe {
+        name: name.to_string(),
+        key: source.key.clone(),
+        siblings,
+        ..Probe::default()
+    };
+    let Ok(recognised) = kind.provider.recognise(probe) else {
+        return Vec::new();
+    };
+    let mut lines: Vec<SubtitleLine> = Vec::new();
+    for line in recognised
+        .parts
+        .iter()
+        .filter_map(|part| subtitle_file(name, part))
+    {
+        if !lines.contains(&line) {
+            lines.push(line);
+        }
+    }
+    lines
+}
+
 /// The badges a page shows under the title: the picture's size, codec and HDR, then the main sound's codec and
 /// channels; for a file with no tracks, its format, its pages or its size.
 fn badges(info: &MediaInfo) -> Vec<String> {
@@ -284,11 +365,17 @@ pub fn of(
             .and_then(|s| s.provider.stat(&source.key).ok());
         let size = entry.as_ref().and_then(|e| e.size);
         let duration = item.shape.stream.as_ref().and_then(|s| s.duration_ms);
+        info.subtitles
+            .extend(beside(item, providers, folder.as_deref(), &name));
         info.file = Some(FileInfo {
             library: item.library.clone(),
             name,
             folder: folder.filter(|_| places),
-            format_name: item.format.as_deref().and_then(codecs::format).map(str::to_string),
+            format_name: item
+                .format
+                .as_deref()
+                .and_then(codecs::format)
+                .map(str::to_string),
             format: item.format.clone(),
             size,
             modified: entry.and_then(|e| e.modified),
@@ -307,4 +394,3 @@ pub fn of(
     info.badges = badges(&info);
     info
 }
-

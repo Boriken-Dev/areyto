@@ -1,6 +1,7 @@
 //! An item's page says what its file is made of (`media`): where it lies and how large, a line for each picture,
 //! sound and subtitle track, and the badges a page shows under the title. Where a file lies is told only to one who
-//! may edit metadata or manage the node; to anyone else an item carries no `source`.
+//! may edit metadata or manage the node; to anyone else an item carries no `source`. Subtitles in files beside it are
+//! lines of their own.
 
 mod support;
 
@@ -11,6 +12,12 @@ use areyto_core::{Item, Store as _};
 use support::Lab;
 
 const FILE: &str = "films/Big Film (2001)/Big Film (2001).mkv";
+const BESIDE: [&str; 4] = [
+    "films/Big Film (2001)/Big Film (2001).en.forced.srt",
+    "films/Big Film (2001)/Big Film (2001).fr.idx",
+    "films/Big Film (2001)/Big Film (2001).fr.sub",
+    "films/Big Film (2001)/Other Film (2003).srt",
+];
 const BYTES: usize = 9_000;
 
 fn track(kind: &str, codec: &str, detail: &[(&str, Value)]) -> Track {
@@ -55,12 +62,18 @@ fn film() -> Item {
         track(
             shape::track::AUDIO,
             "aac",
-            &[("language", Value::from("spa")), ("channels", Value::from(2u64))],
+            &[
+                ("language", Value::from("spa")),
+                ("channels", Value::from(2u64)),
+            ],
         ),
         track(
             shape::track::SUBTITLE,
             "subrip",
-            &[("language", Value::from("spa")), ("forced", Value::from(true))],
+            &[
+                ("language", Value::from("spa")),
+                ("forced", Value::from(true)),
+            ],
         ),
     ];
     Item {
@@ -136,7 +149,13 @@ fn comic() -> Item {
 
 fn lab(name: &str) -> Lab {
     let lab = Lab::empty(name);
-    lab.library(&[(FILE, &[7u8; BYTES])]);
+    let mut files: Vec<(&str, &[u8])> = vec![(FILE, &[7u8; BYTES])];
+    files.extend(
+        BESIDE
+            .iter()
+            .map(|f| (*f, b"1\n00:00:01,000 --> 00:00:02,000\nHi\n".as_slice())),
+    );
+    lab.library(&files);
     let mut store = lab.node.store();
     for item in [film(), song(), comic()] {
         store.put_item(&item).expect("an item");
@@ -153,7 +172,10 @@ fn page(lab: &Lab, id: &str, key: Option<&str>) -> serde_json::Value {
 }
 
 fn viewer(lab: &Lab) -> String {
-    lab.node.access.grant("group:viewers", &["read"]).expect("a grant");
+    lab.node
+        .access
+        .grant("group:viewers", &["read"])
+        .expect("a grant");
     lab.node
         .access
         .add_key("viewer", &["viewers"])
@@ -169,8 +191,14 @@ fn a_film_says_its_file_and_a_line_for_each_track() {
     assert_eq!(file["name"], "Big Film (2001).mkv");
     assert_eq!(file["folder"], "films/Big Film (2001)");
     assert_eq!(file["format_name"], "MKV");
-    assert_eq!(file["size"], BYTES, "size is its own field, from the source: {file}");
-    assert!(file["modified"].is_string() || file["modified"].is_object(), "{file}");
+    assert_eq!(
+        file["size"], BYTES,
+        "size is its own field, from the source: {file}"
+    );
+    assert!(
+        file["modified"].is_string() || file["modified"].is_object(),
+        "{file}"
+    );
     assert_eq!(file["bit_rate"], BYTES * 8, "bits over one second: {file}");
 
     let video = &media["video"][0];
@@ -190,12 +218,41 @@ fn a_film_says_its_file_and_a_line_for_each_track() {
     assert_eq!(audio[0]["default"], true);
     assert_eq!(audio[1]["layout"], "Stereo");
 
-    let subtitle = &media["subtitles"][0];
+    let subtitles = media["subtitles"].as_array().expect("subtitle lines");
+    assert_eq!(
+        subtitles.len(),
+        3,
+        "one inside, two beside, another film's not: {media}"
+    );
+    let subtitle = &subtitles[0];
     assert_eq!(subtitle["codec_name"], "SRT", "{subtitle}");
     assert_eq!(subtitle["forced"], true);
     assert_eq!(subtitle["language"], "spa");
+    assert_eq!(subtitle["external"], false);
+    let beside: Vec<_> = subtitles[1..]
+        .iter()
+        .map(|s| {
+            (
+                s["language"].clone(),
+                s["codec_name"].clone(),
+                s["forced"].clone(),
+                s["external"].clone(),
+            )
+        })
+        .collect();
+    assert!(
+        beside.contains(&("en".into(), "SRT".into(), true.into(), true.into())),
+        "{media}"
+    );
+    assert!(
+        beside.contains(&("fr".into(), "VobSub".into(), false.into(), true.into())),
+        "{media}"
+    );
 
-    assert_eq!(media["badges"], serde_json::json!(["1080p", "H.264", "DTS 7.1"]));
+    assert_eq!(
+        media["badges"],
+        serde_json::json!(["1080p", "H.264", "DTS 7.1"])
+    );
 }
 
 #[test]
@@ -203,7 +260,10 @@ fn music_and_a_comic_have_badges_of_their_own() {
     let lab = lab("media-shapes");
     let song = page(&lab, "song", None)["media"].clone();
     assert!(song["file"].is_null(), "no source, no file: {song}");
-    assert_eq!(song["badges"], serde_json::json!(["FLAC Stereo", "24-bit 96 kHz"]));
+    assert_eq!(
+        song["badges"],
+        serde_json::json!(["FLAC Stereo", "24-bit 96 kHz"])
+    );
     let comic = page(&lab, "comic", None)["media"].clone();
     assert_eq!(comic["pages"], 24, "{comic}");
     assert_eq!(comic["badges"], serde_json::json!(["24 pages"]));
@@ -219,7 +279,9 @@ fn where_a_file_lies_is_told_only_to_who_may_edit() {
     assert_eq!(file["name"], "Big Film (2001).mkv", "{file}");
     assert!(file["folder"].is_null(), "{file}");
     assert_eq!(file["size"], BYTES);
-    let listed = lab.get_as("/api/v1/items?q=type:video", Some(&key), &[]).json();
+    let listed = lab
+        .get_as("/api/v1/items?q=type:video", Some(&key), &[])
+        .json();
     assert!(listed["items"][0]["source"].is_null(), "{listed}");
     let admin = lab.get("/api/v1/items?q=type:video").json();
     assert_eq!(admin["items"][0]["source"]["key"], FILE, "{admin}");
