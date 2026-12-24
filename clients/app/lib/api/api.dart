@@ -44,7 +44,8 @@ abstract interface class AreytoApi {
   /// A tile set's address template, `{z}/{x}/{y}` left for the map to fill; [headers] open it.
   String tileTemplate(String set);
 
-  /// The headers every request carries (the person's key).
+  /// The headers every request carries: the person's key or sign-in as the bearer; none where the browser's cookie
+  /// signs the page in, which the browser sends itself.
   Map<String, String> get headers;
 
   /// The timeline's histogram for [query], counted per [unit] (`year`, `month`, `day`).
@@ -109,7 +110,12 @@ abstract interface class AreytoApi {
   /// Stops one of the node's sessions.
   Future<void> stop(String session);
 
-  /// Ends the sign-in whose token this client holds, for every process of the node. A key is no sign-in: the node
-  /// refuses it with 400.
-  Future<void> signOut();
+  /// Who the node takes this client for (`GET /api/v1/account`); refused with 401 when nobody: no token, or one it no
+  /// longer takes.
+  Future<AccountInfo> account();
+
+  /// Ends the sign-in this client holds, for every process of the node, and takes back the browser's cookie. A key is
+  /// no sign-in: the node refuses it with 400. With [everywhere], every sign-in of the account ends, wherever it was
+  /// made (`POST /api/v1/sign-out?everywhere=true`); a key may ask that, and stays.
+  Future<void> signOut({bool everywhere = false});
 }

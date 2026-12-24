@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api/api.dart';
 import '../api/models.dart';
+import 'link.dart';
 import '../strings.dart';
 import 'card.dart' show ItemMenuAt;
 import 'hiding.dart';
@@ -123,30 +124,33 @@ class _ItemListViewState extends State<ItemListView> {
                       onTap: widget.onOpen == null ? null : () => widget.onOpen!(item),
                       onSecondaryTapUp: menu == null ? null : (d) => menu(item, d.globalPosition),
                       onLongPress: menu == null ? null : menuHere,
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                        child: Row(
-                          children: [
-                            SizedBox(
-                              width: 40,
-                              child: ItemIcon(icon: item.icon, size: 20, headers: widget.api.headers),
-                            ),
-                            Expanded(
-                              child: Row(
-                                children: [
-                                  Flexible(
-                                    child: Text(item.title ?? strings.untitled, overflow: TextOverflow.ellipsis),
-                                  ),
-                                  if (item.outOfSight) ...[
-                                    const SizedBox(width: 6),
-                                    HiddenMark(key: ValueKey('list-hidden:${item.ref}')),
-                                  ],
-                                ],
+                      child: GestureDetector(
+                        onTertiaryTapUp: widget.onOpen == null ? null : apartTap(context, item),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                          child: Row(
+                            children: [
+                              SizedBox(
+                                width: 40,
+                                child: ItemIcon(icon: item.icon, size: 20, headers: widget.api.headers),
                               ),
-                            ),
-                            for (final c in columns)
-                              Expanded(child: Text(_cell(item, c), overflow: TextOverflow.ellipsis)),
-                          ],
+                              Expanded(
+                                child: Row(
+                                  children: [
+                                    Flexible(
+                                      child: Text(item.title ?? strings.untitled, overflow: TextOverflow.ellipsis),
+                                    ),
+                                    if (item.outOfSight) ...[
+                                      const SizedBox(width: 6),
+                                      HiddenMark(key: ValueKey('list-hidden:${item.ref}')),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                              for (final c in columns)
+                                Expanded(child: Text(_cell(item, c), overflow: TextOverflow.ellipsis)),
+                            ],
+                          ),
                         ),
                       ),
                     ),

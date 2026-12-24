@@ -12,11 +12,14 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  # The path strategy of the page's address.
+  flutter_web_plugins:
+    sdk: flutter
   # The app's windows and its sign-in screen.
   caney:
     git:
       url: https://github.com/Boriken-Dev/caney.git
-      ref: 8e9adc7ddde21add014c6d2a5a6eb2be9e4d8859
+      ref: 25434de5b37cb1b51e24ac8cbe74bab731849fb6
   # Values and the wire encoding the node answers in; the commit the server's Cargo.toml pins.
   guatiao:
     git:

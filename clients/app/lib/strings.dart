@@ -42,6 +42,17 @@ class AppStrings {
   String get signInLapsed => 'Your sign-in has ended. Sign in again.';
   String unreachable(String why) => 'The node cannot be reached: $why';
   String get signOut => 'Sign out';
+  String get signOutEverywhere => 'Sign out everywhere';
+  String get signOutEverywhereAsk =>
+      'This ends every sign-in of your account, on every device and in every browser, this one too. Keys stay.';
+  String get nodeUnreachable => 'The node cannot be reached just now.';
+  String get tryAgain => 'Try again';
+
+  // Addresses.
+  String get notHere => 'There is nothing here, or it is out of your view.';
+  String get goHome => 'Go home';
+  String titled(String page) => '$page · $appName';
+  String searchTitled(String text) => text.isEmpty ? search : '$search: $text';
 
   // Playing.
   String get play => 'Play';

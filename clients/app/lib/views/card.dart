@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api/api.dart';
 import '../api/models.dart';
+import 'link.dart';
 import '../shell/scaffold_shell.dart';
 import '../strings.dart';
 import '../targets/picture.dart';
@@ -146,6 +147,7 @@ class _MediaCardState extends State<MediaCard> {
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: widget.onOpen == null ? null : () => widget.onOpen!(item),
+            onTertiaryTapUp: widget.onOpen == null ? null : apartTap(context, item),
             onLongPressStart: widget.onMenu == null ? null : (d) => widget.onMenu!(item, d.globalPosition),
             onSecondaryTapUp: widget.onMenu == null ? null : (d) => widget.onMenu!(item, d.globalPosition),
             child: Column(

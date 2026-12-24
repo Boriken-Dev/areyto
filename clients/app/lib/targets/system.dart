@@ -36,7 +36,9 @@ class SystemTarget implements RenderTarget {
           final int ms => Duration(milliseconds: ms),
           null => null,
         },
-        onPosition: progress == null ? null : (at, playing, [length]) => progress.position(at, playing: playing, length: length),
+        onPosition: progress == null
+            ? null
+            : (at, playing, [length]) => progress.position(at, playing: playing, length: length),
         control: MediaControlScope.maybeOf(context),
       ),
       AsyncSnapshot(hasError: true, :final error) => Center(child: Text('$error')),

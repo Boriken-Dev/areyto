@@ -1,24 +1,17 @@
-import 'package:areyto_app/app.dart';
 import 'package:areyto_app/layout_store.dart';
 import 'package:areyto_app/shell/scaffold_shell.dart';
 import 'package:areyto_app/strings.dart';
-import 'package:areyto_app/targets/registry.dart';
-import 'package:areyto_app/theme.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'support/app.dart';
 import 'support/fake_api.dart';
 
 Future<void> showAt(WidgetTester tester, Size size) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
-  await tester.pumpWidget(
-    MaterialApp(
-      theme: mediaTheme(),
-      home: CatalogHome(api: FakeApi(), layout: MemoryLayoutStore(), registry: TargetRegistry.standard()),
-    ),
-  );
+  await tester.pumpWidget(catalogApp(api: FakeApi()));
   await tester.pumpAndSettle();
 }
 
@@ -63,11 +56,7 @@ void main() {
     addTearDown(tester.view.reset);
     final layout = MemoryLayoutStore();
     Future<void> show() async {
-      await tester.pumpWidget(
-        MaterialApp(
-          home: CatalogHome(key: UniqueKey(), api: FakeApi(), layout: layout, registry: TargetRegistry.standard()),
-        ),
-      );
+      await tester.pumpWidget(catalogApp(key: UniqueKey(), api: FakeApi(), layout: layout));
       await tester.pumpAndSettle();
     }
 

@@ -3,7 +3,7 @@ import 'package:areyto_app/api/models.dart';
 import 'package:areyto_app/app.dart';
 import 'package:areyto_app/sign_in.dart';
 import 'package:areyto_app/strings.dart';
-import 'package:caney/sign_in.dart';
+import 'package:caney/sign_in.dart' hide SignInAnswer;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -18,16 +18,18 @@ class FakeDoor {
   final SignInAnswer answer;
   final ApiRefusal? refusal;
   final List<(String, String)> passwords = [];
-  final List<String> tokens = [];
+  final List<String?> tokens = [];
+  final List<bool> cookies = [];
   final FakeApi api = FakeApi();
 
-  Future<SignInAnswer> signIn(Uri base, String name, String password) async {
+  Future<SignInAnswer> signIn(Uri base, String name, String password, {bool cookie = false}) async {
     passwords.add((name, password));
+    cookies.add(cookie);
     if (refusal != null) throw refusal!;
     return answer;
   }
 
-  AreytoApi makeApi(Uri base, String token, void Function() onUnauthorized) {
+  AreytoApi makeApi(Uri base, String? token, void Function() onUnauthorized) {
     tokens.add(token);
     return api;
   }

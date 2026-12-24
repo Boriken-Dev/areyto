@@ -6,6 +6,7 @@ import '../api/api.dart';
 import '../api/models.dart';
 import '../deferred.dart';
 import '../layout_store.dart';
+import '../routes.dart';
 import '../shell/scaffold_shell.dart';
 import '../strings.dart';
 import 'item.dart' show OpenItem;
@@ -64,8 +65,10 @@ const String showHiddenTerm = 'visibility:any';
 
 /// A section of the catalog: its items in whichever of the views the node says apply, sorted and filtered by the
 /// result's facets (in a sheet on a narrow window, a panel beside a wide one that the same button shows and hides).
-/// While nothing is filtered it browses the top of the catalog. The next page loads as the end comes near. The view
-/// chosen is kept in the [LayoutStore] under `view:<section>`, whether the panel shows under `filters`.
+/// While nothing is filtered it browses the top of the catalog. The next page loads as the end comes near. What it
+/// shows (the view, the terms picked, the order, whether hidden items are listed, text) is a [ListState], given and
+/// told back so the page's address holds it; the view chosen is also kept in the [LayoutStore] under
+/// `view:<section>`, for a section opened with none, and whether the panel shows under `filters`.
 class LibrarySection extends StatefulWidget {
   const LibrarySection({
     super.key,
@@ -76,10 +79,18 @@ class LibrarySection extends StatefulWidget {
     this.title,
     this.types,
     this.onOpen,
+    this.list = ListState.none,
+    this.onList,
   });
 
   final AreytoApi api;
   final LayoutStore layout;
+
+  /// What it shows, as the address says; a change from outside (back, forward, an address typed) is shown.
+  final ListState list;
+
+  /// Told of each change the person makes to what it shows.
+  final ValueChanged<ListState>? onList;
 
   /// The section's id, naming its layout choices.
   final String section;
@@ -119,19 +130,31 @@ class _LibrarySectionState extends State<LibrarySection> with ShownAgain {
   List<Item> _items = const [];
   Object? _error;
   bool _loadingMore = false;
-  final List<String> _picked = [];
-  SortOrder _sort = const SortOrder(null);
+
+  /// What it shows now.
+  late ListState _list = widget.list;
+
+  List<String> get _picked => _list.picked;
+  SortOrder get _sort => SortOrder(_list.sort, ascending: !_list.descending);
 
   /// Whether items out of view are listed too, marked.
-  bool _showHidden = false;
+  bool get _showHidden => _list.hidden;
+
+  /// Shows [list], tells it back and, unless only the order or the view changed, reads the first page again.
+  void _change(ListState list, {bool read = true}) {
+    setState(() => _list = list);
+    widget.onList?.call(list);
+    if (read) _load();
+  }
 
   String get _layoutKey => 'view:${widget.section}';
 
   String get _query => [
     widget.query,
     ..._picked,
-    if (_picked.isEmpty) topOfCatalog,
+    if (_picked.isEmpty && _list.text.trim().isEmpty) topOfCatalog,
     if (_showHidden) showHiddenTerm,
+    _list.text,
   ].where((t) => t.trim().isNotEmpty).join(' ');
 
   /// Whether a failed next page waits for the next scroll to be asked again.
@@ -166,7 +189,12 @@ class _LibrarySectionState extends State<LibrarySection> with ShownAgain {
   @override
   void didUpdateWidget(LibrarySection old) {
     super.didUpdateWidget(old);
-    if (old.query != widget.query || old.api != widget.api) _load();
+    if (widget.list != old.list && widget.list != _list) {
+      setState(() => _list = widget.list);
+      _load();
+    } else if (old.query != widget.query || old.api != widget.api) {
+      _load();
+    }
   }
 
   Future<void> _open(Item item) async {
@@ -206,28 +234,26 @@ class _LibrarySectionState extends State<LibrarySection> with ShownAgain {
   }
 
   String _view(List<String> views) {
+    final asked = _list.view;
+    if (asked != null && views.contains(asked)) return asked;
     final kept = widget.layout.read(_layoutKey);
     if (kept != null && views.contains(kept)) return kept;
     if (views.contains('card')) return 'card';
     return views.isEmpty ? 'list' : views.first;
   }
 
-  void _choose(String view) => setState(() => widget.layout.write(_layoutKey, view));
-
-  void _pick(String term) {
-    setState(() => _picked.contains(term) ? _picked.remove(term) : _picked.add(term));
-    _load();
+  void _choose(String view) {
+    widget.layout.write(_layoutKey, view);
+    _change(_list.copyWith(view: view), read: false);
   }
 
-  void _clear() {
-    setState(_picked.clear);
-    _load();
-  }
+  void _pick(String term) => _change(
+    _list.copyWith(picked: _picked.contains(term) ? [..._picked.where((t) => t != term)] : [..._picked, term]),
+  );
 
-  void _setShowHidden(bool show) {
-    setState(() => _showHidden = show);
-    _load();
-  }
+  void _clear() => _change(_list.copyWith(picked: const []));
+
+  void _setShowHidden(bool show) => _change(_list.copyWith(hidden: show));
 
   /// An item's menu: hiding it, or showing it again, for the person or everyone; the page is read again after.
   void _menu(Item item, Offset at) =>
@@ -248,7 +274,7 @@ class _LibrarySectionState extends State<LibrarySection> with ShownAgain {
       onChanged?.call();
     },
     onSort: (s) {
-      setState(() => _sort = s);
+      _change(_list.copyWith(sort: () => s.by, descending: !s.ascending), read: false);
       onChanged?.call();
     },
     onPick: (t) {

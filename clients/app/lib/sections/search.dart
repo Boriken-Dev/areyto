@@ -9,18 +9,24 @@ import '../views/card.dart';
 
 /// Search over the whole catalog: what is typed is the query's text, the results a grid of cards as it is typed.
 class SearchPage extends StatefulWidget {
-  const SearchPage({super.key, required this.api, required this.types, this.onOpen});
+  const SearchPage({super.key, required this.api, required this.types, this.onOpen, this.text = '', this.onText});
 
   final AreytoApi api;
   final Future<Catalog> types;
   final FutureOr<void> Function(Item item)? onOpen;
+
+  /// The text it opens with, as the address says.
+  final String text;
+
+  /// Told of the text as it is typed, for the address.
+  final ValueChanged<String>? onText;
 
   @override
   State<SearchPage> createState() => _SearchPageState();
 }
 
 class _SearchPageState extends State<SearchPage> {
-  final TextEditingController _text = TextEditingController();
+  late final TextEditingController _text = TextEditingController(text: widget.text);
   Timer? _typing;
   Catalog? _catalog;
   ItemsPage? _page;
@@ -30,6 +36,7 @@ class _SearchPageState extends State<SearchPage> {
   @override
   void initState() {
     super.initState();
+    if (widget.text.trim().isNotEmpty) Future.microtask(() => mounted ? _search(widget.text) : null);
     widget.types.then((c) {
       if (mounted) setState(() => _catalog = c);
     }, onError: (Object _) {});
@@ -43,6 +50,7 @@ class _SearchPageState extends State<SearchPage> {
   }
 
   void _changed(String text) {
+    widget.onText?.call(text);
     _typing?.cancel();
     _typing = Timer(const Duration(milliseconds: 300), () => _search(text));
   }
@@ -95,6 +103,7 @@ class _SearchPageState extends State<SearchPage> {
                     icon: const Icon(Icons.close),
                     onPressed: () {
                       _text.clear();
+                      widget.onText?.call('');
                       _search('');
                     },
                   ),

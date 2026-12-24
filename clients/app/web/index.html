@@ -1,7 +1,8 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
-  <!-- Replaced by `flutter build web --base-href`; it starts and ends with a slash. -->
+  <!-- Replaced by `flutter build web --base-href`, and by the node with the path of its public URL; it starts and ends
+       with a slash. -->
   <base href="$FLUTTER_BASE_HREF">
 
   <meta charset="UTF-8">
@@ -13,11 +14,24 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="areyto">
 
+  <link rel="stylesheet" href="caney_splash.css">
   <title>areyto</title>
   <link rel="manifest" href="manifest.json">
 </head>
 <body>
-  <!-- caney's bootstrap: starts the engine in multi-view mode, so a window the app opens is a view of the one app. -->
+  <!-- caney splash -->
+  <div id="caney-splash" data-text-script="Starting…" data-text-engine="Almost there…"
+       data-text-failed="areyto could not start." data-text-slow="This is taking longer than it should."
+       data-text-reload="Load again">
+    <div class="caney-splash-mark" aria-hidden="true">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><circle cx="32" cy="32" r="28"/></svg>
+    </div>
+    <div class="caney-splash-bar" aria-hidden="true"><span></span></div>
+    <p class="caney-splash-text" role="status" aria-live="polite">Loading…</p>
+  </div>
+  <!-- /caney splash -->
+  <script src="caney_splash.js"></script>
+  <script src="caney_bootstrap.js"></script>
   <script src="flutter_bootstrap.js" async></script>
 </body>
 </html>

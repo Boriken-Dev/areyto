@@ -155,7 +155,9 @@ void main() {
   });
 
   testWidgets('an item nothing here plays says what it is and why in one line, with no Play', (tester) async {
-    final api = FakeApi(items: [fakeItem('x', 'broad', title: 'Odd', shape: stream, format: 'video/x-odd')]);
+    final api = FakeApi(
+      items: [fakeItem('x', 'broad', title: 'Odd', shape: stream, format: 'video/x-odd')],
+    );
     api.partLists['x'] = [fakeItem('x1', 'broad', title: 'Its part')];
     await tester.pumpWidget(
       MaterialApp(
@@ -166,7 +168,10 @@ void main() {
     expect(find.byKey(const ValueKey('item-play')), findsNothing);
     expect(find.text(strings.cannotPlay('Broad · video/x-odd', strings.noPlayer('video/x-odd'))), findsOneWidget);
     expect(find.byKey(const ValueKey('part:x1')), findsOneWidget);
-    expect(find.descendant(of: find.byKey(const ValueKey('part:x1')), matching: find.byIcon(Icons.play_circle_outline)), findsNothing);
+    expect(
+      find.descendant(of: find.byKey(const ValueKey('part:x1')), matching: find.byIcon(Icons.play_circle_outline)),
+      findsNothing,
+    );
   });
 
   testWidgets('a container shows its members as cards, and Play plays the first not finished', (tester) async {
@@ -179,7 +184,9 @@ void main() {
       fakeItem('m2', 'broad', title: 'Two', shape: stream),
       fakeItem('m3', 'broad', title: 'Three', shape: stream),
     ];
-    final api = FakeApi(items: [fakeItem('c', 'even', title: 'The set', shape: box)]);
+    final api = FakeApi(
+      items: [fakeItem('c', 'even', title: 'The set', shape: box)],
+    );
     api.partLists['c'] = members;
     await tester.pumpWidget(
       MaterialApp(
@@ -199,11 +206,10 @@ void main() {
 
   testWidgets('a container of stills opens straight to their grid', (tester) async {
     const box = Shape(temporality: 'static', structure: 'container');
-    final api = FakeApi(items: [fakeItem('s', 'even', title: 'A stack', shape: box)]);
-    api.partLists['s'] = [
-      fakeItem('s1', 'even', format: 'image/png'),
-      fakeItem('s2', 'even', format: 'image/jpeg'),
-    ];
+    final api = FakeApi(
+      items: [fakeItem('s', 'even', title: 'A stack', shape: box)],
+    );
+    api.partLists['s'] = [fakeItem('s1', 'even', format: 'image/png'), fakeItem('s2', 'even', format: 'image/jpeg')];
     final opened = <(String, int)>[];
     await tester.pumpWidget(
       MaterialApp(

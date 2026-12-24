@@ -69,12 +69,20 @@ Object? _read(http.Response response) {
   }
 }
 
-/// Signs in to the node at [base] with an account's [name] and [password], for a token to send as the bearer. A wrong
-/// password, an unknown name and a disabled account are all refused with 401.
-Future<SignInAnswer> signInWithPassword(Uri base, String name, String password, {http.Client? client}) async {
+/// Signs in to the node at [base] with an account's [name] and [password], for a token to send as the bearer; with
+/// [cookie], the node also sets it as the browser's cookie, which a page of the node's own then signs in with. A wrong
+/// password, an unknown name and a disabled account are all refused with 401; a cookie asked for by a page that is not
+/// the node's own (no `[server] public_url`, or another) with 403 `foreign_origin`.
+Future<SignInAnswer> signInWithPassword(
+  Uri base,
+  String name,
+  String password, {
+  bool cookie = false,
+  http.Client? client,
+}) async {
   final c = client ?? http.Client();
   try {
-    final request = http.Request('POST', _at(base, '/api/v1/sign-in'));
+    final request = http.Request('POST', _at(base, '/api/v1/sign-in', cookie ? {'cookie': 'true'} : null));
     return SignInAnswer.of(await _exchange(c, request, body: {'name': name, 'password': password}));
   } finally {
     if (client == null) c.close();
@@ -83,20 +91,24 @@ Future<SignInAnswer> signInWithPassword(Uri base, String name, String password, 
 
 /// [AreytoApi] over the node's HTTP API, every answer in Guatiao's wire encoding.
 class HttpAreytoApi implements AreytoApi {
-  /// The token is a key, or a sign-in's token; [onUnauthorized] is told when the node stops accepting it.
+  /// The token is a key, or a sign-in's token; none where the browser's cookie signs the page in. [onUnauthorized] is
+  /// told when the node stops accepting either.
   HttpAreytoApi({required this.base, required this._token, http.Client? client, this.onUnauthorized})
     : _client = client ?? http.Client();
 
   /// The node's address, with no trailing slash.
   final Uri base;
-  final String _token;
+  final String? _token;
   final http.Client _client;
 
   /// Called when the node answers 401: the key was removed, or the sign-in lapsed or was ended.
   final void Function()? onUnauthorized;
 
   @override
-  Map<String, String> get headers => {'Authorization': 'Bearer $_token'};
+  Map<String, String> get headers => switch (_token) {
+    final token? => {'Authorization': 'Bearer $token'},
+    null => const {},
+  };
 
   Uri _uri(String path, [Map<String, String>? query]) => _at(base, path, query);
 
@@ -260,5 +272,10 @@ class HttpAreytoApi implements AreytoApi {
   Future<void> stop(String session) async => _send('DELETE', '/api/v1/sessions/${Uri.encodeComponent(session)}');
 
   @override
-  Future<void> signOut() async => _send('DELETE', '/api/v1/sign-in');
+  Future<AccountInfo> account() async => AccountInfo.of(await _send('GET', '/api/v1/account'));
+
+  @override
+  Future<void> signOut({bool everywhere = false}) async => everywhere
+      ? _send('POST', '/api/v1/sign-out', query: {'everywhere': 'true'})
+      : _send('DELETE', '/api/v1/sign-in');
 }

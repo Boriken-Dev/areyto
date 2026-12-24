@@ -54,6 +54,9 @@ List<String> factsOf(Item item, List<FacetValue> values, ItemKindInfo? kind) {
 /// Opens an item; [among] is the set it was picked from, which a still is stepped through in.
 typedef OpenItem = FutureOr<void> Function(Item item, {List<Item> among});
 
+/// Plays [item] (at a chapter's start when one was chosen), with the whole's [chapters], stepping through [among].
+typedef PlayItem = Future<void> Function(Item item, {List<Chapter> chapters, List<Item> among});
+
 /// Whether the person has finished [item]: played to its end and not begun again.
 bool finished(Item item) => (item.state?.played ?? 0) > 0 && !item.inProgress;
 
@@ -74,6 +77,7 @@ class ItemPage extends StatefulWidget {
     this.catalog,
     this.onSearch,
     this.onOpen,
+    this.onPlay,
   });
 
   final Item item;
@@ -84,6 +88,9 @@ class ItemPage extends StatefulWidget {
 
   /// Opens another item (a member, a part); a page of its own when unset.
   final OpenItem? onOpen;
+
+  /// Plays the item or one of its members; the player over this page when unset.
+  final PlayItem? onPlay;
 
   @override
   State<ItemPage> createState() => _ItemPageState();
@@ -216,6 +223,12 @@ class _ItemPageState extends State<ItemPage> {
 
   Future<void> _play(Item item, {Chapter? chapter, List<Item> among = const []}) async {
     final chapters = item.ref == widget.item.ref ? (_detail?.chapters ?? const <Chapter>[]) : const <Chapter>[];
+    final play = widget.onPlay;
+    if (play != null) {
+      await play(chapter == null ? item : atChapter(item, chapter), chapters: chapters, among: among);
+      if (mounted && _parts != null) await _loadParts();
+      return;
+    }
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         fullscreenDialog: true,

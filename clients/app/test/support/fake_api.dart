@@ -337,8 +337,17 @@ class FakeApi implements AreytoApi {
   @override
   Future<void> stop(String session) async => asked.add('stop $session');
 
+  /// Who the node takes the client for; nobody (a 401) when unset.
+  AccountInfo? accountAnswer = const AccountInfo(name: 'ana', seconds: 3600);
+
   @override
-  Future<void> signOut() async => asked.add('sign-out');
+  Future<AccountInfo> account() async {
+    asked.add('account');
+    return accountAnswer ?? (throw const ApiRefusal(401, 'unauthorized', code: 'unauthorized'));
+  }
+
+  @override
+  Future<void> signOut({bool everywhere = false}) async => asked.add(everywhere ? 'sign-out everywhere' : 'sign-out');
 }
 
 /// A platform with a player for everything, which draws nothing.

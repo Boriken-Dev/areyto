@@ -74,7 +74,15 @@ class ScaffoldShell extends StatefulWidget {
     this.layout,
     this.expandLabel = 'Show names',
     this.collapseLabel = 'Icons only',
+    this.selected,
+    this.onSelected,
   });
+
+  /// The id of the section shown, when the app owns it (from the page's address); the frame's own choice when unset.
+  final String? selected;
+
+  /// Told of the section the person chose, when the app owns the choice; the frame then shows what [selected] says.
+  final ValueChanged<String>? onSelected;
 
   final String title;
   final List<ShellSection> sections;
@@ -105,7 +113,21 @@ class _ScaffoldShellState extends State<ScaffoldShell> {
   /// The ids of the sections shown so far.
   final Set<String> _visited = {};
 
-  void _go(int index) => setState(() => _at = index);
+  void _go(int index) {
+    final chosen = widget.onSelected;
+    if (chosen != null && index < widget.sections.length) {
+      chosen(widget.sections[index].id);
+    } else {
+      setState(() => _at = index);
+    }
+  }
+
+  /// The section shown: the one [ScaffoldShell.selected] names, else the frame's own choice.
+  int get _shown {
+    final id = widget.selected;
+    final at = id == null ? -1 : widget.sections.indexWhere((s) => s.id == id);
+    return at >= 0 ? at : _at;
+  }
 
   /// Whether the rail shows its names: the person's choice, else whether the window is wide.
   bool _named(LayoutClass layout) => switch (widget.layout?.read(_railKey)) {
@@ -125,7 +147,7 @@ class _ScaffoldShellState extends State<ScaffoldShell> {
   @override
   Widget build(BuildContext context) {
     final sections = widget.sections;
-    final at = _at.clamp(0, sections.isEmpty ? 0 : sections.length - 1);
+    final at = _shown.clamp(0, sections.isEmpty ? 0 : sections.length - 1);
     final layout = LayoutClass.at(context);
     if (sections.isNotEmpty) _visited.add(sections[at].id);
     // A section is built the first time it is shown, so opening the app reads one section, not all; once built it
@@ -220,7 +242,7 @@ class _ScaffoldShellState extends State<ScaffoldShell> {
             minTileHeight: 56,
             leading: Icon(widget.sections[i].icon),
             title: Text(widget.sections[i].title),
-            selected: i == _at,
+            selected: i == _shown,
             onTap: () {
               Navigator.of(sheet).pop();
               _go(i);

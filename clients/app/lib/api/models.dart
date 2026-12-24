@@ -969,6 +969,30 @@ class SignInAnswer {
   final List<String> rights;
 }
 
+/// Who the node takes a request for (`GET /api/v1/account`): the account's name and rights, what it proved itself with
+/// (`password`, `certificate`, `key`), and the seconds its sign-in has left; none for a key.
+class AccountInfo {
+  const AccountInfo({required this.name, this.rights = const [], this.by = 'password', this.seconds});
+
+  factory AccountInfo.of(Object? value) {
+    final f = Fields.of(value);
+    return AccountInfo(
+      name: f.text('name'),
+      rights: f.texts('rights'),
+      by: f.text('by'),
+      seconds: f.map['seconds'] == null ? null : f.integer('seconds'),
+    );
+  }
+
+  final String name;
+  final List<String> rights;
+  final String by;
+  final int? seconds;
+
+  /// Whether this is a sign-in, which the node can end and which lapses; a key is neither.
+  bool get signedIn => by != 'key';
+}
+
 /// A `pages` session's unit rendered: [width] by [height] pixels of [format] (`bgrx`: blue, green, red and a byte
 /// unused), in rows from the top.
 class PagePixels {

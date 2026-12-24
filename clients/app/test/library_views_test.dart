@@ -1,14 +1,13 @@
 import 'package:areyto_app/api/models.dart';
-import 'package:areyto_app/app.dart';
 import 'package:areyto_app/layout_store.dart';
 import 'package:areyto_app/sections/library.dart';
 import 'package:areyto_app/shell/scaffold_shell.dart';
 import 'package:areyto_app/strings.dart';
-import 'package:areyto_app/targets/registry.dart';
 import 'package:areyto_app/views/facets.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/app.dart';
 import 'support/fake_api.dart';
 
 Widget host(Widget child) => MaterialApp(home: Scaffold(body: child));
@@ -121,11 +120,7 @@ void main() {
     tester.view.physicalSize = const Size(1200, 800);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    await tester.pumpWidget(
-      MaterialApp(
-        home: CatalogHome(api: api, layout: MemoryLayoutStore(), registry: TargetRegistry.standard()),
-      ),
-    );
+    await tester.pumpWidget(catalogApp(api: api));
     await tester.pumpAndSettle();
     Finder inRail(String text) => find.descendant(of: find.byKey(ShellKeys.rail), matching: find.text(text));
     await tester.tap(inRail('One'));
