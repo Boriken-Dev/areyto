@@ -1823,7 +1823,7 @@ impl Store for DbStore {
         if !start.is_empty() {
             filter = filter.and(Filter::prefix("key", &start));
         }
-        let found: Vec<EntryRow> = self.records.read(|tx| {
+        let found: Vec<EntryRow> = self.records.read(|tx| -> Result<_> {
             Ok(rows(tx.find(
                 &t.entries,
                 &filter,
