@@ -985,7 +985,7 @@ fn detail(node: &Node, id: &str, person: &Person) -> Result<ItemAnswer, ApiError
         .as_deref()
         .map(|l| node.library(l))
         .transpose()?;
-    let (values, parts, layers, own) = {
+    let (values, parts, layers, own, siblings) = {
         let store = node.store();
         let layers = match &library {
             Some(library) => areyto_core::pair::ordered(&*store, providers, library, id)?,
@@ -1005,6 +1005,7 @@ fn detail(node: &Node, id: &str, person: &Person) -> Result<ItemAnswer, ApiError
             areyto_core::query::members(&*store, id, &within)?,
             layers,
             own,
+            media::siblings(&*store, &item)?,
         )
     };
     let parts = parts
@@ -1031,7 +1032,7 @@ fn detail(node: &Node, id: &str, person: &Person) -> Result<ItemAnswer, ApiError
         .map(|(_, notice)| notice)
         .collect();
     let chapters = item.shape.chapters();
-    let media = media::of(&item, providers, own.as_ref(), person.places());
+    let media = media::of(&item, providers, own.as_ref(), siblings, person.places());
     let mut item = artwork::answered(node, providers, item);
     artwork::inherits(node, providers, &mut item)?;
     Ok(ItemAnswer {

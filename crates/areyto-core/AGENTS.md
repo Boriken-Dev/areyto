@@ -51,6 +51,7 @@ pub trait Store: Send {
     fn set_members(&mut self, id: &str, items: &[String]) -> Result<()>;
     fn collection_items(&self, id: &str, within: &Query) -> Result<Vec<String>>;
     fn entries(&self, source: &str) -> Result<Vec<EntryRow>>;
+    fn entries_in(&self, source: &str, folder: &str) -> Result<Vec<EntryRow>>;   // directly in it, not gone; "": the top
     fn put_entry(&mut self, entry: &EntryRow) -> Result<()>;
     fn write_record(&mut self, item: &str, layer: &str, write: &LayerWrite) -> Result<(Vec<String>, Vec<Notice>)>;
     fn record(&self, item: &str, layer: &str) -> Result<Option<Record>>;

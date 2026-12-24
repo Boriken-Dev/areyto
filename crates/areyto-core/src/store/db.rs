@@ -842,7 +842,8 @@ fn state_term(t: &Tables, person: Option<&str>, term: &Term) -> Result<Filter> {
         let one = match person {
             Some(person) => state_word(t, person, word)?,
             None => {
-                state_word(t, "", word)?;
+                // The word is still checked, so a wrong one is refused whoever asks.
+                let _ = state_word(t, "", word)?;
                 Filter::in_list("id", Vec::<DbValue>::new())
             }
         };
@@ -1809,6 +1810,31 @@ impl Store for DbStore {
                 usize::MAX,
             )?))
         })
+    }
+
+    fn entries_in(&self, source: &str, folder: &str) -> Result<Vec<EntryRow>> {
+        let t = &self.tables;
+        let start = if folder.is_empty() {
+            String::new()
+        } else {
+            format!("{folder}/")
+        };
+        let mut filter = Filter::eq("source", source).and(Filter::is_null("gone"));
+        if !start.is_empty() {
+            filter = filter.and(Filter::prefix("key", &start));
+        }
+        let found: Vec<EntryRow> = self.records.read(|tx| {
+            Ok(rows(tx.find(
+                &t.entries,
+                &filter,
+                &Order::by_key(),
+                usize::MAX,
+            )?))
+        })?;
+        Ok(found
+            .into_iter()
+            .filter(|e| !e.key[start.len()..].contains('/'))
+            .collect())
     }
 
     fn put_entry(&mut self, entry: &EntryRow) -> Result<()> {

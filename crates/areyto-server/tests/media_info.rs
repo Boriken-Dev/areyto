@@ -8,10 +8,11 @@ mod support;
 use areyto_api::guatiao::{Map, Value};
 use areyto_api::shape::{self, SequenceShape, Shape, StreamShape, Track};
 use areyto_core::model::SourceRef;
-use areyto_core::{Item, Store as _};
+use areyto_core::{EntryRow, Item, Store as _};
 use support::Lab;
 
 const FILE: &str = "films/Big Film (2001)/Big Film (2001).mkv";
+const GONE: &str = "films/Big Film (2001)/Big Film (2001).de.srt";
 const BESIDE: [&str; 4] = [
     "films/Big Film (2001)/Big Film (2001).en.forced.srt",
     "films/Big Film (2001)/Big Film (2001).fr.idx",
@@ -160,6 +161,18 @@ fn lab(name: &str) -> Lab {
     for item in [film(), song(), comic()] {
         store.put_item(&item).expect("an item");
     }
+    // The names a scan of the folder saw; one is gone since.
+    for key in BESIDE.iter().chain([&FILE, &GONE]) {
+        store
+            .put_entry(&EntryRow {
+                source: "lab".to_string(),
+                key: (*key).to_string(),
+                stamp: "s1".to_string(),
+                item: None,
+                gone: (*key == GONE).then_some(1),
+            })
+            .expect("an entry");
+    }
     drop(store);
     lab
 }
@@ -222,7 +235,7 @@ fn a_film_says_its_file_and_a_line_for_each_track() {
     assert_eq!(
         subtitles.len(),
         3,
-        "one inside, two beside, another film's not: {media}"
+        "one inside, two beside, another film's and a gone one not: {media}"
     );
     let subtitle = &subtitles[0];
     assert_eq!(subtitle["codec_name"], "SRT", "{subtitle}");

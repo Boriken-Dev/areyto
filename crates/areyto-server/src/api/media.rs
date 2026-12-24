@@ -3,14 +3,14 @@
 //! shape and format, its type's own rows) and the source's `stat`. No content type is named: what a line says comes
 //! from the track's kind and the detail keys every type shares ([`shape::detail`]); codec and format names from
 //! [`areyto_api::codecs`]. Subtitles in files beside the item's are those its content type pairs with it from the
-//! folder's names, read when the page is asked for.
+//! names the last scan saw in its folder ([`siblings`]).
 
 use areyto_api::codecs;
 use areyto_api::guatiao::{FromValue, Map, Timestamp, ToValue};
 use areyto_api::kinds::content_type::Probe;
 use areyto_api::shape::{self, Track, detail};
-use areyto_core::Item;
 use areyto_core::registry::Providers;
+use areyto_core::{Item, Store};
 
 /// What an item's file is made of.
 #[derive(Debug, Clone, Default, PartialEq, ToValue)]
@@ -219,30 +219,38 @@ fn subtitle_file(name: &str, file: &str) -> Option<SubtitleLine> {
     Some(line)
 }
 
-/// The subtitles in files beside `item`'s file `name` in `folder` of its source: the names its content type pairs
-/// with it ([`Recognition::parts`](areyto_api::kinds::content_type::Recognition::parts)) that are in a subtitle format,
-/// a pair of VobSub files once.
+/// The names of the other files in `item`'s folder of its source, as the last scan saw them; none for an item with no
+/// file of its own.
+///
+/// # Errors
+///
+/// When the store fails.
+pub fn siblings(store: &dyn Store, item: &Item) -> areyto_core::Result<Vec<String>> {
+    let Some(source) = item.source.as_ref().filter(|_| item.part_of.is_none()) else {
+        return Ok(Vec::new());
+    };
+    let (folder, name) = source.key.rsplit_once('/').unwrap_or(("", &source.key));
+    Ok(store
+        .entries_in(&source.source, folder)?
+        .into_iter()
+        .filter_map(|e| e.key.rsplit('/').next().map(str::to_string))
+        .filter(|n| n != name)
+        .collect())
+}
+
+/// The subtitles in files beside `item`'s file `name`: of `siblings`, the names its content type pairs with it
+/// ([`Recognition::parts`](areyto_api::kinds::content_type::Recognition::parts)) that are in a subtitle format, a
+/// pair of VobSub files once.
 fn beside(
     item: &Item,
     providers: &Providers,
-    folder: Option<&str>,
+    siblings: Vec<String>,
     name: &str,
 ) -> Vec<SubtitleLine> {
     let (Some(source), Some(kind)) = (&item.source, providers.content_type(&item.content_type))
     else {
         return Vec::new();
     };
-    let Some(Ok(listed)) = providers
-        .source(&source.source)
-        .map(|s| s.provider.list_dir(folder.unwrap_or_default()))
-    else {
-        return Vec::new();
-    };
-    let siblings: Vec<String> = listed
-        .into_iter()
-        .filter(|e| !e.dir && e.name != name)
-        .map(|e| e.name)
-        .collect();
     if siblings.is_empty() {
         return Vec::new();
     }
@@ -321,11 +329,13 @@ fn picture_size(own: &areyto_api::models::Record) -> (Option<u32>, Option<u32>) 
 }
 
 /// What `item`'s file is made of. `own` is its content type's own record (a still picture's size is there);
-/// `places` says whether the one asking may see the folder it lies in.
+/// `siblings` are the other names in its folder ([`siblings`]); `places` says whether the one asking may see the
+/// folder it lies in.
 pub fn of(
     item: &Item,
     providers: &Providers,
     own: Option<&areyto_api::models::Record>,
+    siblings: Vec<String>,
     places: bool,
 ) -> MediaInfo {
     let tracks = item
@@ -366,7 +376,7 @@ pub fn of(
         let size = entry.as_ref().and_then(|e| e.size);
         let duration = item.shape.stream.as_ref().and_then(|s| s.duration_ms);
         info.subtitles
-            .extend(beside(item, providers, folder.as_deref(), &name));
+            .extend(beside(item, providers, siblings, &name));
         info.file = Some(FileInfo {
             library: item.library.clone(),
             name,

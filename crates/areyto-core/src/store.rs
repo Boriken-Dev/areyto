@@ -304,6 +304,10 @@ pub trait Store: Send {
     /// The entries of `source` the last scan saw, gone ones included.
     fn entries(&self, source: &str) -> Result<Vec<EntryRow>>;
 
+    /// The entries of `source` directly in `folder` (`""`: at its top) that are not gone, by key, in one read: the
+    /// names beside an entry, as the last scan saw them.
+    fn entries_in(&self, source: &str, folder: &str) -> Result<Vec<EntryRow>>;
+
     /// Adds or replaces an entry.
     fn put_entry(&mut self, entry: &EntryRow) -> Result<()>;
 
