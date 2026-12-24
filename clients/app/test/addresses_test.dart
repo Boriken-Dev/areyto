@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
 
+import 'package:areyto_app/api/models.dart';
 import 'package:areyto_app/player/player_page.dart';
 import 'package:areyto_app/routes.dart';
 import 'package:areyto_app/sections/item.dart';
@@ -23,6 +25,17 @@ double scrolled(WidgetTester tester, String id) => tester
     )
     .position
     .pixels;
+
+/// A node whose libraries are listed only once [listed] completes.
+class SlowLibraries extends FakeApi {
+  final listed = Completer<void>();
+
+  @override
+  Future<List<LibraryInfo>> libraries() async {
+    await listed.future;
+    return super.libraries();
+  }
+}
 
 Future<void> wide(WidgetTester tester) async {
   tester.view.physicalSize = const Size(1200, 800);
@@ -248,7 +261,11 @@ void main() {
   testWidgets('a library\'s address opens it, under its name', (tester) async {
     await wide(tester);
     final address = TestAddress('/library/one');
-    await tester.pumpWidget(catalogApp(api: FakeApi(), address: address));
+    final api = SlowLibraries();
+    await tester.pumpWidget(catalogApp(api: api, address: address));
+    await tester.pump();
+    expect(tabTitle(tester), strings.appName, reason: 'the app\'s own name until the library\'s is known');
+    api.listed.complete();
     await tester.pumpAndSettle();
     expect(tabTitle(tester), strings.titled('One'));
     expect(find.text(strings.notHere), findsNothing);

@@ -553,9 +553,10 @@ class _CatalogHomeState extends State<CatalogHome> {
   String _title(PageEntry entry) => switch (entry.route) {
     SectionRoute(section: SectionRoute.home) => strings.appName,
     SectionRoute(section: SectionRoute.everything) => strings.titled(strings.everything),
-    final SectionRoute s => strings.titled(
-      _libraries.where((l) => SectionRoute.libraryId(l.id) == s.section).firstOrNull?.name ?? strings.appName,
-    ),
+    final SectionRoute s => switch (_libraries.where((l) => SectionRoute.libraryId(l.id) == s.section).firstOrNull) {
+      final library? => strings.titled(library.name),
+      null => strings.appName,
+    },
     ItemRoute() => entry.item == null ? strings.appName : strings.titled(entry.item!.title ?? strings.untitled),
     SearchRoute(:final text) => strings.titled(strings.searchTitled(text)),
     UnknownRoute() => strings.titled(strings.notHere),
