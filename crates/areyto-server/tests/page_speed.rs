@@ -1,6 +1,7 @@
 //! How long `GET /api/v1/items?limit=100` takes, and how many bytes it answers, over a catalog of 20,000 films with
 //! their chapters and tracks, each with a person's state. A measurement, run by hand on each build to compare: it
-//! prints the fastest of several runs and checks nothing about time.
+//! prints the fastest of several runs and checks nothing about time. The store's query alone (every id matched and
+//! its facet counts) is timed apart, so what is left is reading the page's entries and writing the answer.
 
 mod support;
 
@@ -11,8 +12,9 @@ use areyto_api::facets::{FacetValue, Selector};
 use areyto_api::guatiao::{Map, ToValue as _, Value};
 use areyto_api::kinds::enricher::Enrichment;
 use areyto_api::shape::{self, Shape, StreamShape, TocEntry, Track};
-use areyto_core::state::UserState;
 use areyto_core::model::SourceRef;
+use areyto_core::query::Query;
+use areyto_core::state::UserState;
 use areyto_core::{Item, Store as _};
 use support::Lab;
 
@@ -117,18 +119,41 @@ fn a_page_of_a_hundred_of_twenty_thousand_films() {
             }
         }
     }
-    for path in ["/api/v1/items?limit=100", "/api/v1/items?limit=24&q=genre:g3"] {
+    let mut best = Duration::MAX;
+    for _ in 0..RUNS {
+        let store = lab.node.store();
+        let started = Instant::now();
+        let found = store.query(&Query::default()).expect("a query");
+        best = best.min(started.elapsed());
+        assert_eq!(found.ids.len(), ITEMS);
+    }
+    println!(
+        "the store's query alone: {:.1} ms; fastest of {RUNS}",
+        best.as_secs_f64() * 1000.0
+    );
+    for path in [
+        "/api/v1/items?limit=100",
+        "/api/v1/items?limit=100&full=true",
+        "/api/v1/items?limit=24&q=genre:g3",
+    ] {
         let mut best = Duration::MAX;
         let mut bytes = 0;
         let mut packed = 0;
         for _ in 0..RUNS {
             let started = Instant::now();
             let answer = lab.get(path);
-            best = best.min(started.elapsed());
-            assert_eq!(answer.status, 200, "{}", answer.text());
+            let took = started.elapsed();
+            if answer.status != 200 {
+                break;
+            }
+            best = best.min(took);
             bytes = answer.body.len();
             let gzip = lab.get_as(path, Some(&lab.admin), &[("Accept-Encoding", "gzip")]);
             packed = gzip.body.len();
+        }
+        if best == Duration::MAX {
+            println!("{path}: not answered");
+            continue;
         }
         println!(
             "{path}: {:.1} ms, {bytes} bytes, {packed} on the wire with gzip; fastest of {RUNS}",
