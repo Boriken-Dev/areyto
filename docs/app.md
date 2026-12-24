@@ -24,12 +24,19 @@ Under it, rows scroll sideways, part of the next card showing: first what the pe
 latest played first, then each library's first items at the top of the catalog (a stack, a series or an album, not
 each of their members) with a way to see the whole library.
 
+Each row is asked for on its own and drawn as it comes: a row still on its way is a box of its size, so nothing below
+it moves when it arrives, and a row that failed says so with Retry while the others stand. The row of what was begun
+is the node's answer to `state:going`, latest played first, however long ago the rest of the catalog was added. Coming
+back to the home or a library shows at once what was there, where it was scrolled to, and then reads it again; a page
+left stops waiting for what it asked.
+
 ## Pictures
 
 An item's `art` says which pictures the node has of it: a poster, a cover, a backdrop, a thumbnail. A card asks for the
 one its shape wants (a poster or cover when tall, a still or backdrop when wide), the hero and an item's page for a
 backdrop, at one of a few sizes so the node's cache and the app's hold few copies; the request carries the session's
 credentials like any other. An item with no picture is a card tinted by its kind with its symbol.
+A browser keeps a picture a day and asks again whether it changed before using it after that.
 
 ## Sections and views
 
@@ -79,6 +86,16 @@ to be shown with what it says is at the foot too.
 A container's page shows its members as cards, and its Play starts the first member not finished (else the first). A
 container of pictures opens straight to their grid. When nothing here can play an item, its page says what it is and
 why in one line, and has no Play.
+
+### Media info
+
+Under the title, short badges say what the file is (`1080p · H.264 · DTS 7.1`, `FLAC Stereo · 24-bit 96 kHz`,
+`CBZ · 24 pages`). Media info, after the details, shows the source (library, file, its folder to those who may edit or
+manage, container, size, modified, bit rate), then a line for each video track (codec, size, profile and level, frame
+rate, bit depth, HDR), each audio track (language, codec, channels, sample rate, default) and each subtitle (language,
+format, forced, default); a book's or comic's pages, a picture's size. All of it comes from the node, which names every
+codec; the groups sit side by side on a wide screen and one under another on a phone, each reached with Tab and read
+whole by a screen reader.
 
 ## Playing
 

@@ -59,10 +59,12 @@ pub trait ContentType: Send + Sync {
 
 - `describe`: `ContentTypeInfo { id, title, icon: Option<IconRef>, item_kinds: Vec<ItemKindInfo>, facets:
   Vec<FacetDef>, vocabularies: Vec<String>, formats: Vec<String>, name_hints: Vec<String>, records:
-  Vec<RecordDecl>, unit_formats: Vec<String>, reader_version: Option<u32>, thumbnails: bool }` (the type's own tables,
+  Vec<RecordDecl>, unit_formats: Vec<String>, reader_version: Option<u32>, thumbnails: bool,
+  thumbnail_formats: Vec<String> }` (the type's own tables,
   below; `unit_formats`, patterns allowed, are the item formats whose units `unit` answers). `thumbnails` (default
   false): whether it makes thumbnails of its items; a client lists `thumb` among an item's pictures only when it does,
-  so a type that implements `thumbnail` sets it. `reader_version` (`None` is 0):
+  so a type that implements `thumbnail` sets it. `thumbnail_formats` (patterns allowed; none: all) narrows it to
+  the item formats it can draw, so an item of another (a comic in RAR) lists no `thumb` that would answer 404. `reader_version` (`None` is 0):
   raise it with a change to `recognise` or `probe` that reads an entry differently, and the next scan reads again
   every entry the type covers (its name hints match, or its item is of the type), the declined and failed included.
   `ItemKindInfo { id, title, icon, card: Option<String> (names::card), parent: Option<String>, shape: Shape, list_columns: Vec<String>, detail:
@@ -335,7 +337,8 @@ pub trait PlayEvents: Send {
   (shape::track), format, codec, detail }>, clock (shape::clock), start_wall: Option<Timestamp>, duration_ms }`. The
   keys of a track's `detail` the core reads are `shape::detail`: `LANGUAGE`, `NAME`, `DEFAULT`, `WIDTH`, `HEIGHT`,
   `FRAME_RATE`, `INTERLACED`, `BIT_DEPTH`, `CHANNELS`, `SAMPLE_RATE`, `CODECS` (the codec as a `codecs` parameter
-  names it, RFC 6381: `avc1.640028`, `hvc1.2.4.L153.B0`, `mp4a.40.2`, `ac-3`), `PROFILE`, `LEVEL`;
+  names it, RFC 6381: `avc1.640028`, `hvc1.2.4.L153.B0`, `mp4a.40.2`, `ac-3`), `PROFILE`, `LEVEL`, `FORCED` (a
+  subtitle shown whatever the person chose), `BIT_RATE` (bits a second), `HDR` (`HDR10`, `HLG`, `Dolby Vision`);
   `LiveShape { window_ms, latency_ms }`; `TocEntry { label, unit_index, selector: Option<Selector> }`.
 - **A chapter is navigation inside one item, never an item of its own.** `toc` holds a book's, comic's, film's or
   audiobook's chapters: a page-based entry opens `unit_index` and runs to the next later unit an entry opens; a timed
@@ -388,6 +391,15 @@ How a client and a node agree on how an item is played, for every kind of item; 
   `Geometry { kind (names::geometry), point: Option<Point { lat, lon, alt }>, bbox: Option<BBox { west, south, east,
   north }>, polygon: Option<String>, track: Vec<TrackPoint { lat, lon, t }> }`, `Geometry::point(lat, lon)`;
   `PlaceName { country, region, locality, label }`.
+
+## Names people read (`areyto_api::codecs`)
+
+- One table for the whole node, so neither the core nor a client knows a codec: `shown(codec) -> Option<&str>`
+  (`h264` → `H.264`, `hevc` → `HEVC`, `eac3` → `Dolby Digital Plus`, `subrip` → `SRT`; case ignored; `None` for one
+  it does not know), `channels(n) -> String` (`Mono`, `Stereo`, `2.1`, `5.1`, `6.1`, `7.1`, else `n channels`),
+  `resolution(width, height) -> Option<&str>` (`4K`, `1440p`, `1080p`, `720p`, `576p`, `480p`, by its width or its height,
+  a letterboxed film counted by its width) and `format(mime) -> Option<&str>` (`MKV`, `MP4`, `FLAC`, `EPUB`, `CBZ`,
+  `JPEG`, ...). The server's item page (`media`) uses them.
 
 ## Spellings (`names`, `formats`, `needs`)
 

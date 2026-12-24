@@ -338,9 +338,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `item.left`, its ref alone. `GET /api/v1/items/{ref}/parts` takes `q`. The leader forgets a `temporary` item with no file of its
   own when its time is up and hides one with a file (`areyto_core::visibility::sweep`). It is tidiness, not access
   control. The app hides and shows again from an item's menu (with Undo) and lists hidden items with "Show hidden".
+- Pages that load fast: answers in every model format (JSON, YAML, the wire form) are gzip when the client takes
+  it and they are 256 bytes or more, with `Vary: Accept, Accept-Encoding`; bytes (a stream, a range, a picture, a
+  unit, a tile) and the event stream never are. A text query's `state:` term (`going`, `played`, `favourite`,
+  `rated`) asks the person's own state, and `GET /api/v1/items?sort=played` puts the latest played first, so what a
+  person is going on with is one query however far down the catalog it is (`areyto_core::query::{state, sort}`,
+  `Store::query_sorted`); `Store::items`, `values_of` and `user_states` read a page in one go. The app's home asks
+  each row on its own and draws it as it comes, a box of the row's size meanwhile, a failed row with Retry; the home
+  and a library shown again draw what they held at once, keep their scroll and refresh, and a page left drops its
+  requests. A section is built when first shown.
+- What a file is made of: `GET /api/v1/items/{ref}` answers `media`, the file (library, name, the folder within its
+  source to those with `edit_metadata` or `manage`, format, size and modified as its source says now, the bit rate
+  over the whole file), a line for each video, audio and subtitle track (codec, size, profile and level, frame rate,
+  bit depth, interlaced, HDR, bit rate; language, channels as `5.1`, sample rate, default; forced), a book's pages or
+  a picture's size, and badges (`1080p`, `H.264`, `DTS 7.1`). `areyto_api::codecs` holds the names people read for
+  codecs, layouts, resolutions and formats; `shape::detail` gains `forced`, `bit_rate` and `hdr`. The app shows the
+  badges under the title and a Media info part.
+- `ContentTypeInfo::thumbnail_formats`: the formats a type makes thumbnails of; an item of another lists no `thumb`.
 
 ### Changed
 
+- **Breaking (API):** a list says what a list shows. Items in `GET /api/v1/items` and in an item's `parts` leave out
+  their chapters (`shape.toc`) and their stream's tracks unless asked with `full=true`; `GET /api/v1/items/{ref}`
+  has all of it. An item's `source` (where its bytes lie) is answered only to those with `edit_metadata` or `manage`.
+  An item's pictures are kept by browsers a day (`max-age=86400`, was an hour), checked again by their `ETag`.
 - **Breaking:** `Store::collection_items` and `Store::duplicates` take the `Query` whose view they answer, `Item` has
   `visibility` and `out_of_view`, and `Query` has `person`. The catalog's records are version 12 (a version 11 catalog
   is upgraded as it opens, every item shown).
@@ -550,6 +571,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- An RAR comic or a PDF no longer lists a `thumb` that answered 404: books draws EPUB and CBZ covers alone.
 - The web app's files are compressed, and a browser keeps them and asks whether they changed: a visit downloaded all of
   them again, several megabytes, uncompressed.
 - The app's page under a path of a proxy: its base is the path of `[server] public_url`.

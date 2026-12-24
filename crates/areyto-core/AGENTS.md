@@ -38,6 +38,9 @@ pub trait Store: Send {
     fn reject(&mut self, item: &str, facet: &str, value: &str, source: &str) -> Result<()>;
     fn values(&self, item: &str) -> Result<Vec<FacetValue>>;
     fn query(&self, query: &Query) -> Result<QueryResult>;
+    fn query_sorted(&self, query: &Query, sort: &str) -> Result<QueryResult>;   // query::sort; another: Invalid
+    fn items(&self, ids: &[String]) -> Result<Vec<Item>>;                       // those there, in `ids`' order
+    fn values_of(&self, ids: &[String]) -> Result<BTreeMap<String, Vec<FacetValue>>>;   // one read for a page
     fn clusters(&self, query: &Query, zoom: u8) -> Result<Vec<Cluster>>;
     fn lines(&self, query: &Query) -> Result<Vec<Line>>;
     fn places(&self, item: &str) -> Result<Vec<PlaceValue>>;
@@ -69,6 +72,7 @@ pub trait Store: Send {
     fn put_user_state(&mut self, state: &UserState) -> Result<()>;
     fn set_hidden(&mut self, person: &str, item: &str, hidden: bool) -> Result<UserState>; // that alone, one write
     fn user_state(&self, person: &str, item: &str) -> Result<Option<UserState>>;
+    fn user_states(&self, person: &str, items: &[String]) -> Result<BTreeMap<String, UserState>>;   // one read
     fn put_audit(&mut self, line: &AuditLine) -> Result<()>;            // appended; outlives its item
     fn audit(&self, item: Option<&str>) -> Result<Vec<AuditLine>>;       // oldest first; all, or one item's
     fn put_setting(&mut self, family: &str, id: &str, value: &Value) -> Result<()>;   // replaces
@@ -354,6 +358,12 @@ pub fn text::parse(source: &str) -> Result<Query>;
   `NE`, `IN`; another operator is `Error::Invalid`. This is the one place that decides: a route gathers through a
   `Query`, and what does not (`item`, `members`, `parts`, `entries`, jobs, scans, pairing, pictures) sees every
   item. It is tidiness, not access: an item asked for by id answers as it is.
+- The person's own state: `field::STATE` `state` with `EQ`, `NE`, `IN` and a word of `query::state` (`going`: a
+  position or a unit past the start; `played`; `favourite`; `rated`) matches the items `person`'s state says so of,
+  inside the query's one statement; with no `person` it matches none; another word or operator is `Error::Invalid`.
+  `Store::query_sorted` with `query::sort::PLAYED` answers the matching items `person` played latest first, then the
+  rest by id (`sort::ID`, what `query` does): what a person is going on with is `state:going` sorted so, however far
+  down the catalog it is.
 - Text form: `facet:value`, `facet:op:value` (`under`, `within`, `during`, `in`, `text`, `exists`), `facet>=value`
   and the other comparisons, `-term` for `not`, a bare word for `* text word`, double quotes around spaces. An
   unterminated quote or a term with no facet is `Error::Invalid`.
