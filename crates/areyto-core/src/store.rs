@@ -181,7 +181,8 @@ pub trait Store: Send {
 
     /// What [`query`](Store::query) answers, its ids in the order `sort` names ([`crate::query::sort`]): by id, or
     /// what the query's person played latest first. An unknown order is [`Error::Invalid`](crate::Error::Invalid).
-    fn query_sorted(&self, query: &Query, sort: &str) -> Result<QueryResult>;
+    /// Without `counts` the facet counts, the dearest part of a large result, are not worked out and come empty.
+    fn query_sorted(&self, query: &Query, sort: &str, counts: bool) -> Result<QueryResult>;
 
     /// The item `id`, in view or not.
     fn item(&self, id: &str) -> Result<Option<Item>>;

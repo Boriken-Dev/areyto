@@ -51,7 +51,7 @@ fn catalog() -> DbStore {
 fn going_answers_what_the_person_began_wherever_it_is_latest_first() {
     let s = catalog();
     let mine = s
-        .query_sorted(&going(Some(PERSON)), sort::PLAYED)
+        .query_sorted(&going(Some(PERSON)), sort::PLAYED, false)
         .expect("a query");
     assert_eq!(mine.ids, ["i290", "i150", "i007"]);
     let by_id = s.query(&going(Some(PERSON))).expect("a query");
@@ -77,7 +77,7 @@ fn the_text_form_names_it_and_other_words() {
     wrong.person = Some(PERSON.to_string());
     assert!(matches!(s.query(&wrong), Err(Error::Invalid(_))));
     assert!(matches!(
-        s.query_sorted(&q, "newest"),
+        s.query_sorted(&q, "newest", false),
         Err(Error::Invalid(_))
     ));
 }
@@ -87,7 +87,7 @@ fn what_the_person_hid_stays_out_of_what_they_go_on_with() {
     let mut s = catalog();
     s.set_hidden(PERSON, "i150", true).expect("hidden");
     let mine = s
-        .query_sorted(&going(Some(PERSON)), sort::PLAYED)
+        .query_sorted(&going(Some(PERSON)), sort::PLAYED, false)
         .expect("a query");
     assert_eq!(mine.ids, ["i290", "i007"]);
 }
@@ -96,7 +96,7 @@ fn what_the_person_hid_stays_out_of_what_they_go_on_with() {
 fn played_first_puts_the_rest_after_by_id() {
     let s = catalog();
     let all = s
-        .query_sorted(&Query::seen_by(Some(PERSON)), sort::PLAYED)
+        .query_sorted(&Query::seen_by(Some(PERSON)), sort::PLAYED, false)
         .expect("a query");
     assert_eq!(all.ids.len(), 300);
     assert_eq!(all.ids[..5], ["i151", "i290", "i150", "i007", "i000"]);

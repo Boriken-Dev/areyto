@@ -23,9 +23,17 @@ class HidingApi extends FakeApi {
     int offset = 0,
     int limit = 100,
     String sort = '',
+    bool counts = false,
     Future<void>? cancel,
   }) async {
-    final page = await super.items(query: query, offset: offset, limit: limit, sort: sort, cancel: cancel);
+    final page = await super.items(
+      query: query,
+      offset: offset,
+      limit: limit,
+      sort: sort,
+      counts: counts,
+      cancel: cancel,
+    );
     if (query.contains(showHiddenTerm)) return page;
     final shown = page.items.where((i) => !i.outOfSight).toList();
     return ItemsPage(total: shown.length, items: shown, counts: page.counts, views: page.views);

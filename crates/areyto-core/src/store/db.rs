@@ -1146,6 +1146,47 @@ fn write_values_in(
 }
 
 impl DbStore {
+    /// The items `query` matches, by id, and the views they fill; their facet counts when `counted`.
+    fn answer(&self, query: &Query, counted: bool) -> Result<QueryResult> {
+        let t = &self.tables;
+        let ids = self.compiled(query)?;
+        let answered = || Filter::in_query("item", ids.clone());
+        self.records.read(|tx| {
+            let found: Vec<(String,)> = tx.select(&ids.clone().order(Order::asc("id")))?;
+            let col = Expr::column;
+            let counts: Vec<(String, String, i64)> = if counted {
+                tx.select(
+                    &records::Query::table(&t.facet_values)
+                        .filter(t.effective().and(answered()))
+                        .select([
+                            col(column::FACET),
+                            col("text"),
+                            Expr::count_distinct(col("item")),
+                        ])
+                        .group_by(&[column::FACET, "text"])
+                        .order(Order::asc(column::FACET).then_asc("text")),
+                )?
+            } else {
+                Vec::new()
+            };
+            let places = tx.exists(&records::Query::table(&t.places).filter(answered()))?;
+            let times = tx.exists(&records::Query::table(&t.times).filter(answered()))?;
+            let relations = tx.exists(&records::Query::table(&t.relations).filter(answered()))?;
+            Ok(QueryResult {
+                ids: found.into_iter().map(|(id,)| id).collect(),
+                counts: counts
+                    .into_iter()
+                    .map(|(facet, value, count)| FacetCount {
+                        facet,
+                        value,
+                        count: count.unsigned_abs(),
+                    })
+                    .collect(),
+                views: views::applicable(places, times, relations),
+            })
+        })
+    }
+
     /// `q` as one set operation of item ids ([`compile`]), having asked whether anything is out of its person's view.
     fn compiled(&self, q: &Query) -> Result<records::Query> {
         let t = &self.tables;
@@ -1220,8 +1261,8 @@ impl Store for DbStore {
         })
     }
 
-    fn query_sorted(&self, query: &Query, sort: &str) -> Result<QueryResult> {
-        let mut result = self.query(query)?;
+    fn query_sorted(&self, query: &Query, sort: &str, counts: bool) -> Result<QueryResult> {
+        let mut result = self.answer(query, counts)?;
         match sort {
             query::sort::ID => {}
             query::sort::PLAYED => {
@@ -1531,39 +1572,7 @@ impl Store for DbStore {
     }
 
     fn query(&self, query: &Query) -> Result<QueryResult> {
-        let t = &self.tables;
-        let ids = self.compiled(query)?;
-        let answered = || Filter::in_query("item", ids.clone());
-        self.records.read(|tx| {
-            let found: Vec<(String,)> = tx.select(&ids.clone().order(Order::asc("id")))?;
-            let col = Expr::column;
-            let counts: Vec<(String, String, i64)> = tx.select(
-                &records::Query::table(&t.facet_values)
-                    .filter(t.effective().and(answered()))
-                    .select([
-                        col(column::FACET),
-                        col("text"),
-                        Expr::count_distinct(col("item")),
-                    ])
-                    .group_by(&[column::FACET, "text"])
-                    .order(Order::asc(column::FACET).then_asc("text")),
-            )?;
-            let places = tx.exists(&records::Query::table(&t.places).filter(answered()))?;
-            let times = tx.exists(&records::Query::table(&t.times).filter(answered()))?;
-            let relations = tx.exists(&records::Query::table(&t.relations).filter(answered()))?;
-            Ok(QueryResult {
-                ids: found.into_iter().map(|(id,)| id).collect(),
-                counts: counts
-                    .into_iter()
-                    .map(|(facet, value, count)| FacetCount {
-                        facet,
-                        value,
-                        count: count.unsigned_abs(),
-                    })
-                    .collect(),
-                views: views::applicable(places, times, relations),
-            })
-        })
+        self.answer(query, true)
     }
 
     fn clusters(&self, query: &Query, zoom: u8) -> Result<Vec<Cluster>> {

@@ -13,7 +13,7 @@ use support::Lab;
 fn a_capture_answers_by_kind_and_protocol_with_facet_counts() {
     let lab = Lab::with("protocol", &[("one.pcap", &support::capture(true))]);
     let answer = lab.get(&format!(
-        "/api/v1/items?q={}",
+        "/api/v1/items?counts=true&q={}",
         support::escape("kind:capture protocol:under:eth/ipv4/tcp")
     ));
     assert_eq!(answer.status, 200, "{}", answer.text());

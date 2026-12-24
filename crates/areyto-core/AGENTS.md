@@ -38,7 +38,8 @@ pub trait Store: Send {
     fn reject(&mut self, item: &str, facet: &str, value: &str, source: &str) -> Result<()>;
     fn values(&self, item: &str) -> Result<Vec<FacetValue>>;
     fn query(&self, query: &Query) -> Result<QueryResult>;
-    fn query_sorted(&self, query: &Query, sort: &str) -> Result<QueryResult>;   // query::sort; another: Invalid
+    fn query_sorted(&self, query: &Query, sort: &str, counts: bool) -> Result<QueryResult>;   // query::sort; another:
+                                                             // Invalid; without `counts` they come empty, unread
     fn items(&self, ids: &[String]) -> Result<Vec<Item>>;                       // those there, in `ids`' order
     fn values_of(&self, ids: &[String]) -> Result<BTreeMap<String, Vec<FacetValue>>>;   // one read for a page
     fn clusters(&self, query: &Query, zoom: u8) -> Result<Vec<Cluster>>;

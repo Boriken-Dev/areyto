@@ -178,7 +178,7 @@ fn an_item_hidden_for_everyone_is_out_of_every_gathering_route_but_opens_by_its_
     );
     assert_eq!(answered["item"]["out_of_view"], "hidden");
 
-    let list = lab.get("/api/v1/items").json();
+    let list = lab.get("/api/v1/items?counts=true").json();
     assert_eq!(list["total"], 2, "{list}");
     let ids: Vec<&str> = list["items"]
         .as_array()
@@ -188,6 +188,7 @@ fn an_item_hidden_for_everyone_is_out_of_every_gathering_route_but_opens_by_its_
         .collect();
     assert_eq!(ids, [a.as_str(), part.as_str()]);
     let counts = list["counts"].as_array().expect("counts");
+    assert!(!counts.is_empty(), "{list}");
     assert!(counts.iter().all(|c| c["value"] != "label-b"), "{counts:?}");
     assert_eq!(
         items(&lab, "visibility:hidden", &lab.admin),

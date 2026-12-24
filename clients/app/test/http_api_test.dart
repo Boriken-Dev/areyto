@@ -45,11 +45,11 @@ void main() {
       }),
     );
 
-    final page = await api.items(query: 'year:1999', limit: 50);
+    final page = await api.items(query: 'year:1999', limit: 50, counts: true);
 
     expect(seen.method, 'GET');
     expect(seen.url.path, '/api/v1/items');
-    expect(seen.url.queryParameters, {'q': 'year:1999', 'offset': '0', 'limit': '50'});
+    expect(seen.url.queryParameters, {'q': 'year:1999', 'offset': '0', 'limit': '50', 'counts': 'true'});
     expect(seen.headers['Accept'], wireMediaType);
     expect(seen.headers['Authorization'], 'Bearer ck_test');
     expect(page.total, 1);

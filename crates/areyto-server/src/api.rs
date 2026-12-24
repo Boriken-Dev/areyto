@@ -800,8 +800,8 @@ async fn task(State(node): State<Shared>, person: Person, Path(id): Path<String>
 }
 
 /// `q` (the text query), `offset`, `limit`, `sort` (`areyto_core::query::sort`: `id`, the default, or `played`,
-/// the asking person's latest played first) and `full` (each item whole, as its own page has it, not as a list
-/// shows it: [`listed`]).
+/// the asking person's latest played first), `full` (each item whole, as its own page has it, not as a list
+/// shows it: [`listed`]) and `counts` (the facet values to filter by, with how many items have each: [`offered`]).
 #[derive(Debug, Default, serde::Deserialize)]
 struct Page {
     q: Option<String>,
@@ -810,6 +810,36 @@ struct Page {
     sort: Option<String>,
     #[serde(default)]
     full: bool,
+    #[serde(default)]
+    counts: bool,
+}
+
+/// The most values of one facet an answer offers to filter by: its commonest.
+const MOST_VALUES: usize = 200;
+
+/// The longest value offered to filter by, in characters: a longer one is a text to read, not to pick.
+const LONGEST_VALUE: usize = 120;
+
+/// Of a result's facet counts, those worth offering as filters, by facet and the commonest first: a title or a
+/// summary has a value for nearly every item, which would outweigh the page itself many times over.
+fn offered(mut counts: Vec<FacetCount>) -> Vec<FacetCount> {
+    counts.retain(|c| c.value.chars().count() <= LONGEST_VALUE);
+    counts.sort_by(|a, b| {
+        a.facet
+            .cmp(&b.facet)
+            .then(b.count.cmp(&a.count))
+            .then_with(|| a.value.cmp(&b.value))
+    });
+    let (mut facet, mut taken) = (String::new(), 0);
+    counts.retain(|c| {
+        if c.facet != facet {
+            facet.clone_from(&c.facet);
+            taken = 0;
+        }
+        taken += 1;
+        taken <= MOST_VALUES
+    });
+    counts
 }
 
 /// `item` as a list shows it, unless `full`: without its chapters (`shape.toc`) and its stream's tracks, which no
@@ -832,7 +862,8 @@ fn parsed(q: Option<&str>, person: &Person) -> Result<Query, ApiError> {
     Ok(query)
 }
 
-/// `GET /api/v1/items`: how many items the query matches, a page of them, their facet counts and views.
+/// `GET /api/v1/items`: how many items the query matches, a page of them, the views they fill and, asked with
+/// `counts=true`, the facet values to filter them by.
 #[derive(Debug, ToValue)]
 #[map(crate = ::areyto_api::guatiao)]
 struct Items {
@@ -883,7 +914,7 @@ async fn items(
         let built = node.built();
         let store = node.store();
         let sort = page.sort.as_deref().unwrap_or(areyto_core::query::sort::ID);
-        let result = store.query_sorted(&query, sort)?;
+        let result = store.query_sorted(&query, sort, page.counts)?;
         let offset = page.offset.unwrap_or(0);
         let limit = page.limit.unwrap_or(PAGE).min(PAGE);
         let person_key = personal::person_key(&person);
@@ -935,7 +966,7 @@ async fn items(
         Ok(answer(Items {
             total: result.ids.len(),
             items,
-            counts: result.counts,
+            counts: offered(result.counts),
             views: result.views,
         }))
     })

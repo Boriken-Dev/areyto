@@ -362,7 +362,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - **Breaking (API):** a list says what a list shows. Items in `GET /api/v1/items` and in an item's `parts` leave out
   their chapters (`shape.toc`) and their stream's tracks unless asked with `full=true`; `GET /api/v1/items/{ref}`
   has all of it. An item's `source` (where its bytes lie) is answered only to those with `edit_metadata` or `manage`.
-  An item's pictures are kept by browsers a day (`max-age=86400`, was an hour), checked again by their `ETag`.
+  A page's facet counts come only when asked with `counts=true`, the 200 commonest values of each facet and none over
+  120 characters: every title and summary used to go with every page. An item's pictures are kept by browsers a day (`max-age=86400`, was an hour), checked again by their `ETag`.
 - **Breaking:** `Store::collection_items` and `Store::duplicates` take the `Query` whose view they answer, `Item` has
   `visibility` and `out_of_view`, and `Query` has `person`. The catalog's records are version 12 (a version 11 catalog
   is upgraded as it opens, every item shown).

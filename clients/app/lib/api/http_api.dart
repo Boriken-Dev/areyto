@@ -131,12 +131,18 @@ class HttpAreytoApi implements AreytoApi {
     int offset = 0,
     int limit = 100,
     String sort = '',
+    bool counts = false,
     Future<void>? cancel,
   }) async => ItemsPage.of(
     await _send(
       'GET',
       '/api/v1/items',
-      query: _q(query, {'offset': '$offset', 'limit': '$limit', if (sort.isNotEmpty) 'sort': sort}),
+      query: _q(query, {
+        'offset': '$offset',
+        'limit': '$limit',
+        if (sort.isNotEmpty) 'sort': sort,
+        if (counts) 'counts': 'true',
+      }),
       cancel: cancel,
     ),
   );

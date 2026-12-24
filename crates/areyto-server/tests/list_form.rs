@@ -4,8 +4,9 @@
 
 mod support;
 
-use areyto_api::facets::Selector;
-use areyto_api::guatiao::Timestamp;
+use areyto_api::facets::{FacetValue, Selector};
+use areyto_api::guatiao::{Timestamp, Value};
+use areyto_api::kinds::enricher::Enrichment;
 use areyto_api::shape::{self, Shape, StreamShape, TocEntry, Track};
 use areyto_core::state::UserState;
 use areyto_core::{Item, Store as _};
@@ -126,4 +127,61 @@ fn going_on_is_a_query_of_the_persons_state_latest_first() {
     let going = lab.get("/api/v1/items?q=state:going&sort=played").json();
     assert_eq!(going["total"], 2, "{going}");
     assert_eq!(lab.get("/api/v1/items?sort=newest").status, 400);
+}
+
+/// The values a page offers to filter by come when asked for, the commonest of each facet and none that is a text to
+/// read: a catalog of titles and summaries would otherwise send every one of them with every page.
+#[test]
+fn filter_values_come_when_asked_the_commonest_first_and_no_long_texts() {
+    let lab = Lab::empty("list-counts");
+    let long = "A film about a long journey. ".repeat(20);
+    {
+        let mut store = lab.node.store();
+        for n in 0..260 {
+            let id = format!("f{n:03}");
+            store.put_item(&film(&id)).expect("an item");
+            let value = |facet: &str, value: &str| FacetValue {
+                facet: facet.to_string(),
+                value: Value::from(value),
+                ..FacetValue::default()
+            };
+            store
+                .write_layer(
+                    &id,
+                    "enricher:test",
+                    &Enrichment {
+                        facets: vec![
+                            value("genre", if n % 3 == 0 { "drama" } else { "comedy" }),
+                            value("name", &format!("Film {n:03}")),
+                            value("about", &format!("{long}{n}")),
+                        ],
+                        ..Enrichment::default()
+                    },
+                )
+                .expect("a layer");
+        }
+    }
+    let plain = lab.get("/api/v1/items?limit=1").json();
+    assert_eq!(plain["counts"], serde_json::json!([]), "{plain}");
+    let asked = lab.get("/api/v1/items?limit=1&counts=true").json();
+    let of = |facet: &str| -> Vec<(String, u64)> {
+        asked["counts"]
+            .as_array()
+            .expect("counts")
+            .iter()
+            .filter(|c| c["facet"] == facet)
+            .map(|c| {
+                (
+                    c["value"].as_str().expect("a value").to_string(),
+                    c["count"].as_u64().expect("a count"),
+                )
+            })
+            .collect()
+    };
+    assert_eq!(
+        of("genre"),
+        [("comedy".to_string(), 173), ("drama".to_string(), 87)]
+    );
+    assert_eq!(of("name").len(), 200, "the most values of a facet");
+    assert!(of("about").is_empty(), "a text is not a filter");
 }

@@ -19,8 +19,15 @@ abstract interface class AreytoApi {
   /// A page of the items [query] (the text form) matches, with the result's facet counts and the views it fills, as
   /// a list shows them (no chapters, no tracks: [item] has those). [sort] is the node's order: `played` puts what the
   /// person played latest first, empty is by id. When [cancel] completes first the request is dropped where the
-  /// client can, and the call throws.
-  Future<ItemsPage> items({String query = '', int offset = 0, int limit = 100, String sort = '', Future<void>? cancel});
+  /// client can, and the call throws. The facet values to filter by come only with [counts].
+  Future<ItemsPage> items({
+    String query = '',
+    int offset = 0,
+    int limit = 100,
+    String sort = '',
+    bool counts = false,
+    Future<void>? cancel,
+  });
 
   /// One item with its facet values and parts.
   Future<ItemDetail> item(String ref);

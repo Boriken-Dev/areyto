@@ -25,10 +25,11 @@ class SlowApi extends FakeApi {
     int offset = 0,
     int limit = 100,
     String sort = '',
+    bool counts = false,
     Future<void>? cancel,
   }) async {
     await gate.future;
-    return super.items(query: query, offset: offset, limit: limit, sort: sort, cancel: cancel);
+    return super.items(query: query, offset: offset, limit: limit, sort: sort, counts: counts, cancel: cancel);
   }
 }
 
@@ -173,6 +174,7 @@ class RowsApi extends FakeApi {
     int offset = 0,
     int limit = 100,
     String sort = '',
+    bool counts = false,
     Future<void>? cancel,
   }) async {
     queries.add(query);
@@ -181,7 +183,7 @@ class RowsApi extends FakeApi {
       if (query.contains(key)) await value.future;
     }
     if (refused.any(query.contains)) throw const ApiRefusal(502, 'the node failed');
-    return super.items(query: query, offset: offset, limit: limit, sort: sort, cancel: cancel);
+    return super.items(query: query, offset: offset, limit: limit, sort: sort, counts: counts, cancel: cancel);
   }
 }
 

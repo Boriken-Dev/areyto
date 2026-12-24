@@ -97,6 +97,7 @@ class FakeApi implements AreytoApi {
     int offset = 0,
     int limit = 100,
     String sort = '',
+    bool counts = false,
     Future<void>? cancel,
   }) async {
     asked.add(sort.isEmpty ? 'items $query' : 'items $query sort:$sort');
@@ -119,7 +120,8 @@ class FakeApi implements AreytoApi {
       items: [
         for (final i in list.sublist(offset.clamp(0, end), end)) i.listed(values: values[i.ref], state: states[i.ref]),
       ],
-      counts: counts,
+      // As the node does: only when asked.
+      counts: counts ? this.counts : const [],
       views: views,
     );
   }

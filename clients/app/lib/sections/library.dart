@@ -178,7 +178,7 @@ class _LibrarySectionState extends State<LibrarySection> with ShownAgain {
   Future<void> _load({bool keep = false}) async {
     try {
       final catalog = _catalog ?? await (widget.types ?? describedTypes(widget.api));
-      final page = await widget.api.items(query: _query, cancel: _gone.future);
+      final page = await widget.api.items(query: _query, counts: true, cancel: _gone.future);
       if (!mounted) return;
       setState(() {
         _catalog = catalog;
