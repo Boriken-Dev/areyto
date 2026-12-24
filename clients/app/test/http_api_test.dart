@@ -451,4 +451,62 @@ void main() {
       'http://node.test:8650/base/api/v1/items/bGli/artwork/poster?edge=256',
     );
   });
+
+  test('a page signed in by the browser\'s cookie sends no bearer, and the browser its cookie', () async {
+    final seen = <http.Request>[];
+    final api = HttpAreytoApi(
+      base: Uri.parse('http://node.test/base'),
+      token: null,
+      client: MockClient((request) async {
+        seen.add(request);
+        return request.url.path.endsWith('/account')
+            ? wire({
+                'name': 'ana',
+                'rights': ['view'],
+                'by': 'password',
+                'seconds': 41000,
+              })
+            : http.Response('', 204);
+      }),
+    );
+    expect(api.headers, isEmpty, reason: 'pictures and players carry nothing either');
+    final account = await api.account();
+    expect(seen.last.method, 'GET');
+    expect(seen.last.url.path, '/base/api/v1/account');
+    expect(seen.last.headers.containsKey('Authorization'), isFalse);
+    expect((account.name, account.by, account.seconds, account.signedIn), ('ana', 'password', 41000, true));
+
+    await api.signOut();
+    expect((seen.last.method, seen.last.url.path), ('DELETE', '/base/api/v1/sign-in'));
+    await api.signOut(everywhere: true);
+    expect((seen.last.method, seen.last.url.path), ('POST', '/base/api/v1/sign-out'));
+    expect(seen.last.url.queryParameters, {'everywhere': 'true'});
+  });
+
+  test('a key is no sign-in: the account route says so and gives no seconds', () {
+    final key = AccountInfo.of({
+      'name': 'admin',
+      'rights': ['manage'],
+      'by': 'key',
+      'seconds': null,
+    });
+    expect((key.signedIn, key.seconds), (false, null));
+  });
+
+  test('a sign-in for the browser\'s cookie asks for it, and posts the same body', () async {
+    late http.Request seen;
+    await signInWithPassword(
+      Uri.parse('http://node.test'),
+      'ana',
+      'secret',
+      cookie: true,
+      client: MockClient((request) async {
+        seen = request;
+        return wire({'token': 'tok', 'seconds': 60, 'name': 'ana', 'rights': <String>[]});
+      }),
+    );
+    expect(seen.url.path, '/api/v1/sign-in');
+    expect(seen.url.queryParameters, {'cookie': 'true'});
+    expect(wireToDart(seen.bodyBytes), {'name': 'ana', 'password': 'secret'});
+  });
 }

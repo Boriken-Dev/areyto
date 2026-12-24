@@ -133,9 +133,13 @@ class FakeApi implements AreytoApi {
   /// What each item's file is made of, by ref, as the node answers it.
   final Map<String, Object?> mediaAnswers = {};
 
+  /// Refs the node answers 404 for: gone, or out of the person's view.
+  final Set<String> gone = {};
+
   @override
   Future<ItemDetail> item(String ref) async {
     asked.add('item $ref');
+    if (gone.contains(ref)) throw ApiRefusal(404, 'item $ref', code: 'not_found');
     return ItemDetail(
       item: itemList.firstWhere((i) => i.ref == ref, orElse: () => fakeItem(ref, 'even')),
       values: values[ref] ?? const [],

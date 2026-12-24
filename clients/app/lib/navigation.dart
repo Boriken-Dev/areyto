@@ -12,7 +12,8 @@ class PageEntry {
   PageEntry(this.route, {this.item, this.among = const [], this.chapters = const [], this.pushed = false})
     : key = UniqueKey();
 
-  final AppRoute route;
+  /// Its address; a change of what it shows (a list's filters, the search's text) changes it in place.
+  AppRoute route;
   Item? item;
   final List<Item> among;
   final List<Chapter> chapters;
@@ -131,16 +132,14 @@ class AppRouterDelegate extends RouterDelegate<AppRoute>
   /// none, so typing or ticking makes no history of its own.
   void replaceSection(SectionRoute section) {
     if (section == this.section) return;
-    final first = PageEntry(section);
-    _set([first, ..._stack.skip(1)]);
+    _stack.first.route = section;
     _neglected();
   }
 
   /// The search's text changed: its address follows in the entry shown.
   void replaceTop(AppRoute route) {
     if (route == top.route) return;
-    final old = top;
-    _set([..._stack.take(_stack.length - 1), PageEntry(route, pushed: old.pushed)]);
+    top.route = route;
     _neglected();
   }
 

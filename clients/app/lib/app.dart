@@ -381,8 +381,11 @@ class _CatalogHomeState extends State<CatalogHome> {
   }
 
   Future<void> _askEverywhere() async {
+    // This widget is above its own navigator: the dialog goes over the page shown.
+    final shown = _pages.navigatorKey.currentContext;
+    if (shown == null) return;
     final sure = await showDialog<bool>(
-      context: context,
+      context: shown,
       builder: (dialog) => AlertDialog(
         title: Text(strings.signOutEverywhere),
         content: Text(strings.signOutEverywhereAsk),

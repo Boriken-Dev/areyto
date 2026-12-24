@@ -143,8 +143,11 @@ final class SectionRoute extends AppRoute {
       final s when s.startsWith('library:') => ['library', s.substring('library:'.length)],
       final s => ['library', s],
     };
-    final query = list.query;
-    return Uri(pathSegments: ['', ...path], queryParameters: query.isEmpty ? null : query);
+    final query = list.query.isEmpty ? null : list.query;
+    // The home is `/`, which no list of segments writes.
+    return path.isEmpty
+        ? Uri(path: '/', queryParameters: query)
+        : Uri(pathSegments: ['', ...path], queryParameters: query);
   }
 
   @override
