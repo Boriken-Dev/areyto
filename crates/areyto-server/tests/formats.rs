@@ -27,7 +27,8 @@ fn value_of(answer: &Answer) -> Value {
     }
 }
 
-/// `path` asked for in each format: each answers it, says so with `Vary`, and holds the same value.
+/// `path` asked for in each format: each answers it, says with `Vary` that it hangs on `Accept` and `Accept-Encoding`,
+/// and holds the same value.
 fn same_in_every_format(lab: &Lab, path: &str, status: u16) -> Value {
     let values: Vec<Value> = [JSON, WIRE, YAML]
         .iter()
@@ -40,7 +41,11 @@ fn same_in_every_format(lab: &Lab, path: &str, status: u16) -> Value {
                 answer.text()
             );
             assert_eq!(answer.header("content-type"), Some(*format), "{path}");
-            assert_eq!(answer.header("vary"), Some("Accept"), "{path}");
+            assert_eq!(
+                answer.header("vary"),
+                Some("Accept, Accept-Encoding"),
+                "{path}"
+            );
             value_of(&answer)
         })
         .collect();
