@@ -130,6 +130,8 @@ void main() {
 
     expect(tiles.asked, greaterThan(0));
     expect(find.byKey(const ValueKey('map:line')), findsNothing, reason: 'the tiles answered');
+    // Nothing beyond the view is asked for.
+    expect(tester.widget<TileLayer>(find.byType(TileLayer)).panBuffer, 0);
     final dimmed = find.descendant(of: find.byType(TileLayer), matching: find.byType(ColorFiltered));
     expect(dimmed, findsWidgets);
     final cluster = find.byKey(const ValueKey('cluster:1:2'));

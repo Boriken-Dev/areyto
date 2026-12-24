@@ -201,6 +201,8 @@ class _MapViewState extends State<MapView> {
             tileBuilder: _tile,
             errorTileCallback: _tileFailed,
             evictErrorTileStrategy: EvictErrorTileStrategy.notVisibleRespectMargin,
+            // Only the tiles in view: a tile service asks that nothing be fetched ahead.
+            panBuffer: 0,
             reset: _askAgain.stream,
           ),
         if (answer != null && answer.lines.isNotEmpty)
