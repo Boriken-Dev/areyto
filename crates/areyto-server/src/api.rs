@@ -887,7 +887,13 @@ async fn items(
         let offset = page.offset.unwrap_or(0);
         let limit = page.limit.unwrap_or(PAGE).min(PAGE);
         let person_key = personal::person_key(&person);
-        let ids: Vec<String> = result.ids.iter().skip(offset).take(limit).cloned().collect();
+        let ids: Vec<String> = result
+            .ids
+            .iter()
+            .skip(offset)
+            .take(limit)
+            .cloned()
+            .collect();
         let found = store.items(&ids)?;
         let any_columns = found.iter().any(|item| {
             columns
@@ -986,7 +992,8 @@ fn detail(node: &Node, id: &str, person: &Person) -> Result<ItemAnswer, ApiError
             None => Vec::new(),
         };
         // The type's own rows, which `ordered` leaves out: a picture's size is there.
-        let own_layer = areyto_api::names::source::of(areyto_api::names::source::TYPE, &item.content_type);
+        let own_layer =
+            areyto_api::names::source::of(areyto_api::names::source::TYPE, &item.content_type);
         let own = store
             .records(id)?
             .into_iter()

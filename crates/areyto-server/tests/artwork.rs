@@ -250,9 +250,15 @@ fn a_format_its_type_draws_no_cover_of_lists_no_thumb() {
     };
     {
         let mut store = lab.node.store();
-        store.put_item(&comic("zipped", formats::CBZ)).expect("an item");
-        store.put_item(&comic("rarred", formats::CBR)).expect("an item");
-        store.put_item(&comic("printed", formats::PDF)).expect("an item");
+        store
+            .put_item(&comic("zipped", formats::CBZ))
+            .expect("an item");
+        store
+            .put_item(&comic("rarred", formats::CBR))
+            .expect("an item");
+        store
+            .put_item(&comic("printed", formats::PDF))
+            .expect("an item");
     }
     let listed = lab.get("/api/v1/items?q=type:books&full=true").json();
     let art = |id: &str| {

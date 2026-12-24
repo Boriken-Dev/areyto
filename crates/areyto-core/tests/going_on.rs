@@ -105,8 +105,12 @@ fn played_first_puts_the_rest_after_by_id() {
 #[test]
 fn batched_reads_answer_as_reads_one_by_one() {
     let mut s = catalog();
-    s.write_layer("i007", ENRICHER, &facets(vec![text("genre", "a"), number("year", 2001)]))
-        .expect("a layer");
+    s.write_layer(
+        "i007",
+        ENRICHER,
+        &facets(vec![text("genre", "a"), number("year", 2001)]),
+    )
+    .expect("a layer");
     let ids: Vec<String> = ["i290", "nothing", "i007"].map(String::from).to_vec();
     let items = s.items(&ids).expect("items");
     assert_eq!(

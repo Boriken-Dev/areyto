@@ -58,16 +58,28 @@ fn a_list_leaves_out_chapters_and_tracks_and_a_page_has_them() {
         let toc = &item["shape"]["toc"];
         assert!(toc.is_null() || toc == &serde_json::json!([]), "{item}");
         let tracks = &item["shape"]["stream"]["tracks"];
-        assert!(tracks.is_null() || tracks == &serde_json::json!([]), "{item}");
+        assert!(
+            tracks.is_null() || tracks == &serde_json::json!([]),
+            "{item}"
+        );
         assert_eq!(item["shape"]["stream"]["duration_ms"], 7_200_000, "{item}");
     }
     let whole = lab.get("/api/v1/items?full=true").json();
     assert_eq!(whole["items"][0]["shape"]["toc"][0]["label"], "Opening");
-    assert_eq!(whole["items"][0]["shape"]["stream"]["tracks"][0]["codec"], "h264");
+    assert_eq!(
+        whole["items"][0]["shape"]["stream"]["tracks"][0]["codec"],
+        "h264"
+    );
     let reference = support::item_ref("f1");
     let page = lab.get(&format!("/api/v1/items/{reference}")).json();
-    assert_eq!(page["item"]["shape"]["toc"][0]["label"], "Opening", "{page}");
-    assert_eq!(page["item"]["shape"]["stream"]["tracks"][0]["codec"], "h264");
+    assert_eq!(
+        page["item"]["shape"]["toc"][0]["label"], "Opening",
+        "{page}"
+    );
+    assert_eq!(
+        page["item"]["shape"]["stream"]["tracks"][0]["codec"],
+        "h264"
+    );
     assert_eq!(page["chapters"][0]["title"], "Opening");
 }
 
@@ -92,7 +104,9 @@ fn going_on_is_a_query_of_the_persons_state_latest_first() {
                 .expect("a state");
         }
     }
-    let going = lab.get("/api/v1/items?q=state:going&sort=played&limit=24").json();
+    let going = lab
+        .get("/api/v1/items?q=state:going&sort=played&limit=24")
+        .json();
     let ids: Vec<&str> = going["items"]
         .as_array()
         .expect("items")

@@ -123,18 +123,16 @@ pub fn picture(providers: &Providers, item: &Item, named: &Named) -> Result<Imag
 pub fn thumbnails(providers: &Providers, item: &Item) -> bool {
     item.source.is_some()
         && item.part_of.is_none()
-        && providers
-            .content_type(&item.content_type)
-            .is_some_and(|t| {
-                let info = &t.info;
-                info.thumbnails
-                    && (info.thumbnail_formats.is_empty()
-                        || item.format.as_deref().is_some_and(|own| {
-                            info.thumbnail_formats
-                                .iter()
-                                .any(|f| areyto_api::formats::matches(f, own))
-                        }))
-            })
+        && providers.content_type(&item.content_type).is_some_and(|t| {
+            let info = &t.info;
+            info.thumbnails
+                && (info.thumbnail_formats.is_empty()
+                    || item.format.as_deref().is_some_and(|own| {
+                        info.thumbnail_formats
+                            .iter()
+                            .any(|f| areyto_api::formats::matches(f, own))
+                    }))
+        })
 }
 
 /// `item`'s thumbnail, no larger than `edge` on its longer side, made by its content type from its bytes.

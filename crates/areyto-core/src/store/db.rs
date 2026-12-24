@@ -1182,15 +1182,17 @@ impl Store for DbStore {
     fn values_of(&self, ids: &[String]) -> Result<BTreeMap<String, Vec<FacetValue>>> {
         let t = &self.tables;
         let found = self.records.read(|tx| {
-            Ok::<_, Error>(rows(tx.find(
-                &t.facet_values,
-                &Filter::in_list("item", ids.iter().map(String::as_str)).and(t.effective()),
-                &Order::asc("item")
-                    .then_asc(column::FACET)
-                    .then_asc("text")
-                    .then_asc(column::VALUE_SOURCE),
-                usize::MAX,
-            )?))
+            Ok::<_, Error>(rows(
+                tx.find(
+                    &t.facet_values,
+                    &Filter::in_list("item", ids.iter().map(String::as_str)).and(t.effective()),
+                    &Order::asc("item")
+                        .then_asc(column::FACET)
+                        .then_asc("text")
+                        .then_asc(column::VALUE_SOURCE),
+                    usize::MAX,
+                )?,
+            ))
         })?;
         let mut by_item: BTreeMap<String, Vec<FacetValue>> = BTreeMap::new();
         for row in found {
@@ -1202,13 +1204,15 @@ impl Store for DbStore {
     fn user_states(&self, person: &str, ids: &[String]) -> Result<BTreeMap<String, UserState>> {
         let t = &self.tables;
         self.records.read(|tx| {
-            Ok(rows(tx.find(
-                &t.user_state,
-                &Filter::eq("person", person)
-                    .and(Filter::in_list("item", ids.iter().map(String::as_str))),
-                &Order::by_key(),
-                usize::MAX,
-            )?)
+            Ok(rows(
+                tx.find(
+                    &t.user_state,
+                    &Filter::eq("person", person)
+                        .and(Filter::in_list("item", ids.iter().map(String::as_str))),
+                    &Order::by_key(),
+                    usize::MAX,
+                )?,
+            )
             .into_iter()
             .map(|state| (state.item.clone(), state))
             .collect())
@@ -1243,11 +1247,8 @@ impl Store for DbStore {
                     .iter()
                     .filter(|id| !first.contains(id.as_str()))
                     .cloned();
-                let ordered: Vec<String> = played
-                    .iter()
-                    .map(|(id,)| id.clone())
-                    .chain(rest)
-                    .collect();
+                let ordered: Vec<String> =
+                    played.iter().map(|(id,)| id.clone()).chain(rest).collect();
                 result.ids = ordered;
             }
             other => {

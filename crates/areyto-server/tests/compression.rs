@@ -49,7 +49,10 @@ fn a_page_is_gzip_when_the_client_takes_it_and_the_same_model() {
     for (accept, media) in [
         ("application/json", "application/json"),
         ("application/yaml", "application/yaml"),
-        ("application/vnd.guatiao.wire", "application/vnd.guatiao.wire"),
+        (
+            "application/vnd.guatiao.wire",
+            "application/vnd.guatiao.wire",
+        ),
     ] {
         let flat = lab.get_as("/api/v1/items", Some(&key), &[("Accept", accept)]);
         let packed = lab.get_as(
@@ -83,7 +86,11 @@ fn bytes_are_never_compressed() {
     assert_eq!(whole.status, 200);
     assert_eq!(whole.header("content-encoding"), None);
     assert_eq!(whole.body, support::capture(true));
-    let ranged = lab.get_as(&path, None, &[("Accept-Encoding", "gzip"), ("Range", "bytes=0-99")]);
+    let ranged = lab.get_as(
+        &path,
+        None,
+        &[("Accept-Encoding", "gzip"), ("Range", "bytes=0-99")],
+    );
     assert_eq!(ranged.status, 206);
     assert_eq!(ranged.header("content-encoding"), None);
     assert_eq!(ranged.body.len(), 100);

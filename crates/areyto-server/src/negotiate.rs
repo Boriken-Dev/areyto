@@ -249,7 +249,10 @@ pub async fn render(request: Request, next: Next) -> Response {
         header::CONTENT_TYPE,
         HeaderValue::from_static(format.media_type()),
     );
-    headers.append(header::VARY, HeaderValue::from_static("Accept, Accept-Encoding"));
+    headers.append(
+        header::VARY,
+        HeaderValue::from_static("Accept, Accept-Encoding"),
+    );
     Response::from_parts(parts, Body::from(bytes))
 }
 
