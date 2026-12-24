@@ -231,6 +231,11 @@ impl Tickets {
         }
     }
 
+    /// How long `ticket` has left from now; nothing once it has expired.
+    pub fn left(ticket: &Ticket) -> Duration {
+        Duration::from_millis(ticket.expires.saturating_sub(now_ms()))
+    }
+
     /// Revokes `ticket` for every process on the catalog: it opens nothing from now on. Revocations whose tickets
     /// have expired are forgotten. Text not shaped like a ticket is ignored.
     ///

@@ -288,6 +288,8 @@ pub struct SignIn {
     /// The account's sign-in generation it was made at ([`Access::generation`](crate::access::Access::generation)):
     /// once that rises, it is nobody's.
     pub generation: u64,
+    /// How long it has left, as its token says.
+    pub left: Duration,
 }
 
 /// What the throttle's key is derived for ([`Tickets::derived`]).
@@ -766,6 +768,7 @@ impl Node {
                 person,
                 proof: Proof::Password,
                 generation,
+                left: Tickets::left(&ticket),
             });
         }
         let ticket = self.tickets.check(&*store, token, SIGN_IN_CERTIFICATE)?;
@@ -775,6 +778,7 @@ impl Node {
             person: person.to_owned(),
             proof: Proof::Certificate(fingerprint.to_owned()),
             generation,
+            left: Tickets::left(&ticket),
         })
     }
 

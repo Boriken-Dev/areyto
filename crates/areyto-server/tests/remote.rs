@@ -674,3 +674,111 @@ fn signing_out_ends_the_one_sign_in_and_a_key_signs_out_of_nothing() {
         "bad_request",
     );
 }
+
+const ACCOUNT: &str = "/api/v1/account";
+
+#[test]
+fn the_account_route_says_who_asks_by_what_and_for_how_long() {
+    let lab = lab("remote-account");
+    lab.node.set_public_url(SITE);
+    let inside = Client::at(&lab, INSIDE);
+    let lasts = 43_200;
+    let between = |answer: &Value| {
+        let left = answer["seconds"].as_u64().expect("seconds left");
+        assert!(left <= lasts && left >= lasts - 60, "{answer}");
+    };
+
+    let bearer = inside
+        .by(&token(&inside.password("ana", PASSWORD)))
+        .get(ACCOUNT);
+    assert_eq!(bearer.status, 200, "{}", bearer.text());
+    let asked = bearer.json();
+    assert_eq!(asked["name"], "ana");
+    let rights = asked["rights"].as_array().expect("rights").clone();
+    assert!(rights.iter().any(|r| r == "view"), "{asked}");
+    assert!(!rights.iter().any(|r| r == "manage"), "{asked}");
+    assert_eq!(asked["by"], "password");
+    between(&asked);
+
+    let cookie = signed_page(&lab);
+    let headers = [("X-Forwarded-For", INSIDE), ("Cookie", &*cookie)];
+    let by_cookie = lab.request("GET", ACCOUNT, None, &headers, &Value::Null);
+    assert_eq!(by_cookie.status, 200, "{}", by_cookie.text());
+    assert_eq!(by_cookie.json()["by"], "password");
+    between(&by_cookie.json());
+
+    let identity = certificate();
+    lab.node
+        .access
+        .pin("ana", &identity.fingerprint().canonical())
+        .expect("pinned");
+    let outside = Client::at(&lab, OUTSIDE).with(&identity);
+    let pinned = outside.by(&token(&outside.by_certificate())).get(ACCOUNT);
+    assert_eq!(pinned.json()["by"], "certificate", "{}", pinned.text());
+
+    let keyed = inside.by(&lab.admin).get(ACCOUNT).json();
+    assert_eq!(keyed["by"], "key", "{keyed}");
+    assert_eq!(keyed["seconds"], Value::Null, "{keyed}");
+    assert!(
+        keyed["rights"]
+            .as_array()
+            .is_some_and(|r| r.iter().any(|r| r == "manage")),
+        "{keyed}"
+    );
+
+    refused(&inside.get(ACCOUNT), 401, "unauthorized");
+    refused(&inside.by("not a token").get(ACCOUNT), 401, "unauthorized");
+    let out = lab.request(
+        "POST",
+        "/api/v1/sign-out",
+        None,
+        &[
+            ("X-Forwarded-For", INSIDE),
+            ("Cookie", &*cookie),
+            ("Origin", SITE),
+        ],
+        &Value::Null,
+    );
+    assert_eq!(out.status, 204, "{}", out.text());
+    let after = lab.request("GET", ACCOUNT, None, &headers, &Value::Null);
+    refused(&after, 401, "unauthorized");
+}
+
+#[test]
+fn a_cookie_changes_things_from_the_nodes_own_page_alone() {
+    let lab = lab("remote-cookie-origin");
+    lab.node.set_public_url(SITE);
+    lab.library(&[("one.pcap", &support::capture(false))]);
+    lab.scan();
+    let id = lab.ids("").remove(0);
+    let path = format!("/api/v1/items/{}/state/hidden", support::item_ref(&id));
+    let cookie = signed_page(&lab);
+    let hide = |origin: Option<&str>| {
+        let mut headers = vec![("X-Forwarded-For", INSIDE), ("Cookie", &*cookie)];
+        headers.extend(origin.map(|origin| ("Origin", origin)));
+        lab.request("PUT", &path, None, &headers, &json!({ "hidden": true }))
+    };
+    refused(&hide(None), 403, "foreign_origin");
+    refused(
+        &hide(Some("https://evil.example.org")),
+        403,
+        "foreign_origin",
+    );
+    let hidden = hide(Some(SITE));
+    assert_eq!(hidden.status, 200, "{}", hidden.text());
+
+    let everywhere = |origin: Option<&str>| {
+        let mut headers = vec![("X-Forwarded-For", INSIDE), ("Cookie", &*cookie)];
+        headers.extend(origin.map(|origin| ("Origin", origin)));
+        let route = "/api/v1/sign-out?everywhere=true";
+        lab.request("POST", route, None, &headers, &Value::Null)
+    };
+    refused(&everywhere(None), 403, "foreign_origin");
+    let out = everywhere(Some(SITE));
+    assert_eq!(out.status, 204, "{}", out.text());
+    let gone = out.header("set-cookie").expect("the cookie is taken back");
+    assert!(gone.starts_with("__Host-areyto=; Max-Age=0; "), "{gone}");
+    let headers = [("X-Forwarded-For", INSIDE), ("Cookie", &*cookie)];
+    let after = lab.request("GET", ACCOUNT, None, &headers, &Value::Null);
+    refused(&after, 401, "unauthorized");
+}

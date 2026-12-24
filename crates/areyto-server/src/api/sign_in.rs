@@ -30,7 +30,7 @@ use super::{Answer, ApiError, Asked, Model, Shared, State, answer, blocking, coo
 use crate::access::{Judged, Who};
 use crate::caller::{Caller, Forwarded, Presented};
 use crate::gate::{DEVICE_LASTS, Gate};
-use crate::node::{Node, Proof};
+use crate::node::{Node, Proof, SignIn};
 
 /// The routes, merged into the API's.
 pub(super) fn routes() -> axum::Router<Shared> {
@@ -335,9 +335,13 @@ async fn with_certificate(
     blocking(move || signed_in(&node, who, &proof, Some(until), cookie)).await
 }
 
-/// Who a sign-in's token is, asked of the accounts and the rules as they stand; one the rules no longer allow is
-/// revoked.
-pub(super) fn resumed(node: &Node, token: &str, caller: &Caller) -> Result<Who, ApiError> {
+/// Who a sign-in's token is, and the sign-in, asked of the accounts and the rules as they stand; one the rules no
+/// longer allow is revoked.
+pub(super) fn resumed(
+    node: &Node,
+    token: &str,
+    caller: &Caller,
+) -> Result<(Who, SignIn), ApiError> {
     let internal = |e: crate::access::AccessError| unasked(&e);
     let signed = node.signed_in(token).ok_or(ApiError::Unauthorized)?;
     let who = node
@@ -365,7 +369,7 @@ pub(super) fn resumed(node: &Node, token: &str, caller: &Caller) -> Result<Who, 
         node.revoke_ticket(token);
         return Err(ApiError::Unauthorized);
     }
-    Ok(who)
+    Ok((who, signed))
 }
 
 /// `POST /api/v1/sign-out`'s query.

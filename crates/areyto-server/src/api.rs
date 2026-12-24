@@ -49,6 +49,7 @@ use crate::tls::{Tls, TlsListener};
 
 extern crate alloc;
 
+mod account;
 mod artwork;
 mod certificates;
 mod cookie;
@@ -129,6 +130,7 @@ pub fn router_with_site(node: Shared, site: Option<std::path::PathBuf>) -> Route
         .merge(matches::routes())
         .merge(sessions::routes())
         .merge(sign_in::routes())
+        .merge(account::routes())
         .merge(certificates::routes())
         .merge(playback::routes())
         .route_layer(axum::middleware::from_fn(crate::negotiate::acceptable))
@@ -380,6 +382,14 @@ impl FromRequestParts<Shared> for Asked {
 /// The person a request's token names: a key's, wherever it is used from, or a sign-in's, as its account and the
 /// sign-in rules stand now.
 fn person_of(node: &Node, asked: &Asked) -> Result<Person, ApiError> {
+    identified(node, asked).map(|(person, _)| person)
+}
+
+/// [`person_of`], and the sign-in the token is; `None` for a key.
+fn identified(
+    node: &Node,
+    asked: &Asked,
+) -> Result<(Person, Option<crate::node::SignIn>), ApiError> {
     // The cookie holds a sign-in and nothing else.
     let keyed = if asked.cookie {
         None
@@ -388,12 +398,15 @@ fn person_of(node: &Node, asked: &Asked) -> Result<Person, ApiError> {
             .by_key(&asked.token)
             .map_err(|e| sign_in::unasked(&e))?
     };
-    let who = match keyed {
-        Some(who) => who,
-        None => sign_in::resumed(node, &asked.token, &asked.caller)?,
+    let (who, signed) = match keyed {
+        Some(who) => (who, None),
+        None => {
+            let (who, signed) = sign_in::resumed(node, &asked.token, &asked.caller)?;
+            (who, Some(signed))
+        }
     };
     let rights = node.access.rights(&who);
-    Ok(Person { who, rights })
+    Ok((Person { who, rights }, signed))
 }
 
 impl FromRequestParts<Shared> for Person {
