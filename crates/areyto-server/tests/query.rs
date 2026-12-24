@@ -2,16 +2,18 @@
 //! application, the map's clusters and the tiles: the online map by default, a file set up before it, the online map
 //! off by one setting, and a tile's statuses and how long a browser keeps it.
 
+extern crate alloc;
+
 mod support;
 
+use alloc::sync::Arc;
 use areyto_api::kinds::enricher::Enrichment;
 use areyto_api::place::{Geometry, PlaceValue};
 use areyto_core::Store;
+use core::sync::atomic::{AtomicUsize, Ordering};
 use serde_json::json;
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::net::TcpListener;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use support::Lab;
 
 #[test]

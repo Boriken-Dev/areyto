@@ -10,7 +10,7 @@ use alloc::sync::Arc;
 use core::time::Duration;
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::net::{TcpListener, TcpStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::thread;
 
@@ -141,7 +141,7 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
-fn config(address: &str, kept_in: &PathBuf) -> XyzConfig {
+fn config(address: &str, kept_in: &Path) -> XyzConfig {
     XyzConfig {
         address: address.to_string(),
         kept_in: kept_in.display().to_string(),
@@ -149,7 +149,7 @@ fn config(address: &str, kept_in: &PathBuf) -> XyzConfig {
     }
 }
 
-fn open(address: &str, kept_in: &PathBuf) -> Xyz {
+fn open(address: &str, kept_in: &Path) -> Xyz {
     Xyz::try_from(config(address, kept_in)).expect("a tile set")
 }
 
@@ -509,7 +509,7 @@ fn kept_tiles_stay_under_their_limit_the_longest_unused_going_first() {
     assert_eq!(service.count(), 4);
 }
 
-fn walk(dir: &PathBuf) -> Vec<PathBuf> {
+fn walk(dir: &Path) -> Vec<PathBuf> {
     let mut files = Vec::new();
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let path = entry.path();

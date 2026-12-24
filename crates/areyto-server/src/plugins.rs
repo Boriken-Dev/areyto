@@ -391,6 +391,48 @@ fn ours(declared: &Declared) -> Result<(), String> {
     }
 }
 
+fn shown(path: &Path) -> String {
+    path.display().to_string()
+}
+
+fn summarize(path: &[PathBuf], report: LoadReport) -> ScanSummary {
+    use areyto_api::guatiao::library::Skipped;
+    let outcome = |file: &Path, detail: String| FileOutcome {
+        file: shown(file),
+        detail,
+    };
+    ScanSummary {
+        searched: path.iter().map(|p| shown(p)).collect(),
+        loaded: report
+            .loaded
+            .iter()
+            .map(|(file, key)| outcome(file, key.clone()))
+            .collect(),
+        skipped: report
+            .skipped
+            .iter()
+            .filter(|(_, why)| {
+                !matches!(
+                    why,
+                    Skipped::NoEntrySymbol | Skipped::Filtered { .. } | Skipped::NotExaminable
+                )
+            })
+            .map(|(file, why)| outcome(file, why.to_string()))
+            .collect(),
+        failed: report
+            .failed
+            .iter()
+            .map(|(file, why)| outcome(file, why.to_string()))
+            .chain(
+                report
+                    .unreadable
+                    .iter()
+                    .map(|(file, why)| outcome(file, why.to_string())),
+            )
+            .collect(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -439,47 +481,5 @@ mod tests {
                 "online-default"
             ]
         );
-    }
-}
-
-fn shown(path: &Path) -> String {
-    path.display().to_string()
-}
-
-fn summarize(path: &[PathBuf], report: LoadReport) -> ScanSummary {
-    use areyto_api::guatiao::library::Skipped;
-    let outcome = |file: &Path, detail: String| FileOutcome {
-        file: shown(file),
-        detail,
-    };
-    ScanSummary {
-        searched: path.iter().map(|p| shown(p)).collect(),
-        loaded: report
-            .loaded
-            .iter()
-            .map(|(file, key)| outcome(file, key.clone()))
-            .collect(),
-        skipped: report
-            .skipped
-            .iter()
-            .filter(|(_, why)| {
-                !matches!(
-                    why,
-                    Skipped::NoEntrySymbol | Skipped::Filtered { .. } | Skipped::NotExaminable
-                )
-            })
-            .map(|(file, why)| outcome(file, why.to_string()))
-            .collect(),
-        failed: report
-            .failed
-            .iter()
-            .map(|(file, why)| outcome(file, why.to_string()))
-            .chain(
-                report
-                    .unreadable
-                    .iter()
-                    .map(|(file, why)| outcome(file, why.to_string())),
-            )
-            .collect(),
     }
 }
