@@ -398,8 +398,10 @@ How a client and a node agree on how an item is played, for every kind of item; 
   (`h264` → `H.264`, `hevc` → `HEVC`, `eac3` → `Dolby Digital Plus`, `subrip` → `SRT`; case ignored; `None` for one
   it does not know), `channels(n) -> String` (`Mono`, `Stereo`, `2.1`, `5.1`, `6.1`, `7.1`, else `n channels`),
   `resolution(width, height) -> Option<&str>` (`4K`, `1440p`, `1080p`, `720p`, `576p`, `480p`, by its width or its height,
-  a letterboxed film counted by its width) and `format(mime) -> Option<&str>` (`MKV`, `MP4`, `FLAC`, `EPUB`, `CBZ`,
-  `JPEG`, ...). The server's item page (`media`) uses them.
+  a letterboxed film counted by its width), `format(mime) -> Option<&str>` (`MKV`, `MP4`, `FLAC`, `EPUB`, `CBZ`,
+  `JPEG`, ...) and `subtitle_file(extension) -> Option<&str>` (the codec a subtitle file beside a video is in, as a
+  track names it: `srt` → `subrip`, `vtt` → `webvtt`, `sup` → `pgs`, `sub` and `idx` → `vobsub`). The server's item
+  page (`media`) uses them.
 
 ## Spellings (`names`, `formats`, `needs`)
 
