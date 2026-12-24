@@ -53,6 +53,7 @@ mod artwork;
 mod certificates;
 mod cookie;
 mod matches;
+mod media;
 mod nodes;
 mod parts;
 mod personal;
@@ -317,6 +318,21 @@ impl Person {
         } else {
             Err(ApiError::Forbidden(right.to_string()))
         }
+    }
+
+    /// Whether they may see where a file lies: they may edit metadata or manage the node.
+    fn places(&self) -> bool {
+        self.rights
+            .iter()
+            .any(|r| r == rights::EDIT_METADATA || r == rights::MANAGE)
+    }
+
+    /// `item` as they are shown it: without its `source` (where its file lies) unless they may see it ([`places`]).
+    fn shown(&self, mut item: Item) -> Item {
+        if !self.places() {
+            item.source = None;
+        }
+        item
     }
 }
 
@@ -902,7 +918,10 @@ async fn items(
             let state = states.remove(&item.id);
             items.push(Listed {
                 reference: item_ref(&item.id),
-                item: listed(artwork::answered(&node, built.providers(), item), page.full),
+                item: person.shown(listed(
+                    artwork::answered(&node, built.providers(), item),
+                    page.full,
+                )),
                 values,
                 state,
             });
@@ -937,6 +956,8 @@ struct ItemAnswer {
     people: Vec<areyto_api::models::Person>,
     /// What the providers its records came from ask to be shown beside them.
     notices: Vec<Notice>,
+    /// What its file is made of: where it is, its picture, sound and subtitle tracks, badges for under its title.
+    media: media::MediaInfo,
 }
 
 /// A part named by its id and its ref.
@@ -995,15 +1016,17 @@ fn detail(node: &Node, id: &str, person: &Person) -> Result<ItemAnswer, ApiError
         .map(|(_, notice)| notice)
         .collect();
     let chapters = item.shape.chapters();
+    let media = media::of(&item, providers, &layers, person.places());
     let mut item = artwork::answered(node, providers, item);
     artwork::inherits(node, providers, &mut item)?;
     Ok(ItemAnswer {
-        item: Referenced::from(item),
+        item: Referenced::from(person.shown(item)),
         values,
         chapters,
         parts,
         people,
         notices,
+        media,
     })
 }
 
@@ -1039,10 +1062,10 @@ async fn part_list(
             parts: parts
                 .into_iter()
                 .map(|p| {
-                    Referenced::from(listed(
+                    Referenced::from(person.shown(listed(
                         artwork::answered(&node, built.providers(), p),
                         page.full,
-                    ))
+                    )))
                 })
                 .collect(),
         }))

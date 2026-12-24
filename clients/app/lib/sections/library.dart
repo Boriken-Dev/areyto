@@ -101,7 +101,19 @@ class LibrarySection extends StatefulWidget {
   State<LibrarySection> createState() => _LibrarySectionState();
 }
 
-class _LibrarySectionState extends State<LibrarySection> {
+class _LibrarySectionState extends State<LibrarySection> with ShownAgain {
+  /// Completed when the section goes, to drop what it still waits for.
+  final Completer<void> _gone = Completer();
+
+  @override
+  void shownAgain() => _load(keep: true);
+
+  @override
+  void dispose() {
+    _gone.complete();
+    super.dispose();
+  }
+
   Catalog? _catalog;
   ItemsPage? _page;
   List<Item> _items = const [];
@@ -166,7 +178,7 @@ class _LibrarySectionState extends State<LibrarySection> {
   Future<void> _load({bool keep = false}) async {
     try {
       final catalog = _catalog ?? await (widget.types ?? describedTypes(widget.api));
-      final page = await widget.api.items(query: _query);
+      final page = await widget.api.items(query: _query, cancel: _gone.future);
       if (!mounted) return;
       setState(() {
         _catalog = catalog;
@@ -183,7 +195,7 @@ class _LibrarySectionState extends State<LibrarySection> {
     if (_loadingMore) return;
     setState(() => _loadingMore = true);
     try {
-      final next = await widget.api.items(query: _query, offset: _items.length);
+      final next = await widget.api.items(query: _query, offset: _items.length, cancel: _gone.future);
       if (mounted) setState(() => _items = [..._items, ...next.items]);
     } on ApiRefusal {
       _moreFailed = true;

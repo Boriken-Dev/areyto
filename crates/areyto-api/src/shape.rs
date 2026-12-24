@@ -137,6 +137,13 @@ pub mod detail {
     pub const PROFILE: &str = "profile";
     /// The codec's level, as its specification writes it: `4.0`, `5.1`.
     pub const LEVEL: &str = "level";
+    /// Whether subtitles are shown even when no subtitles are chosen: those of a foreign line in a film.
+    pub const FORCED: &str = "forced";
+    /// Bits a second, when the file says.
+    pub const BIT_RATE: &str = "bit_rate";
+    /// A picture's high dynamic range, as people name it: `HDR10`, `HLG`, `Dolby Vision`; absent for one that has
+    /// none or is not known.
+    pub const HDR: &str = "hdr";
 }
 
 /// The clock a stream runs on.

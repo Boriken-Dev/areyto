@@ -6,6 +6,7 @@ extern crate alloc;
 
 pub use guatiao;
 
+pub mod codecs;
 pub mod error;
 pub mod facets;
 pub mod formats;
