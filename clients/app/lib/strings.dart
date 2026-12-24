@@ -84,6 +84,28 @@ class AppStrings {
   String get chapters => 'Chapters';
   String get parts => 'Parts';
   String get details => 'Details';
+
+  // What an item's file is made of.
+  String get mediaInfo => 'Media info';
+  String get mediaSource => 'Source';
+  String get mediaVideo => 'Video';
+  String get mediaAudio => 'Audio';
+  String get mediaSubtitles => 'Subtitles';
+  String get mediaLibrary => 'Library';
+  String get mediaFile => 'File';
+  String get mediaFolder => 'Folder';
+  String get mediaContainer => 'Container';
+  String get mediaSize => 'Size';
+  String get mediaModified => 'Modified';
+  String get mediaBitRate => 'Bit rate';
+  String get mediaPages => 'Pages';
+  String get mediaDimensions => 'Dimensions';
+  String get mediaDefault => 'Default';
+  String get mediaForced => 'Forced';
+  String get mediaExternal => 'External';
+  String get mediaInterlaced => 'Interlaced';
+  String mediaBadges(List<String> badges) => 'Media: ${badges.join(', ')}';
+  String mediaTrack(String kind, int n) => '$kind track $n';
   String get makeEntry => 'Make an entry';
   String get entryName => 'Name';
   String get firstChapter => 'From';

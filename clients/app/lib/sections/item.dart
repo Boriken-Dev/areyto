@@ -15,6 +15,7 @@ import '../theme.dart';
 import '../views/artwork.dart';
 import '../views/card.dart';
 import '../views/hiding.dart';
+import '../views/media_info.dart';
 
 /// A length as a person reads it: `1 h 42 min`, `3 min`, `40 s`.
 String runningTime(Duration d) {
@@ -272,6 +273,7 @@ class _ItemPageState extends State<ItemPage> {
     final summary = values.where((v) => v.facet == 'summary').map((v) => v.shown).firstOrNull ?? '';
     final people = detail?.people ?? const <Credit>[];
     final notices = detail?.notices ?? const <String>[];
+    final media = detail?.media ?? const MediaInfo();
     final matches = _matches;
     final choices = [
       for (final m in matches?.matches ?? const <ItemMatch>[])
@@ -347,6 +349,10 @@ class _ItemPageState extends State<ItemPage> {
                 key: const ValueKey('item-facts'),
                 style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
               ),
+              if (media.badges.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                MediaBadges(key: const ValueKey('item-badges'), badges: media.badges),
+              ],
             ],
           ),
         ),
@@ -533,6 +539,15 @@ class _ItemPageState extends State<ItemPage> {
               padding: EdgeInsets.symmetric(horizontal: pad - 8),
               sliver: SliverToBoxAdapter(
                 child: FacetTable(values: values, catalog: catalog),
+              ),
+            ),
+          ],
+          if (!media.isEmpty) ...[
+            _heading(strings.mediaInfo, pad, theme),
+            SliverPadding(
+              padding: EdgeInsets.symmetric(horizontal: pad),
+              sliver: SliverToBoxAdapter(
+                child: MediaInfoPart(key: const ValueKey('item-media'), media: media, compact: compact),
               ),
             ),
           ],

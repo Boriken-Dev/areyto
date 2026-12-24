@@ -128,6 +128,9 @@ class FakeApi implements AreytoApi {
   final Map<String, List<Credit>> peopleLists = {};
   final Map<String, List<String>> noticeLists = {};
 
+  /// What each item's file is made of, by ref, as the node answers it.
+  final Map<String, Object?> mediaAnswers = {};
+
   @override
   Future<ItemDetail> item(String ref) async {
     asked.add('item $ref');
@@ -138,6 +141,7 @@ class FakeApi implements AreytoApi {
       chapters: chapterLists[ref] ?? const [],
       people: peopleLists[ref] ?? const [],
       notices: noticeLists[ref] ?? const [],
+      media: MediaInfo.of(mediaAnswers[ref]),
     );
   }
 

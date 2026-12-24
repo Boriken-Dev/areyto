@@ -454,6 +454,7 @@ class ItemDetail {
     this.chapters = const [],
     this.people = const [],
     this.notices = const [],
+    this.media = const MediaInfo(),
   });
 
   factory ItemDetail.of(Object? value) {
@@ -465,6 +466,7 @@ class ItemDetail {
       chapters: f.list('chapters', Chapter.of),
       people: f.list('people', Credit.of),
       notices: f.list('notices', (n) => Fields.of(n).text('text')).where((t) => t.isNotEmpty).toList(),
+      media: MediaInfo.of(f.map['media']),
     );
   }
 
@@ -480,6 +482,9 @@ class ItemDetail {
 
   /// What the services its metadata came from ask to be shown beside it.
   final List<String> notices;
+
+  /// What its file is made of.
+  final MediaInfo media;
 
   String valueOf(String facet) =>
       values.where((v) => v.facet == facet).map((v) => v.shown).where((s) => s.isNotEmpty).join(', ');
@@ -1003,4 +1008,165 @@ Item atChapter(Item item, Chapter chapter) {
   final unit = chapter.selector.firstUnit;
   if (unit != null) return item.listed(state: state.at(unit: unit));
   return item;
+}
+
+/// What an item's file is made of, as its page answers it (`media`): the file, a line per picture, sound and subtitle
+/// track, pages or a picture's size, and the short badges shown under the title. The node names every codec.
+class MediaInfo {
+  const MediaInfo({
+    this.file,
+    this.video = const [],
+    this.audio = const [],
+    this.subtitles = const [],
+    this.pages,
+    this.width,
+    this.height,
+    this.badges = const [],
+  });
+
+  factory MediaInfo.of(Object? value) {
+    final f = Fields.of(value);
+    final file = f.maybe('file');
+    return MediaInfo(
+      file: file == null ? null : MediaFile.of(file.map),
+      video: f.list('video', (v) => MediaTrack.of(v, kind: MediaTrack.picture)),
+      audio: f.list('audio', (v) => MediaTrack.of(v, kind: MediaTrack.sound)),
+      subtitles: f.list('subtitles', (v) => MediaTrack.of(v, kind: MediaTrack.subtitle)),
+      pages: f.maybeInteger('pages'),
+      width: f.maybeInteger('width'),
+      height: f.maybeInteger('height'),
+      badges: f.texts('badges'),
+    );
+  }
+
+  final MediaFile? file;
+  final List<MediaTrack> video;
+  final List<MediaTrack> audio;
+  final List<MediaTrack> subtitles;
+  final int? pages;
+  final int? width;
+  final int? height;
+  final List<String> badges;
+
+  bool get isEmpty =>
+      file == null && video.isEmpty && audio.isEmpty && subtitles.isEmpty && pages == null && width == null;
+}
+
+/// The file an item's bytes are; [folder] only for one who may edit or manage.
+class MediaFile {
+  const MediaFile({
+    this.library,
+    this.name = '',
+    this.folder,
+    this.format,
+    this.formatName,
+    this.size,
+    this.modified,
+    this.bitRate,
+  });
+
+  factory MediaFile.of(Object? value) {
+    final f = Fields.of(value);
+    final modified = f.map['modified'];
+    return MediaFile(
+      library: f.maybeText('library'),
+      name: f.text('name'),
+      folder: f.maybeText('folder'),
+      format: f.maybeText('format'),
+      formatName: f.maybeText('format_name'),
+      size: f.maybeInteger('size'),
+      modified: modified == null ? null : '$modified',
+      bitRate: f.maybeInteger('bit_rate'),
+    );
+  }
+
+  final String? library;
+  final String name;
+  final String? folder;
+  final String? format;
+  final String? formatName;
+  final int? size;
+  final String? modified;
+  final int? bitRate;
+}
+
+/// One track of an item's file: a picture's, a sound's or a subtitle's, each with what the node knows of it.
+class MediaTrack {
+  const MediaTrack({
+    required this.kind,
+    this.codec,
+    this.codecName,
+    this.language,
+    this.name,
+    this.isDefault = false,
+    this.width,
+    this.height,
+    this.resolution,
+    this.profile,
+    this.level,
+    this.frameRate,
+    this.bitDepth,
+    this.interlaced,
+    this.hdr,
+    this.bitRate,
+    this.channels,
+    this.layout,
+    this.sampleRate,
+    this.forced = false,
+    this.external = false,
+  });
+
+  factory MediaTrack.of(Object? value, {required String kind}) {
+    final f = Fields.of(value);
+    final rate = f.map['frame_rate'];
+    final interlaced = f.map['interlaced'];
+    return MediaTrack(
+      kind: kind,
+      codec: f.maybeText('codec'),
+      codecName: f.maybeText('codec_name'),
+      language: f.maybeText('language'),
+      name: f.maybeText('name'),
+      isDefault: f.flag('default'),
+      width: f.maybeInteger('width'),
+      height: f.maybeInteger('height'),
+      resolution: f.maybeText('resolution'),
+      profile: f.maybeText('profile'),
+      level: f.maybeText('level'),
+      frameRate: rate is num ? rate.toDouble() : null,
+      bitDepth: f.maybeInteger('bit_depth'),
+      interlaced: interlaced is bool ? interlaced : null,
+      hdr: f.maybeText('hdr'),
+      bitRate: f.maybeInteger('bit_rate'),
+      channels: f.maybeInteger('channels'),
+      layout: f.maybeText('layout'),
+      sampleRate: f.maybeInteger('sample_rate'),
+      forced: f.flag('forced'),
+      external: f.flag('external'),
+    );
+  }
+
+  /// The three kinds of line, as the node's answer groups them.
+  static const picture = 'picture', sound = 'sound', subtitle = 'subtitle';
+
+  final String kind;
+  final String? codec;
+  final String? codecName;
+  final String? language;
+  final String? name;
+  final bool isDefault;
+  final int? width;
+  final int? height;
+  final String? resolution;
+  final String? profile;
+  final String? level;
+  final double? frameRate;
+  final int? bitDepth;
+  final bool? interlaced;
+  final String? hdr;
+  final int? bitRate;
+  final int? channels;
+  final String? layout;
+  final int? sampleRate;
+  final bool forced;
+  final bool external;
 }
