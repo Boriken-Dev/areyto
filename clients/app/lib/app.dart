@@ -11,6 +11,7 @@ import 'api/models.dart';
 import 'deferred.dart';
 import 'history.dart';
 import 'layout_store.dart';
+import 'long_timer.dart';
 import 'navigation.dart';
 import 'node_address.dart';
 import 'player/player_page.dart' deferred as player;
@@ -93,7 +94,7 @@ class _AreytoAppState extends State<AreytoApp> {
   NodeSession? _session;
   late Uri? _base = widget.node ?? (kIsWeb ? documentNode() : null);
   String? _notice;
-  Timer? _lapse;
+  LongTimer? _lapse;
   late _Door _door;
   late final LayoutStore _layout = widget.layout ?? LayoutStore.lasting();
   late final PlatformRouteInformationProvider _routes = widget.routes ?? pageRouteInformationProvider();
@@ -156,7 +157,7 @@ class _AreytoAppState extends State<AreytoApp> {
     _notice = null;
     _door = _Door.signedIn;
     final lasts = session.lasts;
-    _lapse = lasts == null ? null : Timer(lasts, _ended);
+    _lapse = lasts == null ? null : LongTimer(lasts, _ended);
   }
 
   void _signedIn(NodeSession session) => _change(() => _start(session));
@@ -166,6 +167,8 @@ class _AreytoAppState extends State<AreytoApp> {
   void _ended() {
     if (!mounted || _session == null) return;
     _lapse?.cancel();
+    // The page asked for stays, for whoever signs in next; what was read of it as this person does not.
+    _pages.forget();
     _change(() {
       _session = null;
       _door = _Door.out;
@@ -176,6 +179,8 @@ class _AreytoAppState extends State<AreytoApp> {
   void _signOut({bool everywhere = false}) {
     final session = _session;
     _lapse?.cancel();
+    // Who signs in next starts at the home, not at this person's page.
+    _pages.showSection(const SectionRoute(SectionRoute.home));
     _change(() {
       _session = null;
       _door = _Door.out;

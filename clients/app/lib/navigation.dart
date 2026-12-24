@@ -128,6 +128,12 @@ class AppRouterDelegate extends RouterDelegate<AppRoute>
     notifyListeners();
   }
 
+  /// Drops what the pages hold in memory (the items read, with one person's place in them), keeping their addresses.
+  void forget() {
+    _set([for (final e in _stack) PageEntry(e.route, pushed: e.pushed)]);
+    notifyListeners();
+  }
+
   /// What the section shows changed (a filter, the order, the view): its address follows in the entry shown, adding
   /// none, so typing or ticking makes no history of its own.
   void replaceSection(SectionRoute section) {

@@ -146,6 +146,34 @@ void main() {
     expect(find.text(strings.signInLapsed), findsOneWidget);
   });
 
+  testWidgets('a page left open when the sign-in ends is read again as who signs in next', (tester) async {
+    final door = FakeDoor();
+    final first = FakeApi(items: [fakeItem('a', 'tall')]), next = FakeApi(items: [fakeItem('a', 'tall')]);
+    await tester.pumpWidget(
+      AreytoApp(
+        session: NodeSession(api: first, base: node, lasts: const Duration(seconds: 5)),
+        signIn: door.signIn,
+        makeApi: (_, _, _) => next,
+        routes: addressRouteInformationProvider(TestAddress('/item/a')),
+        layout: MemoryLayoutStore(),
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(ItemPage), findsOneWidget);
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pump();
+    await fill(tester, 'ben', 'secret');
+    await tester.pumpAndSettle();
+    expect(find.byType(ItemPage), findsOneWidget, reason: 'the page asked for stays');
+    expect(tester.widget<ItemPage>(find.byType(ItemPage)).api, next);
+    expect(
+      next.asked.where((a) => a == 'item a').length,
+      greaterThanOrEqualTo(2),
+      reason: 'by the address, then the page',
+    );
+  });
+
   testWidgets('a node that stops taking the token asks for sign-in again', (tester) async {
     final door = FakeDoor();
     late void Function() refused;

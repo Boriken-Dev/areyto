@@ -283,12 +283,14 @@ void main() {
       return null;
     });
     addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
-    await tester.pumpWidget(catalogApp(api: FakeApi(), address: TestAddress('/library/one')));
+    final address = TestAddress('/library/one');
+    await tester.pumpWidget(catalogApp(api: FakeApi(), address: address));
     await tester.pumpAndSettle();
     expect(named, strings.titled('One'));
     await tester.tap(find.byTooltip(strings.signOut));
     await tester.pumpAndSettle();
     expect(named, strings.appName);
+    expect(address.route, '/', reason: 'who signs in next starts at the home');
   });
 
   test('a list\'s state is the same whatever order its query comes in', () {
