@@ -241,6 +241,8 @@ void main() {
     for (var i = 0; i < 5; i++) {
       await tester.pump(const Duration(milliseconds: 100));
       expect(find.byType(SignInScreen), findsNothing);
+      expect(find.byType(TextField), findsNothing, reason: 'nothing to type in while the node is asked');
+      expect(find.text(strings.nodeUnreachable), findsNothing);
       expect(find.byType(ItemPage), findsNothing);
     }
     answer.complete(NodeSession(api: door.api, base: node, lasts: const Duration(hours: 1)));
