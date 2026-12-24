@@ -5,7 +5,7 @@
 
 mod support;
 
-use areyto_api::guatiao::{Map, Value};
+use areyto_api::guatiao::{Map, ToValue as _, Value};
 use areyto_api::shape::{self, SequenceShape, Shape, StreamShape, Track};
 use areyto_core::model::SourceRef;
 use areyto_core::{EntryRow, Item, Store as _};
@@ -44,7 +44,7 @@ fn film() -> Item {
                 ("height", Value::from(1080u64)),
                 ("profile", Value::from("High")),
                 ("level", Value::from("4.1")),
-                ("frame_rate", Value::from(23.976)),
+                ("frame_rate", 23.976f64.to_value().expect("a rate")),
                 ("bit_depth", Value::from(8u64)),
                 ("interlaced", Value::from(false)),
                 ("default", Value::from(true)),
