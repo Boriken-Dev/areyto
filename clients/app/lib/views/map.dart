@@ -98,13 +98,16 @@ class _MapViewState extends State<MapView> {
     if (mounted) setState(() {});
   });
 
+  void _tileShown() {
+    if (_anyShown) return;
+    _anyShown = true;
+    if (_failed > 0) _redraw();
+  }
+
   /// A tile drawn: dimmed, so the light map sits in the dark theme; the clusters and lines over it keep their colours.
   Widget _tile(BuildContext context, Widget tile, TileImage image) {
-    if (!_anyShown && image.readyToDisplay && !image.loadError) {
-      _anyShown = true;
-      if (_failed > 0) _redraw();
-    }
-    return ColorFiltered(colorFilter: _dimmed, child: tile);
+    final dimmed = ColorFiltered(colorFilter: _dimmed, child: tile);
+    return _anyShown ? dimmed : _Watched(image: image, onShown: _tileShown, child: dimmed);
   }
 
   /// Three quarters of the light, a fifth of the colour taken out.
@@ -317,4 +320,48 @@ class _Line extends StatelessWidget {
       ),
     );
   }
+}
+
+/// A tile, telling [onShown] once its picture is loaded: the layer does not build again when one tile finishes.
+class _Watched extends StatefulWidget {
+  const _Watched({required this.image, required this.onShown, required this.child});
+
+  final TileImage image;
+  final VoidCallback onShown;
+  final Widget child;
+
+  @override
+  State<_Watched> createState() => _WatchedState();
+}
+
+class _WatchedState extends State<_Watched> {
+  @override
+  void initState() {
+    super.initState();
+    widget.image.addListener(_changed);
+    _changed();
+  }
+
+  @override
+  void didUpdateWidget(_Watched old) {
+    super.didUpdateWidget(old);
+    if (old.image != widget.image) {
+      old.image.removeListener(_changed);
+      widget.image.addListener(_changed);
+      _changed();
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.image.removeListener(_changed);
+    super.dispose();
+  }
+
+  void _changed() {
+    if (widget.image.imageInfo != null && !widget.image.loadError) widget.onShown();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }

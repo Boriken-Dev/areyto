@@ -5,7 +5,6 @@ import 'package:areyto_app/api/models.dart';
 import 'package:areyto_app/strings.dart';
 import 'package:areyto_app/theme.dart';
 import 'package:areyto_app/views/map.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -19,7 +18,7 @@ Widget host(Widget child) => MaterialApp(
 
 /// A one-pixel PNG.
 final Uint8List pixel = base64Decode(
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
 );
 
 /// Tiles from memory: a pixel each, or bytes that are no picture; counts what it was asked.
@@ -45,10 +44,7 @@ const osm = TileSet(
   copyright: 'https://www.openstreetmap.org/copyright',
 );
 
-const places = MapAnswer(
-  zoom: 2,
-  clusters: [Cluster(count: 5, lat: 18.4, lon: -66.1, x: 1, y: 2)],
-);
+const places = MapAnswer(zoom: 2, clusters: [Cluster(count: 5, lat: 18.4, lon: -66.1, x: 1, y: 2)]);
 
 /// Lets the tiles decode, which happens outside the test's fake time.
 Future<void> settleTiles(WidgetTester tester) async {
@@ -59,10 +55,15 @@ Future<void> settleTiles(WidgetTester tester) async {
 }
 
 void main() {
-  testWidgets('with no tile set the map says so in a line, and draws the places on a plain background', (
-    tester,
-  ) async {
-    await tester.pumpWidget(host(MapView(api: FakeApi(mapAnswer: places), query: '')));
+  testWidgets('with no tile set the map says so in a line, and draws the places on a plain background', (tester) async {
+    await tester.pumpWidget(
+      host(
+        MapView(
+          api: FakeApi(mapAnswer: places),
+          query: '',
+        ),
+      ),
+    );
     await tester.pumpAndSettle();
 
     expect(find.text(strings.mapNoTiles), findsOneWidget);
@@ -75,7 +76,13 @@ void main() {
   ) async {
     final tiles = MemoryTiles(fail: false);
     await tester.pumpWidget(
-      host(MapView(api: FakeApi(mapAnswer: places, tiles: [osm]), query: '', tileProvider: tiles)),
+      host(
+        MapView(
+          api: FakeApi(mapAnswer: places, tiles: [osm]),
+          query: '',
+          tileProvider: tiles,
+        ),
+      ),
     );
     await tester.pumpAndSettle();
     await settleTiles(tester);
@@ -94,25 +101,35 @@ void main() {
   testWidgets('a credit with no copyright page is plain text', (tester) async {
     const own = TileSet(set: 'areyto_tiles_pmtiles', title: 'Mine', attribution: '© me', offline: true);
     await tester.pumpWidget(
-      host(MapView(api: FakeApi(mapAnswer: places, tiles: [own]), query: '', tileProvider: MemoryTiles(fail: false))),
+      host(
+        MapView(
+          api: FakeApi(mapAnswer: places, tiles: [own]),
+          query: '',
+          tileProvider: MemoryTiles(fail: false),
+        ),
+      ),
     );
     await tester.pumpAndSettle();
     expect(find.text('© me'), findsOneWidget);
-    expect(
-      find.descendant(of: find.byKey(const ValueKey('map:credit')), matching: find.byType(InkWell)),
-      findsNothing,
-    );
+    expect(find.descendant(of: find.byKey(const ValueKey('map:credit')), matching: find.byType(InkWell)), findsNothing);
   });
 
   testWidgets('the tiles are dimmed for the dark theme and the places over them are not', (tester) async {
     final tiles = MemoryTiles(fail: false);
     await tester.pumpWidget(
-      host(MapView(api: FakeApi(mapAnswer: places, tiles: [osm]), query: '', tileProvider: tiles)),
+      host(
+        MapView(
+          api: FakeApi(mapAnswer: places, tiles: [osm]),
+          query: '',
+          tileProvider: tiles,
+        ),
+      ),
     );
     await tester.pumpAndSettle();
     await settleTiles(tester);
 
     expect(tiles.asked, greaterThan(0));
+    expect(find.byKey(const ValueKey('map:line')), findsNothing, reason: 'the tiles answered');
     final dimmed = find.descendant(of: find.byType(TileLayer), matching: find.byType(ColorFiltered));
     expect(dimmed, findsWidgets);
     final cluster = find.byKey(const ValueKey('cluster:1:2'));
@@ -125,7 +142,13 @@ void main() {
   ) async {
     final tiles = MemoryTiles(fail: true);
     await tester.pumpWidget(
-      host(MapView(api: FakeApi(mapAnswer: places, tiles: [osm]), query: '', tileProvider: tiles)),
+      host(
+        MapView(
+          api: FakeApi(mapAnswer: places, tiles: [osm]),
+          query: '',
+          tileProvider: tiles,
+        ),
+      ),
     );
     await tester.pumpAndSettle();
     await settleTiles(tester);
@@ -136,10 +159,10 @@ void main() {
 
     // The service is back: a move asks again for the tiles that failed.
     tiles.fail = false;
-    await tester.drag(find.byType(FlutterMap), const Offset(4, 0));
+    await tester.drag(find.byType(FlutterMap), const Offset(60, 0));
     await tester.pumpAndSettle();
     await settleTiles(tester);
-    expect(tiles.asked, greaterThan(first));
+    expect(tiles.asked, greaterThanOrEqualTo(2 * first), reason: 'every tile that failed was asked again');
     expect(find.text(strings.mapTilesFailed), findsNothing);
   });
 
@@ -158,6 +181,3 @@ void main() {
     expect(TileSet.of({'set': 'x', 'offline': true}).copyright, isNull);
   });
 }
-
-// ignore: unused_element
-void _keepsRendering(RenderObject _) {}

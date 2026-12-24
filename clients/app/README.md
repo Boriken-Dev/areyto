@@ -83,7 +83,7 @@ do not yet.
 | `POST /api/v1/items/{ref}/play`, `DELETE /api/v1/sessions/{id}` | a session of the node's targets, stopped when the player closes |
 | `GET /api/v1/sessions/{id}/rows` | the records table, a page of maps at a time, columns from their keys |
 | `GET /api/v1/sessions/{id}/pages/{unit}` | the reader's pages, `bgrx` pixels at the size drawn |
-| `GET /api/v1/map`, `/api/v1/tiles`, a tile | the map's clusters and lines over the node's tiles |
+| `GET /api/v1/map`, `/api/v1/tiles`, a tile | the map's clusters and lines over the node's first tile set, dimmed for the dark theme; its `attribution` on a plate over the tiles, linking its `copyright` page; a line when there is no set or no tile answers |
 | `GET /api/v1/timeline`, `/api/v1/graph` | the timeline's histogram, the graph's entities and relations |
 
 A sign-in lasts the answer's `seconds` (the account route's, when the page opens again); when they run out, or any
