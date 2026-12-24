@@ -911,7 +911,15 @@ class Ticket {
 
 /// A tile set the node serves.
 class TileSet {
-  const TileSet({required this.set, required this.title, this.minZoom = 0, this.maxZoom = 18, this.attribution});
+  const TileSet({
+    required this.set,
+    required this.title,
+    this.minZoom = 0,
+    this.maxZoom = 18,
+    this.attribution,
+    this.copyright,
+    this.offline = false,
+  });
 
   factory TileSet.of(Object? value) {
     final f = Fields.of(value);
@@ -921,6 +929,8 @@ class TileSet {
       minZoom: f.integer('min_zoom'),
       maxZoom: f.integer('max_zoom', 18),
       attribution: f.maybeText('attribution'),
+      copyright: f.maybeText('copyright'),
+      offline: f.flag('offline'),
     );
   }
 
@@ -928,7 +938,15 @@ class TileSet {
   final String title;
   final int minZoom;
   final int maxZoom;
+
+  /// The credit the map shows over the tiles.
   final String? attribution;
+
+  /// Where the credit is spelled out in full, linked from it; none when the set gives none.
+  final String? copyright;
+
+  /// Whether its tiles come without the network.
+  final bool offline;
 }
 
 /// A library: a named set of sources and the content types read from them.

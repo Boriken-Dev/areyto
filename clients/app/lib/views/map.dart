@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:caney/window_files.dart' show openLink;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
@@ -9,15 +11,21 @@ import '../api/models.dart';
 import '../strings.dart';
 
 /// Where the set's items are: the node's clusters for the box in view and its zoom, and the traffic between placed
-/// hosts as lines weighted by bytes. Tiles come from the node's first tile set; the map draws none when it has none.
+/// hosts as lines weighted by bytes. Tiles come from the node's first tile set, dimmed to sit in the dark theme, its
+/// credit always readable over them; with no set, or none of its tiles answering, a line says so over a plain
+/// background.
 class MapView extends StatefulWidget {
-  const MapView({super.key, required this.api, required this.query, this.onCluster});
+  const MapView({super.key, required this.api, required this.query, this.onCluster, this.tileProvider});
 
   final AreytoApi api;
   final String query;
 
   /// Called with a cluster tapped; the map zooms into it when unset.
   final ValueChanged<Cluster>? onCluster;
+
+  /// Where tiles come from; the node's tile route when unset.
+  @visibleForTesting
+  final TileProvider? tileProvider;
 
   @override
   State<MapView> createState() => _MapViewState();
@@ -30,6 +38,18 @@ class _MapViewState extends State<MapView> {
   Object? _error;
   bool _ready = false;
   bool _fitted = false;
+
+  /// Whether the node was asked for its tile sets and answered with none, or could not answer.
+  bool _noTiles = false;
+
+  /// Tiles that failed since the last move: asked again on the next one.
+  int _failed = 0;
+
+  /// Whether any tile has been drawn; while none has and some failed, the map says the tiles do not answer.
+  bool _anyShown = false;
+
+  /// Tells the tile layer to drop its tiles and ask for those in view again.
+  final StreamController<void> _askAgain = StreamController.broadcast();
 
   @override
   void initState() {
@@ -50,17 +70,50 @@ class _MapViewState extends State<MapView> {
   @override
   void dispose() {
     _controller.dispose();
+    unawaited(_askAgain.close());
     super.dispose();
   }
 
   Future<void> _loadTiles() async {
     try {
       final sets = await widget.api.tileSets();
-      if (mounted && sets.isNotEmpty) setState(() => _tiles = sets.first);
+      if (!mounted) return;
+      setState(() {
+        _tiles = sets.isEmpty ? null : sets.first;
+        _noTiles = sets.isEmpty;
+      });
     } on ApiRefusal {
-      // No tiles: the clusters and lines are drawn on the bare background.
+      // The clusters and lines are drawn on the plain background, and a line says why.
+      if (mounted) setState(() => _noTiles = true);
     }
   }
+
+  void _tileFailed(TileImage tile, Object error, StackTrace? stack) {
+    _failed++;
+    if (!_anyShown && _failed == 1) _redraw();
+  }
+
+  /// Draws again once what runs now is done: the tile layer reports while it builds.
+  void _redraw() => scheduleMicrotask(() {
+    if (mounted) setState(() {});
+  });
+
+  /// A tile drawn: dimmed, so the light map sits in the dark theme; the clusters and lines over it keep their colours.
+  Widget _tile(BuildContext context, Widget tile, TileImage image) {
+    if (!_anyShown && image.readyToDisplay && !image.loadError) {
+      _anyShown = true;
+      if (_failed > 0) _redraw();
+    }
+    return ColorFiltered(colorFilter: _dimmed, child: tile);
+  }
+
+  /// Three quarters of the light, a fifth of the colour taken out.
+  static const ColorFilter _dimmed = ColorFilter.matrix(<double>[
+    0.62, 0.10, 0.03, 0, 0, //
+    0.05, 0.67, 0.03, 0, 0, //
+    0.05, 0.10, 0.60, 0, 0, //
+    0, 0, 0, 1, 0, //
+  ]);
 
   Future<void> _load({required int zoom, String? box}) async {
     try {
@@ -93,6 +146,10 @@ class _MapViewState extends State<MapView> {
   void _moved(MapEvent event) {
     if (event is! MapEventMoveEnd && event is! MapEventFlingAnimationEnd && event is! MapEventDoubleTapZoomEnd) {
       return;
+    }
+    if (_failed > 0) {
+      _failed = 0;
+      _askAgain.add(null);
     }
     final b = event.camera.visibleBounds;
     _load(zoom: event.camera.zoom.round(), box: '${b.west},${b.south},${b.east},${b.north}');
@@ -134,10 +191,14 @@ class _MapViewState extends State<MapView> {
             urlTemplate: widget.api.tileTemplate(tiles.set),
             minZoom: tiles.minZoom.toDouble(),
             maxNativeZoom: tiles.maxZoom,
-            tileProvider: NetworkTileProvider(
-              headers: widget.api.headers,
-              cachingProvider: const DisabledMapCachingProvider(),
-            ),
+            // The browser keeps the tiles as long as the node says; a failed one leaves its place empty.
+            tileProvider:
+                widget.tileProvider ??
+                NetworkTileProvider(headers: widget.api.headers, cachingProvider: const DisabledMapCachingProvider()),
+            tileBuilder: _tile,
+            errorTileCallback: _tileFailed,
+            evictErrorTileStrategy: EvictErrorTileStrategy.notVisibleRespectMargin,
+            reset: _askAgain.stream,
           ),
         if (answer != null && answer.lines.isNotEmpty)
           PolylineLayer(
@@ -174,10 +235,12 @@ class _MapViewState extends State<MapView> {
         if (tiles?.attribution case final String credit when credit.isNotEmpty)
           Align(
             alignment: AlignmentDirectional.bottomEnd,
-            child: Padding(
-              padding: const EdgeInsets.all(4),
-              child: Text(credit, style: theme.textTheme.bodySmall),
-            ),
+            child: _Credit(credit: credit, copyright: tiles?.copyright),
+          ),
+        if (_noTiles || (tiles != null && _failed > 0 && !_anyShown))
+          Align(
+            alignment: Alignment.topCenter,
+            child: _Line(text: _noTiles ? strings.mapNoTiles : strings.mapTilesFailed),
           ),
         if (answer == null) Center(child: Text(strings.loading)),
       ],
@@ -185,4 +248,73 @@ class _MapViewState extends State<MapView> {
   }
 
   static double _badge(int count) => 28 + 6 * math.log(math.max(count, 1)) / math.ln10 * 2;
+}
+
+/// The tile set's credit, on a plate of its own so it reads over any tile; a link to its copyright page when the set
+/// names one.
+class _Credit extends StatelessWidget {
+  const _Credit({required this.credit, this.copyright});
+
+  final String credit;
+  final String? copyright;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final page = switch (copyright) {
+      final String address when address.isNotEmpty => Uri.tryParse(address),
+      _ => null,
+    };
+    final style = theme.textTheme.bodySmall?.copyWith(
+      color: scheme.onSurface,
+      decoration: page == null ? null : TextDecoration.underline,
+      decorationColor: scheme.onSurface,
+    );
+    final text = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      child: Text(credit, style: style),
+    );
+    return Padding(
+      padding: const EdgeInsets.all(6),
+      child: Material(
+        key: const ValueKey('map:credit'),
+        color: scheme.surface.withValues(alpha: 0.88),
+        borderRadius: BorderRadius.circular(6),
+        clipBehavior: Clip.antiAlias,
+        child: page == null
+            ? text
+            : Semantics(
+                link: true,
+                label: strings.mapCredit(credit),
+                excludeSemantics: true,
+                child: InkWell(onTap: () => unawaited(openLink(context, page)), child: text),
+              ),
+      ),
+    );
+  }
+}
+
+/// One line over the map, saying what is missing from it.
+class _Line extends StatelessWidget {
+  const _Line({required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.all(8),
+      child: Material(
+        key: const ValueKey('map:line'),
+        color: scheme.surfaceContainerHigh.withValues(alpha: 0.94),
+        borderRadius: BorderRadius.circular(8),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Text(text, style: TextStyle(color: scheme.onSurface)),
+        ),
+      ),
+    );
+  }
 }

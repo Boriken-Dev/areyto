@@ -11,6 +11,7 @@ use core::fmt;
 use core::time::Duration;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use areyto_api::error;
 use areyto_api::guatiao::library::ProviderError;
@@ -320,20 +321,24 @@ impl Client {
         &self.base
     }
 
-    /// The body of a `GET` of `path` (with its query) on this service, read whole up to `limit` bytes.
-    ///
-    /// # Errors
-    ///
-    /// [`Failure`]: naming the path without its query, never a header.
-    pub fn get(&self, path: &str, limit: u64) -> Result<Answer, Failure> {
+    /// Sends `GET {base}{path}` with this client's headers and `extra` (to `base` alone), following redirects where
+    /// [`Client::following`] says: the last answer and its status, its body not read yet.
+    fn send(
+        &self,
+        path: &str,
+        extra: &[(&str, &str)],
+    ) -> Result<(ureq::http::Response<ureq::Body>, u16), Failure> {
         let shown = path.split_once('?').map_or(path, |(p, _)| p);
         let mut url = format!("{}{path}", self.base);
         let mut left = REDIRECTS;
-        let (mut response, status) = loop {
+        loop {
             let mut request = self.agent.get(&url);
             if url.starts_with(&format!("{}/", self.base)) {
                 for (name, value) in &self.headers {
                     request = request.header(name.as_str(), value.as_str());
+                }
+                for (name, value) in extra {
+                    request = request.header(*name, *value);
                 }
             }
             let response = request
@@ -351,9 +356,19 @@ impl Client {
                     left -= 1;
                     url = next;
                 }
-                None => break (response, status),
+                None => break Ok((response, status)),
             }
-        };
+        }
+    }
+
+    /// The body of a `GET` of `path` (with its query) on this service, read whole up to `limit` bytes.
+    ///
+    /// # Errors
+    ///
+    /// [`Failure`]: naming the path without its query, never a header.
+    pub fn get(&self, path: &str, limit: u64) -> Result<Answer, Failure> {
+        let shown = path.split_once('?').map_or(path, |(p, _)| p);
+        let (mut response, status) = self.send(path, &[])?;
         if status == 429 || status == 503 {
             let wait = response
                 .headers()
@@ -383,6 +398,93 @@ impl Client {
             .read_to_end(&mut body)
             .map_err(|e| Failure::Other(format!("{shown}: {e}")))?;
         Ok(Answer { mime, body })
+    }
+
+    /// A `GET` of `path` answered whatever its status, with its headers and its body read whole up to `limit` bytes:
+    /// for a caller that reads the status itself, as a cache does with `304`. `extra` headers (`If-None-Match`) go
+    /// with this request alone, and to this service's address alone.
+    ///
+    /// # Errors
+    ///
+    /// [`Failure::Other`] when no answer came or its body is past `limit`, naming the path without its query.
+    pub fn ask(&self, path: &str, extra: &[(&str, &str)], limit: u64) -> Result<Reply, Failure> {
+        let shown = path.split_once('?').map_or(path, |(p, _)| p);
+        let (mut response, status) = self.send(path, extra)?;
+        let headers = response
+            .headers()
+            .iter()
+            .filter_map(|(name, value)| {
+                value
+                    .to_str()
+                    .ok()
+                    .map(|v| (name.as_str().to_string(), v.trim().to_string()))
+            })
+            .collect();
+        let mut body = Vec::new();
+        response
+            .body_mut()
+            .with_config()
+            .limit(limit)
+            .reader()
+            .read_to_end(&mut body)
+            .map_err(|e| Failure::Other(format!("{shown}: {e}")))?;
+        Ok(Reply {
+            status,
+            headers,
+            body,
+        })
+    }
+}
+
+/// What a `GET` answered, whatever its status ([`Client::ask`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reply {
+    /// Its status.
+    pub status: u16,
+    /// Its headers, names in lower case, in the order they came; a value that is not text is left out.
+    pub headers: Vec<(String, String)>,
+    /// Its body.
+    pub body: Vec<u8>,
+}
+
+impl Reply {
+    /// The first value of the header `name`, matched without regard to case.
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
+    }
+
+    /// For how many seconds from its `Date` (else from now) the answer may be used without asking again, read as a
+    /// client's own cache reads it (RFC 9111): `Some(0)` under `no-store` or `no-cache`; else `max-age`; else
+    /// `Expires` (one that is no date is past); `None` when it says none of these.
+    pub fn fresh_s(&self) -> Option<u64> {
+        let control = self.header("cache-control").unwrap_or_default();
+        let mut max_age = None;
+        for directive in control.split(',') {
+            let (name, value) = directive.split_once('=').unwrap_or((directive, ""));
+            match name.trim().to_ascii_lowercase().as_str() {
+                "no-store" | "no-cache" => return Some(0),
+                "max-age" => {
+                    max_age =
+                        max_age.or_else(|| value.trim().trim_matches('"').parse::<u64>().ok());
+                }
+                _ => {}
+            }
+        }
+        if let Some(seconds) = max_age {
+            return Some(seconds);
+        }
+        let expires = self.header("expires")?;
+        let Ok(expires) = httpdate::parse_http_date(expires) else {
+            return Some(0);
+        };
+        let date = self
+            .header("date")
+            .and_then(|d| httpdate::parse_http_date(d).ok())
+            .unwrap_or_else(SystemTime::now);
+        Some(expires.duration_since(date).map_or(0, |d| d.as_secs()))
     }
 }
 

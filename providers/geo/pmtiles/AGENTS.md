@@ -12,6 +12,7 @@ synchronous reader only) and `serde_json`. No `unsafe`. `plugin/` beside it is t
 
 ```rust
 pub const ID: &str = "pmtiles";
+pub const FRESH_S: u64 = 86_400;   // a day: what fresh_tile tells a browser
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
 pub struct PmTilesConfig {
@@ -40,6 +41,7 @@ impl PmTiles {
 - `tile(z, x, y)`: the tile's bytes, decompressed if the archive compresses its tiles, `mime` the described format. A
   column or row past the edge of zoom `z` is `bad_value`; a tile the archive does not hold, at any zoom, is
   `not_found`; a read failure is the `from_io` error.
+- `fresh_tile`: `tile`, with `fresh_s` `FRESH_S`. `copyright` is empty.
 
 ## Gotchas
 

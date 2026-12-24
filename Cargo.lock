@@ -369,6 +369,7 @@ version = "0.0.0"
 dependencies = [
  "areyto-api",
  "coqui-peer-tls",
+ "httpdate",
  "image",
  "pcap-parser",
  "rustls",
@@ -517,6 +518,7 @@ dependencies = [
  "areyto-target-replay-plugin",
  "areyto-target-wireshark-plugin",
  "areyto-tiles-pmtiles-plugin",
+ "areyto-tiles-xyz-plugin",
  "areyto-vocabulary-basic-plugin",
  "axum",
  "base64 0.22.1",
@@ -533,6 +535,7 @@ dependencies = [
  "coqui-db",
  "coqui-peer-tls",
  "etherparse",
+ "flate2",
  "getrandom 0.3.4",
  "guatiao",
  "guatiao-builder",
@@ -635,6 +638,22 @@ version = "0.0.0"
 dependencies = [
  "areyto-api",
  "areyto-tiles-pmtiles",
+]
+
+[[package]]
+name = "areyto-tiles-xyz"
+version = "0.0.0"
+dependencies = [
+ "areyto-api",
+ "areyto-kit",
+]
+
+[[package]]
+name = "areyto-tiles-xyz-plugin"
+version = "0.0.0"
+dependencies = [
+ "areyto-api",
+ "areyto-tiles-xyz",
 ]
 
 [[package]]

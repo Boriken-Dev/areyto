@@ -1,5 +1,6 @@
 //! Queries over the API: a capture by kind and protocol with facet counts, its flow parts by
-//! application, the map's clusters and the tiles.
+//! application, the map's clusters and the tiles: the online map by default, a file set up before it, the online map
+//! off by one setting, and a tile's statuses and how long a browser keeps it.
 
 mod support;
 
@@ -7,6 +8,10 @@ use areyto_api::kinds::enricher::Enrichment;
 use areyto_api::place::{Geometry, PlaceValue};
 use areyto_core::Store;
 use serde_json::json;
+use std::io::{BufRead as _, BufReader, Write as _};
+use std::net::TcpListener;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use support::Lab;
 
 #[test]
@@ -137,4 +142,108 @@ fn tile_zero_is_the_archives_tile() {
     assert_eq!(tile.status, 200, "{}", tile.text());
     assert_eq!(tile.body, PNG);
     assert_eq!(tile.header("content-type"), Some("image/png"));
+    // The archive says how long a tile stays good, not a fixed hour.
+    assert_eq!(tile.header("cache-control"), Some("private, max-age=86400"));
+    assert_eq!(
+        lab.get("/api/v1/tiles/areyto_tiles_pmtiles/1/0/0").status,
+        400,
+        "past the archive's zooms"
+    );
+    // The online map is still there, after the file the owner set up.
+    let sets = sets["sets"].as_array().expect("sets").clone();
+    assert!(
+        sets.iter().any(|s| s["set"] == "areyto_tiles_xyz"),
+        "{sets:?}"
+    );
+}
+
+/// A tile service on this machine answering every request with a PNG fresh for ten minutes, and how many it was
+/// asked.
+fn tile_service() -> (String, Arc<AtomicUsize>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let address = format!(
+        "http://{}/{{z}}/{{x}}/{{y}}.png",
+        listener.local_addr().expect("address")
+    );
+    let asked = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&asked);
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            counted.fetch_add(1, Ordering::SeqCst);
+            let mut reader = BufReader::new(&mut stream);
+            let mut line = String::new();
+            while reader.read_line(&mut line).is_ok_and(|n| n > 0) && line != "\r\n" {
+                line.clear();
+            }
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nCache-Control: max-age=600\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                PNG.len()
+            );
+            let _ = stream.write_all(head.as_bytes());
+            let _ = stream.write_all(PNG);
+        }
+    });
+    (address, asked)
+}
+
+#[test]
+fn with_nothing_set_up_the_map_is_openstreetmaps() {
+    let lab = Lab::empty("online");
+    let sets = lab.get("/api/v1/tiles").json();
+    let set = &sets["sets"][0];
+    assert_eq!(set["set"], "areyto_tiles_xyz", "{sets}");
+    assert_eq!(set["title"], "OpenStreetMap");
+    assert_eq!(set["attribution"], "© OpenStreetMap contributors");
+    assert_eq!(set["copyright"], "https://www.openstreetmap.org/copyright");
+    assert_eq!(set["offline"], false);
+    assert_eq!(set["max_zoom"], 19);
+}
+
+#[test]
+fn the_online_map_answers_as_its_service_says_and_one_setting_takes_it_away() {
+    let lab = Lab::empty("online-set");
+    let (address, asked) = tile_service();
+    let kept_in = lab.state.0.join("tiles");
+    let put = lab.put(
+        "/api/v1/providers/areyto_tiles_xyz/settings",
+        &json!({ "address": address, "kept_in": kept_in.to_string_lossy() }),
+    );
+    assert_eq!(put.status, 204, "{}", put.text());
+    let tile = lab.get("/api/v1/tiles/areyto_tiles_xyz/3/2/1");
+    assert_eq!(tile.status, 200, "{}", tile.text());
+    assert_eq!(tile.body, PNG);
+    let kept = tile.header("cache-control").expect("said");
+    let seconds: u64 = kept
+        .strip_prefix("private, max-age=")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or_else(|| panic!("{kept}"));
+    assert!((590..=600).contains(&seconds), "{kept}");
+    assert_eq!(lab.get("/api/v1/tiles/areyto_tiles_xyz/20/0/0").status, 400);
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+
+    // A service nobody answers at: 502, and nothing kept is made up.
+    let put = lab.put(
+        "/api/v1/providers/areyto_tiles_xyz/settings",
+        &json!({ "address": "http://127.0.0.1:9/{z}/{x}/{y}.png", "kept_mb": 0 }),
+    );
+    assert_eq!(put.status, 204, "{}", put.text());
+    assert_eq!(lab.get("/api/v1/tiles/areyto_tiles_xyz/3/2/1").status, 502);
+
+    // Off: no tile set, and the service is asked nothing more.
+    let put = lab.put(
+        "/api/v1/providers/areyto_tiles_xyz/settings",
+        &json!({ "enabled": false, "address": address }),
+    );
+    assert_eq!(put.status, 204, "{}", put.text());
+    let sets = lab.get("/api/v1/tiles").json();
+    assert!(
+        !sets["sets"]
+            .as_array()
+            .expect("sets")
+            .iter()
+            .any(|s| s["set"] == "areyto_tiles_xyz"),
+        "{sets}"
+    );
+    assert_eq!(lab.get("/api/v1/tiles/areyto_tiles_xyz/3/2/0").status, 404);
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
 }

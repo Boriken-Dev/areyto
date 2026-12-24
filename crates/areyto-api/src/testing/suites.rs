@@ -725,6 +725,11 @@ pub fn tiles(provider: &dyn Tiles) -> Report {
             "a tile is in the format described",
             || tile.mime.clone(),
         );
+        if let Some(fresh) = r.answer("fresh_tile", provider.fresh_tile(info.min_zoom, 0, 0)) {
+            r.check(fresh.image == tile, "a fresh tile is the tile", || {
+                fresh.image.mime.clone()
+            });
+        }
     }
     r
 }

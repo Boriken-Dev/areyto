@@ -11,7 +11,7 @@ use areyto_api::{ContentType, Source};
 use areyto_server::plugins::{PluginError, PluginHost};
 
 /// The provider libraries in this workspace, one per `providers/*/*/plugin` crate.
-const LIBRARIES: usize = 22;
+const LIBRARIES: usize = 23;
 
 #[test]
 fn every_provider_library_loads_from_the_plugin_path() {
@@ -31,6 +31,7 @@ fn every_provider_library_loads_from_the_plugin_path() {
         "areyto_target_wireshark",
         "areyto_target_export",
         "areyto_tiles_pmtiles",
+        "areyto_tiles_xyz",
         "areyto_metadata_emby",
         "areyto_metadata_tmdb",
         "areyto_metadata_cinemeta",
@@ -94,6 +95,27 @@ fn providers_assemble_and_one_without_its_settings_is_a_notice() {
             assembled.notices
         );
     }
+    // The online map needs nothing set up: with no settings it is the one tile set.
+    let tiles: Vec<&str> = assembled.tiles.iter().map(|(id, _)| id.as_str()).collect();
+    assert_eq!(tiles, ["areyto_tiles_xyz"], "{:?}", assembled.notices);
+    // Turned off by its settings, it is left out without a notice.
+    let off = host.assemble(&BTreeMap::from([(
+        "areyto_tiles_xyz".to_string(),
+        Value::from({
+            let mut settings = Map::new();
+            settings.set("enabled", false);
+            settings
+        }),
+    )]));
+    assert!(off.tiles.is_empty());
+    assert_eq!(off.off, ["areyto_tiles_xyz"]);
+    assert!(
+        !off.notices
+            .iter()
+            .any(|n| n.starts_with("areyto_tiles_xyz")),
+        "{:?}",
+        off.notices
+    );
     let configured: Vec<String> = host
         .providers()
         .into_iter()

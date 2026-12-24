@@ -16,12 +16,16 @@ use std::path::Path;
 use areyto_api::error;
 use areyto_api::guatiao::library::ProviderError;
 use areyto_api::guatiao::{Bytes, FromValue, Provider, Schema, ToValue};
-use areyto_api::kinds::tiles::{Tiles, TilesInfo};
+use areyto_api::kinds::tiles::{Tile, Tiles, TilesInfo};
 use areyto_api::models::Image;
 use pmtiles::{NoCache, PmTilesReader, TileCoord};
 
 /// The tile set's id.
 pub const ID: &str = "pmtiles";
+
+/// How long a browser may keep a tile without asking again, in seconds: a day, since the archive may be replaced by a
+/// newer one under the same name.
+pub const FRESH_S: u64 = 24 * 60 * 60;
 
 /// How a PMTiles tile set is set up.
 #[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
@@ -106,6 +110,7 @@ impl PmTiles {
             min_zoom: header.min_zoom,
             max_zoom: header.max_zoom,
             attribution: pick(attribution, "attribution").unwrap_or_default(),
+            copyright: String::new(),
             offline: true,
         };
         Ok(PmTiles {
@@ -132,6 +137,13 @@ impl Tiles for PmTiles {
         Ok(Image {
             mime: self.info.format.clone(),
             bytes: Bytes::from(bytes.to_vec()),
+        })
+    }
+
+    fn fresh_tile(&self, z: u8, x: u32, y: u32) -> Result<Tile, ProviderError> {
+        Ok(Tile {
+            image: self.tile(z, x, y)?,
+            fresh_s: Some(FRESH_S),
         })
     }
 }

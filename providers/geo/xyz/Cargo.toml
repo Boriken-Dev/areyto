@@ -1,0 +1,20 @@
+[package]
+name = "areyto-tiles-xyz"
+description = "Map tiles from a tile server on the network, OpenStreetMap's standard map unless set otherwise, kept on disk as the service says"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+readme = "README.md"
+exclude = [".*", "*.local.*"]
+
+[dependencies]
+areyto-api = { workspace = true }
+areyto-kit = { workspace = true, features = ["web"] }
+
+[dev-dependencies]
+areyto-api = { workspace = true, features = ["testing"] }
+
+[lints]
+workspace = true

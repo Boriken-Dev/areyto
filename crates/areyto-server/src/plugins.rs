@@ -10,7 +10,8 @@ use alloc::sync::Arc;
 use std::path::{Path, PathBuf};
 
 use areyto_api::guatiao::library::{
-    Declared, Instance, Kind, LoadReport, Order, Registry, SearchPath, scan_path_with,
+    Declared, Instance, InstantiateError, Kind, LoadReport, Order, Registry, SearchPath,
+    scan_path_with,
 };
 use areyto_api::guatiao::{FromValue, Map, Schema, ToValue, Value};
 use areyto_api::{
@@ -73,13 +74,16 @@ pub enum PluginError {
     WrongKind(String),
     /// It cannot run here, or refused its settings.
     Unavailable(String),
+    /// Its settings turn it off: it refused to be built with [`areyto_api::error::off`] (`enabled = false`). Not a
+    /// failure.
+    Off(String),
 }
 
 impl core::fmt::Display for PluginError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             Self::NotFound(m) => write!(f, "no provider {m}"),
-            Self::WrongKind(m) | Self::Unavailable(m) => f.write_str(m),
+            Self::WrongKind(m) | Self::Unavailable(m) | Self::Off(m) => f.write_str(m),
         }
     }
 }
@@ -91,12 +95,15 @@ impl core::error::Error for PluginError {}
 pub struct Assembled {
     /// Content types, metadata providers, enrichers, play targets and the geocoder.
     pub providers: Providers,
-    /// Map tiles, by provider id.
+    /// Map tiles, by provider id: those built from a settings record first, then those that answer without the
+    /// network; the first is the one the app draws.
     pub tiles: Vec<(String, Arc<dyn Tiles>)>,
     /// Vocabularies, by provider id.
     pub vocabularies: Vec<(String, Arc<dyn Vocabulary>)>,
     /// One line per provider left out, `<id>: <why>`, and the core's notices.
     pub notices: Vec<String>,
+    /// The providers left out because their settings turn them off ([`PluginError::Off`]), by id: no notice.
+    pub off: Vec<String>,
 }
 
 impl core::fmt::Debug for Assembled {
@@ -109,6 +116,7 @@ impl core::fmt::Debug for Assembled {
             .field("tiles", &ids(&self.tiles))
             .field("vocabularies", &ids(&self.vocabularies))
             .field("notices", &self.notices)
+            .field("off", &self.off)
             .finish()
     }
 }
@@ -221,7 +229,12 @@ impl PluginHost {
         let empty: Value = Map::new().into();
         let instance = offer
             .instantiate(settings.unwrap_or(&empty))
-            .map_err(|e| PluginError::Unavailable(format!("{id}: {e}")))?;
+            .map_err(|e| match &e {
+                InstantiateError::Refused(why) if areyto_api::error::is_off(why) => {
+                    PluginError::Off(format!("{id}: {e}"))
+                }
+                _ => PluginError::Unavailable(format!("{id}: {e}")),
+            })?;
         Ok(Arc::from(Box::<K>::from(instance)))
     }
 
@@ -249,6 +262,7 @@ impl PluginHost {
     /// settings ([`PluginHost::build`]).
     pub fn assemble(&self, settings: &BTreeMap<String, Value>) -> Assembled {
         let mut out = Assembled::default();
+        let mut configured_tiles = Vec::new();
         for provider in self.registry.all() {
             let id = provider.id();
             let priority = provider.priority();
@@ -257,7 +271,7 @@ impl PluginHost {
                 let built = match kind.as_str() {
                     "areyto_content_type" => self
                         .build::<dyn ContentType>(id, config)
-                        .map_err(|e| e.to_string())
+                        .map_err(Why::from)
                         .and_then(|p| {
                             out.providers
                                 .add_content_type(p, priority)
@@ -266,45 +280,103 @@ impl PluginHost {
                                         notices.into_iter().map(|n| format!("{id}: {}", n.text)),
                                     );
                                 })
-                                .map_err(|e| e.to_string())
+                                .map_err(|e| Why::Failed(e.to_string()))
                         }),
                     "areyto_metadata" => self
                         .build::<dyn Metadata>(id, config)
-                        .map_err(|e| e.to_string())
-                        .and_then(|p| out.providers.add_metadata(p).map_err(|e| e.to_string())),
+                        .map_err(Why::from)
+                        .and_then(|p| {
+                            out.providers
+                                .add_metadata(p)
+                                .map_err(|e| Why::Failed(e.to_string()))
+                        }),
                     "areyto_enricher" => self
                         .build::<dyn Enricher>(id, config)
-                        .map_err(|e| e.to_string())
-                        .and_then(|p| out.providers.add_enricher(p).map_err(|e| e.to_string())),
+                        .map_err(Why::from)
+                        .and_then(|p| {
+                            out.providers
+                                .add_enricher(p)
+                                .map_err(|e| Why::Failed(e.to_string()))
+                        }),
                     "areyto_geocoder" => self
                         .build::<dyn Geocoder>(id, config)
-                        .map_err(|e| e.to_string())
-                        .and_then(|p| out.providers.add_geocoder(p).map_err(|e| e.to_string())),
+                        .map_err(Why::from)
+                        .and_then(|p| {
+                            out.providers
+                                .add_geocoder(p)
+                                .map_err(|e| Why::Failed(e.to_string()))
+                        }),
                     "areyto_play_target" => self
                         .build::<dyn PlayTarget>(id, config)
-                        .map_err(|e| e.to_string())
-                        .and_then(|p| out.providers.add_target(p).map_err(|e| e.to_string())),
+                        .map_err(Why::from)
+                        .and_then(|p| {
+                            out.providers
+                                .add_target(p)
+                                .map_err(|e| Why::Failed(e.to_string()))
+                        }),
                     "areyto_converter" => self
                         .build::<dyn Converter>(id, config)
-                        .map_err(|e| e.to_string())
-                        .and_then(|p| out.providers.add_converter(p).map_err(|e| e.to_string())),
+                        .map_err(Why::from)
+                        .and_then(|p| {
+                            out.providers
+                                .add_converter(p)
+                                .map_err(|e| Why::Failed(e.to_string()))
+                        }),
                     "areyto_tiles" => self
                         .build::<dyn Tiles>(id, config)
-                        .map(|p| out.tiles.push((id.to_string(), p)))
-                        .map_err(|e| e.to_string()),
+                        .map(|p| {
+                            if config.is_some() {
+                                configured_tiles.push(id.to_string());
+                            }
+                            out.tiles.push((id.to_string(), p));
+                        })
+                        .map_err(Why::from),
                     "areyto_vocabulary" => self
                         .build::<dyn Vocabulary>(id, config)
                         .map(|p| out.vocabularies.push((id.to_string(), p)))
-                        .map_err(|e| e.to_string()),
+                        .map_err(Why::from),
                     _ => Ok(()),
                 };
-                if let Err(why) = built {
-                    out.notices.push(format!("{id}: {why}"));
+                match built {
+                    Ok(()) => {}
+                    Err(Why::Off) => {
+                        if !out.off.iter().any(|o| o == id) {
+                            out.off.push(id.to_string());
+                        }
+                    }
+                    Err(Why::Failed(why)) => out.notices.push(format!("{id}: {why}")),
                 }
             }
         }
+        order_tiles(&mut out.tiles, &configured_tiles);
         out
     }
+}
+
+/// Why a provider was left out of what was assembled.
+enum Why {
+    /// Its settings turn it off.
+    Off,
+    /// It failed, in these words.
+    Failed(String),
+}
+
+impl From<PluginError> for Why {
+    fn from(e: PluginError) -> Why {
+        match e {
+            PluginError::Off(_) => Why::Off,
+            other => Why::Failed(other.to_string()),
+        }
+    }
+}
+
+/// Puts the tile sets someone set up (those in `configured`) first, then those that answer without the network, each
+/// group in the order it came: a file of one's own comes before a service that works with no settings at all.
+fn order_tiles(tiles: &mut [(String, Arc<dyn Tiles>)], configured: &[String]) {
+    tiles.sort_by_cached_key(|(id, set)| {
+        let offline = set.describe().is_ok_and(|info| info.offline);
+        (!configured.contains(id), !offline)
+    });
 }
 
 /// Maps only a library that declares one of our kinds.
@@ -316,6 +388,57 @@ fn ours(declared: &Declared) -> Result<(), String> {
         Ok(())
     } else {
         Err("it declares no areyto or coqui kind".to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use areyto_api::guatiao::library::ProviderError;
+    use areyto_api::kinds::tiles::TilesInfo;
+    use areyto_api::models::Image;
+
+    struct Set(bool);
+
+    impl Tiles for Set {
+        fn describe(&self) -> Result<TilesInfo, ProviderError> {
+            Ok(TilesInfo {
+                offline: self.0,
+                ..TilesInfo::default()
+            })
+        }
+
+        fn tile(&self, _: u8, _: u32, _: u32) -> Result<Image, ProviderError> {
+            Ok(Image::default())
+        }
+    }
+
+    fn ids(tiles: &[(String, Arc<dyn Tiles>)]) -> Vec<&str> {
+        tiles.iter().map(|(id, _)| id.as_str()).collect()
+    }
+
+    #[test]
+    fn a_set_up_tile_set_comes_first_then_one_without_the_network() {
+        let set = |id: &str, offline| (id.to_string(), Arc::new(Set(offline)) as Arc<dyn Tiles>);
+        let mut tiles = vec![
+            set("online-default", false),
+            set("offline-default", true),
+            set("online-set-up", false),
+            set("file-set-up", true),
+        ];
+        order_tiles(
+            &mut tiles,
+            &["online-set-up".to_string(), "file-set-up".to_string()],
+        );
+        assert_eq!(
+            ids(&tiles),
+            [
+                "file-set-up",
+                "online-set-up",
+                "offline-default",
+                "online-default"
+            ]
+        );
     }
 }
 

@@ -137,7 +137,7 @@ impl TryFrom<CinemetaConfig> for Cinemeta {
 
     fn try_from(config: CinemetaConfig) -> Result<Cinemeta, ProviderError> {
         if !config.enabled {
-            return Err(error::refused("off: set `enabled` to ask it"));
+            return Err(error::off("set `enabled` to ask it"));
         }
         let client = |address: &str| {
             Client::new(address, &Trust::System, Vec::new())

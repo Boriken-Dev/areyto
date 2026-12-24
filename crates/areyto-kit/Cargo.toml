@@ -20,12 +20,13 @@ thumbnail = ["pictures"]
 pictures = ["dep:image"]
 # `web`: HTTP to a service a provider reads from, its certificate checked by the system, a CA file or a pinned
 # fingerprint; a key read from a private file.
-web = ["dep:ureq", "dep:sha2", "dep:rustls"]
+web = ["dep:ureq", "dep:sha2", "dep:rustls", "dep:httpdate"]
 
 [dependencies]
 areyto-api = { workspace = true }
 ureq = { workspace = true, optional = true }
 rustls = { workspace = true, optional = true }
+httpdate = { workspace = true, optional = true }
 pcap-parser = { workspace = true, optional = true }
 sha2 = { workspace = true, optional = true }
 image = { workspace = true, optional = true }

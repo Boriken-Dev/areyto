@@ -37,6 +37,20 @@ pub fn refused(message: &str) -> ProviderError {
     ProviderError::new(Status::GUATIAO_ERR_REFUSED, message)
 }
 
+/// The words that start an [`off`] message.
+const OFF: &str = "off: ";
+
+/// Turned off by its settings (`enabled = false`): a provider refusing to be built this way is left out without a
+/// notice, and the settings are taken as they are. `message` says how to turn it on.
+pub fn off(message: &str) -> ProviderError {
+    refused(&format!("{OFF}{message}"))
+}
+
+/// Whether `error` says the provider is turned off by its settings ([`off`]).
+pub fn is_off(error: &ProviderError) -> bool {
+    error.status == Status::GUATIAO_ERR_REFUSED && error.message().starts_with(OFF)
+}
+
 /// Something failed that the caller can do nothing about.
 pub fn internal(message: &str) -> ProviderError {
     ProviderError::new(Status::GUATIAO_ERR_INTERNAL, message)

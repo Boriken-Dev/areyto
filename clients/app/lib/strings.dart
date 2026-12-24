@@ -31,6 +31,9 @@ class AppStrings {
   String itemsShown(int shown, int total) => shown == total ? '$total' : '$shown of $total';
   String moreOf(int hidden) => 'Show $hidden more';
   String get zoomOut => 'Zoom out';
+  String get mapNoTiles => 'No map here: the node has no tile set. The places are drawn on a plain background.';
+  String get mapTilesFailed => 'The map could not be loaded. The places are drawn on a plain background.';
+  String mapCredit(String credit) => '$credit: open its copyright page';
 
   // Sign-in.
   String get node => 'Node address';

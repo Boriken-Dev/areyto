@@ -64,6 +64,7 @@ class FakeApi implements AreytoApi {
     this.offers = const [],
     this.catalogAnswer = fakeCatalog,
     this.describesTypes = true,
+    this.tiles = const [],
   }) : itemList = [
          ...(items ?? [fakeItem('a', 'tall'), fakeItem('b', 'even'), fakeItem('c', 'broad')]),
        ];
@@ -73,6 +74,9 @@ class FakeApi implements AreytoApi {
   final List<FacetCount> counts;
   final Map<String, List<FacetValue>> values;
   final MapAnswer mapAnswer;
+
+  /// The tile sets the node serves.
+  final List<TileSet> tiles;
   final Timeline timelineAnswer;
   final Graph graphAnswer;
   final List<Offer> offers;
@@ -204,7 +208,7 @@ class FakeApi implements AreytoApi {
   }
 
   @override
-  Future<List<TileSet>> tileSets() async => const [];
+  Future<List<TileSet>> tileSets() async => tiles;
 
   @override
   String tileTemplate(String set) => 'http://node.invalid/api/v1/tiles/$set/{z}/{x}/{y}';

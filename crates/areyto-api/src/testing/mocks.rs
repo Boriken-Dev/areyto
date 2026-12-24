@@ -971,6 +971,7 @@ impl Tiles for MockTiles {
             min_zoom: 0,
             max_zoom: 2,
             attribution: "mock".to_string(),
+            copyright: String::new(),
             offline: true,
         })
     }

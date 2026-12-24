@@ -280,3 +280,87 @@ fn a_key_file_others_may_read_is_refused() {
     assert_eq!(areyto_kit::web::read_private(&key).expect("read"), SECRET);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn ask_answers_any_status_with_its_headers_and_sends_its_extra_headers() {
+    let (address, seen) = plain(Canned {
+        status: 304,
+        headers: vec![
+            ("ETag", "\"v2\"".to_string()),
+            ("Cache-Control", "max-age=60".to_string()),
+        ],
+        body: "",
+    });
+    let client = Client::new(&address, &Trust::System, Vec::new()).expect("a client");
+    let reply = client
+        .ask("/0/0/0.png", &[("If-None-Match", SECRET)], 10)
+        .expect("an answer");
+    assert_eq!(reply.status, 304);
+    assert_eq!(reply.header("etag"), Some("\"v2\""));
+    assert_eq!(reply.header("CACHE-CONTROL"), Some("max-age=60"));
+    assert!(reply.body.is_empty());
+    // The extra header went with the request, the secret standing in for it.
+    assert_eq!(
+        seen.lock().expect("seen").as_slice(),
+        ["GET /0/0/0.png HTTP/1.1 with the key"]
+    );
+
+    let (address, _) = plain(Canned {
+        status: 200,
+        headers: Vec::new(),
+        body: "far too long a body",
+    });
+    let client = Client::new(&address, &Trust::System, Vec::new()).expect("a client");
+    assert!(matches!(client.ask("/big", &[], 4), Err(Failure::Other(_))));
+}
+
+fn reply(headers: &[(&str, &str)]) -> areyto_kit::web::Reply {
+    areyto_kit::web::Reply {
+        status: 200,
+        headers: headers
+            .iter()
+            .map(|(n, v)| ((*n).to_string(), (*v).to_string()))
+            .collect(),
+        body: Vec::new(),
+    }
+}
+
+#[test]
+fn how_long_an_answer_stays_fresh_is_read_from_its_headers() {
+    assert_eq!(reply(&[]).fresh_s(), None);
+    assert_eq!(
+        reply(&[("Cache-Control", "public, max-age=604800")]).fresh_s(),
+        Some(604_800)
+    );
+    assert_eq!(reply(&[("Cache-Control", "no-cache")]).fresh_s(), Some(0));
+    assert_eq!(
+        reply(&[("Cache-Control", "max-age=60, no-store")]).fresh_s(),
+        Some(0)
+    );
+    // `max-age` wins over `Expires`.
+    assert_eq!(
+        reply(&[
+            ("Cache-Control", "max-age=30"),
+            ("Expires", "Thu, 01 Jan 1970 00:00:00 GMT"),
+        ])
+        .fresh_s(),
+        Some(30)
+    );
+    assert_eq!(
+        reply(&[
+            ("Date", "Wed, 21 Oct 2026 07:28:00 GMT"),
+            ("Expires", "Wed, 21 Oct 2026 08:28:00 GMT"),
+        ])
+        .fresh_s(),
+        Some(3600)
+    );
+    assert_eq!(
+        reply(&[
+            ("Date", "Wed, 21 Oct 2026 07:28:00 GMT"),
+            ("Expires", "Tue, 20 Oct 2026 07:28:00 GMT"),
+        ])
+        .fresh_s(),
+        Some(0)
+    );
+    assert_eq!(reply(&[("Expires", "0")]).fresh_s(), Some(0));
+}

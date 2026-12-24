@@ -1021,7 +1021,7 @@
     },
     {
       "name": "areyto_tiles",
-      "floor_hash": 3013265714,
+      "floor_hash": 965994961,
       "object": false,
       "doc": "Map tiles, in the XYZ scheme.",
       "slots": [
@@ -1057,6 +1057,29 @@
             "type": "value"
           },
           "doc": "The tile at zoom `z`, column `x`, row `y`; its `mime` says raster or vector."
+        },
+        {
+          "name": "fresh_tile",
+          "required": false,
+          "fallible": true,
+          "args": [
+            {
+              "name": "z",
+              "type": "u8"
+            },
+            {
+              "name": "x",
+              "type": "u32"
+            },
+            {
+              "name": "y",
+              "type": "u32"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "The tile at `z`/`x`/`y` with how long a copy of it stays good ([`Tile::fresh_s`]): what the server tells a\nbrowser to keep. By default [`Tiles::tile`], with nothing said of its time."
         }
       ]
     },

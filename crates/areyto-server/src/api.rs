@@ -13,7 +13,8 @@ use core::net::SocketAddr;
 use core::time::Duration;
 
 use areyto_api::facets::FacetValue;
-use areyto_api::guatiao::{FromValue, Map, ToValue, Value, Walk};
+use areyto_api::guatiao::library::ProviderError;
+use areyto_api::guatiao::{FromValue, Map, Status, ToValue, Value, Walk};
 use areyto_api::kinds::play_target::{Input, SessionState};
 use areyto_api::models::Notice;
 use areyto_api::{ByteStream, PlayEvents};
@@ -1687,20 +1688,43 @@ async fn tile(
             .iter()
             .find(|(id, _)| *id == set)
             .ok_or_else(|| ApiError::NotFound(format!("tile set {set}")))?;
-        let image = tiles
-            .tile(z, x, y)
-            .map_err(|e| ApiError::Provider(e.to_string()))?;
-        let mut response = Response::new(Body::from(image.bytes.as_ref().to_vec()));
-        if let Ok(v) = HeaderValue::from_str(&image.mime) {
+        let tile = tiles.fresh_tile(z, x, y).map_err(|e| tile_refused(&e))?;
+        let mut response = Response::new(Body::from(tile.image.bytes.as_ref().to_vec()));
+        if let Ok(v) = HeaderValue::from_str(&tile.image.mime) {
             response.headers_mut().insert(header::CONTENT_TYPE, v);
         }
-        response.headers_mut().insert(
-            header::CACHE_CONTROL,
-            HeaderValue::from_static("private, max-age=3600"),
-        );
+        response
+            .headers_mut()
+            .insert(header::CACHE_CONTROL, tile_kept(tile.fresh_s));
         Ok(response)
     })
     .await
+}
+
+/// How long a browser keeps a tile: as long as its tile set says it stays good, else it asks again each time.
+fn tile_kept(fresh_s: Option<u64>) -> HeaderValue {
+    match fresh_s {
+        Some(seconds) if seconds > 0 => {
+            HeaderValue::from_str(&format!("private, max-age={seconds}"))
+                .unwrap_or_else(|_| HeaderValue::from_static("private, no-cache"))
+        }
+        _ => HeaderValue::from_static("private, no-cache"),
+    }
+}
+
+/// A tile set's refusal as the API answers it: no such tile 404, coordinates it has not 400, a service that asks to
+/// wait 503, one that failed or cannot be reached 502.
+fn tile_refused(e: &ProviderError) -> ApiError {
+    let why = e.to_string();
+    if areyto_api::error::is_not_found(e) {
+        ApiError::NotFound(format!("tile: {why}"))
+    } else if e.status == Status::GUATIAO_ERR_BAD_VALUE {
+        ApiError::BadRequest(why)
+    } else if areyto_api::error::is_busy(e) {
+        ApiError::Unavailable(why)
+    } else {
+        ApiError::Provider(why)
+    }
 }
 
 async fn events(State(node): State<Shared>, asked: Asked, upgrade: WebSocketUpgrade) -> Answer {

@@ -80,6 +80,7 @@ areyto-enricher-labels-plugin = { path = "../../providers/enrichers/labels/plugi
 areyto-enricher-pcap-dissect-plugin = { path = "../../providers/enrichers/pcap-dissect/plugin" }
 areyto-geocoder-geonames-plugin = { path = "../../providers/geo/geonames/plugin" }
 areyto-tiles-pmtiles-plugin = { path = "../../providers/geo/pmtiles/plugin" }
+areyto-tiles-xyz-plugin = { path = "../../providers/geo/xyz/plugin" }
 areyto-metadata-cue-plugin = { path = "../../providers/metadata/cue/plugin" }
 areyto-metadata-emby-plugin = { path = "../../providers/metadata/emby/plugin" }
 areyto-metadata-nfo-plugin = { path = "../../providers/metadata/nfo/plugin" }

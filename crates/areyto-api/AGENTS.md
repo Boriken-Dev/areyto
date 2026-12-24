@@ -247,11 +247,17 @@ pub trait Geocoder: Send + Sync {
 pub trait Tiles: Send + Sync {
     fn describe(&self) -> Result<TilesInfo, ProviderError>;                 // required
     fn tile(&self, z: u8, x: u32, y: u32) -> Result<Image, ProviderError>; // required; XYZ scheme
+    fn fresh_tile(&self, z: u8, x: u32, y: u32) -> Result<Tile, ProviderError>;  // optional; default: tile, fresh_s None
 }
 ```
 
 `GeocoderInfo { id, title, offline, sends_coordinates, levels }`; `PlaceHit { name: PlaceName, point: Point, bbox:
-Option<BBox> }`; `TilesInfo { id, title, format, min_zoom, max_zoom, attribution, offline }`.
+Option<BBox> }`; `TilesInfo { id, title, format, min_zoom, max_zoom, attribution, copyright, offline }`; `copyright` (default empty) is an
+address spelling the attribution out, which the map links. `Tile { image: Image, fresh_s: Option<u64> }`: `fresh_s`
+is for how many more seconds a copy may be shown without asking again (`Some(0)`: ask each time; `None`: unsaid),
+what the server's tile route tells a browser. A tile set over a service says what the service said; a set that
+cannot answer a tile says `not_found` when it has none there, `bad_value` for coordinates outside its zooms, `busy` /
+`busy_for` while the service asks it to wait, anything else when the service cannot be reached.
 
 ## `areyto_play_target` (`kinds::play_target`)
 
@@ -440,7 +446,9 @@ How a client and a node agree on how an item is played, for every kind of item; 
 
 `areyto_api::error` builds a `ProviderError` by meaning: `unsupported` (the slot is not offered), `not_found`,
 `bad_value`, `busy` (try later), `busy_for(seconds, msg)` (try after that long, as a service's `Retry-After` says),
-`gone`, `refused` (a check or a setting), `internal`; `is_unsupported(&error)`, `is_not_found(&error)`, `is_busy(&error)`,
+`gone`, `refused` (a check or a setting), `off(msg)` (`refused`, its message starting `off: `: a provider whose
+settings turn it off refuses to be built with it, and the server leaves it out without a notice and keeps the settings),
+`internal`; `is_unsupported(&error)`, `is_not_found(&error)`, `is_busy(&error)`, `is_off(&error)`,
 `retry_after(&error) -> Option<u64>`.
 
 ## Gotchas
