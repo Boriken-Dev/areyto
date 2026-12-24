@@ -260,6 +260,42 @@ void rowsTests() {
     expect(find.byKey(const ValueKey('hero:far')), findsOneWidget);
   });
 
+  testWidgets('the hero plays from where the person is now, and gives its place when finished', (tester) async {
+    final api = RowsApi(
+      items: [
+        for (var i = 0; i < 30; i++) fakeItem('t$i', 'tall'),
+        fakeItem('far', 'broad', shape: stream, art: const ['backdrop']),
+        fakeItem('later', 'broad', shape: stream, art: const ['backdrop']),
+      ],
+    );
+    api.states['far'] = const UserState(positionMs: 1000, lastPlayed: '2026-12-20');
+    api.states['later'] = const UserState(positionMs: 2000, lastPlayed: '2026-12-01');
+    final from = <int?>[];
+    await show(
+      tester,
+      HomeSection(
+        api: api,
+        libraries: const [one],
+        types: Future.value(fakeCatalog),
+        perRow: 10,
+        onPlay: (item) {
+          from.add(item.state?.positionMs);
+          api.states['far'] = from.length == 1
+              ? const UserState(positionMs: 30000, lastPlayed: '2026-12-21')
+              : const UserState(played: 1, lastPlayed: '2026-12-22');
+        },
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('hero-play')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('hero:far')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('hero-play')));
+    await tester.pumpAndSettle();
+    expect(from, [1000, 30000]);
+    expect(find.byKey(const ValueKey('hero:later')), findsOneWidget);
+  });
+
   testWidgets('coming back shows what was there at once, where it was, then reads it again', (tester) async {
     final api = RowsApi(items: [for (var i = 0; i < 12; i++) fakeItem('t$i', 'tall')]);
     const libraries = [one, two, LibraryInfo(id: 'three', name: 'Three'), LibraryInfo(id: 'four', name: 'Four')];

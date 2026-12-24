@@ -178,15 +178,26 @@ class _HomeSectionState extends State<HomeSection> with ShownAgain {
         // A failed refresh keeps what was shown; a failed first read says so.
         _rows[key] = row.error != null && kept != null ? HomeRow(items: kept) : row;
         if (row.items != null) _store.rows[key] = row.items!;
-        _hero ??= _pickHero();
+        _hero = _heroNow() ?? _pickHero() ?? _hero;
         _store.hero = _hero;
       });
     }
   }
 
+  /// The hero as the rows have it now, so it plays from where the person is; null when no row has it any more
+  /// (finished, or hidden).
+  Item? _heroNow() {
+    final ref = _hero?.ref;
+    if (ref == null) return null;
+    return [
+      ...?_rows[continueKey]?.items,
+      for (final l in _libraries) ...?_rows['library:${l.id}']?.items,
+    ].where((i) => i.ref == ref).firstOrNull;
+  }
+
   /// The hero, once the row of what the person goes on with and the first library's have come or failed: the latest
   /// gone on with that has a wide picture, else any with a picture, else the first item at all. It waits for no
-  /// other row, and stays until the home is made again.
+  /// other row, and stays while a row has it.
   Item? _pickHero() {
     final going = _rows[continueKey];
     final first = _rows['library:${_libraries.first.id}'];
