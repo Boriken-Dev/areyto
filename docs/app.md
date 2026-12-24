@@ -11,11 +11,34 @@ page loads it shows placeholders shaped like its cards.
 
 ## Signing in
 
-The app asks for the node's address, then an account's name and password, which the node exchanges for a token
-(`POST /api/v1/sign-in`). The token is kept in memory only and sent with every request; when it runs out (`[access]
-sign_in_s`, 12 hours by default) or the node stops taking it, the app asks for the password again. Signing out ends
-the sign-in on the node. A key made with `areyto key` (it starts `ck_`) can be typed in the password field instead,
-with any name; it signs in until it is removed.
+The app asks for the node's address, then an account's name and password (`POST /api/v1/sign-in`). In a browser
+the node keeps the sign-in as its cookie (`?cookie=true`: `__Host-areyto`, which no script reads), so the page holds no
+token, and opening it again asks the node who it is first (`GET /api/v1/account`): signed in, it goes straight to the
+page asked for; signed in by nobody, to the sign-in and then to that page. A node with no `[server] public_url` sets no
+cookie: there, and off the web, the sign-in is a token kept in memory and sent with every request. When a sign-in runs
+out (`[access] sign_in_s`, 12 hours by default) or the node stops taking it, the app asks for the password again; a
+node that cannot be reached is said to be so, with Try again, and nobody is signed out. Signing out ends the sign-in on
+the node and takes the cookie back, and every other tab asks for sign-in at its next request. Sign out everywhere,
+asked once more, ends every sign-in of the account, wherever it was made (`POST /api/v1/sign-out?everywhere=true`).
+A key made with `areyto key` (it starts `ck_`) can be typed in the password field instead, with any name; it is always
+a bearer in memory, and signs in until it is removed.
+
+The screen's fields are caney's, in one autofill group, so the browser and a password manager see a username and a
+current password in one form. Flutter's web engine at the pinned commit gives a size to the focused field's input alone
+(the other is 0×0), so a manager that fills only inputs it can see leaves that one blank; and when the window gets the
+focus back after a fill made while it was elsewhere (a manager's pop-up has it), it puts a new, empty input in place of
+the focused one. An engine with flutter/flutter#190126 gives every input of the group a size, each the element at its
+own centre, and keeps both values: build the web app with one for a password manager to fill it.
+
+## Addresses
+
+Every page has its own address under where the node mounts the app: `/` the home, `/all` everything,
+`/library/<id>` a library, `/item/<ref>` an item, `/item/<ref>/play` the item playing, `/search?q=…` the search. What a
+list shows is in its query (`view`, one `f` per filter, `sort`, `hidden=1`, `q`), so a link or a reload shows the same
+list; an item's ref carries any character of its id. Opening a page adds a history entry and back returns to where the
+list was scrolled; choosing a filter or typing in the search adds none. A reload stays on the page, and the tab's title
+names it. An address to nothing, or to an item gone or out of view, says so with a way home. A middle click, or a click
+with Ctrl or Cmd, on a card or a row opens the item in a new tab. No address holds a credential.
 
 ## Home
 

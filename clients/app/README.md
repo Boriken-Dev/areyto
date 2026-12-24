@@ -25,8 +25,10 @@ dart format --output=none --set-exit-if-changed .
 flutter build web
 ```
 
-`web/flutter_bootstrap.js` is caney's: it starts the engine in multi-view mode, so a window the app opens in a browser
-is another view of the one app. No desktop runner is committed: generate one with `flutter create --platforms=windows
+`web/` holds caney's start (`caney_bootstrap.js`, `caney_splash.css`, `caney_splash.js`, copied by `dart run caney:web
+--to web`; `--check` says whether they are caney's): `flutter_bootstrap.js` calls `caneyStart()`, which starts the
+engine in multi-view mode where caney measured it, so a window the app opens in a browser is another view of the one
+app, and draws the splash until the app's first frame. No desktop runner is committed: generate one with `flutter create --platforms=windows
 .` (or `linux`, `macos`) in a copy before `flutter build windows`.
 
 The web build loads the map and the player when first opened (`deferred as` imports through `lib/deferred.dart`), so
@@ -34,6 +36,17 @@ the first paint rides a smaller `main.dart.js`; the parts are served beside it a
 updated under an open page serves other part names: the placeholder then offers a reload. A node mounted under a
 prefix is reached as the document's `<base href>` says (caney's `servedBase()`, in `lib/node_address.dart`), whatever the
 page's own address.
+
+Every page has an address, a path under that base (`usePathUrlStrategy()`; the node answers `index.html` for any path it
+lacks, so a reload or a link loads the app): `/` the home, `/all` everything, `/library/<id>` a library, with what its
+list shows in the query (`view`, an `f` per term picked, `sort` as `title` or `facet.<id>` with `-` for the reverse,
+`hidden=1`, `q`), `/item/<ref>` an item (its ref is the id as base64url, so any character of the id passes),
+`/item/<ref>/play` playing it, `/search?q=`. `lib/routes.dart` reads and writes them; `lib/navigation.dart` keeps the
+pages over the browser's history through caney's `pageRouteInformationProvider()`: a page opened adds an entry, a list's
+filters or the search's text replace it, back in the app is back in the browser. An address the app has no page for,
+or to an item gone or out of view, says so with a way home. A middle click on a card or a row, or a click with Ctrl or
+Cmd, opens the item in a new tab (caney's `openLink`, in the click); the parts of an item's page and the home's hero
+do not yet.
 
 ## Layout
 
@@ -46,14 +59,17 @@ page's own address.
 | `lib/targets/` | the render targets the app hosts (`system`, `picture`, `pages`, `records`), the node's render targets drawn from a session, and the registry that picks one |
 | `lib/shell/` | the adaptive frame (bottom bar, rail, extended rail, by width), knowing nothing of the catalog, standing in for caney's shell |
 | `lib/theme.dart` | the look: dark, every colour from one seed, and the scrim text over a picture sits on |
-| `lib/sign_in.dart` | the node's address, then caney's sign-in screen: a password for a token, or a key |
+| `lib/sign_in.dart` | the node's address, then caney's sign-in screen: a password for the browser's cookie (a token in memory off the web), or a key; the cookie's sign-in found again when the page opens |
+| `lib/routes.dart`, `lib/navigation.dart` | every page's address, and the pages over the browser's history |
 | `lib/layout_store.dart` | where the layout chosen is kept (a section's view, the filter panel, the rail), in the browser's local storage on the web, standing in for caney's |
 
 ## The node's API
 
 | Route | What it drives |
 | --- | --- |
-| `POST`/`DELETE /api/v1/sign-in` | the sign-in screen's password, for a token sent as the bearer and kept in memory; sign-out |
+| `GET /api/v1/account` | asked first when the page opens: whether the browser's cookie still signs it in, whose it is and the seconds it has left |
+| `POST /api/v1/sign-in?cookie=true`, `DELETE /api/v1/sign-in` | the sign-in screen's password, for the browser's cookie on the web (`?cookie` left out elsewhere, or where the node sets no cookie: a token sent as the bearer and kept in memory); sign-out, which takes the cookie back |
+| `POST /api/v1/sign-out?everywhere=true` | Sign out everywhere, once the person says so again |
 | `GET /api/v1/libraries` | the sections, and the check that a key typed in the password field is accepted |
 | `GET /api/v1/types` | card shapes, list columns and facet titles, asked once a session |
 | `GET /api/v1/items` | a section's page, 100 at a time (`library:<id> -parent:exists` until a search or filter): its items with their list values, the person's `state` (cards' progress, the home's row of what was begun) and `art`, the views that apply, and with the first page the facet values to filter by (`counts=true`); `visibility:any` added by "Show hidden" |
@@ -70,7 +86,9 @@ page's own address.
 | `GET /api/v1/map`, `/api/v1/tiles`, a tile | the map's clusters and lines over the node's tiles |
 | `GET /api/v1/timeline`, `/api/v1/graph` | the timeline's histogram, the graph's entities and relations |
 
-The token lasts the answer's `seconds`; when they run out, or any route answers 401, the app asks for sign-in again.
+A sign-in lasts the answer's `seconds` (the account route's, when the page opens again); when they run out, or any
+route answers 401 (another tab signed out), the app asks for sign-in again. A node that cannot be reached when the page
+opens is said to be so, with Try again: it is not signed out.
 The node's target offers do not say what a `render` target draws yet, so the app takes a sequence's as pages and a
 stream's as records.
 

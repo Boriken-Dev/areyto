@@ -356,6 +356,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   the names people read for codecs, layouts, resolutions, formats and subtitle files; `shape::detail` gains `forced`,
   `bit_rate` and `hdr`. The app shows the badges under the title and a Media info part.
 - `ContentTypeInfo::thumbnail_formats`: the formats a type makes thumbnails of; an item of another lists no `thumb`.
+- `GET /api/v1/account`: who is asking (the account a key, a sign-in's bearer or the browser's cookie names), its
+  rights, what it was proved with (`password`, `certificate`, `key`) and the seconds the sign-in has left; 401 for
+  nobody. `node::SignIn` gained `left`, `Tickets::left` how long a ticket has.
+- The app keeps a sign-in in the browser: on the web it signs in with `?cookie=true` and holds no token, opening the
+  page asks `GET /api/v1/account` first and goes to the page asked for, or to the sign-in and then to it; a node that
+  cannot be reached says so and is not "signed out". Sign out everywhere, asked once more.
+- Every page of the app has its own address: the home, everything, each library (its view, filters, order, hidden
+  items and text in the query), an item, the item playing, the search. Back, forward and a reload go as a person
+  expects, a list's filters and the search's text add no history entry, the tab's title names the page, and a middle
+  click or a Ctrl or Cmd click opens an item in a new tab.
 
 ### Changed
 
@@ -563,6 +573,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `areyto_kit::chapters::parts` is `chapters::toc`; `Probed::parts` is for separate works a file holds (a cue sheet's
   tracks, a capture's flows). A rescan that no longer reports a type's chapter parts removes them, and leaves a
   person's alone.
+- The app pins caney at 25434de: its web start is `caney_bootstrap.js` (`caneyStart()`) with caney's splash, and
+  `pageRouteInformationProvider()` keeps the page's address.
 
 ### Removed
 

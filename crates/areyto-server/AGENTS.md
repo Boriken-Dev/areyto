@@ -412,7 +412,8 @@ impl Access {
   generation, &Proof, most: Option<Duration>) -> Result<(token, Duration), ApiError>` issues one lasting
   `set_sign_in_lasts` (default `node::SIGN_IN_LASTS`, 12 h; `serve` sets `[access] sign_in_s`), at most `most`, its
   person signed as `<generation> <id>` (`<generation> <fingerprint> <id>` for a certificate); `signed_in(token) ->
-  Option<SignIn { person, proof, generation }>` is one unexpired and not revoked; `Proof::{Password,
+  Option<SignIn { person, proof, generation, left }>` is one unexpired and not revoked (`left`: how long its token has
+  still, `Tickets::left(&Ticket)`); `Proof::{Password,
   Certificate(fingerprint)}`. Whether its account, generation, pin and rules still stand is asked by the API on each
   request. `Tickets::derived(store, domain) -> Result<[u8; 32], String>` is a key of the domain's own under the
   catalog's.
@@ -539,6 +540,7 @@ is a `Refusal` `{"error", "code"}` in the negotiated format; every answer has `X
 | `GET /api/v1/sign-in` [none] | `{methods, certificate}`: the methods offered from where the caller is (`password`, `certificate`), and whether a client certificate came with the request |
 | `POST /api/v1/sign-in?cookie=` [none] | `{token, seconds, name, rights, device}`; body `{name, password, device?}`: a password account's, else the directory's; `device` a mark an earlier sign-in answered (else the `__Host-areyto-device` cookie). 403 `not_offered` before the body is read or anyone is asked; 429 past the limits (no sooner than `refusal_s`); 503 `unavailable` when the accounts or the directory cannot be asked; a wrong password, an unknown name, a disabled account and one the rules want more of alike are 401. `cookie=true` (from `public_url`'s `Origin` alone) also sets `__Host-areyto` and `__Host-areyto-device` (`Secure; HttpOnly; SameSite=Strict; Path=/`) |
 | `POST /api/v1/sign-in/certificate?cookie=` [none] | the same answer, by the certificate a trusted proxy forwarded, lasting no longer than it; no body; 401 `no_certificate`, `expired` or `unpinned`; 403 and 429 as above |
+| `GET /api/v1/account` [signed in, or a key] | `{name, rights, by, seconds}`: who the key, the sign-in's bearer or the cookie names, every right they hold, what it was proved with (`password`, `certificate`, or `key`) and the seconds the sign-in has left (none for a key); 401 for nobody. A page asks it first, to know whether its cookie still signs it in |
 | `GET /api/v1/account/certificates` [signed in] | `{certificates: [{fingerprint, presented}]}`: the caller's own |
 | `PUT /api/v1/account/certificates` [signed in] | `{fingerprint, presented}`: pins the certificate the request came with; body `{password}`, the caller's again; 403 `not_offered` where the rules allow no `enrol`; 409 when it is another account's or four are held |
 | `DELETE /api/v1/account/certificates/{fingerprint}` [signed in] | 204, else 404; the caller's own alone |
