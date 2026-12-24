@@ -24,7 +24,7 @@ const BYTES: usize = 9_000;
 fn track(kind: &str, codec: &str, detail: &[(&str, Value)]) -> Track {
     let mut map = Map::new();
     for (key, value) in detail {
-        map.set(*key, value.clone());
+        map.set(key, value.clone());
     }
     Track {
         kind: kind.to_string(),
