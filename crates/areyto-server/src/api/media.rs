@@ -224,32 +224,27 @@ fn badges(info: &MediaInfo) -> Vec<String> {
 }
 
 /// The width and height a row of the item's type's own tables gives (by the shared detail keys), when one does.
-fn picture_size(own: &[(String, areyto_api::models::Record)], type_layer: &str) -> (Option<u32>, Option<u32>) {
-    for (layer, record) in own {
-        if layer != type_layer {
-            continue;
-        }
-        for table in &record.own {
-            for row in &table.rows {
-                let Ok(row) = Map::from_value(row) else {
-                    continue;
-                };
-                let (w, h) = (whole(&row, detail::WIDTH), whole(&row, detail::HEIGHT));
-                if w.is_some() && h.is_some() {
-                    return (w, h);
-                }
+fn picture_size(own: &areyto_api::models::Record) -> (Option<u32>, Option<u32>) {
+    for table in &own.own {
+        for row in &table.rows {
+            let Ok(row) = Map::from_value(row) else {
+                continue;
+            };
+            let (w, h) = (whole(&row, detail::WIDTH), whole(&row, detail::HEIGHT));
+            if w.is_some() && h.is_some() {
+                return (w, h);
             }
         }
     }
     (None, None)
 }
 
-/// What `item`'s file is made of. `records` are its layers' records (for a still picture's size); `places` says
-/// whether the one asking may see the folder it lies in.
+/// What `item`'s file is made of. `own` is its content type's own record (a still picture's size is there);
+/// `places` says whether the one asking may see the folder it lies in.
 pub fn of(
     item: &Item,
     providers: &Providers,
-    records: &[(String, areyto_api::models::Record)],
+    own: Option<&areyto_api::models::Record>,
     places: bool,
 ) -> MediaInfo {
     let tracks = item
@@ -303,9 +298,11 @@ pub fn of(
                 .map(|(bytes, ms)| bytes.saturating_mul(8000) / ms),
         });
     }
-    if item.shape.structure == shape::structure::SINGLE && info.video.is_empty() {
-        let layer = areyto_api::names::source::of(areyto_api::names::source::TYPE, &item.content_type);
-        (info.width, info.height) = picture_size(records, &layer);
+    if item.shape.structure == shape::structure::SINGLE
+        && info.video.is_empty()
+        && let Some(own) = own
+    {
+        (info.width, info.height) = picture_size(own);
     }
     info.badges = badges(&info);
     info
