@@ -38,7 +38,9 @@ list shows is in its query (`view`, one `f` per filter, `sort`, `hidden=1`, `q`)
 list; an item's ref carries any character of its id. Opening a page adds a history entry and back returns to where the
 list was scrolled; choosing a filter or typing in the search adds none. A reload stays on the page, and the tab's title
 names it. An address to nothing, or to an item gone or out of view, says so with a way home. A middle click, or a click
-with Ctrl or Cmd, on a card or a row opens the item in a new tab. No address holds a credential.
+with Ctrl or Cmd, on a card or a row opens the item in a new tab. The page draws its cards itself, so the browser sees no
+link in them: there is no "Open link in new tab" on a right click, no address shown on hovering, and no dragging a card
+to the tab bar. No address holds a credential.
 
 ## Home
 
