@@ -16,7 +16,7 @@ type of its own. The full reference, with every signature and model, is the
 | `areyto_enricher` | facets added as a job: labels, faces, text, protocols, places | `describe`, `enrich` |
 | `areyto_converter` | conversion edges between formats, which the core chains | `describe`, `open` |
 | `areyto_geocoder` | coordinates to place names | `describe`, `reverse` |
-| `areyto_tiles` | map tiles for the map view | `describe`, `tile` |
+| `areyto_tiles` | map tiles for the map view; `fresh_tile` (optional) says how long a copy stays good | `describe`, `tile` |
 | `areyto_play_target` | somewhere an item can be played to: drawn in the app, cast, replayed onto a network, streamed, exported | `describe`, `destinations`, `fit`, `open` |
 
 Six object kinds carry what crosses during a call: `areyto_byte_stream` and `areyto_byte_sink` (bytes),

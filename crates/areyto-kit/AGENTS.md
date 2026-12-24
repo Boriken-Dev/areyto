@@ -7,7 +7,7 @@ documentation lives with the source at <https://github.com/Boriken-Dev/areyto>.
 Feature `fetch` (off by default): the `fetch` module, adding `ureq` 3.6 (rustls) and `sha2` 0.10. Feature `capture`
 (off by default): the `capture` module, adding `pcap-parser` 0.17. Features `pictures` and `thumbnail` (which turns on
 `pictures`; both off by default): the `picture` and `thumbnail` modules, adding `image` 0.25 (JPEG, PNG, WebP, GIF and BMP; pure
-Rust). Feature `web` (off by default): the `web` module, adding `ureq` 3.6 (rustls, the platform's verifier), `rustls` 0.23
+Rust). Feature `web` (off by default): the `web` module, adding `httpdate` 1, `ureq` 3.6 (rustls, the platform's verifier), `rustls` 0.23
 (ring) and `sha2` 0.10. MSRV: Rust 1.100. Without them, depends on `areyto-api` only. Modules: `capture`, `chapters`, `cue`,
 `dates`, `fetch`, `picture`, `score`, `thumbnail`, `web`; the root holds the readers. No `unsafe`: `#![forbid(unsafe_code)]`.
 
@@ -215,8 +215,12 @@ impl Client {
     pub fn following(self, addresses: &[String]) -> Client;   // redirects to these, or within its own address
     pub fn base(&self) -> &str;
     pub fn get(&self, path: &str, limit: u64) -> Result<Answer, Failure>;
+    pub fn ask(&self, path: &str, extra: &[(&str, &str)], limit: u64) -> Result<Reply, Failure>;
 }
 pub struct Answer { pub mime: Option<String>, pub body: Vec<u8> }
+pub struct Reply { pub status: u16, pub headers: Vec<(String, String)>, pub body: Vec<u8> }
+impl Reply { pub fn header(&self, name: &str) -> Option<&str>;   // the first, any case
+             pub fn fresh_s(&self) -> Option<u64>; }
 pub fn query_value(value: &str) -> String;   // percent-encoded for a query or a path segment
 ```
 
@@ -229,6 +233,12 @@ pub fn query_value(value: &str) -> String;   // percent-encoded for a query or a
   `following` names where: then at most `REDIRECTS`, the headers sent to `base` alone; 60 s at most whole; the
   body read up to `limit`. `429` and `503` are `Wait(Retry-After seconds, else WAIT_UNSAID)`, `404` `NotFound`, any
   other status outside 2xx `Other`. Every failure names the path without its query.
+- `ask`: the same request (redirects as `get` follows them), `extra` headers added to it alone and only where the
+  client's own go, answered whatever its status: its headers (names lower-case, values that are not text left out)
+  and its body up to `limit`. `Other` only when no answer came or the body is past `limit`.
+- `Reply::fresh_s`: seconds the answer may be used without asking again, as a client's own cache reads it (RFC
+  9111): `Some(0)` under `no-store` or `no-cache`, else `max-age`, else `Expires` less `Date` (now when absent; an
+  `Expires` that is no date is past), else `None`. Dates by the `httpdate` crate.
 
 ## `thumbnail` (feature `thumbnail`)
 

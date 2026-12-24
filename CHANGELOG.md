@@ -96,6 +96,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   match.
 - `areyto-tiles-pmtiles`, map tiles from a PMTiles archive on this machine, described by its header and metadata,
   compressed tiles answered decompressed; an example fetches a small world map to start with.
+- `areyto-tiles-xyz`, map tiles from a tile server addressed by a `{z}/{x}/{y}` template, on with no settings as
+  OpenStreetMap's standard map (credit and copyright page included), so the map shows a real map out of the box. It
+  keeps to the service's tile use policy: one fixed `User-Agent` naming areyto and its repository and nothing of who
+  asked; HTTPS unless the service is on the same machine; a tile only when a map asks for it; each tile kept on disk
+  as long as `Cache-Control`/`Expires` say (a week when they say nothing), then asked again by `ETag` and date; a tile
+  fetched once however many ask, at most two requests at once; a kept tile past its time answered while the service
+  cannot be reached; a refusal (`403`, `429`) waited out longer each time, with one log line a pause; kept tiles under
+  a limit (256 MiB), the longest unused going first; coordinates outside its zooms, an answer that is no picture and
+  one past 1 MiB refused. `{"enabled": false}` turns it off; another `address` uses another service. The privacy of
+  it is in its README and in the deploying page.
+- `areyto-api`: `Tiles::fresh_tile` (optional), a tile with how long a copy stays good (`Tile { image, fresh_s }`);
+  `TilesInfo::copyright`, a page spelling the credit out; `error::off`/`is_off`, a provider turned off by its settings.
+- `areyto-kit` `web`: `Client::ask`, a `GET` answered whatever its status, with its headers and extra headers of the
+  request's own; `Reply::fresh_s`, how long an answer stays fresh by `Cache-Control` and `Expires`.
+- The app's map: the tile set's credit on a plate readable over any tile, linking its copyright page; the tiles
+  dimmed for the dark theme with the places drawn over them untouched; a failed tile asked again at the next move;
+  a line over the map when there is no tile set or none of its tiles answers.
 - `areyto-geocoder-geonames`, place names for coordinates from GeoNames, offline: the nearest city within a distance,
   with its region and country, found on the sphere with no edge at the antimeridian; search by any spelling.
 - `areyto-kit` `fetch_latest`, for data published only as its latest version: downloaded whole or not at all, its
@@ -375,6 +392,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   click or a Ctrl or Cmd click opens an item in a new tab.
 
 ### Changed
+
+- The tile route's `Cache-Control` follows how long the tile set says a tile stays good (a PMTiles archive's a day),
+  `private, no-cache` when it does not say, in place of a fixed hour; a tile set's refusal is 404 (no such tile), 400
+  (outside its zooms), 503 (its service asks to wait) or 502 (its service failed or cannot be reached).
+- `GET /api/v1/tiles` lists the tile sets someone set up first, then those that need no network: the app draws the
+  first. `/api/v1/tiles` answers each set's `copyright`.
+- A provider whose settings turn it off (`error::off`, as `enabled = false` does for Cinemeta and the online map) is
+  left out without a notice, and `PUT /api/v1/providers/{id}/settings` takes those settings instead of refusing them.
+  `PluginError::Off` and `Assembled::off` are new: a breaking change of the documented server API (pre-1.0: a minor
+  version).
 
 - **Breaking (API):** a list says what a list shows. Items in `GET /api/v1/items` and in an item's `parts` leave out
   their chapters (`shape.toc`) and their stream's tracks unless asked with `full=true`; `GET /api/v1/items/{ref}`

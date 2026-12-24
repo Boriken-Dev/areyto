@@ -110,6 +110,32 @@ To mount the node under a path of a proxy, give `public_url` that path (`https:/
 path off before it passes a request on. The page's `<base href="/">`, as Flutter builds it, then becomes `/areyto/`, and the
 app takes that as its node.
 
+## The map and its tiles
+
+The app's map draws the node's first tile set. With nothing set up that is **OpenStreetMap's standard map**
+(`areyto-tiles-xyz`), fetched by the node from `https://tile.openstreetmap.org` as people look at the map, and kept
+in the user's cache folder (`areyto/tiles/tile.openstreetmap.org`, 256 MiB at most) for as long as the service says.
+
+**What the tile service sees**: the node's address, and which parts of the map are looked at (each tile's zoom,
+column and row, and when). It never sees who is looking, nor any item, place of an item or anything else of the
+catalog: tiles are asked by the node, with one fixed `User-Agent` naming areyto, and carry no person's name, key,
+cookie, address or header. A tile kept is not asked again until it is due, so the service sees fewer requests than
+people make. The node keeps to [OpenStreetMap's tile use policy](https://operations.osmfoundation.org/policies/tiles/):
+nothing is fetched ahead or in bulk, at most two requests go at once, and a refusal stops every request for a while.
+
+The online map is the settings of the provider `areyto_tiles_xyz`, set through the API (`PUT
+/api/v1/providers/areyto_tiles_xyz/settings`, the right `manage`), and changed without a new
+build:
+
+- **Another service**: `{"address": "https://tiles.example/{z}/{x}/{y}.png", "title": "...", "attribution": "...",
+  "copyright": "https://tiles.example/terms", "max_zoom": 18}`. Give its credit with it: the map shows what
+  `attribution` says.
+- **A map of your own, without the network**: set up `areyto_tiles_pmtiles` with a PMTiles file (`{"path":
+  "/srv/maps/world.pmtiles"}`). A tile set someone set up comes before one that works with no settings, so the file
+  is drawn and the online map is asked nothing while the file answers.
+- **No online map at all**: `{"enabled": false}`. The provider is then not built, and no request leaves the node for
+  tiles; the map says it has no tile set and draws the places on a plain background.
+
 ## Health checks
 
 `GET /healthz` answers 200 while the process answers; `GET /readyz` answers 200 `{status: "ready", node, roles,

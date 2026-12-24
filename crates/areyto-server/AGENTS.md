@@ -162,17 +162,22 @@ impl PluginHost {
     pub fn register_local(&mut self, name: &str,
                           library: fn(Host) -> Option<LibraryParts>) -> Result<(), String>;   // `local_providers!`'s
 }
-pub enum PluginError { NotFound(String), WrongKind(String), Unavailable(String) }
+pub enum PluginError { NotFound(String), WrongKind(String), Unavailable(String), Off(String) }
 pub struct Assembled { pub providers: Providers, pub tiles: Vec<(String, Arc<dyn Tiles>)>,
-                       pub vocabularies: Vec<(String, Arc<dyn Vocabulary>)>, pub notices: Vec<String> }
+                       pub vocabularies: Vec<(String, Arc<dyn Vocabulary>)>, pub notices: Vec<String>,
+                       pub off: Vec<String> }
 ```
 
 - One registry for the life of the process; a library is mapped only when it declares a kind starting with one of
   `KIND_PREFIXES`; libraries are never unmapped. A copy of a loaded library under another name is in `skipped`.
 - `build`: a provider with a settings type is built from `settings` (an empty map when `None`), else its own instance.
+  One that refuses its settings with `areyto_api::error::off` (`enabled = false`) is `Off`, not `Unavailable`.
 - `assemble` builds content types, metadata, enrichers, the geocoder, play targets, converters, tiles and
-  vocabularies (not sources); a provider that cannot be built is a notice `<id>: <why>`. The core files each under
-  the id it describes (`pcap`, `replay`), not its provider id (`areyto_content_pcap`).
+  vocabularies (not sources); a provider that cannot be built is a notice `<id>: <why>`, one turned off by its
+  settings goes in `off` with no notice (so `Node::check_provider` takes such settings). The core files each under
+  the id it describes (`pcap`, `replay`), not its provider id (`areyto_content_pcap`). `tiles` are ordered: those
+  built from a settings record first, then those whose `describe` says `offline`, each group in registry order; the
+  app draws the first, so a file someone set up comes before a service that works with no settings.
 
 ## Who asks, and how they may sign in (`tls`, `caller`, `gate`, `directory`)
 
@@ -547,8 +552,8 @@ is a `Refusal` `{"error", "code"}` in the negotiated format; every answer has `X
 | `GET /api/v1/certificates/waiting` [manage] | `{waiting: [{fingerprint, address, seen_unix}]}`: presented, pinned by nobody |
 | `DELETE /api/v1/sign-in` [a sign-in] | 204: the token is revoked for every process, and the cookie cleared when it came in one; a key is 400 (rotate or remove it instead) |
 | `POST /api/v1/sign-out?everywhere=` [a sign-in, or a key with `everywhere`] | 204: as `DELETE /api/v1/sign-in`; `everywhere=true` also raises the account's generation, ending every sign-in of it in every process and making every device's mark nobody's (`end_sign_ins`); its keys are untouched |
-| `GET /api/v1/tiles` [list] | `{sets: [{set, id, title, format, min_zoom, max_zoom, attribution, offline}]}` |
-| `GET /api/v1/tiles/{set}/{z}/{x}/{y}` [list] | that set's tile, `Cache-Control: private, max-age=3600` |
+| `GET /api/v1/tiles` [list] | `{sets: [{set, id, title, format, min_zoom, max_zoom, attribution, copyright, offline}]}`, in `Assembled::tiles`' order (set up first, then offline); a set whose `describe` failed is `{set, error}` |
+| `GET /api/v1/tiles/{set}/{z}/{x}/{y}` [list] | that set's tile (`fresh_tile`), `Cache-Control: private, max-age=<fresh_s>` as long as the set says it stays good, `private, no-cache` when it says nothing or 0; no such set or tile 404, coordinates outside its zooms 400, a service that asks to wait 503, one that failed or cannot be reached 502 |
 | `GET /api/v1/events` [list] | a WebSocket of JSON text events (whatever `Accept` says), each with `seq`: `item.added`, `item.changed` (`item` a ref; to a person who has the item out of view, an `item.changed` is `item.left` `{item, seq}` and an `item.added` is not sent; what waits for a listener, up to 256 events, is told apart with one query); to managers `task.done`; to a session's owner and managers `play.state`, `play.progress`, `play.ended`, `play.failed` (`session`, `item`); `lagged` `{missed}` to one that fell behind; pinged every 30 s, when who asked is judged again and a sign-in that ended closes it |
 
 **An item's pictures.** Each item answered (a page's, `GET /api/v1/items/{ref}`'s, a part list's) carries `art`, the

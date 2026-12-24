@@ -77,7 +77,11 @@ end.
   picture shows how far the person is through it: their time over its length, or the page reached over its pages.
 - **List** columns are the facets the item kind lists, titled as its content type names them; a column header sorts.
 - **Map** draws the node's clusters for the box in view and the traffic between placed hosts as lines weighted by
-  bytes, over the node's own tiles.
+  bytes, over the node's first tile set: OpenStreetMap's map unless the owner set up another or turned it off (see
+  [Deploying](deploying.md#the-map-and-its-tiles)). The tiles are dimmed to sit in the dark theme; the clusters and
+  lines keep their colours. The set's credit stays readable on a plate of its own, a link to its copyright page when
+  the set names one. A tile that fails leaves its place empty and is asked again at the next move; with no tile set,
+  or none of its tiles answering, a line over the map says so. The first view fits the items' places.
 - **Timeline** draws the node's histogram by year; a bar opens to its months, a month to its days.
 - **Graph** lays the entities out by their relations, the most connected first, a few hundred at a time.
 
