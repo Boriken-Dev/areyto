@@ -18,8 +18,14 @@ class HidingApi extends FakeApi {
   HidingApi({super.items, super.views});
 
   @override
-  Future<ItemsPage> items({String query = '', int offset = 0, int limit = 100}) async {
-    final page = await super.items(query: query, offset: offset, limit: limit);
+  Future<ItemsPage> items({
+    String query = '',
+    int offset = 0,
+    int limit = 100,
+    String sort = '',
+    Future<void>? cancel,
+  }) async {
+    final page = await super.items(query: query, offset: offset, limit: limit, sort: sort, cancel: cancel);
     if (query.contains(showHiddenTerm)) return page;
     final shown = page.items.where((i) => !i.outOfSight).toList();
     return ItemsPage(total: shown.length, items: shown, counts: page.counts, views: page.views);

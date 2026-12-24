@@ -4,31 +4,24 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api/api.dart';
 import '../api/models.dart';
+import '../shell/scaffold_shell.dart';
 import '../strings.dart';
+import '../views/card.dart' show cardAspect;
 import '../views/rows.dart';
 import 'item.dart' show OpenItem;
 import 'library.dart' show topOfCatalog;
 
-/// What the home shows: the items to go on with, and the first of each library's.
-class HomeRows {
-  const HomeRows({required this.going, required this.libraries, required this.catalog});
+/// The query of what the person is going on with: the node answers it from their own state, anywhere in the catalog.
+const String goingQuery = 'state:going';
 
-  final List<Item> going;
-  final List<(LibraryInfo, List<Item>)> libraries;
-  final Catalog catalog;
+/// The order that puts what the person played latest first.
+const String playedFirst = 'played';
 
-  /// The item the hero shows: the latest one being gone on with that has a picture, else any with a picture, else the
-  /// first item at all.
-  Item? get hero {
-    final all = [...going, for (final (_, items) in libraries) ...items];
-    bool wide(Item i) => i.artIn(const ['backdrop']) != null;
-    return all.where(wide).firstOrNull ?? all.where((i) => i.art.isNotEmpty).firstOrNull ?? all.firstOrNull;
-  }
+/// The key of the row of what the person is going on with.
+const String continueKey = 'continue';
 
-  bool get isEmpty => going.isEmpty && libraries.every((l) => l.$2.isEmpty);
-}
-
-/// The items begun and not finished among [items], the latest played first.
+/// The items begun and not finished among [items], the latest played first: the node answers `state:going` by the
+/// place kept, and a place at the very end counts as finished here.
 List<Item> goingOn(Iterable<Item> items) {
   final seen = <String>{};
   final going = [
@@ -39,27 +32,31 @@ List<Item> goingOn(Iterable<Item> items) {
   return going;
 }
 
-/// Reads what the home shows: a page of everything for what the person is going on with (members and parts too), and
-/// a row's worth of the top of each library.
-Future<HomeRows> loadHome(AreytoApi api, List<LibraryInfo> libraries, Future<Catalog> types, {int perRow = 24}) async {
-  final catalog = await types;
-  final everything = api.items(limit: 100);
-  final top = libraries.isEmpty ? api.items(query: topOfCatalog, limit: perRow) : null;
-  final rows = [
-    for (final l in libraries)
-      api.items(query: '${l.query} $topOfCatalog'.trim(), limit: perRow).then((p) => (l, p.items)),
-  ];
-  final all = await everything;
-  final listed = await Future.wait(rows);
-  return HomeRows(
-    going: goingOn([...all.items, for (final (_, items) in listed) ...items]),
-    libraries: top != null ? [(LibraryInfo(id: '', name: strings.everything), (await top).items)] : listed,
-    catalog: catalog,
-  );
+/// One row of the home as it stands: still coming ([loading]), its items, or why it failed.
+class HomeRow {
+  const HomeRow({this.items, this.error});
+
+  final List<Item>? items;
+  final Object? error;
+
+  bool get loading => items == null && error == null;
 }
 
+/// What a home showed, kept for when it is shown again (per node): the rows by key, the hero, and how far it was
+/// scrolled.
+class _Kept {
+  Map<String, List<Item>> rows = {};
+  Item? hero;
+  double offset = 0;
+}
+
+final Expando<Map<String, _Kept>> _kept = Expando('home');
+
 /// The home: one item's picture and title at the top with Play and More, then rows that scroll sideways: what the
-/// person is going on with, then each library's.
+/// person is going on with, then each library's. Each row is asked of the node on its own and drawn when it comes,
+/// a place of its size standing for it until then; one slow or failed row holds back no other. Shown again (coming
+/// back from an item, or from another section), it shows what it had at once, where it was scrolled, and reads it
+/// anew; what it still waits for when it goes is dropped.
 class HomeSection extends StatefulWidget {
   const HomeSection({
     super.key,
@@ -69,6 +66,7 @@ class HomeSection extends StatefulWidget {
     this.onOpen,
     this.onPlay,
     this.onLibrary,
+    this.perRow = 24,
   });
 
   final AreytoApi api;
@@ -84,69 +82,192 @@ class HomeSection extends StatefulWidget {
   /// Shows a library whole.
   final ValueChanged<LibraryInfo>? onLibrary;
 
+  /// The most items a row asks for.
+  final int perRow;
+
   @override
   State<HomeSection> createState() => _HomeSectionState();
 }
 
-class _HomeSectionState extends State<HomeSection> {
-  HomeRows? _rows;
-  Object? _error;
+class _HomeSectionState extends State<HomeSection> with ShownAgain {
+  Catalog? _catalog;
+  final Map<String, HomeRow> _rows = {};
+  Item? _hero;
+  late ScrollController _scroll;
+
+  /// Completed to drop what is still asked when the home goes or reads again.
+  Completer<void> _cancel = Completer();
+
+  /// The libraries a row each, or one row of everything when there are none.
+  List<LibraryInfo> get _libraries =>
+      widget.libraries.isEmpty ? [LibraryInfo(id: '', name: strings.everything)] : widget.libraries;
+
+  String get _keptKey => [for (final l in widget.libraries) l.id].join('\n');
+
+  _Kept get _store => (_kept[widget.api] ??= {}).putIfAbsent(_keptKey, _Kept.new);
 
   @override
   void initState() {
     super.initState();
-    _load();
+    final kept = _store;
+    for (final MapEntry(:key, :value) in kept.rows.entries) {
+      _rows[key] = HomeRow(items: value);
+    }
+    _hero = kept.hero;
+    _scroll = ScrollController(initialScrollOffset: kept.offset);
+    _scroll.addListener(() => _store.offset = _scroll.offset);
+    unawaited(_load());
   }
 
   @override
   void didUpdateWidget(HomeSection old) {
     super.didUpdateWidget(old);
-    if (old.libraries != widget.libraries || old.api != widget.api) _load();
+    if (old.libraries != widget.libraries || old.api != widget.api) unawaited(_load());
   }
 
-  Future<void> _load() async {
-    try {
-      final rows = await loadHome(widget.api, widget.libraries, widget.types);
-      if (mounted) {
-        setState(() {
-          _rows = rows;
-          _error = null;
-        });
+  @override
+  void shownAgain() => unawaited(_load());
+
+  @override
+  void dispose() {
+    if (!_cancel.isCompleted) _cancel.complete();
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  /// Asks for every row at once; each is drawn when it comes, what was shown staying until then. Completes when
+  /// every row has come or failed.
+  Future<void> _load() {
+    if (!_cancel.isCompleted) _cancel.complete();
+    final cancel = _cancel = Completer();
+    unawaited(widget.types.then((c) => mounted ? setState(() => _catalog = c) : null, onError: (_) => null));
+    return Future.wait([
+      _row(continueKey, () async {
+        final page = await widget.api.items(
+          query: goingQuery,
+          sort: playedFirst,
+          limit: widget.perRow,
+          cancel: cancel.future,
+        );
+        return goingOn(page.items);
+      }, cancel),
+      for (final l in _libraries)
+        _row('library:${l.id}', () async {
+          final page = await widget.api.items(
+            query: '${l.id.isEmpty ? '' : l.query} $topOfCatalog'.trim(),
+            limit: widget.perRow,
+            cancel: cancel.future,
+          );
+          return page.items;
+        }, cancel),
+    ]);
+  }
+
+  Future<void> _row(String key, Future<List<Item>> Function() read, Completer<void> cancel) async {
+    {
+      HomeRow row;
+      try {
+        row = HomeRow(items: await read());
+      } on ApiRefusal catch (e) {
+        row = HomeRow(error: e);
       }
-    } on ApiRefusal catch (e) {
-      if (mounted) setState(() => _error = e);
+      // A read the home dropped, or one it began again since, changes nothing.
+      if (!mounted || cancel != _cancel) return;
+      setState(() {
+        final kept = _rows[key]?.items;
+        // A failed refresh keeps what was shown; a failed first read says so.
+        _rows[key] = row.error != null && kept != null ? HomeRow(items: kept) : row;
+        if (row.items != null) _store.rows[key] = row.items!;
+        _hero ??= _pickHero();
+        _store.hero = _hero;
+      });
     }
+  }
+
+  /// The hero, once the row of what the person goes on with and the first library's have come or failed: the latest
+  /// gone on with that has a wide picture, else any with a picture, else the first item at all. It waits for no
+  /// other row, and stays until the home is made again.
+  Item? _pickHero() {
+    final going = _rows[continueKey];
+    final first = _rows['library:${_libraries.first.id}'];
+    if (going == null || going.loading || first == null || first.loading) return null;
+    final all = [...?going.items, for (final l in _libraries) ...?_rows['library:${l.id}']?.items];
+    bool wide(Item i) => i.artIn(const ['backdrop']) != null;
+    return all.where(wide).firstOrNull ?? all.where((i) => i.art.isNotEmpty).firstOrNull ?? all.firstOrNull;
   }
 
   Future<void> _then(FutureOr<void> Function(Item)? action, Item item) async {
     await action?.call(item);
-    if (mounted) _load();
+    if (mounted) unawaited(_load());
   }
 
   Future<void> _openIn(Item item, List<Item> row) async {
     await widget.onOpen?.call(item, among: row);
-    if (mounted) _load();
+    if (mounted) unawaited(_load());
+  }
+
+  /// The shape a library's cards will have: what it showed before, else its types' first kind's.
+  double _aspectOf(String key, LibraryInfo? library, Catalog? catalog) {
+    final kept = _store.rows[key];
+    if (kept != null && kept.isNotEmpty && catalog != null) return rowAspect(kept, catalog);
+    if (catalog != null && library != null) {
+      for (final t in catalog.types) {
+        if (library.contentTypes.isEmpty || library.contentTypes.contains(t.id)) {
+          final kind = t.itemKinds.firstOrNull;
+          if (kind != null) return cardAspect(kind.card);
+        }
+      }
+    }
+    return 2 / 3;
+  }
+
+  Widget _rowOf(String key, String title, {LibraryInfo? library}) {
+    final row = _rows[key];
+    final catalog = _catalog;
+    final open = widget.onOpen == null ? null : (Item i) => _openIn(i, row?.items ?? const []);
+    if (row == null || row.loading || catalog == null) {
+      // A row of what is gone on with, never seen yet, may come empty: it takes no place until it comes.
+      if (key == continueKey && !_store.rows.containsKey(key)) return const SizedBox.shrink();
+      return RowSkeleton(key: ValueKey('row-skeleton:$key'), title: title, aspect: _aspectOf(key, library, catalog));
+    }
+    final error = row.error;
+    if (error != null) {
+      return Padding(
+        key: ValueKey('row-failed:$key'),
+        padding: const EdgeInsets.fromLTRB(16, 20, 16, 8),
+        child: Row(
+          children: [
+            Expanded(child: Text(strings.rowFailed(title))),
+            TextButton(onPressed: () => unawaited(_load()), child: Text(strings.retry)),
+          ],
+        ),
+      );
+    }
+    final items = row.items!;
+    if (items.isEmpty) return const SizedBox.shrink();
+    return MediaRow(
+      key: ValueKey(key == continueKey ? 'row:continue' : 'row:$key'),
+      title: title,
+      items: items,
+      catalog: catalog,
+      api: widget.api,
+      onOpen: open,
+      onSeeAll: widget.onLibrary == null || library == null || library.id.isEmpty
+          ? null
+          : () => widget.onLibrary!(library),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final rows = _rows;
-    if (_error != null && rows == null) return Center(child: Text('$_error'));
-    if (rows == null) {
-      return ListView(
-        physics: const NeverScrollableScrollPhysics(),
-        padding: EdgeInsets.zero,
-        children: const [
-          HeroSkeleton(),
-          RowSkeleton(),
-          RowSkeleton(aspect: 16 / 9),
-        ],
-      );
+    final catalog = _catalog;
+    final hero = _hero;
+    final settled = _rows.length > _libraries.length && _rows.values.every((r) => !r.loading);
+    if (settled && hero == null && _rows.values.every((r) => r.error != null)) {
+      return Center(child: Text('${_rows.values.first.error}'));
     }
-    final hero = rows.hero;
-    if (hero == null) {
-      return Center(child: Text(strings.empty));
-    }
+    if (settled && hero == null) return Center(child: Text(strings.empty));
+    final going = _rows[continueKey]?.items ?? const <Item>[];
     final open = widget.onOpen == null ? null : (Item i) => _openIn(i, const []);
     final bottom = MediaQuery.paddingOf(context).bottom;
     return RefreshIndicator(
@@ -154,37 +275,23 @@ class _HomeSectionState extends State<HomeSection> {
       edgeOffset: MediaQuery.paddingOf(context).top,
       child: ListView(
         key: const ValueKey('home'),
+        controller: _scroll,
         padding: EdgeInsets.only(bottom: bottom + 24),
         children: [
-          HomeHero(
-            item: hero,
-            api: widget.api,
-            catalog: rows.catalog,
-            line: rows.going.contains(hero) ? strings.continueRow : null,
-            summary: hero.valueOf('summary'),
-            onPlay: widget.onPlay == null ? null : () => _then(widget.onPlay, hero),
-            onMore: open == null ? null : () => open(hero),
-          ),
-          if (rows.going.isNotEmpty)
-            MediaRow(
-              key: const ValueKey('row:continue'),
-              title: strings.continueRow,
-              items: rows.going,
-              catalog: rows.catalog,
+          if (hero == null || catalog == null)
+            const HeroSkeleton()
+          else
+            HomeHero(
+              item: hero,
               api: widget.api,
-              onOpen: open == null ? null : (i) => _openIn(i, rows.going),
+              catalog: catalog,
+              line: going.any((i) => i.ref == hero.ref) ? strings.continueRow : null,
+              summary: hero.valueOf('summary'),
+              onPlay: widget.onPlay == null ? null : () => _then(widget.onPlay, hero),
+              onMore: open == null ? null : () => open(hero),
             ),
-          for (final (library, items) in rows.libraries)
-            if (items.isNotEmpty)
-              MediaRow(
-                key: ValueKey('row:library:${library.id}'),
-                title: library.name,
-                items: items,
-                catalog: rows.catalog,
-                api: widget.api,
-                onOpen: open == null ? null : (i) => _openIn(i, items),
-                onSeeAll: widget.onLibrary == null || library.id.isEmpty ? null : () => widget.onLibrary!(library),
-              ),
+          _rowOf(continueKey, strings.continueRow),
+          for (final l in _libraries) _rowOf('library:${l.id}', l.name, library: l),
         ],
       ),
     );

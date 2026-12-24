@@ -92,16 +92,32 @@ class FakeApi implements AreytoApi {
   final List<(String, int)> pages = [];
 
   @override
-  Future<ItemsPage> items({String query = '', int offset = 0, int limit = 100}) async {
-    asked.add('items $query');
+  Future<ItemsPage> items({
+    String query = '',
+    int offset = 0,
+    int limit = 100,
+    String sort = '',
+    Future<void>? cancel,
+  }) async {
+    asked.add(sort.isEmpty ? 'items $query' : 'items $query sort:$sort');
     pages.add((query, offset));
+    // As the node does: `state:going` is what the person began and did not finish, `played` the latest first.
+    var list = itemList;
+    if (query.split(' ').contains('state:going')) {
+      list = [
+        for (final i in itemList)
+          if ((states[i.ref]?.positionMs ?? 0) > 0 || (states[i.ref]?.unit ?? 0) > 0) i,
+      ];
+    }
+    if (sort == 'played') {
+      list = [...list]..sort((a, b) => (states[b.ref]?.lastPlayed ?? '').compareTo(states[a.ref]?.lastPlayed ?? ''));
+    }
     // As the node does: at most 100 a page.
-    final end = (offset + limit.clamp(0, 100)).clamp(0, itemList.length);
+    final end = (offset + limit.clamp(0, 100)).clamp(0, list.length);
     return ItemsPage(
-      total: itemList.length,
+      total: list.length,
       items: [
-        for (final i in itemList.sublist(offset.clamp(0, end), end))
-          i.listed(values: values[i.ref], state: states[i.ref]),
+        for (final i in list.sublist(offset.clamp(0, end), end)) i.listed(values: values[i.ref], state: states[i.ref]),
       ],
       counts: counts,
       views: views,

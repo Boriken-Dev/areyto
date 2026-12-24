@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:areyto_app/api/api.dart';
 import 'package:areyto_app/api/models.dart';
 import 'package:areyto_app/sections/home.dart';
 import 'package:areyto_app/strings.dart';
@@ -19,9 +20,15 @@ class SlowApi extends FakeApi {
   final Completer<void> gate = Completer();
 
   @override
-  Future<ItemsPage> items({String query = '', int offset = 0, int limit = 100}) async {
+  Future<ItemsPage> items({
+    String query = '',
+    int offset = 0,
+    int limit = 100,
+    String sort = '',
+    Future<void>? cancel,
+  }) async {
     await gate.future;
-    return super.items(query: query, offset: offset, limit: limit);
+    return super.items(query: query, offset: offset, limit: limit, sort: sort, cancel: cancel);
   }
 }
 
@@ -44,6 +51,8 @@ List<String> pictures(WidgetTester tester) => [
 ];
 
 void main() {
+  rowsTests();
+
   final stream = const Shape(temporality: 'recorded', structure: 'stream', stream: StreamShape(durationMs: 60000));
 
   test('what is gone on with is what was begun and not finished, the latest first', () {
@@ -95,7 +104,12 @@ void main() {
     final opened = <String>[];
     await show(
       tester,
-      HomeSection(api: api, libraries: const [one], types: Future.value(fakeCatalog), onOpen: (i, {among = const []}) => opened.add(i.ref)),
+      HomeSection(
+        api: api,
+        libraries: const [one],
+        types: Future.value(fakeCatalog),
+        onOpen: (i, {among = const []}) => opened.add(i.ref),
+      ),
     );
     await tester.pumpAndSettle();
 
@@ -138,5 +152,155 @@ void main() {
     final cards = find.descendant(of: row, matching: find.byType(AspectRatio));
     final edges = [for (final e in cards.evaluate()) tester.getRect(find.byWidget(e.widget)).right];
     expect(edges.where((r) => r > 390 && r - 390 < 120), isNotEmpty, reason: 'one card runs past the edge');
+  });
+}
+
+const LibraryInfo two = LibraryInfo(id: 'two', name: 'Two', contentTypes: ['kit']);
+
+/// A [FakeApi] whose rows can each be held back or refused, by a word their query holds, and which records whether
+/// what it was asked was dropped.
+class RowsApi extends FakeApi {
+  RowsApi({super.items});
+
+  final Map<String, Completer<void>> held = {};
+  final Set<String> refused = {};
+  final List<Future<void>> cancels = [];
+  final List<String> queries = [];
+
+  @override
+  Future<ItemsPage> items({
+    String query = '',
+    int offset = 0,
+    int limit = 100,
+    String sort = '',
+    Future<void>? cancel,
+  }) async {
+    queries.add(query);
+    if (cancel != null) cancels.add(cancel);
+    for (final MapEntry(:key, :value) in held.entries) {
+      if (query.contains(key)) await value.future;
+    }
+    if (refused.any(query.contains)) throw const ApiRefusal(502, 'the node failed');
+    return super.items(query: query, offset: offset, limit: limit, sort: sort, cancel: cancel);
+  }
+}
+
+void rowsTests() {
+  final stream = const Shape(temporality: 'recorded', structure: 'stream', stream: StreamShape(durationMs: 60000));
+
+  for (final size in const [Size(390, 844), Size(1400, 900)]) {
+    final name = size.width < 600 ? 'on a phone' : 'wide';
+
+    testWidgets('a slow row holds back no other, and keeps its place meanwhile ($name)', (tester) async {
+      final api = RowsApi(
+        items: [
+          fakeItem('a', 'tall', art: const ['poster']),
+        ],
+      );
+      api.held['library:two'] = Completer();
+      await show(
+        tester,
+        HomeSection(api: api, libraries: const [one, two], types: Future.value(fakeCatalog)),
+        size: size,
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('row:library:one'), skipOffstage: false), findsOneWidget);
+      expect(find.byKey(const ValueKey('hero:a')), findsOneWidget);
+      final waiting = find.byKey(const ValueKey('row-skeleton:library:two'), skipOffstage: false);
+      expect(waiting, findsOneWidget);
+      final before = tester.getSize(waiting).height;
+      api.held['library:two']!.complete();
+      await tester.pumpAndSettle();
+      final row = find.byKey(const ValueKey('row:library:two'), skipOffstage: false);
+      expect(row, findsOneWidget);
+      expect(tester.getSize(row).height, closeTo(before, 1), reason: 'the place it held is its size');
+    });
+
+    testWidgets('a failed row says so and the others show ($name)', (tester) async {
+      final api = RowsApi(items: [fakeItem('a', 'tall')]);
+      api.refused.add('library:two');
+      await show(
+        tester,
+        HomeSection(api: api, libraries: const [one, two], types: Future.value(fakeCatalog)),
+        size: size,
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('row:library:one'), skipOffstage: false), findsOneWidget);
+      expect(find.byKey(const ValueKey('row-failed:library:two'), skipOffstage: false), findsOneWidget);
+      expect(find.text(strings.rowFailed('Two'), skipOffstage: false), findsOneWidget);
+      api.refused.clear();
+      final retry = find.ancestor(
+        of: find.text(strings.retry, skipOffstage: false),
+        matching: find.byType(TextButton, skipOffstage: false),
+      );
+      tester.widget<TextButton>(retry).onPressed!();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('row:library:two'), skipOffstage: false), findsOneWidget);
+    });
+  }
+
+  testWidgets('what is gone on with is asked of the node, latest first, however far down it is', (tester) async {
+    final api = RowsApi(
+      items: [
+        for (var i = 0; i < 150; i++) fakeItem('t$i', 'tall'),
+        fakeItem('far', 'broad', shape: stream, art: const ['backdrop']),
+        fakeItem('later', 'broad', shape: stream),
+      ],
+    );
+    api.states['far'] = const UserState(positionMs: 1000, lastPlayed: '2026-12-20');
+    api.states['later'] = const UserState(positionMs: 2000, lastPlayed: '2026-12-01');
+    await show(tester, HomeSection(api: api, libraries: const [one], types: Future.value(fakeCatalog)));
+    await tester.pumpAndSettle();
+    expect(api.asked, contains('items state:going sort:played'));
+    expect(api.asked.where((a) => a == 'items '), isEmpty, reason: 'no page of everything');
+    final row = find.byKey(const ValueKey('row:continue'), skipOffstage: false);
+    expect(row, findsOneWidget);
+    final cards = find.descendant(of: row, matching: find.byType(AspectRatio));
+    expect(cards, findsNWidgets(2));
+    expect(find.byKey(const ValueKey('hero:far')), findsOneWidget);
+  });
+
+  testWidgets('coming back shows what was there at once, where it was, then reads it again', (tester) async {
+    final api = RowsApi(items: [for (var i = 0; i < 12; i++) fakeItem('t$i', 'tall')]);
+    const libraries = [one, two, LibraryInfo(id: 'three', name: 'Three'), LibraryInfo(id: 'four', name: 'Four')];
+    await show(tester, HomeSection(api: api, libraries: libraries, types: Future.value(fakeCatalog)));
+    await tester.pumpAndSettle();
+    await tester.drag(find.byKey(const ValueKey('home')), const Offset(0, -500));
+    await tester.pumpAndSettle();
+    final scrolled = tester.state<ScrollableState>(find.byType(Scrollable).first).position.pixels;
+    expect(scrolled, greaterThan(0));
+
+    await tester.pumpWidget(const SizedBox());
+    for (final l in libraries) {
+      api.held['library:${l.id}'] = Completer();
+    }
+    api.queries.clear();
+    await show(tester, HomeSection(api: api, libraries: libraries, types: Future.value(fakeCatalog)));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('row:library:one'), skipOffstage: false), findsOneWidget, reason: 'shown at once');
+    expect(find.byKey(const ValueKey('row-skeleton:library:one'), skipOffstage: false), findsNothing);
+    expect(tester.state<ScrollableState>(find.byType(Scrollable).first).position.pixels, scrolled);
+    expect(api.queries.where((q) => q.contains('library:one')), isNotEmpty, reason: 'read again');
+    for (final gate in api.held.values) {
+      gate.complete();
+    }
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('what the home still waits for when it goes is dropped', (tester) async {
+    final api = RowsApi();
+    api.held['library:one'] = Completer();
+    await show(tester, HomeSection(api: api, libraries: const [one], types: Future.value(fakeCatalog)));
+    await tester.pump();
+    expect(api.cancels, isNotEmpty);
+    var dropped = 0;
+    for (final c in api.cancels) {
+      unawaited(c.then((_) => dropped++));
+    }
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+    expect(dropped, api.cancels.length);
+    api.held['library:one']!.complete();
+    await tester.pump();
   });
 }

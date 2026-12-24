@@ -41,13 +41,13 @@ Future<Object?> _exchange(http.Client client, http.Request request, {Object? bod
     request.headers['Content-Type'] = wireMediaType;
     request.bodyBytes = dartToWire(body);
   }
-  final http.StreamedResponse streamed;
+  final http.Response response;
   try {
-    streamed = await client.send(request);
+    // An aborted request throws here, at the send or while its body comes.
+    response = await http.Response.fromStream(await client.send(request));
   } on Exception catch (e) {
     throw ApiRefusal(0, '$e');
   }
-  final response = await http.Response.fromStream(streamed);
   final answer = _read(response);
   if (response.statusCode >= 200 && response.statusCode < 300) return answer;
   final f = Fields.of(answer);
@@ -100,8 +100,18 @@ class HttpAreytoApi implements AreytoApi {
 
   Uri _uri(String path, [Map<String, String>? query]) => _at(base, path, query);
 
-  Future<Object?> _send(String method, String path, {Map<String, String>? query, Object? body}) async {
-    final request = http.Request(method, _uri(path, query))..headers.addAll(headers);
+  Future<Object?> _send(
+    String method,
+    String path, {
+    Map<String, String>? query,
+    Object? body,
+    Future<void>? cancel,
+  }) async {
+    final request =
+        (cancel == null
+              ? http.Request(method, _uri(path, query))
+              : http.AbortableRequest(method, _uri(path, query), abortTrigger: cancel))
+          ..headers.addAll(headers);
     try {
       return _mounted(base, await _exchange(_client, request, body: body));
     } on ApiRefusal catch (e) {
@@ -116,8 +126,20 @@ class HttpAreytoApi implements AreytoApi {
   };
 
   @override
-  Future<ItemsPage> items({String query = '', int offset = 0, int limit = 100}) async =>
-      ItemsPage.of(await _send('GET', '/api/v1/items', query: _q(query, {'offset': '$offset', 'limit': '$limit'})));
+  Future<ItemsPage> items({
+    String query = '',
+    int offset = 0,
+    int limit = 100,
+    String sort = '',
+    Future<void>? cancel,
+  }) async => ItemsPage.of(
+    await _send(
+      'GET',
+      '/api/v1/items',
+      query: _q(query, {'offset': '$offset', 'limit': '$limit', if (sort.isNotEmpty) 'sort': sort}),
+      cancel: cancel,
+    ),
+  );
 
   @override
   Future<ItemDetail> item(String ref) async => ItemDetail.of(await _send('GET', '/api/v1/items/$ref'));

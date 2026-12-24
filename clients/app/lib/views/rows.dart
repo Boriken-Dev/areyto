@@ -83,15 +83,16 @@ class MediaRow extends StatelessWidget {
   }
 }
 
-/// A row's placeholders while it loads.
+/// A row's placeholders while it loads, its [title] when known, the size of the row to come.
 class RowSkeleton extends StatelessWidget {
-  const RowSkeleton({super.key, this.aspect = 2 / 3});
+  const RowSkeleton({super.key, this.aspect = 2 / 3, this.title});
 
   final double aspect;
+  final String? title;
 
   @override
   Widget build(BuildContext context) => _RowFrame(
-    title: null,
+    title: title,
     aspect: aspect,
     builder: (width) => ListView.separated(
       scrollDirection: Axis.horizontal,
@@ -130,28 +131,35 @@ class _RowFrame extends StatelessWidget {
           children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 20, 8, 8),
-              child: title == null
-                  ? Container(
-                      width: 140,
-                      height: 18,
-                      decoration: BoxDecoration(
-                        color: theme.colorScheme.surfaceContainer,
-                        borderRadius: BorderRadius.circular(4),
-                      ),
-                    )
-                  : Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            title!,
-                            style: theme.textTheme.titleLarge,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+              // One height whether a title, its place, or a button beside it, so a row that comes takes no more room.
+              child: SizedBox(
+                height: 40,
+                child: title == null
+                    ? Align(
+                        alignment: Alignment.centerLeft,
+                        child: Container(
+                          width: 140,
+                          height: 18,
+                          decoration: BoxDecoration(
+                            color: theme.colorScheme.surfaceContainer,
+                            borderRadius: BorderRadius.circular(4),
                           ),
                         ),
-                        if (onSeeAll != null) TextButton(onPressed: onSeeAll, child: Text(strings.seeAll)),
-                      ],
-                    ),
+                      )
+                    : Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              title!,
+                              style: theme.textTheme.titleLarge,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          if (onSeeAll != null) TextButton(onPressed: onSeeAll, child: Text(strings.seeAll)),
+                        ],
+                      ),
+              ),
             ),
             SizedBox(height: height, child: builder(width)),
           ],

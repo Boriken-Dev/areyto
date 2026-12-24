@@ -102,6 +102,9 @@ class ScaffoldShell extends StatefulWidget {
 class _ScaffoldShellState extends State<ScaffoldShell> {
   int _at = 0;
 
+  /// The ids of the sections shown so far.
+  final Set<String> _visited = {};
+
   void _go(int index) => setState(() => _at = index);
 
   /// Whether the rail shows its names: the person's choice, else whether the window is wide.
@@ -124,11 +127,21 @@ class _ScaffoldShellState extends State<ScaffoldShell> {
     final sections = widget.sections;
     final at = _at.clamp(0, sections.isEmpty ? 0 : sections.length - 1);
     final layout = LayoutClass.at(context);
+    if (sections.isNotEmpty) _visited.add(sections[at].id);
+    // A section is built the first time it is shown, so opening the app reads one section, not all; once built it
+    // stays, its place kept. Only the shown one has its tickers on: a section reads that to refresh when shown again.
     final body = sections.isEmpty
         ? const SizedBox()
         : IndexedStack(
             index: at,
-            children: [for (final s in sections) Builder(key: ValueKey('section:${s.id}'), builder: s.builder)],
+            children: [
+              for (final (i, s) in sections.indexed)
+                TickerMode(
+                  key: ValueKey('section:${s.id}'),
+                  enabled: i == at,
+                  child: _visited.contains(s.id) ? Builder(builder: s.builder) : const SizedBox(),
+                ),
+            ],
           );
     // A rail needs two destinations; with fewer the phone's frame serves at any width.
     return switch (layout) {
@@ -308,5 +321,22 @@ class _ScaffoldShellState extends State<ScaffoldShell> {
         ],
       ),
     );
+  }
+}
+
+/// Calls [shownAgain] when the shell, or a page closed over it, shows this section again: what it shows is kept, and
+/// read anew. The shell keeps tickers on only in the section it shows, and a page over it turns them off below.
+mixin ShownAgain<T extends StatefulWidget> on State<T> {
+  bool? _shown;
+
+  /// Reads again what the section shows, keeping it on screen meanwhile.
+  void shownAgain();
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final shown = TickerMode.valuesOf(context).enabled;
+    if (_shown == false && shown) shownAgain();
+    _shown = shown;
   }
 }

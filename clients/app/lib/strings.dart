@@ -78,6 +78,7 @@ class AppStrings {
   String get expandRail => 'Show names';
   String get collapseRail => 'Icons only';
   String get moreFailed => 'The next items did not load. Scroll to try again.';
+  String rowFailed(String row) => '$row did not load.';
 
   // An item's page.
   String get chapters => 'Chapters';
