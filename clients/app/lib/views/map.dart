@@ -39,6 +39,9 @@ class _MapViewState extends State<MapView> {
   bool _ready = false;
   bool _fitted = false;
 
+  /// Whether the first view is where it will be shown: tiles are asked for from then on, none for the view before.
+  bool _placed = false;
+
   /// Whether the node was asked for its tile sets and answered with none, or could not answer.
   bool _noTiles = false;
 
@@ -124,9 +127,16 @@ class _MapViewState extends State<MapView> {
       if (!mounted) return;
       setState(() => _answer = answer);
       _fit();
+      if (_points.isEmpty) _place();
     } on ApiRefusal catch (e) {
       if (mounted) setState(() => _error = e);
     }
+  }
+
+  void _place() {
+    if (_placed) return;
+    _placed = true;
+    _redraw();
   }
 
   List<LatLng> get _points => [
@@ -144,6 +154,7 @@ class _MapViewState extends State<MapView> {
     } else {
       _controller.fitCamera(CameraFit.coordinates(coordinates: points, padding: const EdgeInsets.all(48)));
     }
+    _place();
   }
 
   void _moved(MapEvent event) {
@@ -189,7 +200,7 @@ class _MapViewState extends State<MapView> {
         onMapEvent: _moved,
       ),
       children: [
-        if (tiles != null)
+        if (tiles != null && _placed)
           TileLayer(
             urlTemplate: widget.api.tileTemplate(tiles.set),
             minZoom: tiles.minZoom.toDouble(),

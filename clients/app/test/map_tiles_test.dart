@@ -28,9 +28,13 @@ class MemoryTiles extends TileProvider {
   bool fail;
   int asked = 0;
 
+  /// The zooms of the tiles asked for.
+  final Set<int> zooms = {};
+
   @override
   ImageProvider getImage(TileCoordinates coordinates, TileLayer options) {
     asked++;
+    zooms.add(coordinates.z);
     // New bytes each time, so no cached outcome stands in for asking.
     return MemoryImage(fail ? Uint8List.fromList([1, 2, 3, asked]) : Uint8List.fromList(pixel));
   }
@@ -45,6 +49,17 @@ const osm = TileSet(
 );
 
 const places = MapAnswer(zoom: 2, clusters: [Cluster(count: 5, lat: 18.4, lon: -66.1, x: 1, y: 2)]);
+
+/// A node whose places answer a moment after its tile sets.
+class LatePlaces extends FakeApi {
+  LatePlaces() : super(mapAnswer: places, tiles: [osm]);
+
+  @override
+  Future<MapAnswer> map({String query = '', required int zoom, String? box}) async {
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    return super.map(query: query, zoom: zoom, box: box);
+  }
+}
 
 /// Lets the tiles decode, which happens outside the test's fake time.
 Future<void> settleTiles(WidgetTester tester) async {
@@ -137,6 +152,20 @@ void main() {
     final cluster = find.byKey(const ValueKey('cluster:1:2'));
     expect(find.ancestor(of: cluster, matching: find.byType(ColorFiltered)), findsNothing);
     expect(find.ancestor(of: cluster, matching: find.byType(TileLayer)), findsNothing);
+  });
+
+  testWidgets('no tile is asked for the view before the first one is fitted to the places', (tester) async {
+    final tiles = MemoryTiles(fail: false);
+    await tester.pumpWidget(host(MapView(api: LatePlaces(), query: '', tileProvider: tiles)));
+    // The tile set is known at once; the places come a moment later, as over a network.
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    await settleTiles(tester);
+
+    // One place: the first view is at zoom 8 around it; the world at zoom 2 it starts from is never asked for.
+    expect(tiles.asked, greaterThan(0));
+    expect(tiles.zooms, {8});
   });
 
   testWidgets('when no tile answers the map says so, and the failed tiles are asked again on the next move', (
