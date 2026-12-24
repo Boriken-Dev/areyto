@@ -347,6 +347,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   it as it comes, a box of the row's size meanwhile, a failed row with Retry; the home and a library shown again draw
   what they held at once, keep their scroll and refresh, and a page left drops its requests. A section is built when
   first shown.
+- Signed in stays signed in: in a browser the app signs in for the node's cookie (`POST /api/v1/sign-in?cookie=true`) and
+  holds no token, and asks `GET /api/v1/account` (new: `{name, rights, by, seconds}`, who is asking, by what and for how
+  long) when it opens, so a reload goes straight to the page. A node that cannot be reached says so and is not "signed
+  out". "Sign out everywhere" beside "Sign out". Off the web, and for a key, the bearer in memory stays.
+- Every page of the app has its own address: `/`, `/all`, `/library/<id>`, `/item/<ref>`, `/item/<ref>/play` and
+  `/search?q=`, a list's view, filters, order and hidden items in its query. Back, forward, reload and links work, the
+  tab's title names the page, and a middle click or Ctrl+click opens an item in a new tab.
 - What a file is made of: `GET /api/v1/items/{ref}` answers `media`, the file (library, name, the folder within its
   source to those with `edit_metadata` or `manage`, format, size and modified as its source says now, the bit rate over
   the whole file), a line for each video, audio and subtitle track (codec, size, profile and level, frame rate, bit
