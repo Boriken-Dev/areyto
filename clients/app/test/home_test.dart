@@ -287,6 +287,24 @@ void rowsTests() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('the home shown again in the shell reads its rows again, keeping them meanwhile', (tester) async {
+    final api = RowsApi();
+    Widget home(bool shown) => TickerMode(
+      enabled: shown,
+      child: HomeSection(api: api, libraries: const [one], types: Future.value(fakeCatalog)),
+    );
+    await show(tester, home(true));
+    await tester.pumpAndSettle();
+    await show(tester, home(false));
+    await tester.pumpAndSettle();
+    api.queries.clear();
+    await show(tester, home(true));
+    await tester.pump();
+    expect(api.queries.where((q) => q.contains('library:one')), isNotEmpty, reason: 'read again');
+    expect(find.byKey(const ValueKey('row:library:one'), skipOffstage: false), findsOneWidget);
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('what the home still waits for when it goes is dropped', (tester) async {
     final api = RowsApi();
     api.held['library:one'] = Completer();
