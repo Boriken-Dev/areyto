@@ -607,8 +607,9 @@ const RECHECK: i64 = 15 * 60;
 fn a_directory_s_account_disabled_or_gone_there_is_signed_out_and_its_groups_follow() {
     let (lab, clock, directory, id) = directory_lab("sessions-directory");
     let dora = sign_in(&lab, "dora", CHROME);
+    let dora_tv = sign_in(&lab, "dora", FIREFOX);
     let eli = sign_in(&lab, "eli", CHROME);
-    let ticket = stream_ticket(&lab, &dora, &id);
+    let ticket = stream_ticket(&lab, &dora_tv, &id);
     assert_eq!(status(&lab, &dora), 200);
 
     // Moved to another group: its rights follow the directory's next answer.
@@ -624,13 +625,21 @@ fn a_directory_s_account_disabled_or_gone_there_is_signed_out_and_its_groups_fol
     assert_eq!(status(&lab, &dora), 403, "in a group with no grant now");
     assert_eq!(account(&lab, &dora)["rights"], json!([]));
 
-    // Disabled there: every sign-in of it ends, and its stream ticket.
+    // Disabled there: one sign-in's use finds it out, and every sign-in of it ends, the others' tickets too.
     directory.set_people_disabled(&[moved, ELI], &["dora"]);
     clock.pass(RECHECK);
     assert_eq!(lab.get_as("/api/v1/account", Some(&dora), &[]).status, 200);
     lab.node.sign_ins.settle();
+    assert_eq!(
+        lab.get_as(&ticket, None, &[]).status,
+        401,
+        "another device's ticket"
+    );
+    assert_eq!(
+        lab.get_as("/api/v1/account", Some(&dora_tv), &[]).status,
+        401
+    );
     assert_eq!(lab.get_as("/api/v1/account", Some(&dora), &[]).status, 401);
-    assert_eq!(lab.get_as(&ticket, None, &[]).status, 401, "its ticket too");
 
     // Gone from it.
     directory.set_people(&[]);

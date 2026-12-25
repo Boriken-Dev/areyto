@@ -298,7 +298,28 @@ fn a_certificate_pinned_before_pins_named_their_owner_signs_its_own_account_in_a
     access.pin("bea", &bea_shown.fingerprint()).expect("pinned");
     assert_eq!(
         access.by_certificate(&bea_shown, None),
-        Ok(Judged::Account(bea))
+        Ok(Judged::Account(bea.clone()))
+    );
+
+    // A pin that names another account its owner opens neither.
+    {
+        use coqui_access_kit::table::Table as _;
+        let people = catalog.open().into_people();
+        let pins = people
+            .tables()
+            .table::<coqui_access_mtls::PeerRecord>("certificate");
+        let mut record = pins.get("bea").expect("read").expect("bea's pin");
+        record.owner = Some(ana.person.clone());
+        pins.replace(record).expect("kept");
+    }
+    assert_eq!(
+        access.by_certificate(&bea_shown, None),
+        Ok(Judged::Unpinned)
+    );
+    assert!(
+        !access
+            .holds_certificate(&bea.person, &bea_shown.fingerprint())
+            .expect("read")
     );
     assert!(
         access
