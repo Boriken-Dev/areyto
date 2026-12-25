@@ -19,7 +19,7 @@ use areyto_api::kinds::play_target::{Input, SessionState};
 use areyto_api::models::Notice;
 use areyto_api::{ByteStream, PlayEvents};
 use areyto_core::jobs::RunReport;
-use areyto_core::library::Library;
+use areyto_core::library::{Gone, Library};
 use areyto_core::places::{Cluster, Line};
 use areyto_core::play::{self, Offer, Opening};
 use areyto_core::query::{Query, Term, text};
@@ -104,7 +104,10 @@ pub fn router_with_site(node: Shared, site: Option<std::path::PathBuf>) -> Route
             put(put_source).delete(delete_source),
         )
         .route("/api/v1/libraries", get(libraries))
-        .route("/api/v1/libraries/{id}", put(put_library).get(get_library))
+        .route(
+            "/api/v1/libraries/{id}",
+            put(put_library).get(get_library).delete(delete_library),
+        )
         .route("/api/v1/libraries/{id}/scans", post(scan))
         .route("/api/v1/tasks/{id}", get(task))
         .route("/api/v1/items", get(items))
@@ -552,9 +555,14 @@ async fn put_source(
     let Model(setting) = body?;
     blocking(move || {
         node.check_source(&setting)?;
+        areyto_core::library::check(node.built().providers(), &setting.values)?;
         let value = valued(&setting)?;
         node.store().put_setting(family::SOURCE, &id, &value)?;
         node.rebuild()?;
+        // The items already read from it take what it says now from the catalog alone; a scan running meanwhile
+        // says it again as it ends.
+        let built = node.built();
+        areyto_core::library::say(&mut *node.store(), built.providers(), &id)?;
         Ok(StatusCode::NO_CONTENT.into_response())
     })
     .await
@@ -660,10 +668,88 @@ async fn put_library(
         library.id = id.clone();
         node.check_library(&library)?;
         let value = valued(&library)?;
-        node.store().put_setting(family::LIBRARY, &id, &value)?;
+        let before = match node.library(&id) {
+            Ok(before) => Some(before),
+            Err(ApiError::NotFound(_)) => None,
+            Err(e) => return Err(e),
+        };
+        let dropped: Vec<String> = before
+            .iter()
+            .flat_map(|b| &b.sources)
+            .filter(|s| !library.sources.contains(s))
+            .cloned()
+            .collect();
+        if let Some(before) = before.filter(|_| !dropped.is_empty()) {
+            forget(&node, &before, Gone::Sources(&dropped), || {
+                node.store().put_setting(family::LIBRARY, &id, &value)?;
+                Ok(())
+            })?;
+        } else {
+            node.store().put_setting(family::LIBRARY, &id, &value)?;
+        }
         Ok(StatusCode::NO_CONTENT.into_response())
     })
     .await
+}
+
+/// `DELETE /api/v1/libraries/{id}`: its items and the entries of its sources no other library names go, then its
+/// setting; the sources and their files stay.
+async fn delete_library(
+    State(node): State<Shared>,
+    person: Person,
+    Path(id): Path<String>,
+) -> Answer {
+    person.needs(rights::MANAGE)?;
+    blocking(move || {
+        let library = node.library(&id)?;
+        forget(&node, &library, Gone::Library, || {
+            node.store().remove_setting(family::LIBRARY, &id)?;
+            Ok(())
+        })?;
+        Ok(StatusCode::NO_CONTENT.into_response())
+    })
+    .await
+}
+
+/// Takes `gone` out of `library` ([`areyto_core::library::forget`]), then runs `last`, which writes the library's
+/// setting: written last, a request cut off half-way finds the setting as it was and can be made again. Scans are held
+/// meanwhile, and one waiting reads the library anew once it runs ([`run_scan`]), so none puts the items back.
+fn forget(
+    node: &Node,
+    library: &Library,
+    gone: Gone<'_>,
+    last: impl FnOnce() -> Result<(), ApiError>,
+) -> Result<(), ApiError> {
+    if node.scan_running(&library.id) {
+        return Err(ApiError::Conflict(format!(
+            "library `{}` is being scanned",
+            library.id
+        )));
+    }
+    let mut scanning = node.scanning();
+    let mut shared = Vec::new();
+    for source in &library.sources {
+        if node
+            .libraries_using(source)?
+            .iter()
+            .any(|other| *other != library.id)
+        {
+            shared.push(source.clone());
+        }
+    }
+    let built = node.built();
+    let providers = built.providers();
+    match scanning.as_mut() {
+        Some(store) => {
+            areyto_core::library::forget(store, providers, library, gone, &shared)?;
+        }
+        None => {
+            areyto_core::library::forget(&mut *node.store(), providers, library, gone, &shared)?;
+        }
+    }
+    last()?;
+    drop(scanning);
+    Ok(())
 }
 
 /// `POST /api/v1/libraries/{id}/scans`: the task started.
@@ -777,6 +863,9 @@ fn scan_through(
 /// jobs: {queued, done, failed, blocked}}`.
 fn run_scan(node: &Node, library: &Library, options: &ScanOptions) -> Result<Value, ApiError> {
     let mut own = node.scanning();
+    // Read again now that it is this scan's turn: a library removed, or a source taken from it, while it waited is
+    // not scanned back in.
+    let library = &node.library(&library.id)?;
     let built = node.built();
     let providers = built.providers();
     let (report, queued, run) = match own.as_mut() {
@@ -787,6 +876,16 @@ fn run_scan(node: &Node, library: &Library, options: &ScanOptions) -> Result<Val
         }
         None => scan_through(&mut node.store(), node, providers, library, options)?,
     };
+    // A source's values changed while it ran: its items read with the earlier ones take the new.
+    let now = node.built();
+    if !Arc::ptr_eq(&built, &now) {
+        for source in &library.sources {
+            match own.as_mut() {
+                Some(store) => areyto_core::library::say(store, now.providers(), source)?,
+                None => areyto_core::library::say(&mut *node.store(), now.providers(), source)?,
+            };
+        }
+    }
     for id in &report.new {
         node.send(
             Audience::Everyone,

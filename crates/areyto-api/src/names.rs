@@ -143,6 +143,8 @@ pub mod source {
     pub const TYPE: &str = "type";
     /// A person: `person:<id>`. A person's values are the top layer.
     pub const PERSON: &str = "person";
+    /// What a source says of everything it holds: `source:<id>`.
+    pub const SOURCE: &str = "source";
 
     /// `<prefix>:<id>`.
     pub fn of(prefix: &str, id: &str) -> String {

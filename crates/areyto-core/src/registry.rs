@@ -1,5 +1,6 @@
 //! The providers the core works with, each with its description read once when it is added.
 
+use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
 
 use areyto_api::kinds::content_type::ContentTypeInfo;
@@ -11,6 +12,8 @@ use areyto_api::kinds::play_target::TargetInfo;
 use areyto_api::kinds::source::SourceInfo;
 use areyto_api::models::Notice;
 use areyto_api::{ContentType, Converter, Enricher, Geocoder, Metadata, PlayTarget, Source};
+
+use crate::library::SourceValue;
 
 use crate::{Error, Result};
 
@@ -53,6 +56,8 @@ pub struct Providers {
     pub targets: Vec<Registered<dyn PlayTarget, TargetInfo>>,
     /// Converters, in the order added: the conversions a node offers come from their edges.
     pub converters: Vec<Registered<dyn Converter, ConverterInfo>>,
+    /// What each source says of everything it holds, by source id ([`crate::library::say`]).
+    pub said: BTreeMap<String, Vec<SourceValue>>,
 }
 
 fn described<I>(
@@ -230,5 +235,41 @@ impl Providers {
     /// The source `id`.
     pub fn source(&self, id: &str) -> Option<&RegisteredSource> {
         self.sources.iter().find(|(s, _)| s == id).map(|(_, r)| r)
+    }
+}
+
+impl Providers {
+    /// What source `id` says of everything it holds; nothing when it says nothing.
+    pub fn said(&self, id: &str) -> &[SourceValue] {
+        self.said.get(id).map_or(&[], Vec::as_slice)
+    }
+
+    /// Whether `facet` is one the core shares ([`areyto_api::facets::id`]) or one a loaded content type, metadata
+    /// provider or enricher fills.
+    pub fn knows_facet(&self, facet: &str) -> bool {
+        use areyto_api::facets::id;
+        [
+            id::TITLE,
+            id::YEAR,
+            id::GENRE,
+            id::LANGUAGE,
+            id::PEOPLE,
+            id::SUMMARY,
+            id::LABELS,
+            id::SERIES,
+        ]
+        .contains(&facet)
+            || self
+                .content_types
+                .iter()
+                .any(|t| t.info.facets.iter().any(|d| d.id == facet))
+            || self
+                .metadata
+                .iter()
+                .any(|m| m.info.facets.iter().any(|f| f == facet))
+            || self
+                .enrichers
+                .iter()
+                .any(|e| e.info.produces.iter().any(|d| d.id == facet))
     }
 }

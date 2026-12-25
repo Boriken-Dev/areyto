@@ -1,11 +1,24 @@
-//! The core knows no content type: no type's name appears as a string in its source. A type's behaviour belongs in
-//! its extension.
+//! The core knows no content type: no type's name, nor a facet only a type fills, appears as a string in its source.
+//! A type's behaviour belongs in its extension.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 /// Names that would mean the core treats one content type specially.
 const TYPE_NAMES: [&str; 7] = ["video", "movie", "album", "nfo", "pcap", "comic", "photo"];
+
+/// Facets content types declare: a source says them through the core without its naming one.
+const FACET_NAMES: [&str; 9] = [
+    "author",
+    "publisher",
+    "isbn",
+    "camera",
+    "lens",
+    "aperture",
+    "platform",
+    "link_type",
+    "packets",
+];
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     for entry in fs::read_dir(dir).expect("a source directory") {
@@ -18,11 +31,12 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// The quoted type names in `text`, case ignored.
+/// The quoted type and facet names in `text`, case ignored.
 fn quoted_type_names(text: &str) -> Vec<&'static str> {
     let lower = text.to_lowercase();
     TYPE_NAMES
         .into_iter()
+        .chain(FACET_NAMES)
         .filter(|name| lower.contains(&format!("\"{name}\"")))
         .collect()
 }
@@ -52,5 +66,6 @@ fn the_core_source_names_no_content_type() {
 #[test]
 fn the_check_finds_a_quoted_name() {
     assert_eq!(quoted_type_names(r#"if kind == "Photo" {"#), ["photo"]);
+    assert_eq!(quoted_type_names(r#"facet == "Author""#), ["author"]);
     assert!(quoted_type_names("a photograph of a pcap file").is_empty());
 }

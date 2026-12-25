@@ -1,8 +1,19 @@
-//! A library: sources scanned together, the types enabled in them, and how they are paired.
+//! A library: sources scanned together, the types enabled in them, and how they are paired; what a source says of all
+//! it holds, and how a library or a source it names is taken out of the catalog.
 
-use areyto_api::guatiao::{FromValue, Schema, ToValue};
+use alloc::collections::{BTreeMap, BTreeSet};
 
+use areyto_api::facets::FacetValue;
+use areyto_api::guatiao::{FromValue, Schema, ToValue, Value};
+use areyto_api::kinds::enricher::Enrichment;
+use areyto_api::names;
+
+use crate::model::Item;
 use crate::profile::MetadataProfile;
+use crate::query::{Query, Term, field, op, visibility};
+use crate::registry::Providers;
+use crate::store::Store;
+use crate::{Error, Result};
 
 /// A library.
 #[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
@@ -67,4 +78,350 @@ impl Default for LibrarySettings {
             grace_s: LibrarySettings::GRACE_S,
         }
     }
+}
+
+/// A value a source says of everything it holds: each item read from it carries `value` for `facet`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, ToValue, FromValue, Schema)]
+#[map(crate = ::areyto_api::guatiao, deny_unknown_fields)]
+pub struct SourceValue {
+    /// The facet's id.
+    pub facet: String,
+    /// Its value, as text.
+    pub value: String,
+}
+
+/// The layer a source's values are kept in on its items: `source:<id>`.
+pub fn layer(source: &str) -> String {
+    names::source::of(names::source::SOURCE, source)
+}
+
+/// How many items are read, written or removed at a time.
+const BATCH: usize = 200;
+
+/// Refuses values naming a facet no loaded provider fills and the core does not share, or empty.
+///
+/// # Errors
+///
+/// [`Error::Invalid`] naming the first such value.
+pub fn check(providers: &Providers, values: &[SourceValue]) -> Result<()> {
+    for v in values {
+        if v.value.is_empty() {
+            return Err(Error::Invalid(format!(
+                "facet '{}' is given no value",
+                v.facet
+            )));
+        }
+        if !providers.knows_facet(&v.facet) {
+            return Err(Error::Invalid(format!("'{}' names no facet", v.facet)));
+        }
+    }
+    Ok(())
+}
+
+/// What [`say`] wrote: the items and containers whose source values changed.
+#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue)]
+#[map(crate = ::areyto_api::guatiao)]
+pub struct Said {
+    /// Items read from the source.
+    pub items: usize,
+    /// Containers above them.
+    pub containers: usize,
+}
+
+/// Gives every item read from `source` the values `providers` holds for it ([`Providers::said`]), and the containers
+/// above them those all their members' sources say. Reads no file: only the catalog. An item already carrying them
+/// is not written again.
+///
+/// # Errors
+///
+/// When the store fails.
+pub fn say(store: &mut dyn Store, providers: &Providers, source: &str) -> Result<Said> {
+    let wanted = pairs(providers.said(source));
+    let layer = layer(source);
+    let ids: BTreeSet<String> = store
+        .entries(source)?
+        .into_iter()
+        .filter_map(|e| e.item)
+        .collect();
+    let ids: Vec<String> = ids.into_iter().collect();
+    let mut said = Said::default();
+    let mut parents = BTreeSet::new();
+    for batch in ids.chunks(BATCH) {
+        let mut values = store.values_of(batch)?;
+        for item in store.items(batch)? {
+            if !read_from(&item, source) {
+                continue;
+            }
+            let now = carried(values.remove(&item.id).unwrap_or_default(), &layer);
+            if now != wanted {
+                write(store, &item.id, &layer, &wanted)?;
+                said.items += 1;
+            }
+            parents.extend(item.parent);
+        }
+    }
+    let containers = above(&*store, parents)?;
+    said.containers = fill(store, providers, &containers)?;
+    Ok(said)
+}
+
+/// Whether `item` was read from `source` itself, not cut from a whole.
+fn read_from(item: &Item, source: &str) -> bool {
+    item.part_of.is_none() && item.source.as_ref().is_some_and(|s| s.source == source)
+}
+
+/// Whether `item` is a container: no bytes of its own, not a part.
+fn is_container(item: &Item) -> bool {
+    item.source.is_none() && item.part_of.is_none()
+}
+
+fn pairs(values: &[SourceValue]) -> BTreeSet<(String, String)> {
+    values
+        .iter()
+        .map(|v| (v.facet.clone(), v.value.clone()))
+        .collect()
+}
+
+/// The pairs of `values` written by `layer`.
+fn carried(values: Vec<FacetValue>, layer: &str) -> BTreeSet<(String, String)> {
+    values
+        .into_iter()
+        .filter(|v| v.source == layer)
+        .filter_map(|v| {
+            let text = <&str>::try_from(&v.value).ok()?.to_string();
+            Some((v.facet, text))
+        })
+        .collect()
+}
+
+/// Replaces what `layer` says of `item` with `values`.
+fn write(
+    store: &mut dyn Store,
+    item: &str,
+    layer: &str,
+    values: &BTreeSet<(String, String)>,
+) -> Result<()> {
+    let enrichment = Enrichment {
+        facets: values
+            .iter()
+            .map(|(facet, value)| FacetValue {
+                facet: facet.clone(),
+                value: Value::from(value.as_str()),
+                ..FacetValue::default()
+            })
+            .collect(),
+        ..Enrichment::default()
+    };
+    store.write_layer(item, layer, &enrichment)
+}
+
+/// Gives `item`, just read from `source`, what `providers` says of the source; nothing when it says nothing.
+pub(crate) fn mark(
+    store: &mut dyn Store,
+    providers: &Providers,
+    source: &str,
+    item: &str,
+) -> Result<()> {
+    let wanted = pairs(providers.said(source));
+    if wanted.is_empty() {
+        return Ok(());
+    }
+    write(store, item, &layer(source), &wanted)
+}
+
+/// The containers `parents` names and every container above them.
+pub(crate) fn above(store: &dyn Store, parents: BTreeSet<String>) -> Result<BTreeSet<String>> {
+    let mut all = BTreeSet::new();
+    let mut next: Vec<String> = parents.into_iter().collect();
+    while !next.is_empty() {
+        let mut up = BTreeSet::new();
+        for batch in next.chunks(BATCH) {
+            for item in store.items(batch)? {
+                if is_container(&item) && all.insert(item.id.clone()) {
+                    up.extend(item.parent);
+                }
+            }
+        }
+        next = up.into_iter().filter(|p| !all.contains(p)).collect();
+    }
+    Ok(all)
+}
+
+/// Gives each of `containers` the values every item below it carries from its source, in the layer of the first of
+/// those sources by id, and takes them from it when its items disagree. Answers how many were written.
+pub(crate) fn fill(
+    store: &mut dyn Store,
+    providers: &Providers,
+    containers: &BTreeSet<String>,
+) -> Result<usize> {
+    let mut written = 0;
+    for id in containers {
+        let Some(container) = store.item(id)? else {
+            continue;
+        };
+        if !is_container(&container) {
+            continue;
+        }
+        let mut sources = BTreeSet::new();
+        let mut common: Option<BTreeSet<(String, String)>> = None;
+        let mut below = vec![id.clone()];
+        while let Some(at) = below.pop() {
+            for member in store.members(&at)? {
+                if member.part_of.is_some() {
+                    continue;
+                }
+                match &member.source {
+                    Some(from) => {
+                        let said = pairs(providers.said(&from.source));
+                        common = Some(match common {
+                            Some(so_far) => so_far.intersection(&said).cloned().collect(),
+                            None => said,
+                        });
+                        sources.insert(from.source.clone());
+                    }
+                    None => below.push(member.id),
+                }
+            }
+        }
+        let wanted = common.unwrap_or_default();
+        let target = sources
+            .first()
+            .filter(|_| !wanted.is_empty())
+            .map(|s| layer(s));
+        let prefix = format!("{}:", names::source::SOURCE);
+        let mut standing: BTreeMap<String, BTreeSet<(String, String)>> = BTreeMap::new();
+        for v in store.values(id)? {
+            if v.source.starts_with(&prefix)
+                && let Ok(text) = <&str>::try_from(&v.value)
+            {
+                standing
+                    .entry(v.source.clone())
+                    .or_default()
+                    .insert((v.facet.clone(), text.to_string()));
+            }
+        }
+        for old in standing.keys() {
+            if Some(old) != target.as_ref() {
+                write(store, id, old, &BTreeSet::new())?;
+                written += 1;
+            }
+        }
+        if let Some(target) = target
+            && standing.get(&target) != Some(&wanted)
+        {
+            write(store, id, &target, &wanted)?;
+            written += 1;
+        }
+    }
+    Ok(written)
+}
+
+/// What [`forget`] takes out of a library.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Gone<'a> {
+    /// All of it: every item, whichever made it.
+    Library,
+    /// What these sources' entries made, and the containers left empty.
+    Sources(&'a [String]),
+}
+
+/// What [`forget`] removed.
+#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue)]
+#[map(crate = ::areyto_api::guatiao)]
+pub struct Forgotten {
+    /// Items, parts not counted (they go with their wholes).
+    pub items: usize,
+    /// Entries removed.
+    pub entries: usize,
+    /// Entries kept for another library, cleared so its next scan reads them again.
+    pub cleared: usize,
+}
+
+/// Takes `gone` out of `library`: its items, with all [`Store::remove_item`] takes with each, a batch at a time,
+/// then the entries of the sources gone, removed when `shared` does not name the source (another library does) and
+/// otherwise cleared where they led to an item removed. With [`Gone::Sources`], the containers left empty go and those
+/// above what went are filled again ([`say`]'s rule). The library's setting is the caller's, written last, so a call
+/// cut off half-way can be made again: what went is not looked for twice. Files are never touched.
+///
+/// # Errors
+///
+/// When the store fails.
+pub fn forget(
+    store: &mut dyn Store,
+    providers: &Providers,
+    library: &Library,
+    gone: Gone<'_>,
+    shared: &[String],
+) -> Result<Forgotten> {
+    let everything = Query {
+        all: vec![
+            Term::new(field::LIBRARY, op::EQ, &library.id),
+            Term::new(field::VISIBILITY, op::EQ, visibility::ANY),
+        ],
+        ..Query::default()
+    };
+    let sources: Vec<String> = match gone {
+        Gone::Library => library.sources.clone(),
+        Gone::Sources(sources) => sources.to_vec(),
+    };
+    let mut forgotten = Forgotten::default();
+    let mut removed = BTreeSet::new();
+    let mut parents = BTreeSet::new();
+    let ids = store.query(&everything)?.ids;
+    for batch in ids.chunks(BATCH) {
+        let going: Vec<Item> = store
+            .items(batch)?
+            .into_iter()
+            .filter(|i| {
+                i.part_of.is_none()
+                    && i.source.as_ref().is_some_and(|s| match gone {
+                        Gone::Library => true,
+                        Gone::Sources(sources) => sources.contains(&s.source),
+                    })
+            })
+            .collect();
+        let going_ids: Vec<String> = going.iter().map(|i| i.id.clone()).collect();
+        store.remove_items(&going_ids)?;
+        forgotten.items += going_ids.len();
+        parents.extend(going.into_iter().filter_map(|i| i.parent));
+        removed.extend(going_ids);
+    }
+    match gone {
+        Gone::Library => {
+            // What is left holds no file: containers, and what a person made in them.
+            let rest = store.query(&everything)?.ids;
+            for batch in rest.chunks(BATCH) {
+                store.remove_items(batch)?;
+                forgotten.items += batch.len();
+                removed.extend(batch.iter().cloned());
+            }
+        }
+        Gone::Sources(_) => {
+            loop {
+                let empty = store.empty_groups(&library.id)?;
+                if empty.is_empty() {
+                    break;
+                }
+                store.remove_items(&empty)?;
+                forgotten.items += empty.len();
+            }
+            let containers = above(&*store, parents)?;
+            fill(store, providers, &containers)?;
+        }
+    }
+    for source in &sources {
+        if shared.contains(source) {
+            for mut entry in store.entries(source)? {
+                if entry.item.as_ref().is_some_and(|i| removed.contains(i)) {
+                    entry.item = None;
+                    entry.stamp = String::new();
+                    store.put_entry(&entry)?;
+                    forgotten.cleared += 1;
+                }
+            }
+        } else {
+            forgotten.entries += store.remove_entries(source)?;
+        }
+    }
+    Ok(forgotten)
 }

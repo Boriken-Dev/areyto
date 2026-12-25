@@ -20,7 +20,7 @@ use areyto_api::{ContentType, error, names};
 
 use crate::access::{HEAD, read_up_to, walk};
 use crate::icon::{IconChain, resolve};
-use crate::library::Library;
+use crate::library::{self, Library};
 use crate::model::{Item, SourceRef, Visibility};
 use crate::pair::{self, link_state};
 use crate::registry::{Providers, Registered, RegisteredSource};
@@ -244,6 +244,12 @@ pub fn scan_with(
 ) -> Result<ScanReport> {
     let mut report = ScanReport::default();
     let current = readers(providers, library);
+    // Containers are filled only where a source says something: a library whose sources say nothing scans as before.
+    let says = library
+        .sources
+        .iter()
+        .any(|s| !providers.said(s).is_empty());
+    let mut touched = BTreeSet::new();
     for source_id in &library.sources {
         let source = providers
             .source(source_id)
@@ -313,6 +319,12 @@ pub fn scan_with(
                 continue;
             }
             let earlier = previous.and_then(|p| p.item.clone());
+            if says
+                && let Some(before) = earlier.as_deref()
+                && let Some(was) = store.item(before)?
+            {
+                touched.extend(was.parent);
+            }
             let item = index(
                 store,
                 providers,
@@ -324,6 +336,12 @@ pub fn scan_with(
                 earlier.as_deref(),
                 &mut report,
             )?;
+            if let Some(id) = &item {
+                library::mark(store, providers, source_id, id)?;
+                if says && let Some(now) = store.item(id)? {
+                    touched.extend(now.parent);
+                }
+            }
             store.put_entry(&EntryRow {
                 source: source_id.clone(),
                 key: entry.key.clone(),
@@ -360,6 +378,10 @@ pub fn scan_with(
             store.remove_item(id)?;
         }
         report.containers.retain(|id| !empty.contains(id));
+    }
+    if says {
+        let above = library::above(&*store, touched)?;
+        library::fill(store, providers, &above)?;
     }
     Ok(report)
 }

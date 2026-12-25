@@ -16,7 +16,7 @@ use areyto_api::guatiao::{FromValue, Map, Schema, ToValue, Value};
 use areyto_api::kinds::play_target::{Command, SessionState};
 use areyto_api::names;
 use areyto_api::{PlaySession, Source};
-use areyto_core::library::Library;
+use areyto_core::library::{Library, SourceValue};
 use areyto_core::play::PlayProfile;
 use areyto_core::profile::ComputeProfile;
 use areyto_core::registry::Providers;
@@ -56,6 +56,10 @@ pub struct SourceSetting {
     /// Its settings, as its schema describes them.
     #[map(default = Map::new().into())]
     pub settings: Value,
+    /// What it says of everything it holds: each item read from it, and each container all of whose items
+    /// agree, carries these values in the layer `source:<id>`. None by default.
+    #[map(default)]
+    pub values: Vec<SourceValue>,
 }
 
 /// The providers as last built from the plugins and the settings records.
@@ -454,16 +458,18 @@ impl Node {
             let added = SourceSetting::from_value(&value)
                 .map_err(|e| e.to_string())
                 .and_then(|s| {
-                    self.host
+                    let source = self
+                        .host
                         .build::<dyn Source>(&s.provider, Some(&s.settings))
-                        .map_err(|e| e.to_string())
-                })
-                .and_then(|source| {
-                    built
-                        .assembled
-                        .providers
+                        .map_err(|e| e.to_string())?;
+                    let providers = &mut built.assembled.providers;
+                    providers
                         .add_source(&id, source)
-                        .map_err(|e| e.to_string())
+                        .map_err(|e| e.to_string())?;
+                    if !s.values.is_empty() {
+                        providers.said.insert(id.clone(), s.values);
+                    }
+                    Ok(())
                 });
             if let Err(why) = added {
                 built.notices.push(format!("{id}: {why}"));
@@ -1046,6 +1052,18 @@ impl Node {
             .iter()
             .find(|t| t.task == id)
             .cloned()
+    }
+
+    /// Whether a scan of `library` was started here and has not ended, waiting for its turn included.
+    pub fn scan_running(&self, library: &str) -> bool {
+        unpoisoned(self.tasks.lock()).iter().any(|t| {
+            t.kind == "scan"
+                && t.state == "running"
+                && t.about
+                    .get("library")
+                    .and_then(|v| <&str>::try_from(v).ok())
+                    == Some(library)
+        })
     }
 
     /// Holds scans to one at a time, with the connection they write through when they have one of their own

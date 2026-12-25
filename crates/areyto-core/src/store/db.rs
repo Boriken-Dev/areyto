@@ -1520,6 +1520,16 @@ impl Store for DbStore {
         self.records.write(|tx| remove_in(tx, t, owns, id))
     }
 
+    fn remove_items(&mut self, ids: &[String]) -> Result<()> {
+        let (t, owns) = (&self.tables, &self.owns);
+        self.records.write(|tx| {
+            for id in ids {
+                remove_in(tx, t, owns, id)?;
+            }
+            Ok(())
+        })
+    }
+
     fn reject(&mut self, item: &str, facet: &str, value: &str, source: &str) -> Result<()> {
         let rejection = FacetValue {
             facet: facet.to_string(),
@@ -1852,6 +1862,14 @@ impl Store for DbStore {
             tx.put(&t.entries, entry)?;
             Ok(())
         })
+    }
+
+    fn remove_entries(&mut self, source: &str) -> Result<usize> {
+        let t = &self.tables;
+        let removed = self.records.write(|tx| {
+            Ok::<_, Error>(tx.delete_where(&t.entries, &Filter::eq("source", source))?)
+        })?;
+        Ok(usize::try_from(removed).unwrap_or(usize::MAX))
     }
 
     fn record(&self, item: &str, layer: &str) -> Result<Option<Record>> {

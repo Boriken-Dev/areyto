@@ -261,6 +261,10 @@ pub trait Store: Send {
     /// Removes an item, all that was said about it, its jobs and its parts.
     fn remove_item(&mut self, id: &str) -> Result<()>;
 
+    /// Removes each of `ids` as [`Store::remove_item`] does, in one transaction: an id not there is passed over.
+    /// Keep a call to a few hundred: a whole library is removed batch by batch.
+    fn remove_items(&mut self, ids: &[String]) -> Result<()>;
+
     /// The containers a scan of `library` made that hold no item, by id: not a file's, nor a part.
     fn empty_groups(&self, library: &str) -> Result<Vec<String>>;
 
@@ -311,6 +315,9 @@ pub trait Store: Send {
 
     /// Adds or replaces an entry.
     fn put_entry(&mut self, entry: &EntryRow) -> Result<()>;
+
+    /// Removes every entry of `source`; answers how many there were.
+    fn remove_entries(&mut self, source: &str) -> Result<usize>;
 
     /// The record `layer` holds for `item`, as its tables keep it: fields (scalars from the layer's facet values),
     /// ids, people, positions, artwork, children and own rows; its times and places as the layer's, and its parts as
