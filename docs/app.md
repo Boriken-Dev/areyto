@@ -15,11 +15,19 @@ The app asks for the node's address, then an account's name and password (`POST 
 the node keeps the sign-in as its cookie (`?cookie=true`: `__Host-areyto`, which no script reads), so the page holds no
 token, and opening it again asks the node who it is first (`GET /api/v1/account`): signed in, it goes straight to the
 page asked for; signed in by nobody, to the sign-in and then to that page. A node with no `[server] public_url` sets no
-cookie: there, and off the web, the sign-in is a token kept in memory and sent with every request. When a sign-in runs
-out (`[access] sign_in_s`, 12 hours by default) or the node stops taking it, the app asks for the password again; a
-node that cannot be reached is said to be so, with Try again, and nobody is signed out. Signing out ends the sign-in on
-the node and takes the cookie back, and every other tab asks for sign-in at its next request. Sign out everywhere,
-asked once more, ends every sign-in of the account, wherever it was made (`POST /api/v1/sign-out?everywhere=true`).
+cookie: there, and off the web, the sign-in is a token kept in memory and sent with every request. A sign-in lasts as
+`[access] sign_in_s` and `sign_in_idle_s` say (12 hours by default; a node may keep one for as long as it is used), and
+each time the app asks who it is the node renews the cookie. When the app's own count of the sign-in runs out it asks
+the node first, since another tab may have kept it going, and only a refusal asks for the password again; a node that
+cannot be reached is said to be so, with Try again, and nobody is signed out.
+
+One account button (its name read out as "Account: ana") opens a menu: the name signed in, Signed-in devices, Sign out
+and Sign out everywhere. Signing out ends the sign-in on the node and takes the cookie back, and every other tab asks
+for sign-in at its next request. Sign out everywhere, asked once more, ends every sign-in of the account, wherever it
+was made (`POST /api/v1/sign-out?everywhere=true`). Signed-in devices (`/account/devices`) lists where the account is
+signed in (`GET /api/v1/account/sessions`): this device first and marked, the others latest used first, each with how
+it signed in, when and from where it was last used and when it ends unused, as people say times ("5 minutes ago", "in
+29 days"). Sign out beside one ends it alone; Sign out all others, asked once more, ends every one but this.
 A key made with `areyto key` (it starts `ck_`) can be typed in the password field instead, with any name; it is always
 a bearer in memory, and signs in until it is removed.
 

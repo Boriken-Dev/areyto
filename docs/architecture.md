@@ -49,8 +49,9 @@ records in its catalog.
   (`list`, `view`, `play`, `play.replay`, `export`, `manage`, ...) are granted to groups and accounts, in the catalog
   or by `[access] grants` in `areyto.cfg`. Every route needs a key or a sign-in's token, except `/healthz` and
   `/readyz`, which say nothing of the catalog's contents, and signing in, which checks a password or a forwarded
-  client certificate where the sign-in rules offer it and answers a token signed with the catalog's key, lasting
-  `[access] sign_in_s`; the account and the rules are asked again on each request ([TLS and signing in](proxy.md)). The
+  client certificate where the sign-in rules offer it and answers a session's token, the session kept in the catalog
+  and lasting as `[access] sign_in_s` and `sign_in_idle_s` say; the account and the rules are asked again on each
+  request, and each sign-in is listed and ended on its own ([TLS and signing in](proxy.md)). The
   server writes no file but the catalog.
 - **Out of view.** An item is `shown`, `hidden` or `temporary` for everyone (`PUT /api/v1/items/{ref}/visibility`,
   with `edit_metadata`), and each person can hide one for themselves. An item out of view takes everything under it

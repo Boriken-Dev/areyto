@@ -393,6 +393,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **Breaking (API):** a sign-in is a session kept in the catalog (coqui-access-kit's `session`), not a ticket with a
+  fixed end: its token is `<id>.<secret>`, and a client that stored a token signs in again once the old one ends. It
+  lasts as `[access] sign_in_s` (the most from when it is made) and the new `[access] sign_in_idle_s` (it ends when
+  unused for so long; each use moves its end) say: with both, whichever comes first; with neither, 12 hours from the
+  sign-in as before; a certificate's never past the certificate. A use is written off the request, at most every few
+  minutes, so two processes on one catalog agree. `GET /api/v1/account` answers the seconds left now and renews the
+  browser's cookie with them. A cookie from before is taken once there, a session in its place; an old bearer token
+  stands until its own end and is not listed. The catalog's records are at version 13 (no table changes): a build
+  before refuses the catalog.
+- Where an account is signed in: `GET /api/v1/account/sessions` lists each sign-in (an id to end it by, the device in
+  a few words from its `User-Agent`, the addresses it was made from and last used from, when it was made and last
+  used, by what, when it ends unused, and which is this one); `DELETE /api/v1/account/sessions/{id}` ends one of the
+  account's own; `POST /api/v1/sign-out?others=true` ends all but this one. A key lists and ends its account's.
+- A directory's account is asked again by its id at most every 15 minutes, off the request once the process has an
+  answer, its groups with it: one disabled or gone there loses every sign-in and stream ticket. A directory that does
+  not answer is no refusal for a day since its last answer; then requests are 503 `unavailable` until it answers.
+- A stream ticket names the session it came from and ends with it, and lasts one play of its item: the running time
+  twice over and an hour more (an hour for an item with none), never past the most its sign-in can last. A film longer
+  than an hour no longer stops. A key's tickets stand as before.
+- Certificate pins name their owner (coqui-access's ownership): every pin kept before is claimed for its own account's
+  id when the catalog opens, and a pin that names none opens nothing.
+- coqui-access at b7a5f84 and coqui-db at 34a15c94, together.
+- The app: one account menu (the name signed in, Signed-in devices, Sign out, Sign out everywhere) in place of the two
+  sign-out buttons; a page of the devices signed in (`/account/devices`), this one first, each ended on its own or all
+  the others at once; and when its own count of the sign-in runs out it asks the node before saying it has ended,
+  since another tab may have kept it going.
 - The tile route's `Cache-Control` follows how long the tile set says a tile stays good (a PMTiles archive's a day),
   `private, no-cache` when it does not say, in place of a fixed hour; a tile set's refusal is 404 (no such tile), 400
   (outside its zooms), 503 (its service asks to wait) or 502 (its service failed or cannot be reached).

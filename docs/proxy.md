@@ -111,8 +111,33 @@ The rules are asked again on every request a sign-in's token makes. A sign-in ma
 first time it is used from outside.
 
 Bearer keys (`areyto key`) are held to none of this: a key opens the node from anywhere it can be reached. Remove those
-you do not need before a node is reachable from outside. The ticket in a stream's URL is a key to that one item for an
-hour, too.
+you do not need before a node is reachable from outside. The ticket in a stream's URL is a key to that one item for
+one play of it, too: its running time twice over and an hour more, an hour for an item with none.
+
+## How long a sign-in lasts
+
+A sign-in is a session kept in the catalog, so every process on it sees the same ones:
+
+```toml
+[access]
+sign_in_idle_s = 2592000   # it ends when not used for 30 days; each use moves its end
+# sign_in_s = 43200        # the longest it lasts from when it is made, used or not
+```
+
+With both, whichever comes first; with neither, twelve hours from the sign-in. A sign-in made with a certificate never
+outlives the certificate. A use is written a while after the request, at most every few minutes, never while it waits.
+The browser's cookie is renewed each time the app asks who it is (`GET /api/v1/account`).
+
+Each person sees where they are signed in (`GET /api/v1/account/sessions`: the device in a few words, where from and
+when it was made and last used, when it ends unused) and ends any one of them (`DELETE
+/api/v1/account/sessions/{id}`), all but this one (`POST /api/v1/sign-out?others=true`) or all
+(`?everywhere=true`). Removing the account, or the certificate a sign-in was made with, ends those too, and a stream
+ticket ends with the sign-in it came from.
+
+An account of the LDAP directory is asked again by its id at most every 15 minutes, its groups with it, while the last
+answer serves the requests in between. One the directory has disabled or no longer has loses every sign-in and stream
+ticket. A directory that does not answer signs nobody out: its people's sign-ins stand for a day since its last answer,
+then their requests are 503 `unavailable` until it answers again.
 
 ## Certificates
 
