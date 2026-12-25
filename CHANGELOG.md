@@ -363,7 +363,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `Store::items`, `values_of` and `user_states` read a page in one go. The app's home asks each row on its own and draws
   it as it comes, a box of the row's size meanwhile, a failed row with Retry; the home and a library shown again draw
   what they held at once, keep their scroll and refresh, and a page left drops its requests. A section is built when
-  first shown.
+  first shown. The card view builds the cards near the view alone, however many pages are loaded.
 - Signed in stays signed in: in a browser the app signs in for the node's cookie (`POST /api/v1/sign-in?cookie=true`) and
   holds no token, and asks `GET /api/v1/account` (new: `{name, rights, by, seconds}`, who is asking, by what and for how
   long) when it opens, so a reload goes straight to the page. A node that cannot be reached says so and is not "signed
