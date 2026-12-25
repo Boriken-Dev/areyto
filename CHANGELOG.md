@@ -426,7 +426,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   than an hour no longer stops. A key's tickets stand as before.
 - Certificate pins name their owner (coqui-access's ownership): every pin kept before is claimed for its own account's
   id when the catalog opens, and a pin that names none opens nothing.
-- coqui-access at f3ec57c and coqui-db at 4f19680, together, on guatiao db837c5.
+- coqui-access at 4a23d36 and coqui-db at 59d192c, together, on guatiao db837c5.
 - The app: one account menu (the name signed in, Signed-in devices, Sign out, Sign out everywhere) in place of the two
   sign-out buttons; a page of the devices signed in (`/account/devices`), this one first, each ended on its own or all
   the others at once; and when its own count of the sign-in runs out it asks the node before saying it has ended,
