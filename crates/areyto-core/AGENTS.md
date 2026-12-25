@@ -13,8 +13,8 @@ Imports: the root re-exports `Item`, `PartOf`, `DbStore`, `People`, `Store`, `En
 `Error`, `Result` and `Settings`. Public modules: `access`, `collections`, `entities`, `facets`, `geocode`, `hash`, `icon`, `jobs`,
 `lease`, `library`, `lookup`, `merge`, `model`, `nodes`, `pair`, `parts`, `places`, `playlists`, `profile`, `query` (with `query::text`), `records`, `registry`,
 `scan`, `state`, `store` (with `store::db`, `store::EVENTS_CHANNEL` (`"areyto_events"`), and coqui-db's
-`Location`, `Listener`, `Notification` and `Event` as `Heard`), `times`, `views`. The core names no content type: a test fails if its
-source quotes one. It takes providers as the kinds' traits, never through a loader, and never opens a path.
+`Location`, `Listener`, `Notification` and `Event` as `Heard`), `times`, `views`. The core names no content type, nor a facet only a type
+declares: a test fails if its source quotes one. It takes providers as the kinds' traits, never through a loader, and never opens a path.
 
 No `unsafe`: `#![forbid(unsafe_code)]`.
 
@@ -34,6 +34,7 @@ pub trait Store: Send {
     fn parts(&self, item: &str) -> Result<Vec<Item>>;
     fn members(&self, item: &str) -> Result<Vec<Item>>;   // whose parent it is: a container's items, a whole's parts
     fn remove_item(&mut self, id: &str) -> Result<()>;
+    fn remove_items(&mut self, ids: &[String]) -> Result<()>;   // each as remove_item, one transaction; absent: passed
     fn empty_groups(&self, library: &str) -> Result<Vec<String>>;   // containers a scan made that hold no item
     fn reject(&mut self, item: &str, facet: &str, value: &str, source: &str) -> Result<()>;
     fn values(&self, item: &str) -> Result<Vec<FacetValue>>;
@@ -54,6 +55,7 @@ pub trait Store: Send {
     fn entries(&self, source: &str) -> Result<Vec<EntryRow>>;
     fn entries_in(&self, source: &str, folder: &str) -> Result<Vec<EntryRow>>;   // directly in it, not gone; "": the top
     fn put_entry(&mut self, entry: &EntryRow) -> Result<()>;
+    fn remove_entries(&mut self, source: &str) -> Result<usize>;   // all of the source's; how many
     fn write_record(&mut self, item: &str, layer: &str, write: &LayerWrite) -> Result<(Vec<String>, Vec<Notice>)>;
     fn record(&self, item: &str, layer: &str) -> Result<Option<Record>>;
     fn records(&self, item: &str) -> Result<Vec<(String, Record)>>;          // by layer
@@ -380,7 +382,8 @@ pub struct Providers { pub content_types: Vec<Registered<dyn ContentType, Conten
                        pub sources: Vec<(String, RegisteredSource)>,
                        pub geocoder: Option<Registered<dyn Geocoder, GeocoderInfo>>,
                        pub targets: Vec<Registered<dyn PlayTarget, TargetInfo>>,
-                       pub converters: Vec<Registered<dyn Converter, ConverterInfo>> }   // Default: empty
+                       pub converters: Vec<Registered<dyn Converter, ConverterInfo>>,
+                       pub said: BTreeMap<String, Vec<SourceValue>> }   // Default: empty
 pub struct Registered<T: ?Sized, I> { pub provider: Arc<T>, pub info: I, pub priority: i32 }
 impl Providers {
     pub fn add_content_type(&mut self, p: Arc<dyn ContentType>, priority: i32) -> Result<Vec<Notice>>;
@@ -391,6 +394,8 @@ impl Providers {
     pub fn add_target(&mut self, p: Arc<dyn PlayTarget>) -> Result<()>;   // Invalid: id taken, a need not in `needs`
     pub fn add_converter(&mut self, p: Arc<dyn Converter>) -> Result<()>; // Invalid: id taken
     // content_type(id), metadata_provider(id), enricher(id), source(id), target(id) -> Option<&Registered<..>>
+    pub fn said(&self, source: &str) -> &[SourceValue];   // what the source says of all it holds; empty: nothing
+    pub fn knows_facet(&self, facet: &str) -> bool;       // a shared id (`facets::id`), or one a loaded provider fills
 }
 pub struct Library { pub id: String, pub name: String, pub sources: Vec<String>, pub content_types: Vec<String>,
                      pub metadata: MetadataProfile, pub settings: LibrarySettings }
@@ -400,6 +405,14 @@ pub struct MetadataProfile { pub name: String, pub order: Vec<String>, pub auto_
 pub struct ComputeProfile { pub name: String, pub devices: Vec<DeviceLimit>, pub idle_hours: Vec<u8>,
                             pub sends_content: bool }
 pub struct DeviceLimit { pub device: String, pub concurrency: u32 }
+// library::
+pub struct SourceValue { pub facet: String, pub value: String }   // deny_unknown_fields
+pub fn layer(source: &str) -> String;                                // `source:<id>`
+pub fn check(providers: &Providers, values: &[SourceValue]) -> Result<()>;
+pub fn say(store: &mut dyn Store, providers: &Providers, source: &str) -> Result<Said>;   // Said { items, containers }
+pub enum Gone<'a> { Library, Sources(&'a [String]) }
+pub fn forget(store: &mut dyn Store, providers: &Providers, library: &Library, gone: Gone<'_>, shared: &[String])
+    -> Result<Forgotten>;                                            // Forgotten { items, entries, cleared }
 ```
 
 - `add_*` calls `describe` once and keeps the answer; a description that fails is `Error::Provider`, a taken type or
@@ -410,6 +423,22 @@ pub struct DeviceLimit { pub device: String, pub concurrency: u32 }
 - `MetadataProfile::order` is locations (`names::location`) or provider ids, preferred first (default `sidecar`,
   `xattr`, `embedded`, `remote`, `online`); `rank(provider, location) -> Option<usize>`; a provider it names neither way is not
   asked.
+- A source says what all it holds with `Providers::said` (the server fills it from each source's setting). Every item
+  a scan reads from it is written those values in the layer `library::layer(source)` (`source:<id>`), a rerun
+  replacing only them and a person's rejection outlasting them. A container (no `source`, not a part) carries the
+  values every item below it at any depth carries from its source, in the layer of the first of those sources by id,
+  and none when they disagree. A scan fills the containers above what it read only when a source of the library
+  says something. `say` gives the items `entries(source)` names (parts excepted) the values `said` holds now and fills
+  the containers above them, reading no file and writing only what differs. `check` refuses an empty value or a facet
+  `knows_facet` does not know (`Error::Invalid`, naming it). The `library` module quotes no facet a type declares.
+- `forget` takes `gone` out of `library`: its items read from a file (`Gone::Sources`: from those sources) are
+  removed `remove_items` 200 at a time, with their parts and all `remove_item` takes; with `Gone::Library` everything
+  else the library holds goes next (containers, what a person made). Then each source gone: its entries are removed,
+  or, when `shared` names it (another library does), those that led to an item removed are cleared (no item, an
+  empty stamp) so that library's next scan reads them as its own. With `Gone::Sources` the containers left empty go
+  (`empty_groups`) and those above what went are filled again. Sources and files are never touched; the library's
+  setting is the caller's to change, last, so a call cut off half-way is made again and finds only what is left.
+  A job claimed on a removed item finds its claim gone (`renew` false) and its answer is dropped.
 - `ComputeProfile::default()` is local only: `cpu` at concurrency 1, idle hours 1 to 5, `sends_content` false.
   `device_for(&compute) -> Option<&DeviceLimit>` matches a device's word before any `:` (`npu:0` serves `npu`);
   `is_idle(hour)`.

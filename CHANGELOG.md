@@ -390,6 +390,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   items and text in the query), an item, the item playing, the search. Back, forward and a reload go as a person
   expects, a list's filters and the search's text add no history entry, the tab's title names the page, and a middle
   click or a Ctrl or Cmd click opens an item in a new tab.
+- `DELETE /api/v1/libraries/{id}` (`manage`): its items go a batch at a time with all that was said of them, then the
+  entries of its sources no other library names (another library's are cleared, so its next scan reads them as its
+  own), then its setting; sources and files stay. 409 while a scan of it runs. A `PUT` of a library that no longer
+  names a source takes that source's items and the containers left empty the same way. A scan that waited meanwhile
+  reads the library anew when its turn comes. In the core: `library::forget` with `Gone::{Library, Sources}`, and
+  `Store::remove_items` and `Store::remove_entries`.
+- A source may say what all it holds: `SourceSetting::values`, a list of `{facet, value}` (`library::SourceValue`),
+  none by default. Every item read from it carries them in the layer `source:<id>` (`names::source::SOURCE`), and a
+  container carries those all its items' sources say; a person's rejection outlasts them. A `PUT` of the source
+  changes them on the items already read without reading a file (`library::say`); a facet no loaded provider fills is
+  refused (`library::check`, `Providers::knows_facet`). Films kept apart in a folder of their own join the same library
+  and are still found by a filter.
 
 ### Changed
 

@@ -374,7 +374,9 @@ impl Access {
 
 - `Node::new(store, host, access)` builds the providers at once; `rebuild() -> Result<(), ApiError>` again after
   settings change, one at a time; a read failure keeps the providers last built. Sources come from
-  `family::SOURCE` records (`SourceSetting { provider, settings }`), provider settings from `family::PROVIDER`.
+  `family::SOURCE` records (`SourceSetting { provider, settings, values }`, `values` a list of
+  `areyto_core::library::SourceValue { facet, value }`, empty when absent, put in `Providers::said`), provider
+  settings from `family::PROVIDER`.
   Families: `LIBRARY`, `SOURCE`, `PROVIDER`, `PLAY_PROFILE` (by account id; else `PlayProfile::default()`).
 - `check_source` refuses an unknown provider, a key its schema does not name, or settings it will not build;
   `check_provider(id, settings)` the same for a provider's own settings (`NotFound` for an unknown one);
@@ -407,7 +409,10 @@ impl Access {
   answering it; `stop_session(id, person, manages)` sends `cancel`, drops it and revokes its ticket.
 - Tasks: `task_started(id, kind, about: Map)`, `task_finished(id, Ok(report: Value) | Err(why))` (sends
   `task.done` to managers), `task(id) -> Option<Task>`; `Task { task, kind, state, about (flattened), report, error }`
-  (`ToValue`); the last `TASKS_KEPT` (256) finished ones are kept. `scanning()` holds scans to one.
+  (`ToValue`); the last `TASKS_KEPT` (256) finished ones are kept. `scanning()` holds scans to one; a scan reads its library
+  again once it holds it, so one that waited while the library went, or lost a source, scans none of it back, and
+  says each source's values again as it ends when the providers were rebuilt meanwhile. `scan_running(library)`: a
+  scan of it started here and not ended, waiting included.
 - `Tickets` (`node.tickets`): signed, not remembered. A ticket is base64url (no padding) of version 2, the expiry
   (u64 ms since the epoch, big-endian), a 16-byte random name, the session id's length (one byte, 0 for a key's) and the
   id, the person's id (readable by whoever holds it) and HMAC-SHA256 (coqui-access-kit's `secret::mac`, domain
@@ -538,8 +543,8 @@ is a `Refusal` `{"error", "code"}` in the negotiated format; every answer has `X
 | `PUT /api/v1/providers/{id}/settings` [manage] | 204, checked like a source's; the providers are rebuilt |
 | `GET /api/v1/providers/{id}/form` [manage] | `{form, schema, layout, settings}`; `form` null when it takes none |
 | `GET /api/v1/forms/{library,source,play_profile}` [manage] | `{form, schema, layout}` |
-| `GET /api/v1/sources`, `PUT`/`DELETE /api/v1/sources/{id}` [manage] | `{sources, notices}`; 204; 409 while a library names it |
-| `GET /api/v1/libraries` [list], `GET`/`PUT /api/v1/libraries/{id}` [list/manage] | a `Library` value |
+| `GET /api/v1/sources`, `PUT`/`DELETE /api/v1/sources/{id}` [manage] | `{sources, notices}`; 204; 409 while a library names it. A `PUT` checks its `values` (400 naming a facet no loaded provider fills) and gives them to the items already read from it, and the containers above them, from the catalog alone (`library::say`) |
+| `GET /api/v1/libraries` [list], `GET`/`PUT`/`DELETE /api/v1/libraries/{id}` [list/manage/manage] | a `Library` value; 204; 204. A `PUT` that no longer names a source first takes that source's items and the containers left empty (`library::forget` with `Gone::Sources`), then writes the setting. `DELETE` takes every item, then the entries of the sources no other library names (another library's are cleared for its next scan), then the setting: 404 when unknown, 409 while a scan of it runs here (as for a `PUT` that drops a source), scans held until it ends. Sources and files stay |
 | `POST /api/v1/keys/{name}/rotate` [manage] | `{key}`, the account's new key, once (its groups kept); 404 when it has no key |
 | `DELETE /api/v1/keys/{name}` [manage] | 204; 404 when the account has no key; the key is refused from the next request |
 | `POST /api/v1/libraries/{id}/scans` [manage] | body: a `ScanOptions` (`{"full": true}` reads every entry again, unchanged ones too, their items reported `changed` and their `ingest` jobs queued again), or none for its defaults; an unknown key is 400. 202 `{task}` (the task's `about`: `library`, `full`), `Location: /api/v1/tasks/{task}`; scans run one at a time, with their enrichers when the process has `worker` |

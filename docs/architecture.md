@@ -97,6 +97,19 @@ records in its catalog.
   no source path reaches a URL.
 - **Settings are forms.** A provider's settings, a library and a source are edited as values; each form comes from its
   schema, so the server never hand-writes a settings screen.
+- **A library names its sources; a source may say what all it holds.** Films kept in a folder of their own need no
+  library of their own: the folder is a second source of the same library, and its setting's `values`
+  (`[{"facet": "genre", "value": "kids"}]`) are carried by every item read from it, in a layer of the source's own
+  (`source:<id>`), so a filter still finds them. A container (a series, a season) carries a value when every item in it
+  comes from a source that says it. Changing the values on `PUT /api/v1/sources/{id}` rewrites them on the items
+  already read without reading a file; a person's rejection of one outlasts it. A facet no loaded provider fills is
+  refused.
+- **Removing a library or a source from one never touches a file.** `DELETE /api/v1/libraries/{id}` removes its items
+  a batch at a time, then the entries of the sources no other library names, then its setting last, so a request cut
+  off half-way can be made again; a `PUT` that drops a source removes what came from it and the containers left empty.
+  Both are refused (409) while a scan of the library runs here, and hold scans until they end; a scan that waited
+  reads the library again when its turn comes, so it scans nothing back. A job already running on an item removed
+  finds its claim gone and drops its answer.
 - **Scans run as tasks**, one at a time; the request answers at once and the report follows. A scan reads an entry
   that is new or whose stamp changed; an unchanged one is read again when a content type or metadata provider covering
   it declares a newer `reader_version` than the one its source's entries were last read with, so a provider's fix
