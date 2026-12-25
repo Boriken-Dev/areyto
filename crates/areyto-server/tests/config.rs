@@ -125,7 +125,8 @@ fn relative_paths_are_taken_from_the_files_folder() {
     assert_eq!(loaded.database(), folder.0.join("state").join("lab.db"));
     let path = loaded.plugin_path(Path::new("/usr/bin/areyto"));
     assert_eq!(path[0], folder.0.join("libs"));
-    assert_eq!(path[1], PathBuf::from("/opt/areyto/plugins"));
+    // Rooted: as it is on Unix, on the file's own drive on Windows.
+    assert_eq!(path[1], folder.0.join("/opt/areyto/plugins"));
 }
 
 #[test]
