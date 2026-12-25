@@ -1,5 +1,8 @@
 //! `areyto-extcap` as Wireshark runs it, against a fake areyto node.
 
+// Off Unix the tests of what only it has are left out, and what only they use is left idle.
+#![cfg_attr(not(unix), allow(dead_code, unused_imports))]
+
 use std::io::Read;
 use std::path::PathBuf;
 use std::process::{Command, Output};

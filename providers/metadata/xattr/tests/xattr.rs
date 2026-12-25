@@ -1,5 +1,8 @@
 //! Extended-attribute metadata through the file-system source, and through one without them.
 
+// Off Unix the tests of what only it has are left out, and what only they use is left idle.
+#![cfg_attr(not(unix), allow(dead_code, unused_imports))]
+
 use areyto_api::guatiao::library::ProviderError;
 use areyto_api::guatiao::{FromValue, List, Map, Value};
 use areyto_api::kinds::source::Entry;

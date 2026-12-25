@@ -1,5 +1,8 @@
 //! The stream Wireshark reads, and the target writing it into a named pipe.
 
+// Off Unix the tests of what only it has are left out, and what only they use is left idle.
+#![cfg_attr(not(unix), allow(dead_code, unused_imports))]
+
 use core::sync::atomic::AtomicBool;
 use core::time::Duration;
 use std::io::{Read, Write};

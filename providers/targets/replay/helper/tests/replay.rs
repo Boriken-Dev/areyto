@@ -2,6 +2,12 @@
 //! namespace (`unshare -rn`) holding a veth pair: the test process starts itself again there, sends
 //! onto `v0` and reads `v1` with a raw socket.
 
+// Off Linux the replays are ignored tests, and what only they use is left idle.
+#![cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, unused_imports, clippy::needless_return)
+)]
+
 extern crate alloc;
 
 use alloc::sync::Arc;
