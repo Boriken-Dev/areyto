@@ -49,9 +49,10 @@ impl Xyz {
 - `open`: `error::off` when `enabled` is false; `bad_value` for an address without `{z}`, `{x}` and `{y}`, with any
   other `{...}` (no `{s}` subdomains), with a host in braces, that is not `https://` (or `http://` to `localhost`, a
   loopback address), or zooms out of order or past 30. Nothing is read, made or asked: the kept folder is read at the
-  first tile and made at the first one kept. The cache folder is `$XDG_CACHE_HOME`, else `%LOCALAPPDATA%`, else
-  `$HOME/.cache`; under it `areyto/tiles/<host and path before the first placeholder, made a plain name>`; with none of
-  these, nothing is kept.
+  first tile and made at the first one kept. The cache folder is `$CACHE_DIRECTORY` (a
+  systemd unit's), else `$XDG_CACHE_HOME`, else `%LOCALAPPDATA%`, else `$HOME/.cache`, else on Unix `/var/cache`; under
+  it `areyto/tiles/<host and path before the first placeholder, made a plain name>`. A folder that cannot be written
+  keeps nothing, and the log says so once.
 
 ## `Xyz` as `Tiles`
 
@@ -72,7 +73,8 @@ impl Xyz {
 - `tile`: `fresh_tile`'s image.
 - **Pauses.** A refusal while not paused pauses every request for the next pause (`pause_first`, then twice the last,
   up to `PAUSE_MOST`) or the `Retry-After` seconds when longer, and writes one line to standard error naming the host,
-  the status and the wait. A tile answered (`2xx`, `304`) makes the next pause the first again.
+  the status and the wait. No answer at all pauses too, always for `UNREACHED` (or `pause_first` when shorter), with no
+  line and not counted by `pauses`. A tile waiting its turn when a pause begins is not asked. A tile answered (`2xx`, `304`) makes the next pause the first again.
 - **Kept tiles.** `<kept_in>/<z>/<x>/<y>.tile`, the tile and what the service said of it in Guatiao's wire encoding,
   written to a `.part` file and renamed. After each write the folder is brought under `kept_mb` MiB by removing the
   tiles unused longest; a tile's last use is its file's modification time, set at each use, so the order outlives a

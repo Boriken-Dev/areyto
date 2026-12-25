@@ -3,6 +3,7 @@
 //! last used is its file's modification time, so the order outlives a restart.
 
 use alloc::collections::BTreeMap;
+use core::sync::atomic::{AtomicBool, Ordering};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -45,6 +46,8 @@ pub(crate) struct Kept {
     folder: PathBuf,
     limit: u64,
     index: Mutex<Option<Index>>,
+    /// Whether the log was told that tiles cannot be written.
+    told: AtomicBool,
 }
 
 impl Kept {
@@ -54,6 +57,7 @@ impl Kept {
             folder,
             limit,
             index: Mutex::new(None),
+            told: AtomicBool::new(false),
         }
     }
 
@@ -113,7 +117,7 @@ impl Kept {
     }
 
     /// Keeps `tile` at `key`, then removes the tiles unused longest until the folder is under its limit. A tile that
-    /// cannot be written is not kept, and says nothing: it was answered all the same.
+    /// cannot be written is not kept, though it was answered all the same; the log says so once.
     pub(crate) fn write(&self, key: Key, tile: &KeptTile) {
         let Ok(bytes) = wire::to_bytes_of(tile) else {
             return;
@@ -129,8 +133,14 @@ impl Kept {
             .map_or(Ok(()), fs::create_dir_all)
             .and_then(|()| fs::write(&part, &bytes))
             .and_then(|()| fs::rename(&part, &path));
-        if written.is_err() {
+        if let Err(why) = written {
             let _ = fs::remove_file(&part);
+            if !self.told.swap(true, Ordering::Relaxed) {
+                eprintln!(
+                    "areyto_tiles_xyz: no tile can be kept in {} ({why}); set `kept_in` to a folder this process writes",
+                    self.folder.display()
+                );
+            }
             return;
         }
         let mut guard = self.index();

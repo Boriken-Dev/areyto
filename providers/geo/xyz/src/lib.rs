@@ -18,6 +18,7 @@ use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
 use core::fmt;
 use core::time::Duration;
+use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Instant, SystemTime};
@@ -27,7 +28,7 @@ use areyto_api::guatiao::library::ProviderError;
 use areyto_api::guatiao::{Bytes, FromValue, Provider, Schema, Status, ToValue};
 use areyto_api::kinds::tiles::{Tile, Tiles, TilesInfo};
 use areyto_api::models::Image;
-use areyto_kit::web::{Client, Reply, Trust};
+use areyto_kit::web::{Client, Failure, Reply, Trust};
 
 use kept::{Kept, KeptTile, Key};
 
@@ -72,6 +73,10 @@ pub const PAUSE_FIRST: Duration = Duration::from_secs(60);
 /// The longest pause after a refusal.
 pub const PAUSE_MOST: Duration = Duration::from_secs(24 * 60 * 60);
 
+/// How long a service that could not be reached is asked nothing, unless [`PAUSE_FIRST`] is shorter: without it, each
+/// tile of a map would wait out the connection's own limit in turn.
+pub const UNREACHED: Duration = Duration::from_secs(30);
+
 /// How much kept tiles may take, in MiB, unless the settings say.
 pub const KEPT_MB: u64 = 256;
 
@@ -101,7 +106,8 @@ pub struct XyzConfig {
     /// The highest zoom the service has.
     #[map(default = OSM_MAX_ZOOM)]
     pub max_zoom: u8,
-    /// The folder kept tiles go in; empty: `areyto/tiles/<service>` in the user's cache folder.
+    /// The folder kept tiles go in; empty: `areyto/tiles/<service>` in the cache folder, the user's or, for a service
+    /// with no home, the system's.
     #[map(default)]
     pub kept_in: String,
     /// How much kept tiles may take, in MiB; 0 keeps none.
@@ -262,21 +268,21 @@ fn picture(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
-/// Where kept tiles go when the settings do not say: `areyto/tiles/<service>` in the user's cache folder.
+/// The cache folder, by the environment `var` reads: the one a service manager gave (`CACHE_DIRECTORY`), else the
+/// user's, else, for a service with no home, the system's.
+fn cache_folder(var: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    let set = |name: &str| var(name).filter(|v| !v.is_empty());
+    let given = set("CACHE_DIRECTORY").and_then(|v| std::env::split_paths(&v).next());
+    given
+        .or_else(|| set("XDG_CACHE_HOME").map(PathBuf::from))
+        .or_else(|| set("LOCALAPPDATA").map(PathBuf::from))
+        .or_else(|| set("HOME").map(|home| PathBuf::from(home).join(".cache")))
+        .or_else(|| cfg!(unix).then(|| PathBuf::from("/var/cache")))
+}
+
+/// Where kept tiles go when the settings do not say: `areyto/tiles/<service>` in the cache folder.
 fn default_folder(base: &str, path: &str) -> Option<PathBuf> {
-    let cache = std::env::var_os("XDG_CACHE_HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("LOCALAPPDATA")
-                .filter(|v| !v.is_empty())
-                .map(PathBuf::from)
-        })
-        .or_else(|| {
-            std::env::var_os("HOME")
-                .filter(|v| !v.is_empty())
-                .map(|home| PathBuf::from(home).join(".cache"))
-        })?;
+    let cache = cache_folder(|name| std::env::var_os(name))?;
     // One folder a service: its host and what comes before the first placeholder, made a plain name.
     let before = path.split('{').next().unwrap_or_default();
     let name: String = format!(
@@ -486,6 +492,27 @@ impl Inner {
         );
     }
 
+    /// The service could not be reached: it is asked nothing for a moment, always the same one.
+    fn unreached(&self) {
+        let mut pause = locked(&self.pause);
+        let now = Instant::now();
+        if pause.until.is_none_or(|until| until <= now) {
+            pause.until = Some(now + self.pause_first.min(UNREACHED));
+        }
+    }
+
+    /// The service is being left alone: what a tile asked meanwhile is told.
+    fn waited_out(&self, left: Duration) -> (Status, String) {
+        let e = error::busy_for(
+            left.as_secs().max(1),
+            &format!(
+                "{} refused or did not answer; it is not asked for now",
+                self.host
+            ),
+        );
+        (e.status, e.message().to_string())
+    }
+
     /// A tile was answered: the next refusal starts the pauses again from the first.
     fn answered(&self) {
         locked(&self.pause).next = self.pause_first;
@@ -545,16 +572,14 @@ impl Inner {
         let stale_or = |status: Status, message: String| -> Outcome {
             kept.as_ref().map(KeptTile::stale).ok_or((status, message))
         };
-        if let Some(left) = self.paused_for() {
-            return stale_or(
-                Status::GUATIAO_ERR_BUSY,
-                error::busy_for(
-                    left.as_secs().max(1),
-                    &format!("{} refused tiles; it is not asked for now", self.host),
-                )
-                .message()
-                .to_string(),
-            );
+        let paused = || {
+            self.paused_for().map(|left| {
+                let (status, message) = self.waited_out(left);
+                stale_or(status, message)
+            })
+        };
+        if let Some(outcome) = paused() {
+            return outcome;
         }
         let path = self
             .path
@@ -572,11 +597,18 @@ impl Inner {
         }
         let asked = {
             let _slot = self.slots.take();
+            // While this one waited its turn, the service may have refused another.
+            if let Some(outcome) = paused() {
+                return outcome;
+            }
             self.client.ask(&path, &extra, MAX_TILE)
         };
         let reply = match asked {
             Ok(reply) => reply,
             Err(failure) => {
+                if !matches!(failure, Failure::TooLarge(_)) {
+                    self.unreached();
+                }
                 return stale_or(
                     Status::GUATIAO_ERR_INTERNAL,
                     format!("{} could not be reached: {failure}", self.host),
@@ -680,6 +712,39 @@ impl Tiles for Xyz {
             return Ok(tile.answer(now));
         }
         returned(inner.once(key, || inner.fetch(key, kept)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn folder(set: &[(&str, &str)]) -> Option<PathBuf> {
+        cache_folder(|name| {
+            set.iter()
+                .find(|(n, _)| *n == name)
+                .map(|(_, v)| OsString::from(v))
+        })
+    }
+
+    #[test]
+    fn the_cache_folder_is_the_service_managers_then_the_users_then_the_systems() {
+        let all = [
+            ("CACHE_DIRECTORY", "given"),
+            ("XDG_CACHE_HOME", "xdg"),
+            ("LOCALAPPDATA", "local"),
+            ("HOME", "home"),
+        ];
+        assert_eq!(folder(&all), Some(PathBuf::from("given")));
+        assert_eq!(folder(&all[1..]), Some(PathBuf::from("xdg")));
+        assert_eq!(folder(&all[2..]), Some(PathBuf::from("local")));
+        assert_eq!(
+            folder(&all[3..]),
+            Some(PathBuf::from("home").join(".cache"))
+        );
+        let with_none = cfg!(unix).then(|| PathBuf::from("/var/cache"));
+        assert_eq!(folder(&[]), with_none);
+        assert_eq!(folder(&[("HOME", "")]), with_none, "an empty one is none");
     }
 }
 

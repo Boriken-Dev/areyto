@@ -426,9 +426,47 @@ fn a_tile_past_its_time_is_answered_while_the_service_cannot_be_reached() {
     let stale = gone.fresh_tile(1, 0, 1).expect("the old tile");
     assert_eq!(stale.image, kept);
     assert_eq!(stale.fresh_s, Some(0), "shown, and asked again next time");
-    // A tile never kept cannot be answered: not "there is none", but "could not ask".
+}
+
+#[test]
+fn a_service_that_cannot_be_reached_is_left_alone_for_a_moment() {
+    let dir = scratch("left-alone");
+    let config = config("http://127.0.0.1:9/{z}/{x}/{y}.png", &dir);
+    let gone = Xyz::open(config, Duration::from_millis(300)).expect("a tile set");
+    // Not "there is none", but "could not ask".
     let e = gone.tile(1, 1, 1).expect_err("not kept");
     assert_eq!(e.status, Status::GUATIAO_ERR_INTERNAL, "{e:?}");
+    // The rest of the map does not wait for it again, tile after tile.
+    let e = gone.tile(1, 0, 0).expect_err("left alone");
+    assert_eq!(e.status, Status::GUATIAO_ERR_BUSY, "{e:?}");
+    assert_eq!(gone.pauses(), 0, "it refused nothing");
+    thread::sleep(Duration::from_millis(350));
+    let e = gone.tile(1, 0, 0).expect_err("asked again");
+    assert_eq!(e.status, Status::GUATIAO_ERR_INTERNAL, "{e:?}");
+}
+
+#[test]
+fn tiles_waiting_their_turn_are_not_asked_once_the_service_refuses() {
+    let service = Service::start(|_| {
+        thread::sleep(Duration::from_millis(150));
+        (403, Vec::new(), Vec::new())
+    });
+    let dir = scratch("refused-waiting");
+    let xyz = open(&service.address, &dir);
+    let askers: Vec<_> = (0..8u32)
+        .map(|x| {
+            let xyz = xyz.clone();
+            thread::spawn(move || xyz.tile(3, x, 0))
+        })
+        .collect();
+    for asker in askers {
+        asker.join().expect("joined").expect_err("refused");
+    }
+    assert!(
+        service.count() <= areyto_tiles_xyz::AT_ONCE,
+        "{} asked",
+        service.count()
+    );
 }
 
 #[test]

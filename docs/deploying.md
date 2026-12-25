@@ -114,7 +114,9 @@ app takes that as its node.
 
 The app's map draws the node's first tile set. With nothing set up that is **OpenStreetMap's standard map**
 (`areyto-tiles-xyz`), fetched by the node from `https://tile.openstreetmap.org` as people look at the map, and kept
-in the user's cache folder (`areyto/tiles/tile.openstreetmap.org`, 256 MiB at most) for as long as the service says.
+in the cache folder (`areyto/tiles/tile.openstreetmap.org`, 256 MiB at most) for as long as the service says. That is the
+user's cache folder; a system service has none, so it is the unit's `CacheDirectory=` or `/var/cache`. Name another with
+the setting `kept_in`: a node that cannot write there keeps no tiles, and says so once in its log.
 
 **What the tile service sees**: the node's address, and which parts of the map are looked at (each tile's zoom,
 column and row, and when). It never sees who is looking, nor any item, place of an item or anything else of the

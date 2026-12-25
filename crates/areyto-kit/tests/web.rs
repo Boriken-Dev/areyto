@@ -311,7 +311,10 @@ fn ask_answers_any_status_with_its_headers_and_sends_its_extra_headers() {
         body: "far too long a body",
     });
     let client = Client::new(&address, &Trust::System, Vec::new()).expect("a client");
-    assert!(matches!(client.ask("/big", &[], 4), Err(Failure::Other(_))));
+    assert!(matches!(
+        client.ask("/big", &[], 4),
+        Err(Failure::TooLarge(_))
+    ));
 }
 
 fn reply(headers: &[(&str, &str)]) -> areyto_kit::web::Reply {

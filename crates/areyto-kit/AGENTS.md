@@ -206,7 +206,7 @@ impl Trust { pub fn of(ca_file: &str, fingerprint: &str) -> io::Result<Trust>; }
 pub fn fingerprint_of(text: &str) -> io::Result<[u8; 32]>;   // 64 hex digits, ':' between pairs allowed
 pub fn certificate_fingerprint(der: &[u8]) -> [u8; 32];      // SHA-256 of the DER bytes
 pub fn read_private(path: &Path) -> io::Result<String>;      // trimmed; Unix: refused when group or others may read
-pub enum Failure { Wait(u64, String), NotFound(String), Other(String) }   // Display; never a header or a query
+pub enum Failure { Wait(u64, String), NotFound(String), TooLarge(String), Other(String) }   // Display; never a header or a query
 impl From<Failure> for ProviderError;   // busy_for, not_found, internal
 pub const REDIRECTS: usize = 3;   pub const WAIT_UNSAID: u64 = 60;   pub const TIMEOUT: Duration = 60 s;
 pub struct Client;   // Clone; Debug shows the address and the headers' names only

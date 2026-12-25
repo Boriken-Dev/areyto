@@ -21,10 +21,11 @@ Documentation: <https://boriken-dev.github.io/areyto/>.
   it, nothing fetched ahead and no bulk download; each tile kept as long as the service's `Cache-Control` or `Expires`
   says (a week when it says nothing), then asked again by its `ETag` or `Last-Modified`; at most two requests at once.
 - **Gentle when things go wrong**: a tile several people ask for at once is fetched once; a kept tile past its time
-  is still shown while the service cannot be reached; a refusal (`403`, `429`) stops every request for a minute, then
+  is still shown while the service cannot be reached, which is then left alone for half a minute; a refusal (`403`, `429`) stops every request for a minute, then
   twice as long each time (up to a day), with one line in the log a pause; an answer that is no picture, or larger
   than 1 MiB, is refused and not kept.
-- **Kept on disk under a limit**: 256 MiB by default, in the user's cache folder; the tile unused longest goes first.
+- **Kept on disk under a limit**: 256 MiB by default, in the cache folder (the user's, or the system's for a service
+  with no home); the tile unused longest goes first.
 
 ## Privacy
 

@@ -144,6 +144,8 @@ pub enum Failure {
     Wait(u64, String),
     /// It answered `404`.
     NotFound(String),
+    /// It answered [`Client::ask`] with more than was allowed.
+    TooLarge(String),
     /// Anything else: another status, a refused certificate, a connection that failed, an answer too large.
     Other(String),
 }
@@ -152,7 +154,9 @@ impl fmt::Display for Failure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Failure::Wait(s, text) => write!(f, "{text} (wait {s} s)"),
-            Failure::NotFound(text) | Failure::Other(text) => f.write_str(text),
+            Failure::NotFound(text) | Failure::TooLarge(text) | Failure::Other(text) => {
+                f.write_str(text)
+            }
         }
     }
 }
@@ -162,7 +166,7 @@ impl From<Failure> for ProviderError {
         match failure {
             Failure::Wait(seconds, text) => error::busy_for(seconds, &text),
             Failure::NotFound(text) => error::not_found(&text),
-            Failure::Other(text) => error::internal(&text),
+            Failure::TooLarge(text) | Failure::Other(text) => error::internal(&text),
         }
     }
 }
@@ -406,7 +410,8 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// [`Failure::Other`] when no answer came or its body is past `limit`, naming the path without its query.
+    /// [`Failure::TooLarge`] when its body is past `limit`, [`Failure::Other`] when no answer came, or not all of it;
+    /// each names the path without its query.
     pub fn ask(&self, path: &str, extra: &[(&str, &str)], limit: u64) -> Result<Reply, Failure> {
         let shown = path.split_once('?').map_or(path, |(p, _)| p);
         let (mut response, status) = self.send(path, extra)?;
@@ -427,7 +432,10 @@ impl Client {
             .limit(limit)
             .reader()
             .read_to_end(&mut body)
-            .map_err(|e| Failure::Other(format!("{shown}: {e}")))?;
+            .map_err(|e| match ureq::Error::from(e) {
+                e @ ureq::Error::BodyExceedsLimit(_) => Failure::TooLarge(format!("{shown}: {e}")),
+                e => Failure::Other(format!("{shown}: {e}")),
+            })?;
         Ok(Reply {
             status,
             headers,
