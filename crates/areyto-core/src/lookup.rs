@@ -501,6 +501,8 @@ struct Ready {
     link: Option<MetaLink>,
     auto_accept: u8,
     at: Box<dyn SourceAccess>,
+    /// Whether a container it is in was linked when it was made ready: what the item was told of them.
+    in_linked: bool,
 }
 
 /// What a lookup answered.
@@ -623,7 +625,7 @@ impl Lookups {
         let mut held: BTreeSet<i64> = wave.iter().map(|r| r.job.id).collect();
         let queue = Mutex::new(VecDeque::from(wave));
         let renew_every = (self.lease / 3).max(Duration::from_millis(10));
-        let (send, receive) = mpsc::channel::<(Job, Answer)>();
+        let (send, receive) = mpsc::channel::<(Job, bool, Answer)>();
         let provider = &*metadata.provider;
         let version = version_of(&metadata.info);
         std::thread::scope(|scope| -> Result<()> {
@@ -631,9 +633,9 @@ impl Lookups {
                 let (queue, send) = (&queue, send.clone());
                 scope.spawn(move || {
                     while let Some(ready) = queue.lock().ok().and_then(|mut q| q.pop_front()) {
-                        let job = ready.job.clone();
+                        let (job, in_linked) = (ready.job.clone(), ready.in_linked);
                         let answer = look(provider, version, pacer, ready);
-                        if send.send((job, answer)).is_err() {
+                        if send.send((job, in_linked, answer)).is_err() {
                             return;
                         }
                     }
@@ -650,9 +652,9 @@ impl Lookups {
                     due = Instant::now() + renew_every;
                 }
                 match received {
-                    Ok((job, answer)) => {
+                    Ok((job, in_linked, answer)) => {
                         held.remove(&job.id);
-                        self.answer(store, providers, libraries, job, answer, report)?;
+                        self.answer(store, providers, libraries, job, in_linked, answer, report)?;
                     }
                     Err(mpsc::RecvTimeoutError::Timeout) => {}
                     Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
@@ -661,13 +663,15 @@ impl Lookups {
         })
     }
 
-    /// Writes what a lookup answered, while this node still holds its job.
+    /// Writes what a lookup answered, while this node still holds its job; `in_linked` as [`Ready::in_linked`].
+    #[allow(clippy::too_many_arguments)]
     fn answer(
         &self,
         store: &mut dyn Store,
         providers: &Providers,
         libraries: &[Library],
         job: Job,
+        in_linked: bool,
         answer: Answer,
         report: &mut LookupReport,
     ) -> Result<()> {
@@ -681,8 +685,17 @@ impl Lookups {
         let library = library_of(libraries, &item);
         match answer {
             Answer::Nothing => self.end(store, job, None, None, None, report),
-            Answer::Done(link, record) => {
+            Answer::Done(mut link, record) => {
                 let linked = link.state == link_state::LINKED;
+                // Its container was linked while it was looked up: it was told nothing of that, and `again_below`
+                // passed it over as busy.
+                let again = !linked
+                    && link.candidates.is_empty()
+                    && !in_linked
+                    && in_a_linked(store, &item, &link.provider)?;
+                if again {
+                    link.state = link_state::SEARCH.to_string();
+                }
                 store.put_link(&link)?;
                 let mut notices = Vec::new();
                 if let Some(record) = record {
@@ -713,7 +726,11 @@ impl Lookups {
                 } else {
                     report.pending += 1;
                 }
-                self.end(store, job, None, reason, None, report)
+                self.end(store, job, None, reason, None, report)?;
+                if again {
+                    store.put_job(&self::job(&item.id, &link.provider, priority::INGEST))?;
+                }
+                Ok(())
             }
             Answer::Wait(wait, link, reason) => {
                 if let Some(link) = link {
@@ -775,6 +792,20 @@ fn library_of(libraries: &[Library], item: &Item) -> Library {
         .unwrap_or_default()
 }
 
+/// Whether a container `item` is in, at any height, is linked to `provider`.
+fn in_a_linked(store: &dyn Store, item: &Item, provider: &str) -> Result<bool> {
+    for container in with_ancestors(store, item.clone())?.into_iter().skip(1) {
+        let links = store.links(&container.id)?;
+        if links
+            .iter()
+            .any(|l| l.provider == provider && l.state == link_state::LINKED)
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// What a claimed lookup needs to run, or why it cannot.
 fn prepare(
     store: &dyn Store,
@@ -797,6 +828,7 @@ fn prepare(
         .map_err(|e| e.to_string())?
         .into_iter()
         .find(|l| l.provider == provider);
+    let in_linked = in_a_linked(store, &item, provider).map_err(|e| e.to_string())?;
     let reference = reference(store, providers, &library, &item).map_err(|e| e.to_string())?;
     let at: Box<dyn SourceAccess> = if item.source.is_some() {
         Box::new(pair::access(providers, &item, false).map_err(|e| e.to_string())?)
@@ -809,6 +841,7 @@ fn prepare(
         link,
         auto_accept: library.metadata.auto_accept,
         at,
+        in_linked,
     })
 }
 

@@ -659,6 +659,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- An episode looked up beside its series, before the series was matched, is asked for again once it is; the first of a
+  new series could stay without its title and picture.
+- A clip in a series' `Specials` folder is a video called by its file's name, not a film. The next scan reads a library's
+  videos again.
 - An RAR comic or a PDF no longer lists a `thumb` that answered 404: books draws EPUB and CBZ covers alone.
 - The web app's files are compressed, and a browser keeps them and asks whether they changed: a visit downloaded all of
   them again, several megabytes, uncompressed.

@@ -39,12 +39,17 @@ enum Answer {
     BusyThen(u64, usize, Vec<(&'static str, u8)>),
     /// Always failing.
     Broken,
+    /// This hit for a container, whose record then has an id; for an item in one, a hit only once its container has.
+    ByContainer(&'static str),
+    /// This hit for a container, nothing for an item in one.
+    OnlyContainer(&'static str),
 }
 
 /// An online provider for tests: it counts its searches and reads, and answers a record titled by the key read.
 struct Service {
     answer: Answer,
     version: u32,
+    at_once: u32,
     searches: Arc<AtomicUsize>,
     reads: Arc<AtomicUsize>,
     asked: Arc<Mutex<Vec<ItemRef>>>,
@@ -55,6 +60,7 @@ impl Service {
         Service {
             answer,
             version: 1,
+            at_once: 2,
             searches: Arc::default(),
             reads: Arc::default(),
             asked: Arc::default(),
@@ -85,7 +91,7 @@ impl Metadata for Service {
             reader_version: Some(self.version),
             pace: Some(Pace {
                 per_second: 1000,
-                at_once: 2,
+                at_once: self.at_once,
             }),
             ..MetadataInfo::default()
         })
@@ -98,8 +104,22 @@ impl Metadata for Service {
     ) -> Result<Vec<Candidate>, ProviderError> {
         let _ = at;
         let n = self.searches.fetch_add(1, Ordering::SeqCst);
-        self.asked.lock().expect("asked").push(item);
+        self.asked.lock().expect("asked").push(item.clone());
         match &self.answer {
+            Answer::OnlyContainer(key) => Ok(if item.parents.is_empty() {
+                candidates(&[(*key, 100)])
+            } else {
+                Vec::new()
+            }),
+            Answer::ByContainer(key) => {
+                let known = item.parents.iter().any(|p| p.ids.get("mock").is_some());
+                let hit = item.parents.is_empty() || known;
+                Ok(if hit {
+                    candidates(&[(*key, 100)])
+                } else {
+                    Vec::new()
+                })
+            }
             Answer::Hits(hits) => Ok(candidates(hits)),
             Answer::BusyThen(seconds, times, hits) => {
                 if n < *times {
@@ -122,8 +142,13 @@ impl Metadata for Service {
         self.reads.fetch_add(1, Ordering::SeqCst);
         let mut fields = Map::new();
         fields.set("title", Value::from(format!("Matched {key}")));
+        let mut ids = Map::new();
+        if matches!(self.answer, Answer::ByContainer(_)) {
+            ids.set("mock", key);
+        }
         Ok(Record {
             fields,
+            ids,
             ..Record::default()
         })
     }
@@ -381,6 +406,102 @@ fn a_busy_service_is_waited_out_as_it_asks() {
     let report = f.run();
     assert_eq!(report.linked, 1, "{report:?}");
     assert_eq!(f.searches.load(Ordering::SeqCst), 2);
+}
+
+/// Claimed together, a member is told of its container as that was before either was looked up.
+#[test]
+fn a_member_looked_up_beside_its_container_is_asked_again_once_the_container_is_matched() {
+    let src = source(&[("show/s01e01.mock", "one"), ("show/s01e02.mock", "two")]);
+    let mut providers = providers(&src);
+    // One at a time, in order: the container is matched while the member claimed with it still waits its turn.
+    let service = Service {
+        at_once: 1,
+        ..Service::new(Answer::ByContainer("k1"))
+    };
+    let searches = service.searches.clone();
+    providers
+        .add_metadata(Arc::new(service))
+        .expect("the service");
+    let mut library = library();
+    library.metadata.auto_accept = 80;
+    let mut store = store();
+    let report = run_scan(&mut store, &providers, &library);
+    let queued = lookup::queue(
+        &mut store,
+        &providers,
+        &library,
+        &report.new,
+        priority::INGEST,
+    )
+    .expect("queued");
+    assert_eq!(queued, 3, "the container and its two members");
+    let run = |store: &mut DbStore| {
+        Lookups::default()
+            .run(store, &providers, core::slice::from_ref(&library))
+            .expect("lookups")
+    };
+    run(&mut store);
+    for key in ["show/s01e01.mock", "show/s01e02.mock"] {
+        let links = store.links(&id_of(&store, key)).expect("links");
+        assert_eq!(links.len(), 1, "{key}");
+        assert_eq!(links[0].state, link_state::LINKED, "{key}: {links:?}");
+    }
+    assert!(
+        store
+            .jobs(Some(job_state::QUEUED))
+            .expect("jobs")
+            .is_empty()
+    );
+    let asked = searches.load(Ordering::SeqCst);
+    assert!(
+        asked <= 5,
+        "each member at most twice, not {asked} searches"
+    );
+}
+
+/// One nothing is found for, its container matched all along, is not asked for ever.
+#[test]
+fn a_member_nothing_is_found_for_is_not_asked_for_ever() {
+    let src = source(&[("show/s01e01.mock", "one")]);
+    let mut providers = providers(&src);
+    let service = Service {
+        at_once: 1,
+        ..Service::new(Answer::OnlyContainer("k1"))
+    };
+    let searches = service.searches.clone();
+    providers
+        .add_metadata(Arc::new(service))
+        .expect("the service");
+    let mut library = library();
+    library.metadata.auto_accept = 80;
+    let mut store = store();
+    let report = run_scan(&mut store, &providers, &library);
+    lookup::queue(
+        &mut store,
+        &providers,
+        &library,
+        &report.new,
+        priority::INGEST,
+    )
+    .expect("queued");
+    Lookups::default()
+        .run(&mut store, &providers, core::slice::from_ref(&library))
+        .expect("lookups");
+    let links = store
+        .links(&id_of(&store, "show/s01e01.mock"))
+        .expect("links");
+    assert_eq!(links[0].state, link_state::PENDING);
+    assert!(
+        store
+            .jobs(Some(job_state::QUEUED))
+            .expect("jobs")
+            .is_empty()
+    );
+    assert_eq!(
+        searches.load(Ordering::SeqCst),
+        3,
+        "the container, the member, and it once more"
+    );
 }
 
 #[test]

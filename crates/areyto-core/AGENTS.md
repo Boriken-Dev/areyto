@@ -545,7 +545,8 @@ pub fn is_lookup(job: &Job) -> bool;
 - `run`: for each deferred provider, claims as a node with `services: [id]`, up to `2 × at_once` at a time, run
   `at_once` together, each request after `pacer.wait()`. A search's best candidate at or above `auto_accept` (with a
   key) is `linked`, read and written as layer `metadata:<id>`, then the title is set again (`retitle`) and `art`
-  refreshed; a linked container queues its members that found nothing. Below it is `pending` with up to
+  refreshed; a linked container queues its members that found nothing, one that was being looked up meanwhile included.
+  Below it is `pending` with up to
   `CANDIDATES` candidates; nothing written. A busy error (`error::retry_after`, or `is_busy`) holds the pacer and
   requeues the job `not_before` now + the wait (at most `LONGEST_WAIT`); another error requeues after `RETRIES`,
   and after `attempts` the job is `failed`. Claims are renewed while a job runs; a lapsed claim runs again.
