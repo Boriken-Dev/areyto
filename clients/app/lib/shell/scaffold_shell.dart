@@ -41,14 +41,73 @@ class ShellSection {
   final WidgetBuilder builder;
 }
 
-/// An action the frame offers from every section: search, signing out.
+/// An action the frame offers from every section: search, or the account's menu.
 class ShellAction {
-  const ShellAction({required this.title, required this.icon, required this.onPressed, this.key});
+  const ShellAction({required this.title, required this.icon, required VoidCallback this.onPressed, this.key})
+    : menu = const [],
+      header = null;
+
+  /// A button that opens a menu of [menu], under [header] when given (a line that does nothing, such as who is signed
+  /// in); [title] is its tooltip and what a screen reader says of it.
+  const ShellAction.menu({required this.title, required this.icon, required this.menu, this.header, this.key})
+    : onPressed = null;
 
   final Key? key;
   final String title;
   final IconData icon;
-  final VoidCallback onPressed;
+  final VoidCallback? onPressed;
+  final List<ShellMenuEntry> menu;
+  final String? header;
+}
+
+/// One entry of a [ShellAction.menu].
+class ShellMenuEntry {
+  const ShellMenuEntry({required this.title, required this.icon, required this.onSelected, this.key});
+
+  final Key? key;
+  final String title;
+  final IconData icon;
+  final VoidCallback onSelected;
+}
+
+/// [action] as a button: an icon that acts, or one that opens its menu.
+Widget _actionButton(ShellAction action) {
+  if (action.menu.isEmpty) {
+    return IconButton(key: action.key, tooltip: action.title, icon: Icon(action.icon), onPressed: action.onPressed);
+  }
+  final header = action.header;
+  return PopupMenuButton<ShellMenuEntry>(
+    key: action.key,
+    tooltip: action.title,
+    icon: Icon(action.icon),
+    onSelected: (entry) => entry.onSelected(),
+    itemBuilder: (context) => [
+      if (header != null) ...[
+        PopupMenuItem<ShellMenuEntry>(
+          enabled: false,
+          child: Text(
+            header,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.titleSmall?.copyWith(color: Theme.of(context).colorScheme.onSurface),
+          ),
+        ),
+        const PopupMenuDivider(),
+      ],
+      for (final entry in action.menu)
+        PopupMenuItem<ShellMenuEntry>(
+          key: entry.key,
+          value: entry,
+          child: Row(
+            children: [
+              Icon(entry.icon),
+              const SizedBox(width: 12),
+              Flexible(child: Text(entry.title, overflow: TextOverflow.ellipsis)),
+            ],
+          ),
+        ),
+    ],
+  );
 }
 
 /// The keys the frame's parts are found by.
@@ -199,8 +258,7 @@ class _ScaffoldShellState extends State<ScaffoldShell> {
           ),
         ),
         actions: [
-          for (final a in [?widget.primary, ...widget.actions])
-            IconButton(key: a.key, tooltip: a.title, icon: Icon(a.icon), onPressed: a.onPressed),
+          for (final a in [?widget.primary, ...widget.actions]) _actionButton(a),
           const SizedBox(width: 4),
         ],
       ),
@@ -321,10 +379,7 @@ class _ScaffoldShellState extends State<ScaffoldShell> {
                     padding: const EdgeInsets.only(bottom: 12),
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
-                      children: [
-                        for (final a in widget.actions)
-                          IconButton(key: a.key, tooltip: a.title, icon: Icon(a.icon), onPressed: a.onPressed),
-                      ],
+                      children: [for (final a in widget.actions) _actionButton(a)],
                     ),
                   ),
                 ),

@@ -1,3 +1,5 @@
+import 'dart:math' show max;
+
 /// Every word the app itself shows. What items, facets and targets are called comes from the node's descriptions.
 class AppStrings {
   const AppStrings();
@@ -50,6 +52,66 @@ class AppStrings {
       'This ends every sign-in of your account, on every device and in every browser, this one too. Keys stay.';
   String get nodeUnreachable => 'The node cannot be reached just now.';
   String get tryAgain => 'Try again';
+
+  // The account's menu and its signed-in devices.
+  String account(String? name) => name == null ? 'Account' : 'Account: $name';
+  String signedInAs(String? name) => name == null ? 'Signed in' : 'Signed in as $name';
+  String get devices => 'Signed-in devices';
+  String get thisDevice => 'This device';
+  String get unnamedDevice => 'A device that does not say what it is';
+  String signedInBy(String by) => switch (by) {
+    'password' => 'With a password',
+    'certificate' => 'With a certificate',
+    _ => 'By $by',
+  };
+  String lastUsed(String when, String? from) => 'Last used $when${from == null ? '' : ' from $from'}';
+  String madeAt(String when, String? from) => 'Signed in $when${from == null ? '' : ' from $from'}';
+  String endsAt(String when) => 'Ends $when unless used';
+  String signOutOf(String device) => 'Sign out $device';
+  String get signOutOthers => 'Sign out all others';
+  String signOutOthersAsk(int others) => others == 1
+      ? 'This ends the sign-in of the other device. This one stays signed in.'
+      : 'This ends the sign-in of the $others other devices. This one stays signed in.';
+  String get onlyThisDevice => 'No other device is signed in.';
+  String get noDevices => 'No device is signed in to this account.';
+  String get signOutFailed => 'That device could not be signed out just now.';
+
+  /// When [at] is, as people say it from [now]: "just now", "5 minutes ago", "yesterday", "in 29 days", and a date
+  /// for one further than [farDays]. Days are counted on the calendar of [now]'s zone.
+  String when(DateTime at, {required DateTime now, int farDays = 60}) {
+    final at0 = now.isUtc ? at.toUtc() : at.toLocal();
+    final gap = at0.difference(now);
+    final past = gap.isNegative;
+    final size = gap.abs();
+    String said(int n, String unit) => past ? '$n $unit${n == 1 ? '' : 's'} ago' : 'in $n $unit${n == 1 ? '' : 's'}';
+    if (size < const Duration(minutes: 1)) return past ? 'just now' : 'in a moment';
+    if (size < const Duration(hours: 1)) return said(size.inMinutes, 'minute');
+    if (size < const Duration(hours: 24)) return said(size.inHours, 'hour');
+    // A day of 25 hours may leave a day's gap on one date: it is still a day.
+    final days = max(
+      1,
+      DateTime.utc(at0.year, at0.month, at0.day).difference(DateTime.utc(now.year, now.month, now.day)).inDays.abs(),
+    );
+    if (days == 1) return past ? 'yesterday' : 'tomorrow';
+    if (days <= farDays) return said(days, 'day');
+    final month = _months[at0.month - 1];
+    return at0.year == now.year ? 'on ${at0.day} $month' : 'on ${at0.day} $month ${at0.year}';
+  }
+
+  static const List<String> _months = [
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
+  ];
 
   // Addresses.
   String get notHere => 'There is nothing here, or it is out of your view.';

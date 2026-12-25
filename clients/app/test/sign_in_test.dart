@@ -128,8 +128,8 @@ void main() {
     expect(session!.signedIn, isFalse);
   });
 
-  testWidgets('a sign-in that lapses asks for sign-in again, at the same node', (tester) async {
-    final api = FakeApi();
+  testWidgets('a sign-in that lapses, the node saying so, asks for sign-in again, at the same node', (tester) async {
+    final api = FakeApi()..accountAnswer = null;
     await tester.pumpWidget(
       AreytoApp(
         session: NodeSession(api: api, base: node, lasts: const Duration(seconds: 5)),
@@ -146,9 +146,37 @@ void main() {
     expect(find.text(strings.signInLapsed), findsOneWidget);
   });
 
+  testWidgets('when the app\'s count runs out the node is asked: still signed in counts again, a 401 signs out', (
+    tester,
+  ) async {
+    final api = FakeApi()..accountAnswer = const AccountInfo(name: 'ana', seconds: 60);
+    await tester.pumpWidget(
+      AreytoApp(
+        session: NodeSession(api: api, base: node, lasts: const Duration(seconds: 5)),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pump();
+    expect(api.asked.where((a) => a == 'account'), hasLength(1));
+    expect(find.byType(SignInScreen), findsNothing, reason: 'another tab kept the sign-in going');
+
+    // Signed out elsewhere meanwhile: the node's 60 seconds are counted before it is asked again.
+    api.accountAnswer = null;
+    await tester.pump(const Duration(seconds: 50));
+    expect(api.asked.where((a) => a == 'account'), hasLength(1));
+    expect(find.byType(SignInScreen), findsNothing);
+    await tester.pump(const Duration(seconds: 11));
+    await tester.pump();
+    expect(api.asked.where((a) => a == 'account'), hasLength(2));
+    expect(find.byType(SignInScreen), findsOneWidget);
+    expect(find.text(strings.signInLapsed), findsOneWidget);
+  });
+
   testWidgets('a page left open when the sign-in ends is read again as who signs in next', (tester) async {
     final door = FakeDoor();
     final first = FakeApi(items: [fakeItem('a', 'tall')]), next = FakeApi(items: [fakeItem('a', 'tall')]);
+    first.accountAnswer = null;
     await tester.pumpWidget(
       AreytoApp(
         session: NodeSession(api: first, base: node, lasts: const Duration(seconds: 5)),
@@ -208,7 +236,7 @@ void main() {
       ),
     );
     await tester.pump();
-    await tester.tap(find.byTooltip(strings.signOut));
+    await fromAccountMenu(tester, 'sign-out');
     await tester.pump();
     expect(api.asked, contains('sign-out'));
     expect(find.byType(SignInScreen), findsOneWidget);
@@ -221,7 +249,7 @@ void main() {
       ),
     );
     await tester.pump();
-    await tester.tap(find.byTooltip(strings.signOut));
+    await fromAccountMenu(tester, 'sign-out');
     await tester.pump();
     expect(keyed.asked, isNot(contains('sign-out')));
     expect(find.byType(SignInScreen), findsOneWidget);
@@ -315,6 +343,7 @@ void main() {
 
   testWidgets('the lapse timer counts the seconds the browser\'s sign-in has left', (tester) async {
     final door = FakeDoor();
+    door.api.accountAnswer = null;
     await tester.pumpWidget(
       opening(door, (base, _, _) async => NodeSession(api: door.api, base: node, lasts: const Duration(seconds: 5))),
     );
@@ -362,14 +391,14 @@ void main() {
     final api = FakeApi();
     await tester.pumpWidget(catalogApp(api: api));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip(strings.signOutEverywhere));
+    await fromAccountMenu(tester, 'sign-out-everywhere');
     await tester.pumpAndSettle();
     await tester.tap(find.text(strings.cancel));
     await tester.pumpAndSettle();
     expect(api.asked.where((a) => a.startsWith('sign-out')), isEmpty);
     expect(find.byType(SignInScreen), findsNothing);
 
-    await tester.tap(find.byTooltip(strings.signOutEverywhere));
+    await fromAccountMenu(tester, 'sign-out-everywhere');
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('sign-out-everywhere-sure')));
     await tester.pumpAndSettle();

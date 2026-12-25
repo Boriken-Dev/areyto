@@ -5,6 +5,7 @@ import 'package:areyto_app/sign_in.dart';
 import 'package:areyto_app/targets/registry.dart';
 import 'package:caney/testing.dart';
 import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
 
 /// Where the test's node is.
 final Uri testNode = Uri.parse('http://node.test:8650');
@@ -76,3 +77,11 @@ Widget catalogApp({
   layout: layout ?? MemoryLayoutStore(),
   registry: registry ?? TargetRegistry.standard(),
 );
+
+/// Opens the account's menu and picks the entry keyed [entry] (`devices`, `sign-out`, `sign-out-everywhere`).
+Future<void> fromAccountMenu(WidgetTester tester, String entry) async {
+  await tester.tap(find.byKey(const ValueKey('account')));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(ValueKey(entry)));
+  await tester.pumpAndSettle();
+}

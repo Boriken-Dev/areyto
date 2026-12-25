@@ -483,6 +483,59 @@ void main() {
     expect(seen.last.url.queryParameters, {'everywhere': 'true'});
   });
 
+  test('the account\'s sign-ins are listed, one ended by its id, and all but this one at once', () async {
+    final seen = <http.Request>[];
+    final api = HttpAreytoApi(
+      base: Uri.parse('http://node.test/base'),
+      token: null,
+      client: MockClient((request) async {
+        seen.add(request);
+        return request.method == 'GET'
+            ? wire({
+                'sessions': [
+                  {
+                    'id': 's/1',
+                    'device': 'Chrome on Windows',
+                    'made_from': '192.0.2.1',
+                    'used_from': null,
+                    'made_unix': 1700000000,
+                    'used_unix': 1700000600,
+                    'by': 'certificate',
+                    'ends_unix': 1702592600,
+                    'current': true,
+                  },
+                  {
+                    'id': 's2',
+                    'device': 'Firefox',
+                    'made_unix': 1600000000,
+                    'used_unix': 1600000000,
+                    'by': 'password',
+                    'ends_unix': null,
+                    'current': false,
+                  },
+                ],
+              })
+            : http.Response('', 204);
+      }),
+    );
+    final [here, other] = await api.signIns();
+    expect((seen.last.method, seen.last.url.path), ('GET', '/base/api/v1/account/sessions'));
+    expect(
+      (here.id, here.device, here.madeFrom, here.usedFrom, here.by, here.current),
+      ('s/1', 'Chrome on Windows', '192.0.2.1', null, 'certificate', true),
+    );
+    expect(here.made, DateTime.utc(2023, 11, 14, 22, 13, 20));
+    expect(here.used.difference(here.made), const Duration(minutes: 10));
+    expect(here.ends, isNotNull);
+    expect((other.current, other.ends), (false, null));
+
+    await api.endSignIn('s/1');
+    expect((seen.last.method, seen.last.url.path), ('DELETE', '/base/api/v1/account/sessions/s%2F1'));
+    await api.signOutOthers();
+    expect((seen.last.method, seen.last.url.path), ('POST', '/base/api/v1/sign-out'));
+    expect(seen.last.url.queryParameters, {'others': 'true'});
+  });
+
   test('a key is no sign-in: the account route says so and gives no seconds', () {
     final key = AccountInfo.of({
       'name': 'admin',

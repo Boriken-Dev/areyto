@@ -1011,6 +1011,58 @@ class AccountInfo {
   bool get signedIn => by != 'key';
 }
 
+/// One sign-in of the asking account, as `GET /api/v1/account/sessions` lists it: the device it was made on, where
+/// from, when it was made and last used, and when it ends if it is not used again.
+class AccountSignIn {
+  const AccountSignIn({
+    required this.id,
+    required this.device,
+    required this.made,
+    required this.used,
+    this.madeFrom,
+    this.usedFrom,
+    this.by = 'password',
+    this.ends,
+    this.current = false,
+  });
+
+  factory AccountSignIn.of(Object? value) {
+    final f = Fields.of(value);
+    DateTime at(int seconds) => DateTime.fromMillisecondsSinceEpoch(seconds * 1000, isUtc: true);
+    final ends = f.maybeInteger('ends_unix');
+    return AccountSignIn(
+      id: f.text('id'),
+      device: f.text('device'),
+      madeFrom: f.maybeText('made_from'),
+      usedFrom: f.maybeText('used_from'),
+      made: at(f.integer('made_unix')),
+      used: at(f.integer('used_unix')),
+      by: f.text('by', 'password'),
+      ends: ends == null ? null : at(ends),
+      current: f.flag('current'),
+    );
+  }
+
+  /// What ends it (`DELETE /api/v1/account/sessions/{id}`).
+  final String id;
+
+  /// What the device said it is, such as a browser on a system: the device's own words, shown as plain text.
+  final String device;
+  final String? madeFrom;
+  final String? usedFrom;
+  final DateTime made;
+  final DateTime used;
+
+  /// How it was signed in: `password` or `certificate`.
+  final String by;
+
+  /// When it ends if it is not used again; none when it does not.
+  final DateTime? ends;
+
+  /// Whether it is the sign-in this client holds.
+  final bool current;
+}
+
 /// A `pages` session's unit rendered: [width] by [height] pixels of [format] (`bgrx`: blue, green, red and a byte
 /// unused), in rows from the top.
 class PagePixels {

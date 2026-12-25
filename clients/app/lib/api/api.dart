@@ -118,4 +118,15 @@ abstract interface class AreytoApi {
   /// no sign-in: the node refuses it with 400. With [everywhere], every sign-in of the account ends, wherever it was
   /// made (`POST /api/v1/sign-out?everywhere=true`); a key may ask that, and stays.
   Future<void> signOut({bool everywhere = false});
+
+  /// Every sign-in of the asking account, the one this client holds marked `current` (`GET
+  /// /api/v1/account/sessions`).
+  Future<List<AccountSignIn>> signIns();
+
+  /// Ends one sign-in of the asking account by its [id] (`DELETE /api/v1/account/sessions/{id}`); refused with 404 when
+  /// it is not one of the account's. Ending the one this client holds signs it out.
+  Future<void> endSignIn(String id);
+
+  /// Ends every sign-in of the account but the one this client holds (`POST /api/v1/sign-out?others=true`).
+  Future<void> signOutOthers();
 }

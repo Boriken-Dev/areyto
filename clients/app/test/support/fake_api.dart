@@ -356,6 +356,28 @@ class FakeApi implements AreytoApi {
 
   @override
   Future<void> signOut({bool everywhere = false}) async => asked.add(everywhere ? 'sign-out everywhere' : 'sign-out');
+
+  /// The account's sign-ins, as the node lists them; ending one takes it out.
+  final List<AccountSignIn> signInList = [];
+
+  @override
+  Future<List<AccountSignIn>> signIns() async {
+    asked.add('sign-ins');
+    return [...signInList];
+  }
+
+  @override
+  Future<void> endSignIn(String id) async {
+    asked.add('end-sign-in $id');
+    if (!signInList.any((s) => s.id == id)) throw ApiRefusal(404, 'sign-in $id', code: 'not_found');
+    signInList.removeWhere((s) => s.id == id);
+  }
+
+  @override
+  Future<void> signOutOthers() async {
+    asked.add('sign-out others');
+    signInList.removeWhere((s) => !s.current);
+  }
 }
 
 /// A platform with a player for everything, which draws nothing.

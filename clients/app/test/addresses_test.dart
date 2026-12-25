@@ -287,7 +287,7 @@ void main() {
     await tester.pumpWidget(catalogApp(api: FakeApi(), address: address));
     await tester.pumpAndSettle();
     expect(named, strings.titled('One'));
-    await tester.tap(find.byTooltip(strings.signOut));
+    await fromAccountMenu(tester, 'sign-out');
     await tester.pumpAndSettle();
     expect(named, strings.appName);
     expect(address.route, '/', reason: 'who signs in next starts at the home');

@@ -108,6 +108,7 @@ sealed class AppRoute {
       ['item', final ref] => ItemRoute(ref),
       ['item', final ref, 'play'] => ItemRoute(ref, play: true),
       ['search'] => SearchRoute(query['q']?.firstOrNull ?? ''),
+      ['account', 'devices'] => const DevicesRoute(),
       _ => UnknownRoute(address),
     };
   }
@@ -189,6 +190,20 @@ final class SearchRoute extends AppRoute {
 
   @override
   int get hashCode => text.hashCode;
+}
+
+/// The devices the person's account is signed in on.
+final class DevicesRoute extends AppRoute {
+  const DevicesRoute();
+
+  @override
+  Uri get address => Uri(pathSegments: ['', 'account', 'devices']);
+
+  @override
+  bool operator ==(Object other) => other is DevicesRoute;
+
+  @override
+  int get hashCode => (DevicesRoute).hashCode;
 }
 
 /// An address the app has no page for.

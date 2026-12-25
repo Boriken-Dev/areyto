@@ -41,19 +41,19 @@ Every page has an address, a path under that base (`usePathUrlStrategy()`; the n
 lacks, so a reload or a link loads the app): `/` the home, `/all` everything, `/library/<id>` a library, with what its
 list shows in the query (`view`, an `f` per term picked, `sort` as `title` or `facet.<id>` with `-` for the reverse,
 `hidden=1`, `q`), `/item/<ref>` an item (its ref is the id as base64url, so any character of the id passes),
-`/item/<ref>/play` playing it, `/search?q=`. `lib/routes.dart` reads and writes them; `lib/navigation.dart` keeps the
-pages over the browser's history through caney's `pageRouteInformationProvider()`: a page opened adds an entry, a list's
-filters or the search's text replace it, back in the app is back in the browser. An address the app has no page for,
-or to an item gone or out of view, says so with a way home. A middle click on a card or a row, or a click with Ctrl or
-Cmd, opens the item in a new tab (caney's `openLink`, in the click); the parts of an item's page and the home's hero
-do not yet.
+`/item/<ref>/play` playing it, `/search?q=`, `/account/devices` the devices the account is signed in on.
+`lib/routes.dart` reads and writes them; `lib/navigation.dart` keeps the pages over the browser's history through
+caney's `pageRouteInformationProvider()`: a page opened adds an entry, a list's filters or the search's text replace it,
+back in the app is back in the browser. An address the app has no page for, or to an item gone or out of view, says so
+with a way home. A middle click on a card or a row, or a click with Ctrl or Cmd, opens the item in a new tab (caney's
+`openLink`, in the click); the parts of an item's page and the home's hero do not yet.
 
 ## Layout
 
 | Path | What |
 | --- | --- |
 | `lib/api/` | the typed client: `AreytoApi`, `HttpAreytoApi` over the wire encoding, the models it reads |
-| `lib/sections/` | the home (a hero and rows), a section of the catalog (its views, sort and filters), search, and an item's page (chapters, parts, facets, an entry made from chapters) |
+| `lib/sections/` | the home (a hero and rows), a section of the catalog (its views, sort and filters), search, an item's page (chapters, parts, facets, an entry made from chapters), and the devices signed in |
 | `lib/views/` | cards and their pictures, rows and the hero, the list, map, timeline and graph views, the facet filters and the item icon |
 | `lib/player/` | the full-screen player and the controls it drives a platform player with; the chrome by shape: the reader, the transport and live bars, the still view, the parts browser, the keeper of the person's place |
 | `lib/targets/` | the render targets the app hosts (`system`, `picture`, `pages`, `records`), the node's render targets drawn from a session, and the registry that picks one |
@@ -67,9 +67,10 @@ do not yet.
 
 | Route | What it drives |
 | --- | --- |
-| `GET /api/v1/account` | asked first when the page opens: whether the browser's cookie still signs it in, whose it is and the seconds it has left |
+| `GET /api/v1/account` | asked first when the page opens: whether the browser's cookie still signs it in, whose it is and the seconds it has left; asked again when the app's count of them runs out |
 | `POST /api/v1/sign-in?cookie=true`, `DELETE /api/v1/sign-in` | the sign-in screen's password, for the browser's cookie on the web (`?cookie` left out elsewhere, or where the node sets no cookie: a token sent as the bearer and kept in memory); sign-out, which takes the cookie back |
-| `POST /api/v1/sign-out?everywhere=true` | Sign out everywhere, once the person says so again |
+| `GET /api/v1/account/sessions`, `DELETE /api/v1/account/sessions/{id}` | the devices page: each sign-in of the account, this one first and marked, the rest latest used first, each signed out by its button (this one's is signing out here) |
+| `POST /api/v1/sign-out?others=true`, `POST /api/v1/sign-out?everywhere=true` | the devices page's Sign out all others, and the menu's Sign out everywhere, each once the person says so again |
 | `GET /api/v1/libraries` | the sections, and the check that a key typed in the password field is accepted |
 | `GET /api/v1/types` | card shapes, list columns and facet titles, asked once a session |
 | `GET /api/v1/items` | a section's page, 100 at a time (`library:<id> -parent:exists` until a search or filter): its items with their list values, the person's `state` (cards' progress, the home's row of what was begun) and `art`, the views that apply, and with the first page the facet values to filter by (`counts=true`); `visibility:any` added by "Show hidden" |
@@ -86,8 +87,14 @@ do not yet.
 | `GET /api/v1/map`, `/api/v1/tiles`, a tile | the map's clusters and lines over the node's first tile set, dimmed for the dark theme; its `attribution` on a plate over the tiles, linking its `copyright` page; a line when there is no set or no tile answers |
 | `GET /api/v1/timeline`, `/api/v1/graph` | the timeline's histogram, the graph's entities and relations |
 
-A sign-in lasts the answer's `seconds` (the account route's, when the page opens again); when they run out, or any
-route answers 401 (another tab signed out), the app asks for sign-in again. A node that cannot be reached when the page
+The frame's account button (on the top bar on a phone, at the foot of the rail) opens a menu under the name signed in:
+Signed-in devices, Sign out, and Sign out everywhere. A screen reader names it "Account:" and the name; Enter or Space
+opens it, arrows move through it and Escape closes it.
+
+A sign-in lasts the answer's `seconds` (the account route's, when the page opens again), and each use of it pushes its
+end on. When the app's count runs out it asks the account route again: still answered (another tab kept the sign-in
+going) is a count from the new `seconds`; a 401 asks for sign-in again, as any route's 401 does (another tab signed
+out). A node that cannot be asked then is asked again a minute later. A node that cannot be reached when the page
 opens is said to be so, with Try again: it is not signed out.
 The node's target offers do not say what a `render` target draws yet, so the app takes a sequence's as pages and a
 stream's as records.

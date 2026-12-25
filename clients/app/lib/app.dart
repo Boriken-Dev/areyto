@@ -16,6 +16,7 @@ import 'navigation.dart';
 import 'node_address.dart';
 import 'player/player_page.dart' deferred as player;
 import 'routes.dart';
+import 'sections/devices.dart';
 import 'sections/home.dart';
 import 'sections/item.dart';
 import 'sections/library.dart';
@@ -157,7 +158,37 @@ class _AreytoAppState extends State<AreytoApp> {
     _notice = null;
     _door = _Door.signedIn;
     final lasts = session.lasts;
-    _lapse = lasts == null ? null : LongTimer(lasts, _ended);
+    _lapse = lasts == null ? null : LongTimer(lasts, _lapsed);
+  }
+
+  /// The shortest wait the node's answer sets, so an answer of no time left does not ask again at once.
+  static const Duration _soonest = Duration(seconds: 5);
+
+  /// How long a node that could not be asked is left before it is asked again.
+  static const Duration _askAgain = Duration(minutes: 1);
+
+  /// The sign-in's time ran out by the app's count: the node says whether it did, since another tab using it keeps it
+  /// going. It still answering is more time; only a 401 ends it here.
+  Future<void> _lapsed() async {
+    final session = _session;
+    if (!mounted || session == null) return;
+    try {
+      _counted(session, await session.api.account());
+    } on ApiRefusal catch (e) {
+      if (!mounted || !identical(session, _session)) return;
+      if (e.unauthorized) return _ended();
+      _lapse?.cancel();
+      _lapse = LongTimer(_askAgain, _lapsed);
+    }
+  }
+
+  /// Counts the sign-in's time again from what `/api/v1/account` answered for [session]: its `seconds` left.
+  void _counted(NodeSession session, AccountInfo account) {
+    if (!mounted || !identical(session, _session)) return;
+    _lapse?.cancel();
+    final seconds = account.seconds;
+    final left = seconds == null ? null : Duration(seconds: seconds);
+    _lapse = left == null ? null : LongTimer(left < _soonest ? _soonest : left, _lapsed);
   }
 
   void _signedIn(NodeSession session) => _change(() => _start(session));
@@ -207,6 +238,7 @@ class _AreytoAppState extends State<AreytoApp> {
         pages: pages,
         onSignOut: _signOut,
         onSignOutEverywhere: () => _signOut(everywhere: true),
+        account: session.name,
       );
     }
     final Widget door = switch (_door) {
@@ -309,9 +341,13 @@ class CatalogHome extends StatefulWidget {
     this.base,
     this.onSignOut,
     this.onSignOutEverywhere,
+    this.account,
   });
 
   final AreytoApi api;
+
+  /// The name of the account signed in, which its menu shows; unknown for a key.
+  final String? account;
   final LayoutStore layout;
   final TargetRegistry registry;
   final AppRouterDelegate pages;
@@ -451,15 +487,34 @@ class _CatalogHomeState extends State<CatalogHome> {
         onPressed: _search,
       ),
       actions: [
-        if (widget.onSignOut != null)
-          ShellAction(title: strings.signOut, icon: Icons.logout, onPressed: widget.onSignOut!),
-        if (widget.onSignOutEverywhere != null)
-          ShellAction(
-            key: const ValueKey('sign-out-everywhere'),
-            title: strings.signOutEverywhere,
-            icon: Icons.devices_other,
-            onPressed: _askEverywhere,
-          ),
+        ShellAction.menu(
+          key: const ValueKey('account'),
+          title: strings.account(widget.account),
+          icon: Icons.account_circle_outlined,
+          header: strings.signedInAs(widget.account),
+          menu: [
+            ShellMenuEntry(
+              key: const ValueKey('devices'),
+              title: strings.devices,
+              icon: Icons.devices,
+              onSelected: () => _pages.push(const DevicesRoute()),
+            ),
+            if (widget.onSignOut != null)
+              ShellMenuEntry(
+                key: const ValueKey('sign-out'),
+                title: strings.signOut,
+                icon: Icons.logout,
+                onSelected: widget.onSignOut!,
+              ),
+            if (widget.onSignOutEverywhere != null)
+              ShellMenuEntry(
+                key: const ValueKey('sign-out-everywhere'),
+                title: strings.signOutEverywhere,
+                icon: Icons.devices_other,
+                onSelected: _askEverywhere,
+              ),
+          ],
+        ),
       ],
       sections: [
         ShellSection(
@@ -553,6 +608,10 @@ class _CatalogHomeState extends State<CatalogHome> {
         onText: (t) => _pages.replaceTop(SearchRoute(t)),
       ),
     ),
+    DevicesRoute() => MaterialPage(
+      key: entry.key,
+      child: DevicesPage(api: widget.api, onSignOut: widget.onSignOut),
+    ),
     UnknownRoute() => MaterialPage(
       key: entry.key,
       child: NotHere(onHome: _home),
@@ -569,6 +628,7 @@ class _CatalogHomeState extends State<CatalogHome> {
     },
     ItemRoute() => entry.item == null ? strings.appName : strings.titled(entry.item!.title ?? strings.untitled),
     SearchRoute(:final text) => strings.titled(strings.searchTitled(text)),
+    DevicesRoute() => strings.titled(strings.devices),
     UnknownRoute() => strings.titled(strings.notHere),
   };
 
