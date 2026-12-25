@@ -3,8 +3,9 @@
 //! An extension built against this crate keeps working with a newer core only while two things hold, and neither is
 //! checked by the compiler:
 //!
-//! - the **tables**: each kind's name and the hash Guatiao takes over every slot's name and argument and return types
-//!   as written, defaulted slots included;
+//! - the **tables**: each kind's name and the hash Guatiao takes over the name and the argument and return types, as
+//!   written, of every slot the kind was born with, defaulted ones included; and a hash of its own for each later
+//!   generation (`#[guatiao(since = N)]`), which an extension may lack;
 //! - the **required keys** of each model: a field that is neither an `Option` nor defaulted.
 //!
 //! These tests record both. A failure here is not a test to update in passing: it means every extension already
@@ -48,6 +49,10 @@ fn table<K: ?Sized + Kind>() -> (&'static str, bool, u32) {
     (K::NAME, K::OBJECT, K::FLOOR_HASH)
 }
 
+fn later<K: ?Sized + Kind>() -> Vec<u32> {
+    K::GENERATIONS.iter().map(|(_, hash)| *hash).collect()
+}
+
 #[test]
 fn every_kind_has_the_table_built_extensions_were_built_against() {
     let tables = [
@@ -69,8 +74,17 @@ fn every_kind_has_the_table_built_extensions_were_built_against() {
     ];
     assert_eq!(
         tables, PINNED,
-        "a slot of a kind was added, removed or changed, or a type one of them names was renamed: every extension \
-         built before this change is now refused at load, whether or not the slot has a default body."
+        "a slot a kind was born with was changed or removed, one was added without `since`, or a type one of them \
+         names was renamed: every extension built before this change is now refused at load."
+    );
+}
+
+#[test]
+fn a_kind_that_grew_keeps_the_hash_of_each_generation() {
+    assert_eq!(
+        later::<dyn Tiles>(),
+        [TILES_1],
+        "`fresh_tile`'s generation changed: every extension offering it is now refused at load."
     );
 }
 
@@ -82,7 +96,7 @@ const PINNED: [(&str, bool, u32); 15] = [
     ("areyto_enricher", false, 1215794248),
     ("areyto_converter", false, 1868510406),
     ("areyto_geocoder", false, 1457290361),
-    ("areyto_tiles", false, 965994961),
+    ("areyto_tiles", false, 3013265714),
     ("areyto_play_target", false, 2747242944),
     ("areyto_byte_stream", true, 1424643115),
     ("areyto_byte_sink", true, 1250168288),
@@ -91,6 +105,9 @@ const PINNED: [(&str, bool, u32); 15] = [
     ("areyto_play_session", true, 1154007613),
     ("areyto_play_events", true, 3512574994),
 ];
+
+/// `areyto_tiles`' generation 1: `fresh_tile`.
+const TILES_1: u32 = 965994961;
 
 /// The keys a model's schema requires, sorted.
 fn required<T: Schema>() -> Vec<String> {

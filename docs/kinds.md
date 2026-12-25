@@ -82,6 +82,9 @@ how it seeks (`range`, `time`, `units`) and where it is. Nothing is offered that
   recognises, probes, finds or reads a file differently raises the version in its description, and the next scan
   reads again the entries it covers, those it failed on or declined included. An unchanged version reads nothing
   again.
+- **A kind may grow.** A slot added after a kind came out is marked with its generation; an extension built before it
+  loads as it is, and the server does without the slot. An extension built against a newer kind loads in an older
+  server too.
 - **Every provider passes its kind's contract suite**, in `areyto-api`'s `testing` feature.
 
 ## Other languages

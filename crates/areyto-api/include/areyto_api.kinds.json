@@ -1021,7 +1021,10 @@
     },
     {
       "name": "areyto_tiles",
-      "floor_hash": 965994961,
+      "floor_hash": 3013265714,
+      "generations": [
+        965994961
+      ],
       "object": false,
       "doc": "Map tiles, in the XYZ scheme.",
       "slots": [
@@ -1062,6 +1065,7 @@
           "name": "fresh_tile",
           "required": false,
           "fallible": true,
+          "since": 1,
           "args": [
             {
               "name": "z",

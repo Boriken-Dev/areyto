@@ -99,9 +99,10 @@ pub trait ContentType: Send + Sync {
   a backslash or an empty step; `refused` for a script or an edge out of range; `unsupported` for a format whose
   units the type does not draw, saying which. Declare the formats it answers in `unit_formats`: a client is offered
   units only for those.
-- **Every slot is in the kind's table hash, defaulted ones too**: adding a slot to a kind refuses every extension
-  built before it at load. A model field is not in it: a model grows by an `Option` field (`reader_version`
-  did) and extensions built before it keep loading.
+- **Every slot a kind was born with is in its table's hash, defaulted ones too**: changing one refuses every extension
+  built before it at load. A kind grows by a slot marked `#[guatiao(since = N)]` with a default body, after the last
+  one; extensions built before it keep loading and `has_slot(<Trait>Slot::Name)` says they lack it. A model field is in
+  no hash: a model grows by an `Option` field (`reader_version` did).
 
 ## `areyto_metadata` (`kinds::metadata`)
 
@@ -247,7 +248,7 @@ pub trait Geocoder: Send + Sync {
 pub trait Tiles: Send + Sync {
     fn describe(&self) -> Result<TilesInfo, ProviderError>;                 // required
     fn tile(&self, z: u8, x: u32, y: u32) -> Result<Image, ProviderError>; // required; XYZ scheme
-    fn fresh_tile(&self, z: u8, x: u32, y: u32) -> Result<Tile, ProviderError>;  // optional; default: tile, fresh_s None
+    fn fresh_tile(&self, z: u8, x: u32, y: u32) -> Result<Tile, ProviderError>;  // since 1; default: tile, fresh_s None
 }
 ```
 
@@ -455,7 +456,7 @@ settings turn it off refuses to be built with it, and the server leaves it out w
 ## Gotchas
 
 - **A kind's table is a contract.** Renaming a model type or changing a required slot changes the kind's
-  `FLOOR_HASH`, and every extension built before refuses to load. Add a slot with a default body after the required
-  ones instead; add a field as an `Option`.
+  `FLOOR_HASH`, and every extension built before refuses to load. Add a slot last, with a default body and
+  `#[guatiao(since = N)]`, N one more than the kind's last generation; add a field as an `Option`.
 - An `Option` field is omitted when `None`; both an absent key and `null` read back as `None`.
 - Words are compared exactly: spell them with the constants, in lowercase.

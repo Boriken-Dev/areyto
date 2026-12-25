@@ -16,6 +16,7 @@ pub trait Tiles: Send + Sync {
 
     /// The tile at `z`/`x`/`y` with how long a copy of it stays good ([`Tile::fresh_s`]): what the server tells a
     /// browser to keep. By default [`Tiles::tile`], with nothing said of its time.
+    #[guatiao(since = 1)]
     fn fresh_tile(&self, z: u8, x: u32, y: u32) -> Result<Tile, ProviderError> {
         Ok(Tile {
             image: self.tile(z, x, y)?,

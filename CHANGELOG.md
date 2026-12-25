@@ -426,7 +426,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   than an hour no longer stops. A key's tickets stand as before.
 - Certificate pins name their owner (coqui-access's ownership): every pin kept before is claimed for its own account's
   id when the catalog opens, and a pin that names none opens nothing.
-- coqui-access at b7a5f84 and coqui-db at 34a15c94, together.
+- coqui-access at f3ec57c and coqui-db at 4f19680, together, on guatiao db837c5.
 - The app: one account menu (the name signed in, Signed-in devices, Sign out, Sign out everywhere) in place of the two
   sign-out buttons; a page of the devices signed in (`/account/devices`), this one first, each ended on its own or all
   the others at once; and when its own count of the sign-in runs out it asks the node before saying it has ended,
@@ -436,8 +436,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   (outside its zooms), 503 (its service asks to wait) or 502 (its service failed or cannot be reached).
 - `GET /api/v1/tiles` lists the tile sets someone set up first, then those that need no network: the app draws the
   first. `/api/v1/tiles` answers each set's `copyright`.
-- **Breaking (extensions):** the `areyto_tiles` table gains `fresh_tile`, so a tiles extension built before this
-  release is refused at load until it is built again.
+- A kind grows without refusing the extensions already built: a slot added later is marked with the generation it came
+  in. `fresh_tile` of `areyto_tiles` is the first: a tile set built before it loads and draws, and a browser asks for
+  its tiles again each time. One built between that slot's arrival and this change is built again.
 - A provider whose settings turn it off (`error::off`, as `enabled = false` does for Cinemeta and the online map, and
   no `key_file` for TMDB) is left out without a notice, and `PUT /api/v1/providers/{id}/settings` takes those settings instead of refusing them.
   `PluginError::Off` and `Assembled::off` are new: a breaking change of the documented server API (pre-1.0: a minor
