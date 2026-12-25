@@ -66,13 +66,14 @@ pub struct Server { pub listen: String, pub state_dir: Option<String>, pub publi
                     pub tls: Option<Tls> }
 pub struct Tls { pub certificate: String, pub key: String }      // PEM files beside the configuration file
 pub struct Access { pub grants: Option<Vec<access::Grant>>,     // `[access]`; `[[access.grants]]` subject, rights
-                    pub sign_in_s: Option<u64>,                  // how long a sign-in lasts; 12 h when absent
+                    pub sign_in_s: Option<u64>,                  // the most a sign-in lasts from when it is made
+                    pub sign_in_idle_s: Option<u64>,             // it ends when unused for so long
                     pub trusted_proxies: Vec<String>, pub client_address_header: Option<String>,
                     pub certificate_header: Option<String>, pub certificate_verified: bool,
                     pub sign_in_rules: Option<Vec<gate::Rule>>,
                     pub throttle: Throttle,
                     pub ldap: Option<Map> }   // coqui-access-ldap's settings, read by `directory::open`
-impl Access { pub fn sign_in_lasts(&self) -> Duration; }          // sign_in_s, else node::SIGN_IN_LASTS
+impl Access { pub fn sign_in_lasting(&self) -> signins::Lasting; } // { most: sign_in_s, idle: sign_in_idle_s }
 pub struct Throttle(pub coqui_access_kit::ThrottleLimits);       // `[access.throttle]`; ToValue, FromValue, Schema
 pub enum Catalog { File(PathBuf), Location(String) }
 impl Catalog { pub fn location(&self) -> String; pub fn shown(&self) -> String /* password hidden */; }
@@ -121,7 +122,9 @@ pub fn default_state_dir() -> PathBuf;
 - `[access] grants`: absent, the grants are the catalog's; present (an empty list too), they are the grants, and
   `Access::grant` and `areyto grant` refuse. `Config::check` refuses an unknown right or alias, a bad subject or a
   grant naming no right, by name; an unknown key in a grant is refused like any other.
-- `[access] sign_in_s`: how long a sign-in's token lasts; 0 is refused ("at least 1").
+- `[access] sign_in_s` and `sign_in_idle_s`: how long a sign-in lasts from when it is made, and unused; with both,
+  whichever comes first; with neither, `signins::SIGN_IN_LASTS` (12 h) from when it is made; 0 is refused ("at least
+  1").
 - `[server] tls`: HTTPS on `listen`, which then answers no plain HTTP. A key file others than its owner can open is
   refused on Unix (Windows modes are not checked); an error names `[server] tls` and the file. Read once, at the start.
 - `[access] trusted_proxies` (addresses, networks; everyone is refused), `client_address_header` (`x-forwarded-for`),
@@ -287,7 +290,7 @@ pub struct Grant { pub subject: String, pub rights: Vec<String> }   // ToValue, 
 pub struct AccessError(pub String);
 pub mod kinds { KEY = "key", PASSWORD = "password", CERTIFICATE = "certificate",
                 CERTIFICATE_WAITING = "certificate_waiting", GRANT = "grant", GENERATION = "generation",
-                TRIES = "throttle": &str; }
+                TRIES = "throttle", SIGN_IN = "sign_in", SIGN_IN_NOTE = "sign_in_note": &str; }
 pub fn check_grants(grants: &[Grant]) -> Result<(), String>;
 pub struct Access;   // Send + Sync; Debug shows no secret
 impl Access {
@@ -301,6 +304,8 @@ impl Access {
     pub fn generation(&self, name: &str) -> Result<Option<u64>, AccessError>;
     pub fn generation_made(&self, name: &str) -> Result<u64, AccessError>;   // a random first one when none
     pub fn end_sign_ins(&self, name: &str) -> Result<(), AccessError>;      // raises it; keys untouched
+    pub fn sign_in_tables(&self) -> (DbTable<SessionRecord>, DbTable<signins::Note>);   // kinds SIGN_IN, SIGN_IN_NOTE
+    pub fn of_directory(person: &str) -> bool;                              // a distinguished name: the directory's
     pub fn tries(&self) -> Option<Arc<dyn Table<Tries>>>;   // Some where several processes share the catalog
     pub fn rotate_key(&self, name: &str) -> Result<Option<String>, AccessError>;   // the new key, once; None: no key
     pub fn by_key(&self, key: &str) -> Result<Option<Who>, AccessError>;
@@ -340,13 +345,18 @@ impl Access {
   holds the name (the tables are `apart_from` each other), so of processes making one name at once exactly one
   succeeds and an existing account is never re-keyed or given a new password.
 - `remove` and `remove_key` take everything of the account at once (`AccessTables::remove_account` with its name and
-  id): its key or password, its pins, the grants naming it (`account:<name>`, `person:<id>`), and its sign-in
-  generation. One made again under the name holds nothing of it.
+  id): its key or password, its pins, its sign-ins and their notes, the grants naming it (`account:<name>`,
+  `person:<id>`), and its sign-in generation. One made again under the name holds nothing of it.
+- **Certificate pins name their owner** (the account's id). `Access::open` first claims every pin that names none for
+  its own record's id (`accounts()`, then `put { name, owner, claim: true }`; a gone or already claimed one is passed
+  over, so a second process opening at once changes nothing), then a pin that names none opens nothing (`owned_only`),
+  and `by_certificate` takes the pin's account only when the owner its verdict names is that account's id. `pin_to`
+  writes the owner.
 - **Sign-in generations.** Each account's, kept under its name trimmed and lower-cased (as a device's mark compares
   it; `Ana` and `ana` share one), starts at random the first time it is asked for (`generation_made`), and rises by
-  `end_sign_ins`: what signing out everywhere does, and what a password change will. Every sign-in's token names the
-  generation it was made at and every device's mark the one it was made for: once it rises, both are nobody's, in every
-  process on the catalog. Removing an account removes it; one made again starts at another random one.
+  `end_sign_ins`: what signing out everywhere does, and what a password change will. Every device's mark names the
+  generation it was made for, as a sign-in made before sessions did: once it rises, both are nobody's, in every process
+  on the catalog. Signing out everywhere also ends the account's sessions (`SignIns::end_all`). Removing an account removes it; one made again starts at another random one.
 - Without `configured`, a catalog's grants start with `group:admin` → `full`, written only while its grants were
   never written (so once per catalog, whoever opens first). With it, those are the grants: `grant` is refused
   ("the grants are set by `[access] grants` in areyto.cfg; change them there") and the catalog's are neither read nor seeded.
@@ -398,29 +408,49 @@ impl Access {
 - Tasks: `task_started(id, kind, about: Map)`, `task_finished(id, Ok(report: Value) | Err(why))` (sends
   `task.done` to managers), `task(id) -> Option<Task>`; `Task { task, kind, state, about (flattened), report, error }`
   (`ToValue`); the last `TASKS_KEPT` (256) finished ones are kept. `scanning()` holds scans to one.
-- `Tickets` (`node.tickets`): signed, not remembered. A ticket is base64url (no padding) of version 1, the expiry
-  (u64 ms since the epoch, big-endian), a 16-byte random name, the person's id (readable by whoever holds it) and
-  HMAC-SHA256 (coqui-access-kit's `secret::mac`, domain `areyto/ticket`) under the catalog's key over the version,
-  expiry, name, person and item (each length-prefixed). The key is 64 random hex digits, the text itself the key, in
+- `Tickets` (`node.tickets`): signed, not remembered. A ticket is base64url (no padding) of version 2, the expiry
+  (u64 ms since the epoch, big-endian), a 16-byte random name, the session id's length (one byte, 0 for a key's) and the
+  id, the person's id (readable by whoever holds it) and HMAC-SHA256 (coqui-access-kit's `secret::mac`, domain
+  `areyto/ticket`) under the catalog's key over the version, expiry, name, session, person and item (each
+  length-prefixed); version 1 (no session, not in its MAC) is still read. The key is 64 random hex digits, the text itself the key, in
   the setting `tickets::SECRET`/`tickets::KEY` (`secret`/`tickets`), made by the first
   `issue` on the catalog (`Store::add_setting`: the first writer wins, everyone rereads) and never answered by a
   route or logged. `issue(&mut dyn Store, item, person) -> Result<(String, Duration), String>` (lasting
   `tickets::LASTS`, an hour, unless `set_lasts`); `check(&dyn Store, ticket, item) -> Option<Ticket { item, person }>`
-  answers only a ticket signed for that item, unexpired by this host's clock and not revoked; `revoke(&mut dyn Store,
+  answers only a ticket signed for that item, unexpired by this host's clock (or `set_clock`'s) and not revoked, with
+  `session: Option<String>`; `left(&self, &Ticket) -> Duration`; `lasts()`; `revoke(&mut dyn Store,
   ticket) -> Result<(), String>` records its name (base64url) and expiry in the family `tickets::REVOKED`
   (`ticket_revoked`),
   which every process checks, and forgets revocations of expired tickets. `issue_lasting(store, item, person,
-  lasts)` is `issue` for its own length. `Node::issue_ticket`, `check_ticket` and `revoke_ticket` (logs a failure)
-  lock the node's catalog for them.
-- Sign-ins are tickets signed for `tickets::SIGN_IN_PASSWORD` or `SIGN_IN_CERTIFICATE` in place of an item: no item id is
-  without a `:`, so a stream ticket never signs anyone in and a sign-in never reads an item. `Node::sign_in(person,
-  generation, &Proof, most: Option<Duration>) -> Result<(token, Duration), ApiError>` issues one lasting
-  `set_sign_in_lasts` (default `node::SIGN_IN_LASTS`, 12 h; `serve` sets `[access] sign_in_s`), at most `most`, its
-  person signed as `<generation> <id>` (`<generation> <fingerprint> <id>` for a certificate); `signed_in(token) ->
-  Option<SignIn { person, proof, generation, left }>` is one unexpired and not revoked (`left`: how long its token has
-  still, `Tickets::left(&Ticket)`); `Proof::{Password,
-  Certificate(fingerprint)}`. Whether its account, generation, pin and rules still stand is asked by the API on each
-  request. `Tickets::derived(store, domain) -> Result<[u8; 32], String>` is a key of the domain's own under the
+  session: Option<&str>, lasts)` is `issue` under a session for its own length. `Node::issue_ticket(item, person,
+  Option<&SignIn>, running: Option<Duration>) -> Result<(String, Duration), ApiError>` lasts `node::ticket_lasts(base,
+  running, sign_in, now)`: the running time twice over and `base` (`Tickets::lasts()`, an hour) more, `base` alone for
+  an item with none, never past `SignIn::until`; it names the sign-in's session. `check_ticket(ticket, item) ->
+  Result<Option<Ticket>, ApiError>` also wants a ticket's session to stand (`SignIns::standing`, the node's own word)
+  as its account's, and counts the read as the session's use; `revoke_ticket` logs a failure. All lock the node's
+  catalog for them.
+- Sign-ins are sessions (`signins`, `node.sign_ins: SignIns`): coqui-access-kit's `Sessions` over the people's
+  records (kind `sign_in`), a token `<id>.<secret>` of which the catalog keeps the id and a digest. `SignIns::new(Arc<Access>)`;
+  `set_lasting(Lasting { most, idle })` (`serve` sets `[access]`'s; neither is `SIGN_IN_LASTS`, 12 h, from when it is
+  made); `set_clock(Clock)`/`clock()` (`Clock = Arc<dyn Fn() -> i64 + Send + Sync>`, seconds; `Node::set_clock` sets
+  the tickets' too, `Node::now()`). `make(&Made { who, proof, certificate_until, page, agent, from }) -> Result<(token,
+  SignIn), ApiError>` issues one (`page`: a browser's, counted apart from programs, 20 each a person) and its `Note
+  { session, person, made_from, used_from, used_unix, certificate_until }` (kind `sign_in_note`); `check(token)` and
+  `standing(id)` (only for an id the node itself signed) read, never write: `Option<(StandingSession, Option<Note>)>`,
+  the note read for a certificate's alone; `sign_in(&standing, note) -> Option<SignIn { person, proof, session, left,
+  until }>`, `None` past the certificate's end; `used(&standing, from)` leaves its `touch` (when `is_due`) and its
+  address (every `USE_NOTED`, 5 min) to the node's thread; `settle()` waits for that thread. `end(token)`,
+  `end_id(person, id)`, `end_all(person, keep: Option<&str>)`, `list(person) -> Vec<Listed { id, device, made_from,
+  used_from, made_unix, used_unix, by, ends_unix }>` (latest used first). `who(person) -> Result<Option<Who>,
+  ApiError>`: an account here read each time; the directory's asked again by its id at most every `RECHECK` (15 min),
+  off the request once this process holds an answer, standing on it for `SILENT_MOST` (24 h) since it last answered,
+  then 503 `unavailable`; disabled or gone, every session of it ends. `answered(&Who)` keeps a sign-in's fresh answer.
+  `device_of(Option<&str>) -> String` names a `User-Agent` in words of its own list ("Chrome on Windows", "Unknown
+  device"). `Proof::{Password, Certificate(fingerprint)}` (`node` re-exports `Proof`, `SignIn`, `SIGN_IN_LASTS`).
+- `Node::legacy_sign_in(token) -> Option<Legacy { person, proof, generation, left }>` reads a sign-in ticket made
+  before sessions (`tickets::SIGN_IN_PASSWORD`/`SIGN_IN_CERTIFICATE` in place of an item, its person `<generation>
+  <id>`, `<generation> <fingerprint> <id>` for a certificate); none is issued now, and it goes once every such ticket
+  has ended. `Tickets::derived(store, domain) -> Result<[u8; 32], String>` is a key of the domain's own under the
   catalog's.
 - `set_artwork_dir(&Path)`/`artwork_dir() -> Option<PathBuf>`: where items' pictures are kept (the first set wins;
   `serve` sets `<state>/artwork`).
@@ -545,13 +575,15 @@ is a `Refusal` `{"error", "code"}` in the negotiated format; every answer has `X
 | `GET /api/v1/sign-in` [none] | `{methods, certificate}`: the methods offered from where the caller is (`password`, `certificate`), and whether a client certificate came with the request |
 | `POST /api/v1/sign-in?cookie=` [none] | `{token, seconds, name, rights, device}`; body `{name, password, device?}`: a password account's, else the directory's; `device` a mark an earlier sign-in answered (else the `__Host-areyto-device` cookie). 403 `not_offered` before the body is read or anyone is asked; 429 past the limits (no sooner than `refusal_s`); 503 `unavailable` when the accounts or the directory cannot be asked; a wrong password, an unknown name, a disabled account and one the rules want more of alike are 401. `cookie=true` (from `public_url`'s `Origin` alone) also sets `__Host-areyto` and `__Host-areyto-device` (`Secure; HttpOnly; SameSite=Strict; Path=/`) |
 | `POST /api/v1/sign-in/certificate?cookie=` [none] | the same answer, by the certificate a trusted proxy forwarded, lasting no longer than it; no body; 401 `no_certificate`, `expired` or `unpinned`; 403 and 429 as above |
-| `GET /api/v1/account` [signed in, or a key] | `{name, rights, by, seconds}`: who the key, the sign-in's bearer or the cookie names, every right they hold, what it was proved with (`password`, `certificate`, or `key`) and the seconds the sign-in has left (none for a key); 401 for nobody. A page asks it first, to know whether its cookie still signs it in |
+| `GET /api/v1/account` [signed in, or a key] | `{name, rights, by, seconds}`: who the key, the sign-in's bearer or the cookie names, every right they hold, what it was proved with (`password`, `certificate`, or `key`) and the seconds the sign-in has left now unless used again (none for a key); 401 for nobody. A page asks it first, to know whether its cookie still signs it in; with the cookie the answer sets it again for those seconds. A cookie of a sign-in made before sessions becomes a session there (same account and proof), its ticket revoked and the new cookie set; an old bearer stands as it is until its end |
+| `GET /api/v1/account/sessions` [signed in, or a key] | `{sessions: [{id, device, made_from, used_from, made_unix, used_unix, by, ends_unix, current}]}`: the account's sign-ins, the latest used first; `id` ends one and opens nothing; `device` a few words from its `User-Agent`; `current` the one the request came with. A sign-in made before sessions is not listed |
+| `DELETE /api/v1/account/sessions/{id}` [signed in, or a key] | 204, the cookie cleared when it was this one's; 404 for one not the account's own |
 | `GET /api/v1/account/certificates` [signed in] | `{certificates: [{fingerprint, presented}]}`: the caller's own |
 | `PUT /api/v1/account/certificates` [signed in] | `{fingerprint, presented}`: pins the certificate the request came with; body `{password}`, the caller's again; 403 `not_offered` where the rules allow no `enrol`; 409 when it is another account's or four are held |
 | `DELETE /api/v1/account/certificates/{fingerprint}` [signed in] | 204, else 404; the caller's own alone |
 | `GET /api/v1/certificates/waiting` [manage] | `{waiting: [{fingerprint, address, seen_unix}]}`: presented, pinned by nobody |
-| `DELETE /api/v1/sign-in` [a sign-in] | 204: the token is revoked for every process, and the cookie cleared when it came in one; a key is 400 (rotate or remove it instead) |
-| `POST /api/v1/sign-out?everywhere=` [a sign-in, or a key with `everywhere`] | 204: as `DELETE /api/v1/sign-in`; `everywhere=true` also raises the account's generation, ending every sign-in of it in every process and making every device's mark nobody's (`end_sign_ins`); its keys are untouched |
+| `DELETE /api/v1/sign-in` [a sign-in] | 204: the sign-in ends for every process, and the cookie is cleared when it came in one; a key is 400 (rotate or remove it instead) |
+| `POST /api/v1/sign-out?everywhere=&others=` [a sign-in, or a key with either] | 204: as `DELETE /api/v1/sign-in`; `others=true` ends every other sign-in of the account and keeps this one (and its cookie); `everywhere=true` ends every one and raises the account's generation, making every device's mark nobody's (`end_sign_ins`); both is 400; its keys are untouched |
 | `GET /api/v1/tiles` [list] | `{sets: [{set, id, title, format, min_zoom, max_zoom, attribution, copyright, offline}]}`, in `Assembled::tiles`' order (set up first, then offline); a set whose `describe` failed is `{set, error}` |
 | `GET /api/v1/tiles/{set}/{z}/{x}/{y}` [list] | that set's tile (`fresh_tile`), `Cache-Control: private, max-age=<fresh_s>` as long as the set says it stays good, `private, no-cache` when it says nothing or 0; no such set or tile 404, coordinates outside its zooms 400, a service that asks to wait 503, one that failed or cannot be reached 502 |
 | `GET /api/v1/events` [list] | a WebSocket of JSON text events (whatever `Accept` says), each with `seq`: `item.added`, `item.changed` (`item` a ref; to a person who has the item out of view, an `item.changed` is `item.left` `{item, seq}` and an `item.added` is not sent; what waits for a listener, up to 256 events, is told apart with one query); to managers `task.done`; to a session's owner and managers `play.state`, `play.progress`, `play.ended`, `play.failed` (`session`, `item`); `lagged` `{missed}` to one that fell behind; pinged every 30 s, when who asked is judged again and a sign-in that ended closes it |

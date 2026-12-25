@@ -39,8 +39,10 @@ const NAME: &str = "areyto-catalog";
 /// Version 10 adds what lookups keep: a job's `not_before` and `needs_service`, a node's `services`, a link's `version` and
 /// `candidates`, a picture's `edge`. Version 11 adds whose each of the people's records is (`access_records.account`).
 /// Version 12 adds an item's visibility and what keeps it out of view (`items.visibility_*`, `items.out_of_view`),
-/// and what each person's own hiding keeps out of their view (`veils`).
-const VERSION: i64 = 12;
+/// and what each person's own hiding keeps out of their view (`veils`). Version 13 changes no table: the people's
+/// records hold sign-ins as sessions and every certificate pin names its owner, which a build before it would neither
+/// read nor keep, so such a build refuses the catalog rather than open it.
+const VERSION: i64 = 13;
 
 /// The oldest version this build opens: the records of a catalog older than it have no step here.
 pub(crate) const OLDEST: i64 = 4;

@@ -1,13 +1,12 @@
 //! Signing in, with an account's name and password or with a client certificate a trusted proxy forwarded, for a token
-//! every other route takes as its bearer; and signing out, which revokes it for every process on the catalog, or ends
-//! every sign-in of the account.
+//! every other route takes as its bearer; and signing out: this sign-in, every other one of the account, or all of them.
 //!
 //! What may be tried from where, and how often, is the node's [`Gate`]'s to say, and is asked first: a method not
-//! offered to the caller is refused before any account or directory hears of it. The token is a ticket signed with the
-//! catalog's key that names the account's id, its sign-in generation and how the sign-in was made, and lasts
-//! `[access] sign_in_s`. Each request looks the account up again and asks the rules again ([`resumed`]), so removing or
-//! disabling the account, raising its generation, removing the certificate's pin, or using a sign-in from where it
-//! would not be allowed ends it. With `?cookie=true` the token is also set as the browser's cookie ([`cookie`]).
+//! offered to the caller is refused before any account or directory hears of it. The token is a session's
+//! ([`crate::signins`]): it lasts as `[access] sign_in_s` and `sign_in_idle_s` say, never past the certificate it was
+//! made with. Each request looks the account up again and asks the rules again ([`resumed`]), so removing or disabling
+//! the account, signing out everywhere, removing the certificate's pin, or using a sign-in from where it would not be
+//! allowed ends it. With `?cookie=true` the token is also set as the browser's cookie ([`cookie`]).
 //!
 //! A full sign-in answers a mark of the device it came from (and sets it as a cookie of its own with `?cookie=true`);
 //! presented with a later password, it counts that device's tries apart from everyone else's.
@@ -26,11 +25,12 @@ use axum::response::{IntoResponse as _, Response};
 use coqui_access::{methods, purposes};
 use coqui_access_kit::throttle::{Device, Origin, Subject};
 
-use super::{Answer, ApiError, Asked, Model, Shared, State, answer, blocking, cookie, person_of};
+use super::{Answer, ApiError, Asked, Model, Shared, State, answer, blocking, cookie, identified};
 use crate::access::{Judged, Who};
 use crate::caller::{Caller, Forwarded, Presented};
 use crate::gate::{DEVICE_LASTS, Gate};
 use crate::node::{Node, Proof, SignIn};
+use crate::signins::Made;
 
 /// The routes, merged into the API's.
 pub(super) fn routes() -> axum::Router<Shared> {
@@ -226,6 +226,19 @@ pub(super) fn unasked(e: &impl core::fmt::Display) -> ApiError {
     ApiError::Unavailable("the accounts could not be read; try again later".to_string())
 }
 
+/// The longest `User-Agent` read: what a device is called comes from its first words.
+const AGENT_MOST: usize = 512;
+
+/// The request's `User-Agent`, at most [`AGENT_MOST`] bytes of it; untrusted.
+pub(super) fn agent(headers: &HeaderMap) -> Option<String> {
+    let text = headers.get(header::USER_AGENT)?.to_str().ok()?;
+    let mut end = text.len().min(AGENT_MOST);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    Some(text[..end].to_owned())
+}
+
 /// The answer to a sign-in as `who`, by `proof`, lasting at most until `until` (seconds since the Unix epoch), with a
 /// mark of the device it came from; its token and the mark set as the browser's cookies too when `cookie`.
 fn signed_in(
@@ -234,24 +247,33 @@ fn signed_in(
     proof: &Proof,
     until: Option<i64>,
     cookie: bool,
+    asked: (Option<String>, Option<IpAddr>),
 ) -> Result<Response, ApiError> {
-    let most = until.map(|until| Duration::from_secs(u64::try_from(until - now()).unwrap_or(0)));
     let generation = node
         .access
         .generation_made(&who.name)
         .map_err(|e| unasked(&e))?;
-    let (token, lasts) = node.sign_in(&who.person, generation, proof, most)?;
+    let (agent, address) = asked;
+    node.sign_ins.answered(&who);
+    let (token, signed) = node.sign_ins.make(&Made {
+        who: &who,
+        proof,
+        certificate_until: until,
+        page: cookie,
+        agent: agent.as_deref(),
+        from: address.map(|address| address.to_string()),
+    })?;
     let device = node.gate().mark(&who.name, generation);
     let mut set = Vec::new();
     if cookie {
-        set.push(cookie::set(&token, lasts)?);
+        set.push(cookie::set(&token, signed.left)?);
         if let Some(device) = &device {
             set.push(cookie::set_device(device, DEVICE_LASTS)?);
         }
     }
     let mut response = answer(SignedIn {
         token,
-        seconds: lasts.as_secs(),
+        seconds: signed.left.as_secs(),
         rights: node.access.rights(&who),
         name: who.name,
         device,
@@ -278,6 +300,7 @@ async fn with_password(
         device,
     }) = body?;
     let mark = device.or_else(|| cookie::device(&headers).map(str::to_owned));
+    let asked = (agent(&headers), caller.address);
     let device = known(&node, mark, &name).await;
     let judge = {
         let (node, gate, name) = (node.clone(), gate.clone(), name.clone());
@@ -301,7 +324,7 @@ async fn with_password(
         judge,
     )
     .await?;
-    blocking(move || signed_in(&node, who, &Proof::Password, None, cookie)).await
+    blocking(move || signed_in(&node, who, &Proof::Password, None, cookie, asked)).await
 }
 
 async fn with_certificate(
@@ -317,6 +340,7 @@ async fn with_certificate(
     let presented = certificate_of(&caller)?.clone();
     let until = presented.leaf.not_after;
     let proof = Proof::Certificate(presented.fingerprint());
+    let asked = (agent(&headers), address);
     let judge = {
         let (node, gate) = (node.clone(), gate.clone());
         move || match node
@@ -332,18 +356,63 @@ async fn with_certificate(
         }
     };
     let who = tried(&gate, address, None, None, ApiError::Unpinned, judge).await?;
-    blocking(move || signed_in(&node, who, &proof, Some(until), cookie)).await
+    blocking(move || signed_in(&node, who, &proof, Some(until), cookie, asked)).await
 }
 
-/// Who a sign-in's token is, and the sign-in, asked of the accounts and the rules as they stand; one the rules no
-/// longer allow is revoked.
+/// Who a sign-in's token is, and the sign-in, asked of the accounts and the rules as they stand; one they no longer
+/// allow is ended. A use is noted off the request.
 pub(super) fn resumed(
     node: &Node,
     token: &str,
     caller: &Caller,
 ) -> Result<(Who, SignIn), ApiError> {
     let internal = |e: crate::access::AccessError| unasked(&e);
-    let signed = node.signed_in(token).ok_or(ApiError::Unauthorized)?;
+    let Some((standing, note)) = node.sign_ins.check(token)? else {
+        return legacy(node, token, caller);
+    };
+    let person = standing.person().to_owned();
+    let ended = || {
+        if let Err(e) = node.sign_ins.end_id(&person, standing.id()) {
+            eprintln!("areyto: a sign-in that no longer stands was not ended: {e}");
+        }
+        ApiError::Unauthorized
+    };
+    // Past its certificate's end.
+    let Some(signed) = node.sign_ins.sign_in(&standing, note.as_ref()) else {
+        return Err(ended());
+    };
+    // Removed or disabled, here or in the directory.
+    let Some(who) = node.sign_ins.who(&person)? else {
+        return Err(ended());
+    };
+    // A certificate accepted by its fingerprint's pin is asked again by it: the pin may be gone.
+    if let Proof::Certificate(fingerprint) = &signed.proof
+        && standing.marks().certificate_pinned == Some(true)
+        && !node
+            .access
+            .holds_certificate(&who.person, fingerprint)
+            .map_err(internal)?
+    {
+        return Err(ended());
+    }
+    if !node.gate().allows(
+        purposes::RESUME,
+        signed.proof.method(),
+        caller.address,
+        &who,
+    ) {
+        return Err(ended());
+    }
+    node.sign_ins
+        .used(&standing, caller.address.map(|address| address.to_string()));
+    Ok((who, signed))
+}
+
+/// [`resumed`] for a sign-in made before sessions ([`crate::node::Legacy`]): it stands until its own end, and is never
+/// listed. This goes when [`Node::legacy_sign_in`] does.
+fn legacy(node: &Node, token: &str, caller: &Caller) -> Result<(Who, SignIn), ApiError> {
+    let internal = |e: crate::access::AccessError| unasked(&e);
+    let signed = node.legacy_sign_in(token).ok_or(ApiError::Unauthorized)?;
     let who = node
         .access
         .by_person(&signed.person)
@@ -369,7 +438,19 @@ pub(super) fn resumed(
         node.revoke_ticket(token);
         return Err(ApiError::Unauthorized);
     }
-    Ok((who, signed))
+    let until = node
+        .now()
+        .saturating_add(i64::try_from(signed.left.as_secs()).unwrap_or(i64::MAX));
+    Ok((
+        who,
+        SignIn {
+            person: signed.person,
+            proof: signed.proof,
+            session: None,
+            left: signed.left,
+            until: Some(until),
+        },
+    ))
 }
 
 /// `POST /api/v1/sign-out`'s query.
@@ -378,10 +459,24 @@ struct Everywhere {
     /// End every sign-in of the account, wherever it was made, and forget the devices it was made from.
     #[serde(default)]
     everywhere: bool,
+    /// End every sign-in of the account but this one.
+    #[serde(default)]
+    others: bool,
+}
+
+/// Which sign-ins a sign-out ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ending {
+    /// The one the request came with.
+    This,
+    /// Every other one of the account.
+    Others,
+    /// Every one of the account, and the marks of its devices.
+    Everywhere,
 }
 
 async fn sign_out(State(node): State<Shared>, asked: Asked) -> Answer {
-    signed_out(node, asked, false).await
+    signed_out(node, asked, Ending::This).await
 }
 
 async fn signing_out(
@@ -389,32 +484,57 @@ async fn signing_out(
     asked: Asked,
     param: Result<Params<Everywhere>, QueryRejection>,
 ) -> Answer {
-    let Params(Everywhere { everywhere }) = param?;
-    signed_out(node, asked, everywhere).await
+    let Params(Everywhere { everywhere, others }) = param?;
+    let ending = match (everywhere, others) {
+        (true, true) => {
+            return Err(ApiError::BadRequest(
+                "`everywhere` and `others` cannot both be asked".to_string(),
+            ));
+        }
+        (true, false) => Ending::Everywhere,
+        (false, true) => Ending::Others,
+        (false, false) => Ending::This,
+    };
+    signed_out(node, asked, ending).await
 }
 
-/// Revokes the sign-in `asked` carries and, `everywhere`, raises its account's generation: every sign-in of it ends for
-/// every process on the catalog, and every device's mark is nobody's. A key is no sign-in; everywhere, it ends its
-/// account's sign-ins and stays.
-async fn signed_out(node: Shared, asked: Asked, everywhere: bool) -> Answer {
+/// Ends the sign-in `asked` carries, every other one of its account, or, everywhere, every one, raising its account's
+/// generation so every device's mark is nobody's. A key is no sign-in: it may end its account's, and stays.
+async fn signed_out(node: Shared, asked: Asked, ending: Ending) -> Answer {
     blocking(move || {
-        let person = person_of(&node, &asked)?;
-        let signed = node.signed_in(&asked.token).is_some();
-        if !signed && !everywhere {
+        let (person, signed) = identified(&node, &asked)?;
+        if signed.is_none() && ending == Ending::This {
             return Err(ApiError::BadRequest(
                 "a key is not a sign-in: rotate or remove it instead".to_string(),
             ));
         }
-        if everywhere {
-            node.access
-                .end_sign_ins(&person.who.name)
-                .map_err(|e| ApiError::Internal(e.to_string()))?;
+        let session = signed.as_ref().and_then(|signed| signed.session.clone());
+        match ending {
+            Ending::Everywhere => {
+                node.access
+                    .end_sign_ins(&person.who.name)
+                    .map_err(|e| ApiError::Internal(e.to_string()))?;
+                node.sign_ins.end_all(&person.who.person, None)?;
+            }
+            Ending::Others => {
+                node.sign_ins
+                    .end_all(&person.who.person, session.as_deref())?;
+            }
+            Ending::This => {}
         }
-        if signed {
-            node.revoke_ticket(&asked.token);
+        if ending != Ending::Others {
+            match &signed {
+                Some(SignIn {
+                    session: Some(_), ..
+                }) => {
+                    node.sign_ins.end(&asked.token)?;
+                }
+                Some(SignIn { session: None, .. }) => node.revoke_ticket(&asked.token),
+                None => {}
+            }
         }
         let mut response = StatusCode::NO_CONTENT.into_response();
-        if asked.cookie {
+        if asked.cookie && ending != Ending::Others {
             let gone = cookie::set("", Duration::ZERO)?;
             response.headers_mut().insert(header::SET_COOKIE, gone);
         }

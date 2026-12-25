@@ -1,7 +1,8 @@
 //! The areyto server: the one place clients, sources and play targets meet.
 //!
 //! [`config`] reads the launch configuration, `areyto.cfg`; [`plugins`] maps provider libraries;
-//! [`access`] says who a key or a password is and what rights they hold; [`node`] is a running node,
+//! [`access`] says who a key or a password is and what rights they hold, [`signins`] keeps their sign-ins; [`node`] is a
+//! running node,
 //! [`api`] its HTTP API, [`tls`] its listener's certificate, [`caller`] who a request comes from and [`gate`] how
 //! they may sign in, [`negotiate`] the formats it speaks and [`health`] the routes a supervisor asks; [`records`]
 //! names providers' own tables as a person does; [`roles`]
@@ -28,6 +29,7 @@ pub mod node;
 pub mod plugins;
 pub mod records;
 pub mod roles;
+pub mod signins;
 pub mod tickets;
 pub mod tls;
 pub mod worker;

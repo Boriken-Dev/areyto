@@ -1,9 +1,11 @@
 //! Streams: ranges answer 206 with exactly those bytes; a ticket is needed, for that item and
 //! before it expires; a part streams as its slice.
 
+extern crate alloc;
+
 mod support;
 
-use core::time::Duration;
+use alloc::sync::Arc;
 
 use support::Lab;
 
@@ -76,9 +78,10 @@ fn no_ticket_an_expired_one_or_one_for_another_item_answers_401() {
         for_b["ticket"].as_str().expect("a ticket")
     );
     assert_eq!(lab.get_as(&other, None, &[]).status, 401);
-    lab.node.tickets.set_lasts(Duration::from_millis(50));
+    // A ticket lasts its item's running time twice over and an hour more: a day on, it has ended.
     let short = ticket(&lab, &ids[0]);
-    std::thread::sleep(Duration::from_millis(120));
+    let later = lab.node.now() + 86_400;
+    lab.node.set_clock(Arc::new(move || later));
     let expired = path_of(&lab, short["url"].as_str().expect("a URL"));
     assert_eq!(lab.get_as(&expired, None, &[]).status, 401);
     let forged = format!("{}?ticket={}", stream(&ids[0]), "0".repeat(64));

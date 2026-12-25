@@ -1,7 +1,7 @@
 //! A directory for the tests: coqui-access's stand-in on a loopback socket, holding the search account and the people
 //! given. No test asks a real directory.
 
-use coqui_access_ldap::test_support::{Entry as Held, LdapStandIn};
+use coqui_access_ldap::test_support::{Behaviour, Entry as Held, LdapStandIn};
 use core::sync::atomic::{AtomicUsize, Ordering};
 
 /// What every distinguished name ends in.
@@ -22,11 +22,25 @@ pub fn settings(url: &str) -> areyto_api::guatiao::Map {
 
 /// The directory at `url` as [`settings`] name it, its search password read from a file only its owner opens.
 pub fn accounts(url: &str) -> coqui_access_ldap::LdapAccounts {
+    accounts_with(url, settings(url))
+}
+
+/// The same, keeping no lookup: each is asked of the directory.
+pub fn accounts_uncached(url: &str) -> coqui_access_ldap::LdapAccounts {
+    let mut settings = settings(url);
+    settings.set("cache", false);
+    accounts_with(url, settings)
+}
+
+fn accounts_with(
+    _url: &str,
+    settings: areyto_api::guatiao::Map,
+) -> coqui_access_ldap::LdapAccounts {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let folder = super::Folder::new(&format!("ldap-{}", NEXT.fetch_add(1, Ordering::Relaxed)));
     let secret = folder.file("search.password", SEARCH.1.as_bytes());
     super::mode(&secret, 0o600);
-    areyto_server::directory::open(&settings(url), |file| folder.0.join(file)).expect("a directory")
+    areyto_server::directory::open(&settings, |file| folder.0.join(file)).expect("a directory")
 }
 
 /// Someone in the directory.
@@ -90,6 +104,36 @@ impl Directory {
 
     pub fn set_people(&self, people: &[Entry]) {
         self.0.set_people(held(people));
+    }
+
+    /// `people`, those named in `disabled` disabled as a domain's directory marks them (`userAccountControl`).
+    pub fn set_people_disabled(&self, people: &[Entry], disabled: &[&str]) {
+        let mut entries = held(people);
+        for entry in &mut entries {
+            if disabled
+                .iter()
+                .any(|name| entry.dn == format!("cn={name},{BASE}"))
+            {
+                entry
+                    .attributes
+                    .push(("userAccountControl".to_owned(), vec!["514".to_owned()]));
+            }
+        }
+        self.0.set_people(entries);
+    }
+
+    /// Answers nothing from now on, or answers again.
+    pub fn silent(&self, silent: bool) {
+        self.0.set_behaviour(if silent {
+            Behaviour::Silent
+        } else {
+            Behaviour::Answers {
+                delay: core::time::Duration::ZERO,
+            }
+        });
+        if silent {
+            self.0.drop_connections();
+        }
     }
 
     /// How many binds were made as `dn`: what a real directory counts toward a lockout.

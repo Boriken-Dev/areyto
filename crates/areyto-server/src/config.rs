@@ -63,8 +63,12 @@ pub struct Access {
     /// The catalog-wide grants (`[[access.grants]]`, each `subject` and `rights`). When given, they are the grants
     /// and nothing changes them but this file; absent, the grants are the catalog's.
     pub grants: Option<Vec<Grant>>,
-    /// How long a sign-in lasts, in seconds; twelve hours when absent.
+    /// The longest a sign-in lasts from when it is made, in seconds. Absent with `sign_in_idle_s` absent too: twelve
+    /// hours; absent with it given: no fixed end.
     pub sign_in_s: Option<u64>,
+    /// A sign-in ends when it is not used for so long, in seconds; each use moves its end. With `sign_in_s`, whichever
+    /// comes first. Absent: no end for want of use.
+    pub sign_in_idle_s: Option<u64>,
     /// The addresses and networks of the proxies whose headers are believed; none when absent.
     pub trusted_proxies: Vec<String>,
     /// The header those proxies report the client's address in; `x-forwarded-for` when absent.
@@ -87,10 +91,13 @@ pub struct Access {
 }
 
 impl Access {
-    /// How long a sign-in lasts: `sign_in_s`, else [`crate::node::SIGN_IN_LASTS`].
-    pub fn sign_in_lasts(&self) -> Duration {
-        self.sign_in_s
-            .map_or(crate::node::SIGN_IN_LASTS, Duration::from_secs)
+    /// How long a sign-in lasts: `sign_in_s` and `sign_in_idle_s`; neither given is [`crate::node::SIGN_IN_LASTS`]
+    /// from when it is made.
+    pub fn sign_in_lasting(&self) -> crate::signins::Lasting {
+        crate::signins::Lasting {
+            most: self.sign_in_s.map(Duration::from_secs),
+            idle: self.sign_in_idle_s.map(Duration::from_secs),
+        }
     }
 }
 
@@ -539,6 +546,9 @@ impl Config {
         crate::roles::check(&self.server.roles)?;
         if self.access.sign_in_s == Some(0) {
             return Err("`[access] sign_in_s` is at least 1".to_string());
+        }
+        if self.access.sign_in_idle_s == Some(0) {
+            return Err("`[access] sign_in_idle_s` is at least 1".to_string());
         }
         crate::gate::Gate::new(&self.access).map_err(|why| format!("`[access]` {why}"))?;
         match &self.access.grants {

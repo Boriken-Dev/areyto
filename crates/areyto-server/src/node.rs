@@ -1,5 +1,5 @@
 //! One running node: its catalog, its plugins, the providers built from them and the settings
-//! records, its people, its stream tickets and its events.
+//! records, its people and their sign-ins, its stream tickets and its events.
 //!
 //! The core is synchronous and its store serves one caller at a time; the API calls into a
 //! [`Node`] from blocking threads.
@@ -29,6 +29,8 @@ use crate::error::ApiError;
 use crate::events::Feed;
 use crate::gate::Gate;
 use crate::plugins::{Assembled, PluginHost};
+use crate::signins::{Clock, SignIns};
+pub use crate::signins::{Proof, SIGN_IN_LASTS, SignIn};
 use crate::tickets::{SIGN_IN_CERTIFICATE, SIGN_IN_PASSWORD, Ticket, Tickets};
 
 extern crate alloc;
@@ -245,9 +247,6 @@ type Settings = (Vec<(String, Value)>, Vec<(String, Value)>);
 /// The finished tasks a node remembers, beside those running.
 pub const TASKS_KEPT: usize = 256;
 
-/// How long a sign-in lasts unless `[access] sign_in_s` says otherwise: twelve hours.
-pub const SIGN_IN_LASTS: Duration = Duration::from_secs(12 * 60 * 60);
-
 /// `url`'s scheme, host and port, lowercase, the scheme's own port left out.
 fn origin_of(url: &str) -> Option<String> {
     let url: axum::http::Uri = url.parse().ok()?;
@@ -259,28 +258,12 @@ fn origin_of(url: &str) -> Option<String> {
     Some(format!("{scheme}://{host}{port}").to_ascii_lowercase())
 }
 
-/// What a sign-in was made with.
+/// A sign-in made before sign-ins were sessions: a ticket signed for the account, at its generation, by its proof.
+///
+/// Such a ticket was issued for `[access] sign_in_s` (twelve hours unless set) and is never issued again: once that
+/// long has passed since every process on a catalog runs a build with sessions, none stands, and this can go.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Proof {
-    /// The account's password.
-    Password,
-    /// The client certificate with this fingerprint, pinned to the account.
-    Certificate(String),
-}
-
-impl Proof {
-    /// The method's word in the sign-in rules.
-    pub fn method(&self) -> &'static str {
-        match self {
-            Proof::Password => coqui_access::methods::PASSWORD,
-            Proof::Certificate(_) => coqui_access::methods::CERTIFICATE,
-        }
-    }
-}
-
-/// A sign-in, as its token says.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SignIn {
+pub struct Legacy {
     /// The account's id.
     pub person: String,
     /// What it was made with.
@@ -288,8 +271,28 @@ pub struct SignIn {
     /// The account's sign-in generation it was made at ([`Access::generation`](crate::access::Access::generation)):
     /// once that rises, it is nobody's.
     pub generation: u64,
-    /// How long it has left, as its token says.
+    /// How long it has left, as its ticket says.
     pub left: Duration,
+}
+
+/// How long a stream ticket lasts: the item's running time twice over and `base` more (the node's ticket length,
+/// [`crate::tickets::LASTS`], an hour, unless set; `base` alone for an item with no running time), so one play fits,
+/// pauses included; never past the latest its sign-in can last.
+pub fn ticket_lasts(
+    base: Duration,
+    running: Option<Duration>,
+    sign_in: Option<&SignIn>,
+    now: i64,
+) -> Duration {
+    let lasts = running.map_or(base, |running| {
+        running.saturating_mul(2).saturating_add(base)
+    });
+    match sign_in.and_then(|sign_in| sign_in.until) {
+        Some(until) => lasts.min(Duration::from_secs(
+            u64::try_from(until.saturating_sub(now)).unwrap_or(0),
+        )),
+        None => lasts,
+    }
 }
 
 /// What the throttle's key is derived for ([`Tickets::derived`]).
@@ -305,7 +308,9 @@ pub struct Node {
     built: RwLock<Arc<Built>>,
     built_from: Mutex<Option<Settings>>,
     /// Who may do what.
-    pub access: Access,
+    pub access: Arc<Access>,
+    /// The sign-ins, sessions in the catalog.
+    pub sign_ins: SignIns,
     /// Stream tickets.
     pub tickets: Tickets,
     events: broadcast::Sender<Arc<Event>>,
@@ -322,7 +327,6 @@ pub struct Node {
     leader: Mutex<Option<std::time::Instant>>,
     roles: Mutex<Vec<String>>,
     feed: OnceLock<Feed>,
-    sign_in_lasts: Mutex<Duration>,
     gate: RwLock<Arc<Gate>>,
     artwork: OnceLock<PathBuf>,
     drawing: Drawing,
@@ -341,7 +345,9 @@ impl Node {
     /// A node over `store`, `host`'s plugins and `access`; providers are built at once.
     pub fn new(store: DbStore, host: PluginHost, access: Access) -> Node {
         let (events, _) = broadcast::channel(EVENTS_HELD);
+        let access = Arc::new(access);
         let node = Node {
+            sign_ins: SignIns::new(Arc::clone(&access)),
             store: Mutex::new(store),
             host,
             built: RwLock::new(Arc::new(Built::default())),
@@ -369,7 +375,6 @@ impl Node {
             leader: Mutex::new(None),
             roles: Mutex::new(crate::roles::ALL.iter().map(ToString::to_string).collect()),
             feed: OnceLock::new(),
-            sign_in_lasts: Mutex::new(SIGN_IN_LASTS),
             gate: RwLock::new(Arc::new(Gate::default())),
             artwork: OnceLock::new(),
         };
@@ -681,25 +686,61 @@ impl Node {
         crate::roles::has(&self.roles(), crate::roles::WORKER)
     }
 
-    /// A ticket for `person` to read `item` and how long it lasts, signed with the catalog's key.
+    /// A ticket for `person` to read `item`, which runs `running` when it has a running time, and how long it lasts
+    /// ([`ticket_lasts`]), signed with the catalog's key. One issued under a sign-in names its session and ends with it.
     ///
     /// # Errors
     ///
     /// [`ApiError::Internal`] when the key cannot be read or made, or no random bytes come.
-    pub fn issue_ticket(&self, item: &str, person: &str) -> Result<(String, Duration), ApiError> {
+    pub fn issue_ticket(
+        &self,
+        item: &str,
+        person: &str,
+        sign_in: Option<&SignIn>,
+        running: Option<Duration>,
+    ) -> Result<(String, Duration), ApiError> {
+        let lasts = ticket_lasts(self.tickets.lasts(), running, sign_in, self.now());
+        let session = sign_in.and_then(|sign_in| sign_in.session.as_deref());
         self.tickets
-            .issue(&mut *self.store(), item, person)
+            .issue_lasting(&mut *self.store(), item, person, session, lasts)
             .map_err(ApiError::Internal)
     }
 
-    /// The ticket's grant when it reads `item`, unexpired and unrevoked ([`Tickets::check`]).
-    pub fn check_ticket(&self, ticket: &str, item: &str) -> Option<Ticket> {
-        self.tickets.check(&*self.store(), ticket, item)
+    /// The ticket's grant when it reads `item`, unexpired and unrevoked ([`Tickets::check`]), and its session, when it
+    /// names one, still stands: a read under it counts as the session's use.
+    ///
+    /// # Errors
+    ///
+    /// [`ApiError::Unavailable`] when its session cannot be read.
+    pub fn check_ticket(&self, ticket: &str, item: &str) -> Result<Option<Ticket>, ApiError> {
+        let Some(ticket) = self.tickets.check(&*self.store(), ticket, item) else {
+            return Ok(None);
+        };
+        let Some(session) = &ticket.session else {
+            return Ok(Some(ticket));
+        };
+        // The ticket was signed by the node for this session: its id is the node's word, not the request's.
+        let Some((standing, note)) = self.sign_ins.standing(session)? else {
+            return Ok(None);
+        };
+        if standing.person() != ticket.person
+            || self.sign_ins.sign_in(&standing, note.as_ref()).is_none()
+        {
+            return Ok(None);
+        }
+        self.sign_ins.used(&standing, None);
+        Ok(Some(ticket))
     }
 
-    /// How long sign-ins made from now on last ([`SIGN_IN_LASTS`] unless set).
-    pub fn set_sign_in_lasts(&self, lasts: Duration) {
-        *unpoisoned(self.sign_in_lasts.lock()) = lasts;
+    /// Now, by the clock sign-ins and tickets are judged by.
+    pub fn now(&self) -> i64 {
+        (self.sign_ins.clock())()
+    }
+
+    /// Judges sign-ins and tickets by `clock` from now on: a test's, which it moves itself.
+    pub fn set_clock(&self, clock: Clock) {
+        self.tickets.set_clock(Arc::clone(&clock));
+        self.sign_ins.set_clock(clock);
     }
 
     /// Who requests come from and how they may sign in ([`Gate::default`] unless set).
@@ -726,36 +767,9 @@ impl Node {
         Ok(())
     }
 
-    /// A sign-in for `person` (an account's id) at the account's `generation` by `proof`: a ticket a request carries
-    /// as its bearer token, and how long it lasts, at most `most`.
-    ///
-    /// # Errors
-    ///
-    /// [`ApiError::Internal`] when the key cannot be read or made, or no random bytes come.
-    pub fn sign_in(
-        &self,
-        person: &str,
-        generation: u64,
-        proof: &Proof,
-        most: Option<Duration>,
-    ) -> Result<(String, Duration), ApiError> {
-        let lasts = *unpoisoned(self.sign_in_lasts.lock());
-        let lasts = most.map_or(lasts, |most| most.min(lasts));
-        let (signed_for, person) = match proof {
-            Proof::Password => (SIGN_IN_PASSWORD, format!("{generation} {person}")),
-            Proof::Certificate(fingerprint) => (
-                SIGN_IN_CERTIFICATE,
-                format!("{generation} {fingerprint} {person}"),
-            ),
-        };
-        self.tickets
-            .issue_lasting(&mut *self.store(), signed_for, &person, lasts)
-            .map_err(ApiError::Internal)
-    }
-
-    /// The sign-in `token` is, when it is one, unexpired and not signed out. Whether its account, its certificate and
-    /// the rules still stand is the caller's to ask.
-    pub fn signed_in(&self, token: &str) -> Option<SignIn> {
+    /// The sign-in made before sessions that `token` is, when it is one, unexpired and not signed out ([`Legacy`]).
+    /// Whether its account, its certificate and the rules still stand is the caller's to ask.
+    pub fn legacy_sign_in(&self, token: &str) -> Option<Legacy> {
         let store = self.store();
         // What a ticket signs in place of a person: the generation, the fingerprint for a certificate, then the id.
         let generation = |signed: &str| -> Option<(u64, String)> {
@@ -764,21 +778,21 @@ impl Node {
         };
         if let Some(ticket) = self.tickets.check(&*store, token, SIGN_IN_PASSWORD) {
             let (generation, person) = generation(&ticket.person)?;
-            return Some(SignIn {
+            return Some(Legacy {
                 person,
                 proof: Proof::Password,
                 generation,
-                left: Tickets::left(&ticket),
+                left: self.tickets.left(&ticket),
             });
         }
         let ticket = self.tickets.check(&*store, token, SIGN_IN_CERTIFICATE)?;
         let (generation, rest) = generation(&ticket.person)?;
         let (fingerprint, person) = rest.split_once(' ')?;
-        Some(SignIn {
+        Some(Legacy {
             person: person.to_owned(),
             proof: Proof::Certificate(fingerprint.to_owned()),
             generation,
-            left: Tickets::left(&ticket),
+            left: self.tickets.left(&ticket),
         })
     }
 

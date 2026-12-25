@@ -56,7 +56,12 @@ async fn playback(
             .map(|t| t.info.unit_formats.clone())
             .unwrap_or_default();
         let plan = playback::plan(&item, &ask, &unit_formats)?;
-        let (ticket, _) = node.issue_ticket(&id, &person.who.person)?;
+        let (ticket, _) = node.issue_ticket(
+            &id,
+            &person.who.person,
+            person.sign_in.as_ref(),
+            super::running(&item),
+        )?;
         let base = node.public_base().to_string();
         let choices = plan
             .choices

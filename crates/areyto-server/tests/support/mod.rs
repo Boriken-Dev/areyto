@@ -301,6 +301,27 @@ pub struct Lab {
     catalog: Option<Folder>,
 }
 
+/// A second of 8-bit mono PCM silence, which the audio type reads.
+pub fn wav_second() -> Vec<u8> {
+    let data = [128u8; 8000];
+    let mut out = Vec::new();
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&(36 + data.len() as u32).to_le_bytes());
+    out.extend_from_slice(b"WAVEfmt ");
+    out.extend_from_slice(&16u32.to_le_bytes());
+    for field in [1u16, 1] {
+        out.extend_from_slice(&field.to_le_bytes());
+    }
+    out.extend_from_slice(&8000u32.to_le_bytes());
+    out.extend_from_slice(&8000u32.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&8u16.to_le_bytes());
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    out.extend_from_slice(&data);
+    out
+}
+
 /// A response: status and body.
 #[derive(Debug)]
 pub struct Answer {
@@ -368,7 +389,14 @@ impl Lab {
         let state = Folder::new(&format!("{name}-state"));
         let mut host = PluginHost::scan(core::slice::from_ref(&plugins.0));
         link(&mut host);
-        let admin = access.add_key("admin", &["admin"]).expect("an admin key");
+        // A second node over the same people holds the first one's admin, its key given anew.
+        let admin = match access.add_key("admin", &["admin"]) {
+            Ok(key) => key,
+            Err(_) => access
+                .rotate_key("admin")
+                .expect("an admin key")
+                .expect("the admin"),
+        };
         let node = Node::new(store, host, access);
         node.set_artwork_dir(&state.0.join("artwork"));
         let node = Arc::new(node);

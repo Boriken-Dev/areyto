@@ -239,7 +239,8 @@ fn serve(loaded: &Loaded) -> Result<(), String> {
     if let Some(url) = &loaded.config.server.public_url {
         node.set_public_url(url);
     }
-    node.set_sign_in_lasts(loaded.config.access.sign_in_lasts());
+    node.sign_ins
+        .set_lasting(loaded.config.access.sign_in_lasting());
     node.set_gate(Gate::new(&loaded.config.access)?)?;
     node.set_scan_store(opener.open()?);
     node.set_artwork_dir(&state.join("artwork"));

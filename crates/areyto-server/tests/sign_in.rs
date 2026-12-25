@@ -130,7 +130,7 @@ fn a_stream_ticket_is_no_sign_in_and_an_altered_token_opens_nothing() {
         .expect("ana");
     let (ticket, _) = lab
         .node
-        .issue_ticket("lab:lab:one", &who.person)
+        .issue_ticket("lab:lab:one", &who.person, None, None)
         .expect("a ticket");
     assert_eq!(
         lab.get_as("/api/v1/libraries", Some(&ticket), &[]).status,
@@ -154,7 +154,11 @@ fn a_stream_ticket_is_no_sign_in_and_an_altered_token_opens_nothing() {
 fn a_sign_in_lasts_as_long_as_the_node_says() {
     let lab = lab("sign-in-lasts");
     lab.node
-        .set_sign_in_lasts(core::time::Duration::from_secs(90));
+        .sign_ins
+        .set_lasting(areyto_server::signins::Lasting {
+            most: Some(core::time::Duration::from_secs(90)),
+            idle: None,
+        });
     let body = sign_in(&lab, "ana", "a long secret phrase").json();
     assert_eq!(body["seconds"], 90, "{body}");
 }

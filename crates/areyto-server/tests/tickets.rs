@@ -30,7 +30,9 @@ fn two_nodes(folder: &support::Folder) -> (Node, Node) {
 fn a_ticket_one_node_issues_opens_its_item_on_another() {
     let folder = support::Folder::new("tickets-shared");
     let (a, b) = two_nodes(&folder);
-    let (ticket, lasts) = a.issue_ticket("lab:lab:one.pcap", "ana").expect("a ticket");
+    let (ticket, lasts) = a
+        .issue_ticket("lab:lab:one.pcap", "ana", None, None)
+        .expect("a ticket");
     assert_eq!(lasts, tickets::LASTS);
     assert!(
         ticket
@@ -40,11 +42,14 @@ fn a_ticket_one_node_issues_opens_its_item_on_another() {
     );
     let grant = b
         .check_ticket(&ticket, "lab:lab:one.pcap")
+        .expect("read")
         .expect("accepted");
     assert_eq!(grant.item, "lab:lab:one.pcap");
     assert_eq!(grant.person, "ana");
     assert!(
-        b.check_ticket(&ticket, "lab:lab:two.pcap").is_none(),
+        b.check_ticket(&ticket, "lab:lab:two.pcap")
+            .expect("read")
+            .is_none(),
         "another item"
     );
     let key = b
@@ -52,8 +57,14 @@ fn a_ticket_one_node_issues_opens_its_item_on_another() {
         .setting(tickets::SECRET, tickets::KEY)
         .expect("read")
         .expect("one key, made by the first ticket");
-    let (again, _) = b.issue_ticket("lab:lab:one.pcap", "ana").expect("a ticket");
-    assert!(a.check_ticket(&again, "lab:lab:one.pcap").is_some());
+    let (again, _) = b
+        .issue_ticket("lab:lab:one.pcap", "ana", None, None)
+        .expect("a ticket");
+    assert!(
+        a.check_ticket(&again, "lab:lab:one.pcap")
+            .expect("read")
+            .is_some()
+    );
     assert_eq!(
         a.store()
             .setting(tickets::SECRET, tickets::KEY)
@@ -67,19 +78,37 @@ fn a_ticket_one_node_issues_opens_its_item_on_another() {
 fn a_tampered_ticket_is_refused() {
     let folder = support::Folder::new("tickets-tampered");
     let (a, b) = two_nodes(&folder);
-    let (ticket, _) = a.issue_ticket("lab:lab:one.pcap", "ana").expect("a ticket");
+    let (ticket, _) = a
+        .issue_ticket("lab:lab:one.pcap", "ana", None, None)
+        .expect("a ticket");
     let mut wire = URL_SAFE_NO_PAD.decode(&ticket).expect("base64url");
     // The person's id, right after the version, the expiry and the name.
     wire[1 + 8 + 16] ^= 1;
     let tampered = URL_SAFE_NO_PAD.encode(&wire);
-    assert!(b.check_ticket(&tampered, "lab:lab:one.pcap").is_none());
+    assert!(
+        b.check_ticket(&tampered, "lab:lab:one.pcap")
+            .expect("read")
+            .is_none()
+    );
     let mut wire = URL_SAFE_NO_PAD.decode(&ticket).expect("base64url");
     // A later expiry.
     wire[1] = wire[1].wrapping_add(1);
     let extended = URL_SAFE_NO_PAD.encode(&wire);
-    assert!(b.check_ticket(&extended, "lab:lab:one.pcap").is_none());
-    assert!(b.check_ticket("not-a-ticket", "lab:lab:one.pcap").is_none());
-    assert!(b.check_ticket("", "lab:lab:one.pcap").is_none());
+    assert!(
+        b.check_ticket(&extended, "lab:lab:one.pcap")
+            .expect("read")
+            .is_none()
+    );
+    assert!(
+        b.check_ticket("not-a-ticket", "lab:lab:one.pcap")
+            .expect("read")
+            .is_none()
+    );
+    assert!(
+        b.check_ticket("", "lab:lab:one.pcap")
+            .expect("read")
+            .is_none()
+    );
 }
 
 #[test]
@@ -87,24 +116,52 @@ fn an_expired_ticket_is_refused() {
     let folder = support::Folder::new("tickets-expired");
     let (a, b) = two_nodes(&folder);
     a.tickets.set_lasts(Duration::from_millis(50));
-    let (ticket, _) = a.issue_ticket("lab:lab:one.pcap", "ana").expect("a ticket");
-    assert!(b.check_ticket(&ticket, "lab:lab:one.pcap").is_some());
+    let (ticket, _) = a
+        .issue_ticket("lab:lab:one.pcap", "ana", None, None)
+        .expect("a ticket");
+    assert!(
+        b.check_ticket(&ticket, "lab:lab:one.pcap")
+            .expect("read")
+            .is_some()
+    );
     std::thread::sleep(Duration::from_millis(80));
-    assert!(b.check_ticket(&ticket, "lab:lab:one.pcap").is_none());
+    assert!(
+        b.check_ticket(&ticket, "lab:lab:one.pcap")
+            .expect("read")
+            .is_none()
+    );
 }
 
 #[test]
 fn a_ticket_one_node_revokes_is_refused_by_the_other() {
     let folder = support::Folder::new("tickets-revoked");
     let (a, b) = two_nodes(&folder);
-    let (kept, _) = a.issue_ticket("lab:lab:one.pcap", "ana").expect("a ticket");
-    let (revoked, _) = a.issue_ticket("lab:lab:one.pcap", "ana").expect("a ticket");
-    assert!(b.check_ticket(&revoked, "lab:lab:one.pcap").is_some());
-    a.revoke_ticket(&revoked);
-    assert!(b.check_ticket(&revoked, "lab:lab:one.pcap").is_none());
-    assert!(a.check_ticket(&revoked, "lab:lab:one.pcap").is_none());
+    let (kept, _) = a
+        .issue_ticket("lab:lab:one.pcap", "ana", None, None)
+        .expect("a ticket");
+    let (revoked, _) = a
+        .issue_ticket("lab:lab:one.pcap", "ana", None, None)
+        .expect("a ticket");
     assert!(
-        b.check_ticket(&kept, "lab:lab:one.pcap").is_some(),
+        b.check_ticket(&revoked, "lab:lab:one.pcap")
+            .expect("read")
+            .is_some()
+    );
+    a.revoke_ticket(&revoked);
+    assert!(
+        b.check_ticket(&revoked, "lab:lab:one.pcap")
+            .expect("read")
+            .is_none()
+    );
+    assert!(
+        a.check_ticket(&revoked, "lab:lab:one.pcap")
+            .expect("read")
+            .is_none()
+    );
+    assert!(
+        b.check_ticket(&kept, "lab:lab:one.pcap")
+            .expect("read")
+            .is_some(),
         "only that one"
     );
 }
@@ -114,12 +171,16 @@ fn revocations_of_expired_tickets_are_forgotten() {
     let folder = support::Folder::new("tickets-pruned");
     let (a, _) = two_nodes(&folder);
     a.tickets.set_lasts(Duration::from_millis(50));
-    let (short, _) = a.issue_ticket("lab:lab:one.pcap", "ana").expect("a ticket");
+    let (short, _) = a
+        .issue_ticket("lab:lab:one.pcap", "ana", None, None)
+        .expect("a ticket");
     a.revoke_ticket(&short);
     assert_eq!(a.store().settings(tickets::REVOKED).expect("read").len(), 1);
     std::thread::sleep(Duration::from_millis(80));
     a.tickets.set_lasts(tickets::LASTS);
-    let (long, _) = a.issue_ticket("lab:lab:one.pcap", "ana").expect("a ticket");
+    let (long, _) = a
+        .issue_ticket("lab:lab:one.pcap", "ana", None, None)
+        .expect("a ticket");
     a.revoke_ticket(&long);
     assert_eq!(
         a.store().settings(tickets::REVOKED).expect("read").len(),

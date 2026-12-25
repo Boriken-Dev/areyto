@@ -126,6 +126,11 @@ pub mod kinds {
     /// The sign-in tries counted for every process sharing the catalog (`coqui_access_kit::throttle::Tries`), where
     /// its database lets several share it ([`Access::tries`](super::Access::tries)).
     pub const TRIES: &str = "throttle";
+    /// Sign-ins (`coqui_access_kit::session::SessionRecord`), by session id, each its account's
+    /// ([`crate::signins`]).
+    pub const SIGN_IN: &str = "sign_in";
+    /// What areyto keeps beside each sign-in ([`Note`](crate::signins::Note)), by session id.
+    pub const SIGN_IN_NOTE: &str = "sign_in_note";
 }
 
 /// Who signed in, as the account provider knows them.
@@ -485,6 +490,26 @@ impl Access {
         }
     }
 
+    /// The tables of the catalog's sign-ins and of what is kept beside them ([`crate::signins::SignIns`]).
+    pub fn sign_in_tables(
+        &self,
+    ) -> (
+        DbTable<coqui_access_kit::session::SessionRecord>,
+        DbTable<crate::signins::Note>,
+    ) {
+        let tables = self.people.tables();
+        (
+            tables.table(kinds::SIGN_IN),
+            tables.table(kinds::SIGN_IN_NOTE),
+        )
+    }
+
+    /// Whether `person`, an account's id, is the directory's: a directory's id is a distinguished name, which no id
+    /// made here is.
+    pub fn of_directory(person: &str) -> bool {
+        person.contains('=')
+    }
+
     /// The table sign-in tries are counted on by every process sharing the catalog; `None` where its database lets
     /// one process alone open it, which then counts them itself.
     pub fn tries(&self) -> Option<Arc<dyn Table<coqui_access_kit::throttle::Tries>>> {
@@ -664,8 +689,7 @@ impl Access {
     ///
     /// When the accounts cannot be read: "could not find out", never a refusal.
     pub fn by_person(&self, person: &str) -> Result<Option<Who>, AccessError> {
-        // A directory's id is a distinguished name, which no id made here is.
-        if !person.contains('=') {
+        if !Access::of_directory(person) {
             return Ok(match self.own("id", person)? {
                 Found::Account(who) => Some(who),
                 // It may be the one that cannot be read: refused, until it can be.

@@ -305,13 +305,15 @@ fn valued<T: ToValue + ?Sized>(model: &T) -> Result<Value, ApiError> {
         .map_err(|e| ApiError::Internal(e.to_string()))
 }
 
-/// The person a request's key names, with their rights.
+/// The person a request's key or sign-in names, with their rights.
 #[derive(Debug, Clone)]
 pub struct Person {
     /// Who they are.
     pub who: Who,
     /// Every right they hold.
     pub rights: Vec<String>,
+    /// The sign-in the request came with; `None` for a key.
+    pub sign_in: Option<crate::node::SignIn>,
 }
 
 impl Person {
@@ -350,13 +352,15 @@ fn bearer(headers: &HeaderMap) -> Option<&str> {
         .map(str::trim)
 }
 
-/// What a request says of who sent it: the token it carries, as its bearer or in the cookie, and where it came from.
+/// What a request says of who sent it: the token it carries, as its bearer or in the cookie, where it came from and
+/// what it says it is (`User-Agent`, untrusted).
 #[derive(Clone)]
 struct Asked {
     token: String,
     /// Whether the token is the cookie's, read only when no `Authorization` came.
     cookie: bool,
     caller: Caller,
+    agent: Option<String>,
 }
 
 impl FromRequestParts<Shared> for Asked {
@@ -376,6 +380,7 @@ impl FromRequestParts<Shared> for Asked {
             token,
             cookie,
             caller,
+            agent: sign_in::agent(&parts.headers),
         })
     }
 }
@@ -407,7 +412,12 @@ fn identified(
         }
     };
     let rights = node.access.rights(&who);
-    Ok((Person { who, rights }, signed))
+    let person = Person {
+        who,
+        rights,
+        sign_in: signed.clone(),
+    };
+    Ok((person, signed))
 }
 
 impl FromRequestParts<Shared> for Person {
@@ -987,6 +997,15 @@ async fn items(
     .await
 }
 
+/// How long `item` runs, when it says.
+fn running(item: &Item) -> Option<Duration> {
+    item.shape
+        .stream
+        .as_ref()
+        .and_then(|stream| stream.duration_ms)
+        .map(Duration::from_millis)
+}
+
 fn known(node: &Node, id: &str) -> Result<Item, ApiError> {
     node.store()
         .item(id)?
@@ -1165,8 +1184,13 @@ async fn ticket(State(node): State<Shared>, person: Person, Path(id): Path<Strin
     person.needs(rights::STREAM)?;
     let id = item_id(&id)?;
     blocking(move || {
-        known(&node, &id)?;
-        let (ticket, lasts) = node.issue_ticket(&id, &person.who.person)?;
+        let item = known(&node, &id)?;
+        let (ticket, lasts) = node.issue_ticket(
+            &id,
+            &person.who.person,
+            person.sign_in.as_ref(),
+            running(&item),
+        )?;
         let path = stream_path(&id, &ticket);
         Ok(answer(TicketAnswer {
             ticket,
@@ -1227,7 +1251,7 @@ async fn may_read(
         Some(ticket) => {
             let (node, ticket, id) = (Arc::clone(node), ticket.to_string(), id.to_string());
             blocking(move || {
-                node.check_ticket(&ticket, &id)
+                node.check_ticket(&ticket, &id)?
                     .map(drop)
                     .ok_or(ApiError::Unauthorized)
             })
@@ -1500,7 +1524,12 @@ async fn start_play(
             .target(&body.target)
             .ok_or_else(|| ApiError::NotFound(format!("play target {}", body.target)))?;
         person.needs(&target.info.right)?;
-        let (ticket, lasts) = node.issue_ticket(&id, &person.who.person)?;
+        let (ticket, lasts) = node.issue_ticket(
+            &id,
+            &person.who.person,
+            person.sign_in.as_ref(),
+            running(&item),
+        )?;
         let session = node.new_id()?;
         let events = Forward {
             node: Arc::clone(&node),

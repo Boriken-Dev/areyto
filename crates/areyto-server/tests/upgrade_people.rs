@@ -12,7 +12,7 @@ use coqui_db::{Database, Location};
 use coqui_peer_tls::{CertificateFields, Identity};
 
 /// The version of the records a catalog opened by this build is at.
-const RECORDS: i64 = 12;
+const RECORDS: i64 = 13;
 
 /// A catalog for one test: a file, or a schema of the test PostgreSQL.
 struct Catalog {

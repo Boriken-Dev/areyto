@@ -176,12 +176,13 @@ pub trait Store: Send {
   the database's clock in ms. `finish` writes the job as given, keeps its `node` and clears `lease_until`, only while `node` holds it.
   `hold_lease` renews for its holder and, with `take`, takes a free or lapsed lease.
 - Waits on a lock are coqui-db's defaults (30 s for a busy file, 15 s for a lock), opening included. The records are
-  version 11 under `areyto-catalog` (version 8 keeps the events as records, copied from the table an older catalog
+  version 13 under `areyto-catalog` (version 8 keeps the events as records, copied from the table an older catalog
   kept them in; version 9 adds `items.art`, empty for every item kept before; version 10 adds `jobs.not_before`,
   `jobs.needs_service`, `nodes.services`, `links.version`, `links.candidates` and `artwork.art_edge`; version 11 adds
   `access_records.account` and its index, empty for every record kept before; version 12 adds `items.visibility_*`,
   `items.out_of_view`, the `veils` table and indexes on them and on `user_state.item`: every item kept before is shown,
-  and its people's `hidden` states are gathered into `veils` as it opens), and version 4 is the oldest this build opens: a catalog older than that, or one holding the
+  and its people's `hidden` states are gathered into `veils` as it opens; version 13 changes no table but marks the
+  catalog as holding sign-in sessions, so an older build refuses it), and version 4 is the oldest this build opens: a catalog older than that, or one holding the
   catalog's tables with no version recorded, is refused as it opens (`Error::Invalid`, saying to open it once with an
   areyto build of main at commit 03c5d7e, the last that upgrades it, then with this one) and left as it was. A newer
   build's catalog is `Error::Database` (`SchemaNewer`). A catalog an older build opened keeps its `catalog_version`

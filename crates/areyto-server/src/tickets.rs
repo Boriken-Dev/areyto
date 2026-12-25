@@ -2,14 +2,18 @@
 //! read one item's bytes for a short while.
 //!
 //! A ticket is signed, not remembered: HMAC-SHA256 (coqui-access-kit's `secret::mac`) under a key kept in the catalog,
-//! over the item, the person it was issued to and its expiry, so any process on the catalog checks any ticket. Its wire
-//! form is base64url (no padding) of a version byte, the expiry (ms since the Unix epoch), 16 random bytes naming it,
-//! the person's id and the MAC: opaque to clients, though not secret from whoever holds it. A revoked ticket's name is
-//! kept in the catalog until it would have expired.
+//! over the item, the person it was issued to, the session it was issued under (none for a key's) and its expiry, so
+//! any process on the catalog checks any ticket. Its wire form is base64url (no padding) of a version byte (2), the
+//! expiry (ms since the Unix epoch), 16 random bytes naming it, the session id's length in one byte and the id, the
+//! person's id and the MAC: opaque to clients, though not secret from whoever holds it. A ticket of version 1, which
+//! names no session, is still read until it expires. A revoked ticket's name is kept in the catalog until it would have
+//! expired.
 
 use core::time::Duration;
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::{Mutex, OnceLock, PoisonError, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+use crate::signins::Clock;
 
 use areyto_api::guatiao::{FromValue as _, ToValue as _, Value};
 use areyto_core::Store;
@@ -36,7 +40,10 @@ pub const REVOKED: &str = "ticket_revoked";
 
 /// What a ticket's MAC is made for: no other MAC under the key is one.
 const DOMAIN: &str = "areyto/ticket";
-const VERSION: u8 = 1;
+/// The version that names no session, still read.
+const VERSION_1: u8 = 1;
+/// The version issued.
+const VERSION: u8 = 2;
 const NAME: usize = 16;
 const MAC: usize = secret::MAC_BYTES;
 /// The key: the 64 hex digits kept in the catalog, as bytes.
@@ -51,6 +58,8 @@ pub struct Ticket {
     pub item: String,
     /// The person it was issued to.
     pub person: String,
+    /// The session it was issued under, which it ends with; none for a key's.
+    pub session: Option<String>,
     /// Its name: what revoking it records.
     name: [u8; NAME],
     /// When it expires, in ms since the Unix epoch.
@@ -58,10 +67,18 @@ pub struct Ticket {
 }
 
 /// Issues and checks the catalog's tickets; the key is read from the catalog once and kept.
-#[derive(Debug)]
 pub struct Tickets {
     key: OnceLock<Key>,
     lasts: Mutex<Duration>,
+    clock: RwLock<Option<Clock>>,
+}
+
+impl core::fmt::Debug for Tickets {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Tickets")
+            .field("lasts", &self.lasts())
+            .finish_non_exhaustive()
+    }
 }
 
 impl Default for Tickets {
@@ -69,31 +86,27 @@ impl Default for Tickets {
         Tickets {
             key: OnceLock::new(),
             lasts: Mutex::new(LASTS),
+            clock: RwLock::new(None),
         }
     }
 }
 
-/// Now, in ms since the Unix epoch: tickets are judged on each host's own clock.
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
-}
-
-/// What a ticket's MAC covers, each part length-prefixed by `secret::mac` so no two inputs sign alike.
+/// What a ticket's MAC covers, each part length-prefixed by `secret::mac` so no two inputs sign alike. Version 1 named
+/// no session, and its MAC covers none.
 fn parts<'a>(
+    version: &'a [u8; 1],
     expires: &'a [u8; 8],
     name: &'a [u8],
+    session: Option<&'a str>,
     person: &'a str,
     item: &'a str,
-) -> [&'a [u8]; 5] {
-    [
-        &[VERSION],
-        expires,
-        name,
-        person.as_bytes(),
-        item.as_bytes(),
-    ]
+) -> Vec<&'a [u8]> {
+    let mut parts: Vec<&[u8]> = vec![version, expires, name];
+    if version[0] != VERSION_1 {
+        parts.push(session.unwrap_or_default().as_bytes());
+    }
+    parts.extend([person.as_bytes(), item.as_bytes()]);
+    parts
 }
 
 fn key_of(value: &Value) -> Option<Key> {
@@ -104,6 +117,26 @@ fn key_of(value: &Value) -> Option<Key> {
 }
 
 impl Tickets {
+    /// Now, in ms since the Unix epoch: tickets are judged on each host's own clock, or the one a test set.
+    fn now_ms(&self) -> u64 {
+        if let Some(clock) = &*self.clock.read().unwrap_or_else(PoisonError::into_inner) {
+            return u64::try_from(clock()).unwrap_or(0).saturating_mul(1000);
+        }
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+    }
+
+    /// Judges tickets by `clock` (seconds since the Unix epoch) from now on: a test's, which it moves itself.
+    pub fn set_clock(&self, clock: Clock) {
+        *self.clock.write().unwrap_or_else(PoisonError::into_inner) = Some(clock);
+    }
+
+    /// How long a ticket lasts, before the running time of what it reads ([`crate::node::ticket_lasts`]).
+    pub fn lasts(&self) -> Duration {
+        *self.lasts.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// How long tickets issued from now on last.
     pub fn set_lasts(&self, lasts: Duration) {
         *self.lasts.lock().unwrap_or_else(PoisonError::into_inner) = lasts;
@@ -160,35 +193,43 @@ impl Tickets {
         person: &str,
     ) -> Result<(String, Duration), String> {
         let lasts = *self.lasts.lock().unwrap_or_else(PoisonError::into_inner);
-        self.issue_lasting(store, item, person, lasts)
+        self.issue_lasting(store, item, person, None, lasts)
     }
 
-    /// A new ticket for `person` to read `item` that lasts `lasts`, whatever [`Tickets::set_lasts`] said.
+    /// A new ticket for `person` to read `item` under `session` (none for a key) that lasts `lasts`, whatever
+    /// [`Tickets::set_lasts`] said.
     ///
     /// # Errors
     ///
-    /// As [`Tickets::issue`].
+    /// As [`Tickets::issue`], and when the session's id is longer than 255 bytes.
     pub fn issue_lasting(
         &self,
         store: &mut dyn Store,
         item: &str,
         person: &str,
+        session: Option<&str>,
         lasts: Duration,
     ) -> Result<(String, Duration), String> {
         let key = self.key(store)?;
+        let held = session.unwrap_or_default();
+        let length = u8::try_from(held.len()).map_err(|_| "a session's id is too long")?;
         let mut name = [0_u8; NAME];
         getrandom::fill(&mut name).map_err(|e| format!("no random bytes: {e}"))?;
-        let expires = now_ms().saturating_add(u64::try_from(lasts.as_millis()).unwrap_or(u64::MAX));
-        let mut wire = Vec::with_capacity(HEAD + person.len() + MAC);
+        let expires = self
+            .now_ms()
+            .saturating_add(u64::try_from(lasts.as_millis()).unwrap_or(u64::MAX));
+        let mut wire = Vec::with_capacity(HEAD + 1 + held.len() + person.len() + MAC);
         wire.push(VERSION);
         wire.extend_from_slice(&expires.to_be_bytes());
         wire.extend_from_slice(&name);
+        wire.push(length);
+        wire.extend_from_slice(held.as_bytes());
         wire.extend_from_slice(person.as_bytes());
         let expiry = expires.to_be_bytes();
         wire.extend_from_slice(&secret::mac(
             &key,
             DOMAIN,
-            &parts(&expiry, &name, person, item),
+            &parts(&[VERSION], &expiry, &name, Some(held), person, item),
         ));
         Ok((URL_SAFE_NO_PAD.encode(wire), lasts))
     }
@@ -196,21 +237,33 @@ impl Tickets {
     /// What `ticket` says, when it is well formed and signed by `key` for `item`; expiry not judged.
     fn read(key: &Key, ticket: &str, item: &str) -> Option<Ticket> {
         let wire = URL_SAFE_NO_PAD.decode(ticket).ok()?;
-        if wire.len() < HEAD + MAC || wire.first() != Some(&VERSION) {
+        let version = *wire.first()?;
+        if wire.len() < HEAD + MAC || !matches!(version, VERSION | VERSION_1) {
             return None;
         }
         let (body, given) = wire.split_at(wire.len() - MAC);
         let expiry: [u8; 8] = body.get(1..9)?.try_into().ok()?;
         let expires = u64::from_be_bytes(expiry);
         let name: [u8; NAME] = body.get(9..HEAD)?.try_into().ok()?;
-        let person = core::str::from_utf8(body.get(HEAD..)?).ok()?;
-        let signed = parts(&expiry, &name, person, item);
+        let (session, person) = if version == VERSION_1 {
+            (None, body.get(HEAD..)?)
+        } else {
+            let length = usize::from(*body.get(HEAD)?);
+            let session = core::str::from_utf8(body.get(HEAD + 1..HEAD + 1 + length)?).ok()?;
+            (Some(session), body.get(HEAD + 1 + length..)?)
+        };
+        let person = core::str::from_utf8(person).ok()?;
+        let held = [version];
+        let signed = parts(&held, &expiry, &name, session, person, item);
         if !secret::verify_mac(key, DOMAIN, &signed, given) {
             return None;
         }
         Some(Ticket {
             item: item.to_string(),
             person: person.to_string(),
+            session: session
+                .filter(|session| !session.is_empty())
+                .map(str::to_owned),
             name,
             expires,
         })
@@ -221,7 +274,7 @@ impl Tickets {
     pub fn check(&self, store: &dyn Store, ticket: &str, item: &str) -> Option<Ticket> {
         let key = self.read_key(store).ok()??;
         let read = Tickets::read(&key, ticket, item)?;
-        if read.expires <= now_ms() {
+        if read.expires <= self.now_ms() {
             return None;
         }
         match store.setting(REVOKED, &URL_SAFE_NO_PAD.encode(read.name)) {
@@ -232,8 +285,8 @@ impl Tickets {
     }
 
     /// How long `ticket` has left from now; nothing once it has expired.
-    pub fn left(ticket: &Ticket) -> Duration {
-        Duration::from_millis(ticket.expires.saturating_sub(now_ms()))
+    pub fn left(&self, ticket: &Ticket) -> Duration {
+        Duration::from_millis(ticket.expires.saturating_sub(self.now_ms()))
     }
 
     /// Revokes `ticket` for every process on the catalog: it opens nothing from now on. Revocations whose tickets
@@ -247,7 +300,9 @@ impl Tickets {
         let Some((name, expires)) = URL_SAFE_NO_PAD
             .decode(ticket)
             .ok()
-            .filter(|wire| wire.len() >= HEAD + MAC && wire.first() == Some(&VERSION))
+            .filter(|wire| {
+                wire.len() >= HEAD + MAC && matches!(wire.first(), Some(&(VERSION | VERSION_1)))
+            })
             .and_then(|wire| {
                 let expires = u64::from_be_bytes(wire.get(1..9)?.try_into().ok()?);
                 Some((URL_SAFE_NO_PAD.encode(wire.get(9..HEAD)?), expires))
@@ -255,7 +310,7 @@ impl Tickets {
         else {
             return Ok(());
         };
-        let now = now_ms();
+        let now = self.now_ms();
         for (id, value) in store.settings(REVOKED).map_err(|e| e.to_string())? {
             if i64::from_value(&value).is_ok_and(|until| u64::try_from(until).unwrap_or(0) <= now) {
                 store
