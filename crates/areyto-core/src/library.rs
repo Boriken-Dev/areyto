@@ -12,7 +12,7 @@ use crate::model::Item;
 use crate::profile::MetadataProfile;
 use crate::query::{Query, Term, field, op, visibility};
 use crate::registry::Providers;
-use crate::store::Store;
+use crate::store::{EntryRow, Store};
 use crate::{Error, Result};
 
 /// A library.
@@ -339,9 +339,9 @@ pub struct Forgotten {
 
 /// Takes `gone` out of `library`: its items, with all [`Store::remove_item`] takes with each, a batch at a time,
 /// then the entries of the sources gone, removed when `shared` does not name the source (another library does) and
-/// otherwise cleared where they led to an item removed. With [`Gone::Sources`], the containers left empty go and those
+/// otherwise cleared where they lead to an item gone. With [`Gone::Sources`], the containers left empty go and those
 /// above what went are filled again ([`say`]'s rule). The library's setting is the caller's, written last, so a call
-/// cut off half-way can be made again: what went is not looked for twice. Files are never touched.
+/// cut off half-way is finished by making it again. Files are never touched.
 ///
 /// # Errors
 ///
@@ -365,7 +365,6 @@ pub fn forget(
         Gone::Sources(sources) => sources.to_vec(),
     };
     let mut forgotten = Forgotten::default();
-    let mut removed = BTreeSet::new();
     let mut parents = BTreeSet::new();
     let ids = store.query(&everything)?.ids;
     for batch in ids.chunks(BATCH) {
@@ -384,7 +383,6 @@ pub fn forget(
         store.remove_items(&going_ids)?;
         forgotten.items += going_ids.len();
         parents.extend(going.into_iter().filter_map(|i| i.parent));
-        removed.extend(going_ids);
     }
     match gone {
         Gone::Library => {
@@ -393,7 +391,6 @@ pub fn forget(
             for batch in rest.chunks(BATCH) {
                 store.remove_items(batch)?;
                 forgotten.items += batch.len();
-                removed.extend(batch.iter().cloned());
             }
         }
         Gone::Sources(_) => {
@@ -411,12 +408,21 @@ pub fn forget(
     }
     for source in &sources {
         if shared.contains(source) {
-            for mut entry in store.entries(source)? {
-                if entry.item.as_ref().is_some_and(|i| removed.contains(i)) {
-                    entry.item = None;
-                    entry.stamp = String::new();
-                    store.put_entry(&entry)?;
-                    forgotten.cleared += 1;
+            // By what the catalog holds, not by what went now: a call cut off before this left entries leading to
+            // items gone, which a scan would pass over as unchanged.
+            for batch in store.entries(source)?.chunks(BATCH) {
+                let led: Vec<String> = batch.iter().filter_map(|e| e.item.clone()).collect();
+                let there: BTreeSet<String> =
+                    store.items(&led)?.into_iter().map(|i| i.id).collect();
+                for entry in batch {
+                    if entry.item.as_ref().is_some_and(|i| !there.contains(i)) {
+                        store.put_entry(&EntryRow {
+                            stamp: String::new(),
+                            item: None,
+                            ..entry.clone()
+                        })?;
+                        forgotten.cleared += 1;
+                    }
                 }
             }
         } else {

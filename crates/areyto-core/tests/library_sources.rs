@@ -264,6 +264,36 @@ fn a_library_forgotten_takes_only_its_own_and_a_library_sharing_its_source_reads
 }
 
 #[test]
+fn a_removal_cut_off_before_the_entries_is_finished_by_asking_again() {
+    let first = Counted::new(&[("a.mock", "#title A")]);
+    let second = Counted::new(&[("b.mock", "#title B")]);
+    let providers = two(&first, &second);
+    let mut s = store();
+    let a = library_of("a", &[SOURCE]);
+    let b = library_of("b", &[OTHER, SOURCE]);
+    scan(&mut s, &providers, &a);
+    let gone = held(&s, "a");
+    // The items went, and the process with them: the shared source's entry still leads to one.
+    s.remove_items(&gone).expect("removed");
+    assert_eq!(
+        read(&s, SOURCE, "a.mock"),
+        gone[0],
+        "an entry of an item gone"
+    );
+
+    let forgotten = library::forget(&mut s, &providers, &a, Gone::Library, &[SOURCE.to_string()])
+        .expect("forgotten");
+    assert_eq!(
+        (forgotten.items, forgotten.cleared),
+        (0, 1),
+        "{forgotten:?}"
+    );
+    let read_again = scan(&mut s, &providers, &b);
+    assert_eq!(read_again.new.len(), 2, "{read_again:?}");
+    assert_eq!(held(&s, "b").len(), 2, "the shared file is `b`'s now");
+}
+
+#[test]
 fn a_job_running_while_its_library_goes_does_not_put_its_item_back() {
     let first = Counted::new(&[("a.mock", "#title A")]);
     let providers = two(&first, &Counted::new(&[]));
