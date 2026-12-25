@@ -1,4 +1,4 @@
-# coqui-access/crates/coqui-access at 6be470f911d43ca33c61d049de8052a8c0104494, with what it inherits written out.
+# coqui-access/crates/coqui-access at b7a5f84f425924ea12cfa192d45b555548017d30, with what it inherits written out.
 [package]
 name = "coqui-access"
 description = "Authentication, directory, authorization and account-management kinds, and the models that cross them"

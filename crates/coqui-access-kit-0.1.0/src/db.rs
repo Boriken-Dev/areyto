@@ -17,7 +17,7 @@ use coqui_db::Value as DbValue;
 use coqui_db::records::{self, Expr, Filter, Order, Query, RecordSchemaBuilder, RecordTx, Step};
 
 use crate::seal::{SealError, Sealable, Sealer};
-use crate::table::{Keyed, Revision, Snapshot, SourceError, Table, Update, UpdateOne};
+use crate::table::{Keyed, Mutate, Revision, Snapshot, SourceError, Table, Update, UpdateOne};
 
 /// One record of one kind, as `access_records` keeps it.
 #[derive(Debug, Clone, PartialEq, ToValue, FromValue, Schema)]
@@ -43,6 +43,12 @@ struct AccessRevision {
     kind: String,
     /// Its revision: 0 before its first change.
     revision: i64,
+}
+
+/// Whether `text` can be a key or an account: PostgreSQL holds no NUL in a text, so no database
+/// here does.
+fn storable(text: &str) -> bool {
+    !text.contains('\0')
 }
 
 /// The names of the two tables in the host's schema.
@@ -202,6 +208,11 @@ impl AccessTables {
     ///
     /// [`SourceError::Unavailable`] when the database cannot be written; nothing is removed.
     pub fn remove_account(&self, known_as: &[&str]) -> Result<Removed, SourceError> {
+        let known_as: Vec<&str> = known_as
+            .iter()
+            .copied()
+            .filter(|name| storable(name))
+            .collect();
         if known_as.is_empty() {
             return Ok(Removed::default());
         }
@@ -254,6 +265,9 @@ impl AccessTables {
         kind: &str,
         key: &str,
     ) -> Result<Option<AccessRow>, coqui_db::Error> {
+        if !storable(key) {
+            return Ok(None);
+        }
         Ok(tx
             .get(&self.records, &[DbValue::from(kind), DbValue::from(key)])?
             .map(|stored| stored.row))
@@ -403,6 +417,11 @@ impl<T: Keyed + ToValue + FromValue + Clone + Send> DbTable<T> {
     fn row(&self, record: &T) -> Result<AccessRow, SourceError> {
         let key = record.key().into_owned();
         let account = record.account().map(std::borrow::Cow::into_owned);
+        if !storable(&key) || !account.as_deref().is_none_or(storable) {
+            return Err(SourceError::invalid(
+                "a record's key and account hold no NUL character",
+            ));
+        }
         let value = match &self.sealer {
             Some(sealing) => {
                 let mut sealed = record.clone();
@@ -537,6 +556,9 @@ impl<T: Keyed + ToValue + FromValue + Clone + Send> Table<T> for DbTable<T> {
     }
 
     fn remove(&self, key: &str) -> Result<bool, SourceError> {
+        if !storable(key) {
+            return Ok(false);
+        }
         let kind = self.kind;
         self.write(|tx| {
             let removed = tx.delete(
@@ -554,6 +576,34 @@ impl<T: Keyed + ToValue + FromValue + Clone + Send> Table<T> for DbTable<T> {
                 Some(record) => Ok(((), self.write_in(tx, &record, false)?)),
                 None => Ok(((), false)),
             }
+        })
+    }
+
+    fn mutate(&self, make: &mut Mutate<'_, T>) -> Result<(), SourceError> {
+        self.write(|tx| {
+            let snapshot = self.snapshot_in(tx)?;
+            let change = make(&snapshot.records)?;
+            if change.is_empty() {
+                return Ok(((), false));
+            }
+            let mut changed = false;
+            for key in &change.remove {
+                if !change.put.iter().any(|record| record.key().as_ref() == key)
+                    && storable(key)
+                    && tx.delete(
+                        &self.tables.records,
+                        &[DbValue::from(self.kind), DbValue::from(key.as_str())],
+                    )?
+                {
+                    changed = true;
+                }
+            }
+            for record in &change.put {
+                if self.write_in(tx, record, false)? {
+                    changed = true;
+                }
+            }
+            Ok(((), changed))
         })
     }
 
@@ -616,6 +666,51 @@ impl<T: Keyed + ToValue + FromValue + Clone + Send> Table<T> for DbTable<T> {
                 }
             }
             Ok((removed, removed > 0))
+        })
+    }
+
+    fn of_account(&self, account: &str) -> Result<Vec<T>, SourceError>
+    where
+        T: Keyed,
+    {
+        if !storable(account) {
+            return Ok(Vec::new());
+        }
+        let rows = self
+            .tables
+            .store
+            .read(|tx| {
+                tx.find(
+                    &self.tables.records,
+                    &Filter::eq("kind", self.kind).and(Filter::eq("account", account)),
+                    &Order::by_key(),
+                    usize::MAX,
+                )
+            })
+            .map_err(|error| unavailable(&error))?;
+        let mut records = Vec::with_capacity(rows.len());
+        for stored in rows {
+            if let Read::Record(record) = self.read(&stored.row)? {
+                records.push(record);
+            }
+        }
+        Ok(records)
+    }
+
+    fn remove_account(&self, account: &str) -> Result<usize, SourceError>
+    where
+        T: Keyed,
+    {
+        if !storable(account) {
+            return Ok(0);
+        }
+        let whose = Filter::eq("kind", self.kind).and(
+            Filter::eq("account", account)
+                .or(Filter::is_null("account").and(Filter::eq("key", account))),
+        );
+        self.write(|tx| {
+            let removed = tx.delete_where(&self.tables.records, &whose)?;
+            Ok((usize::try_from(removed).unwrap_or(usize::MAX), removed > 0))
         })
     }
 }
