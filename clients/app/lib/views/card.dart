@@ -231,6 +231,23 @@ class CardWrap extends StatelessWidget {
   );
 }
 
+/// The rows cards of these [spans] fill in a grid of [columns], in order, each the first card and the one after its
+/// last: a card that does not fit in what is left of a row begins the next.
+List<(int, int)> cardRows(List<int> spans, int columns) {
+  final rows = <(int, int)>[];
+  var first = 0, used = 0;
+  for (final (i, span) in spans.indexed) {
+    if (i > first && used + span > columns) {
+      rows.add((first, i));
+      first = i;
+      used = 0;
+    }
+    used += span;
+  }
+  if (first < spans.length) rows.add((first, spans.length));
+  return rows;
+}
+
 /// The items as a grid of cards, each in its kind's shape. A column holds a tall or square card; a wide card spans two.
 class CardView extends StatelessWidget {
   const CardView({
@@ -268,26 +285,34 @@ class CardView extends StatelessWidget {
         final columns = gridColumns(LayoutClass.at(context), inner);
         final column = (inner - gap * (columns - 1)) / columns;
         final bottom = MediaQuery.paddingOf(context).bottom;
-        return SingleChildScrollView(
+        final rows = cardRows([for (final item in items) spanOf(item, catalog, columns)], columns);
+        return ListView.builder(
           controller: controller,
           padding: padding.copyWith(bottom: padding.bottom + bottom),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Wrap(
+          itemCount: rows.length + (footer == null ? 0 : 1),
+          itemBuilder: (context, at) {
+            if (at == rows.length) return footer;
+            final (first, end) = rows[at];
+            return Padding(
+              padding: EdgeInsets.only(bottom: at == rows.length - 1 ? 0 : 18),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 spacing: gap,
-                runSpacing: 18,
                 children: [
-                  for (final item in items) card(item, catalog, api, column, columns, onOpen: onOpen, onMenu: onMenu),
+                  for (final item in items.getRange(first, end))
+                    card(item, catalog, api, column, columns, onOpen: onOpen, onMenu: onMenu),
                 ],
               ),
-              ?footer,
-            ],
-          ),
+            );
+          },
         );
       },
     );
   }
+
+  /// How many columns [item]'s card takes: two when its shape is wide and there are more than one.
+  static int spanOf(Item item, Catalog catalog, int columns) =>
+      cardAspect(catalog.kindOf(item)?.card) > 1.2 && columns > 1 ? 2 : 1;
 
   /// One item's card, [column] wide or two columns when its shape is wide.
   static Widget card(
@@ -301,7 +326,7 @@ class CardView extends StatelessWidget {
     ItemMenuAt? onMenu,
   }) {
     final aspect = cardAspect(catalog.kindOf(item)?.card);
-    final span = aspect > 1.2 && columns > 1 ? 2 : 1;
+    final span = spanOf(item, catalog, columns);
     return MediaCard(
       item: item,
       api: api,
