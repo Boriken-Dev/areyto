@@ -16,7 +16,8 @@ Documentation: <https://boriken-dev.github.io/areyto/>.
   `Show.1x02`, `Show - 12`), with guards for what it gets wrong: a title ending in a year in parentheses is a
   movie whatever numbers it holds (`Blade Runner 2049 (2017)`), and a date's day is no episode number.
 - **Extras**: what is in a film's or a series' `Extras`, `Featurettes`, `Trailers` or alike is a video titled by its
-  name, never a film or an episode, so it is not looked up as one.
+  name, never a film or an episode, so it is not looked up as one. So is a clip in `Specials`, beside the episodes
+  of season 0 kept there.
 - **Places**: an episode is placed at its season of a `series` and its episode of a `season`, or at its episode
   of the series when numbered across it; a file holding several episodes is placed at each.
 - **Parts**: subtitles named after a video (`Film (2010).srt`, `Film (2010).en.forced.srt`) are its parts, and

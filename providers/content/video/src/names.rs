@@ -10,7 +10,6 @@ pub const SUBTITLE_EXTENSIONS: &[&str] = &["srt", "ass", "ssa", "vtt", "sub", "i
 const DISC_WORDS: &[&str] = &["cd", "dvd", "disc", "disk", "part", "pt"];
 
 /// Folders beside a film's or a series' files that hold what came with it, never a film or an episode of their own.
-/// `Specials` is not one: a series' season 0 is often kept there.
 const EXTRAS_FOLDERS: &[&str] = &[
     "extra",
     "extras",
@@ -26,14 +25,15 @@ const EXTRAS_FOLDERS: &[&str] = &[
     "samples",
 ];
 
-/// Whether a path is inside an extras folder of something: `Film (2010)/Extras/Interview.mkv`, but not
+/// The folder a series' season 0 is often kept in, beside clips that are no episode.
+const SPECIALS_FOLDERS: &[&str] = &["specials"];
+
+/// Whether a path is inside a folder of something called one of `names`: `Film (2010)/Extras/Interview.mkv`, but not
 /// `Extras/Film.mkv`, a library's own folder.
-fn is_extra(path: &str) -> bool {
+fn inside(path: &str, names: &[&str]) -> bool {
     let mut folders = path.split('/').rev().skip(1).peekable();
     while let Some(folder) = folders.next() {
-        let named = EXTRAS_FOLDERS
-            .iter()
-            .any(|e| folder.trim().eq_ignore_ascii_case(e));
+        let named = names.iter().any(|e| folder.trim().eq_ignore_ascii_case(e));
         if named && folders.peek().is_some() {
             return true;
         }
@@ -149,13 +149,14 @@ pub fn parse(path: &str) -> Name {
     let split = disc(stem);
     let bare = split.map_or(stem, |(base, _, _)| base);
     // Its name is its title: a number in it (`Interview 2`) is no episode, and the film's year is not its own.
-    if is_extra(path) && !marks_episode(stem) {
-        return Name {
-            kind: kind::VIDEO,
-            title: Some(bare.trim().to_string()).filter(|t| !t.is_empty()),
-            disc: split.map(|(_, _, n)| n),
-            ..Name::default()
-        };
+    let by_its_name = || Name {
+        kind: kind::VIDEO,
+        title: Some(bare.trim().to_string()).filter(|t| !t.is_empty()),
+        disc: split.map(|(_, _, n)| n),
+        ..Name::default()
+    };
+    if inside(path, EXTRAS_FOLDERS) && !marks_episode(stem) {
+        return by_its_name();
     }
     let found = hunch::hunch(path);
     let mut name = Name {
@@ -192,7 +193,13 @@ pub fn parse(path: &str) -> Name {
             name.season = season;
             name.episodes = episodes;
             name.episode_title = found.episode_title().map(str::to_string);
+            return name;
         }
+    }
+    if inside(path, SPECIALS_FOLDERS) {
+        return by_its_name();
+    }
+    if found.is_episode() {
         return name;
     }
     if found.is_movie()
