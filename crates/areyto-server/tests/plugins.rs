@@ -108,7 +108,12 @@ fn providers_assemble_and_one_without_its_settings_is_a_notice() {
         }),
     )]));
     assert!(off.tiles.is_empty());
-    assert_eq!(off.off, ["areyto_tiles_xyz"]);
+    assert!(!assembled.off.iter().any(|id| id == "areyto_tiles_xyz"));
+    assert!(
+        off.off.iter().any(|id| id == "areyto_tiles_xyz"),
+        "{:?}",
+        off.off
+    );
     assert!(
         !off.notices
             .iter()

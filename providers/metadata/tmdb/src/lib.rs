@@ -145,8 +145,8 @@ impl TryFrom<TmdbConfig> for Tmdb {
 
     fn try_from(config: TmdbConfig) -> Result<Tmdb, ProviderError> {
         if config.key_file.trim().is_empty() {
-            return Err(error::refused(
-                "off: set `key_file` to a file holding TMDB's API Read Access Token",
+            return Err(error::off(
+                "set `key_file` to a file holding TMDB's API Read Access Token",
             ));
         }
         let key = web::read_private(Path::new(config.key_file.trim()))

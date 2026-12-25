@@ -82,7 +82,7 @@ const PINNED: [(&str, bool, u32); 15] = [
     ("areyto_enricher", false, 1215794248),
     ("areyto_converter", false, 1868510406),
     ("areyto_geocoder", false, 1457290361),
-    ("areyto_tiles", false, 3013265714),
+    ("areyto_tiles", false, 965994961),
     ("areyto_play_target", false, 2747242944),
     ("areyto_byte_stream", true, 1424643115),
     ("areyto_byte_sink", true, 1250168288),

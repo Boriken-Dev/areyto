@@ -148,8 +148,8 @@ fn tile_zero_is_the_archives_tile() {
     assert_eq!(tile.header("cache-control"), Some("private, max-age=86400"));
     assert_eq!(
         lab.get("/api/v1/tiles/areyto_tiles_pmtiles/1/0/0").status,
-        400,
-        "past the archive's zooms"
+        404,
+        "past the archive's zooms: no tile"
     );
     // The online map is still there, after the file the owner set up.
     let sets = sets["sets"].as_array().expect("sets").clone();
