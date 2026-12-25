@@ -1,8 +1,10 @@
 //! Client certificates pinned to accounts, judged by coqui-access's certificate provider under a pinning trust: who
 //! issued a certificate says nothing, only that its fingerprint was pinned.
 //!
-//! A pin record carries the id of the account it was made for, so an account made again under the same name does not
-//! inherit it. A certificate nobody pinned waits, for whoever manages the catalog to see.
+//! A pin record carries the id of the account it was made for, and names that id as its owner, so an account made again
+//! under the same name does not inherit it. A record that names no owner opens nothing: those kept before records named
+//! one are claimed for their own account's id when the catalog's people are opened ([`Certificates::open`]). A
+//! certificate nobody pinned waits, for whoever manages the catalog to see.
 
 extern crate alloc;
 
@@ -13,7 +15,7 @@ use alloc::sync::Arc;
 
 use coqui_access::guatiao::Status;
 use coqui_access::{
-    AccountPut, Accounts as _, Attempt, Authenticator as _, Limit, Lookup, Verdict,
+    AccountPut, Accounts as _, Attempt, Authenticator as _, Limit, Lookup, Verdict, error,
 };
 use coqui_access_kit::RecordLimits;
 use coqui_access_kit::db::{AccessTables, DbTable};
@@ -124,6 +126,8 @@ fn now() -> i64 {
 }
 
 impl Certificates {
+    /// The pins in `tables`, every record that names no owner first claimed for its own account's id: from then on a
+    /// record that names none opens nothing. Claiming again, here or in another process at once, changes nothing.
     pub(super) fn open(tables: &AccessTables) -> Result<Certificates, AccessError> {
         let table = tables.table::<PeerRecord>(kinds::CERTIFICATE);
         let waiting = tables.table::<Unaccepted>(kinds::CERTIFICATE_WAITING);
@@ -131,13 +135,42 @@ impl Certificates {
             .table(Arc::new(table.clone()) as Arc<dyn Table<PeerRecord>>)
             .waiting(Arc::new(waiting.clone()) as Arc<dyn Table<Unaccepted>>)
             .record_limits(limits())
+            .owned_only(true)
             .build()
             .map_err(|e| table_error(&e))?;
-        Ok(Certificates {
+        let certificates = Certificates {
             accounts,
             table,
             waiting,
-        })
+        };
+        certificates.claim()?;
+        Ok(certificates)
+    }
+
+    /// Names each record's own account id as its owner where it names none.
+    fn claim(&self) -> Result<(), AccessError> {
+        let held = self
+            .accounts
+            .accounts()
+            .map_err(|e| provider_error("certificates", &e))?;
+        for account in held {
+            if account.owner.is_some() || account.unreadable == Some(true) {
+                continue;
+            }
+            let claimed = self.accounts.put(AccountPut {
+                name: account.name,
+                owner: Some(account.id),
+                claim: true,
+                ..AccountPut::default()
+            });
+            match claimed {
+                // Gone meanwhile, or claimed by another process starting at once.
+                Err(e) if e.status == Status::GUATIAO_ERR_NOT_FOUND || error::is_others(&e) => {}
+                Err(e) => return Err(provider_error("certificates", &e)),
+                Ok(_) => {}
+            }
+        }
+        Ok(())
     }
 
     /// Removes every pin of the account `name`.
@@ -201,13 +234,19 @@ impl Access {
                 .map(|_| Judged::Unpinned);
             }
         };
-        let Verdict::Valid(Lookup { value: person, .. }) = verdict else {
+        let Verdict::Valid(Lookup {
+            value: person,
+            owner,
+            ..
+        }) = verdict
+        else {
             return Ok(Judged::Unpinned);
         };
-        // The pin's account, by its id: one removed and made again since is another.
-        Ok(self
-            .by_person(&person)?
-            .map_or(Judged::Unpinned, Judged::Account))
+        // The pin's account, by its id, and the pin its own: one removed and made again since is another.
+        Ok(match self.by_person(&person)? {
+            Some(who) if owner.as_deref() == Some(who.person.as_str()) => Judged::Account(who),
+            _ => Judged::Unpinned,
+        })
     }
 
     /// Whether `person` (an account's id) has the certificate with this fingerprint pinned: not while a pin that
@@ -223,7 +262,10 @@ impl Access {
             value: fingerprint.to_owned(),
             ..Lookup::default()
         }) {
-            Ok(held) => Ok(held.is_some_and(|held| held.id == person)),
+            Ok(held) => {
+                Ok(held
+                    .is_some_and(|held| held.id == person && held.owner.as_deref() == Some(person)))
+            }
             Err(e) => super::refused_if_unread(&self.certificates.table, None, "certificates", &e)
                 .map(|_| false),
         }
@@ -285,6 +327,7 @@ impl Access {
             // A record under this name with another id is a gone account's: this one takes its place.
             let mut record = PeerRecord::new(&who.person, &who.name, &id);
             record.made_unix = Some(now());
+            record.owner = Some(who.person.clone());
             Ok(Some(record))
         });
         if let Some(why) = refused {
@@ -297,6 +340,7 @@ impl Access {
             .put(AccountPut {
                 name: key,
                 secret: Some(fingerprint.clone()),
+                owner: Some(who.person.clone()),
                 ..AccountPut::default()
             })
             .map_err(|e| {

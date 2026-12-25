@@ -46,6 +46,8 @@ impl Entry {
         Held {
             dn: self.dn(),
             password: self.password.to_owned(),
+            binary: Vec::new(),
+            operational: Vec::new(),
             // A person as a domain's directory holds one: what a lookup by id reads (`object_filter`'s default).
             attributes: vec![
                 ("objectCategory".to_owned(), vec!["person".to_owned()]),
@@ -69,6 +71,8 @@ fn held(people: &[Entry]) -> Vec<Held> {
         dn: SEARCH.0.to_owned(),
         password: SEARCH.1.to_owned(),
         attributes: Vec::new(),
+        binary: Vec::new(),
+        operational: Vec::new(),
     };
     core::iter::once(search)
         .chain(people.iter().map(Entry::held))
