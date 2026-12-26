@@ -91,6 +91,8 @@ impl ByteStream for HaltingStream {
 static HELD: Mutex<Vec<u8>> = Mutex::new(Vec::new());
 static WAITS: Mutex<bool> = Mutex::new(false);
 static GOES_ON: Condvar = Condvar::new();
+/// How often `held` was read.
+static READS: AtomicU64 = AtomicU64::new(0);
 /// The tests of `held`, one at a time.
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
@@ -147,6 +149,7 @@ impl ByteStream for HeldStream {
     fn read(&mut self, dst: &mut [u8]) -> Result<i64, ProviderError> {
         let waits = WAITS.lock().expect("the gate");
         drop(GOES_ON.wait_while(waits, |waits| *waits).expect("the gate"));
+        READS.fetch_add(1, Ordering::SeqCst);
         self.0.read(dst)
     }
     fn size(&mut self) -> Result<i64, ProviderError> {
@@ -1094,18 +1097,29 @@ fn held_lab(name: &str, at_once: u32) -> (Lab, String) {
 /// Asks for each of `asks` while the one before it is still waited for, a moment later each, then has the film read
 /// on. Answers how many conversions ran at most, and each status.
 fn asked_together(lab: &Lab, asks: &[(&Watched<'_>, usize)]) -> (usize, Vec<u16>) {
+    // Held while it reads, a conversion could not end when told to.
+    let mut read = READS.load(Ordering::SeqCst);
+    loop {
+        std::thread::sleep(Duration::from_millis(300));
+        let now = READS.load(Ordering::SeqCst);
+        if now == read {
+            break;
+        }
+        read = now;
+    }
     hold(true);
     std::thread::scope(|scope| {
         let asked: Vec<_> = asks
             .iter()
             .map(|&(watched, number)| {
                 let asked = scope.spawn(move || watched.ask(number).status);
-                std::thread::sleep(Duration::from_millis(150));
+                // Long enough to have arrived before the next does, on a busy machine too.
+                std::thread::sleep(Duration::from_millis(500));
                 asked
             })
             .collect();
         let mut most = 0;
-        for _ in 0..10 {
+        for _ in 0..50 {
             most = most.max(running(lab));
             std::thread::sleep(Duration::from_millis(30));
         }
