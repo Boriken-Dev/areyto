@@ -1,8 +1,8 @@
 {
-  "cargoLockSha256": "5fc0830c94ac324f45953d1ea9bad95f8a110f27a0e5a57d81240f863e3bd9aa",
+  "cargoLockSha256": "5b162dded840e75d8caf4f6f58d37bdc420c1ddecde8fbdeddc5653db40e1ebd",
   "crates": 425,
   "format": 1,
-  "gitSources": 8,
+  "gitSources": 9,
   "pub": {
     "dropped": {
       "counts": {
@@ -11,12 +11,477 @@
         "der (certificate or key)": 1,
         "doc": 705,
         "docs": 2,
+        "elf executable": 80,
         "example": 2368,
         "test": 5644,
-        "unrecognised binary": 1,
+        "unrecognised binary": 37,
         "zip": 2
       },
       "deletedFlaggedFiles": [
+        {
+          "kind": "unrecognised binary",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/2j4i1k5d/arm64-v8a/.ninja_deps"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/2j4i1k5d/arm64-v8a/CMakeFiles/3.22.1-g37088a8-dirty/CMakeDetermineCompilerABI_C.bin"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/2j4i1k5d/arm64-v8a/CMakeFiles/3.22.1-g37088a8-dirty/CompilerIdC/CMakeCCompilerId.o"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/2j4i1k5d/arm64-v8a/CMakeFiles/jni.dir/dartjni.c.o"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/2j4i1k5d/arm64-v8a/CMakeFiles/jni.dir/include/dart_api_dl.c.o"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/2j4i1k5d/arm64-v8a/CMakeFiles/jni.dir/third_party/global_jni_env.c.o"
+        },
+        {
+          "kind": "unrecognised binary",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/2j4i1k5d/arm64-v8a/configure_fingerprint.bin"
+        },
+        {
+          "kind": "unrecognised binary",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/2j4i1k5d/armeabi-v7a/.ninja_deps"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/2j4i1k5d/armeabi-v7a/CMakeFiles/3.22.1-g37088a8-dirty/CMakeDetermineCompilerABI_C.bin"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/2j4i1k5d/armeabi-v7a/CMakeFiles/3.22.1-g37088a8-dirty/CompilerIdC/CMakeCCompilerId.o"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/2j4i1k5d/armeabi-v7a/CMakeFiles/jni.dir/dartjni.c.o"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/2j4i1k5d/armeabi-v7a/CMakeFiles/jni.dir/include/dart_api_dl.c.o"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/2j4i1k5d/armeabi-v7a/CMakeFiles/jni.dir/third_party/global_jni_env.c.o"
+        },
+        {
+          "kind": "unrecognised binary",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/2j4i1k5d/armeabi-v7a/compile_commands.json.bin"
+        },
+        {
+          "kind": "unrecognised binary",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/2j4i1k5d/armeabi-v7a/configure_fingerprint.bin"
+        },
+        {
+          "kind": "unrecognised binary",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/2j4i1k5d/x86/.ninja_deps"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/2j4i1k5d/x86/CMakeFiles/3.22.1-g37088a8-dirty/CMakeDetermineCompilerABI_C.bin"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/2j4i1k5d/x86/CMakeFiles/3.22.1-g37088a8-dirty/CompilerIdC/CMakeCCompilerId.o"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/2j4i1k5d/x86/CMakeFiles/jni.dir/dartjni.c.o"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/2j4i1k5d/x86/CMakeFiles/jni.dir/include/dart_api_dl.c.o"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/2j4i1k5d/x86/CMakeFiles/jni.dir/third_party/global_jni_env.c.o"
+        },
+        {
+          "kind": "unrecognised binary",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/2j4i1k5d/x86/configure_fingerprint.bin"
+        },
+        {
+          "kind": "unrecognised binary",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/2j4i1k5d/x86_64/.ninja_deps"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/2j4i1k5d/x86_64/CMakeFiles/3.22.1-g37088a8-dirty/CMakeDetermineCompilerABI_C.bin"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/2j4i1k5d/x86_64/CMakeFiles/3.22.1-g37088a8-dirty/CompilerIdC/CMakeCCompilerId.o"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/2j4i1k5d/x86_64/CMakeFiles/jni.dir/dartjni.c.o"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/2j4i1k5d/x86_64/CMakeFiles/jni.dir/include/dart_api_dl.c.o"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/2j4i1k5d/x86_64/CMakeFiles/jni.dir/third_party/global_jni_env.c.o"
+        },
+        {
+          "kind": "unrecognised binary",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/2j4i1k5d/x86_64/configure_fingerprint.bin"
+        },
+        {
+          "kind": "unrecognised binary",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5j42t5x3/arm64-v8a/.ninja_deps"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5j42t5x3/arm64-v8a/CMakeFiles/3.22.1-g37088a8-dirty/CMakeDetermineCompilerABI_C.bin"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5j42t5x3/arm64-v8a/CMakeFiles/3.22.1-g37088a8-dirty/CompilerIdC/CMakeCCompilerId.o"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5j42t5x3/arm64-v8a/CMakeFiles/jni.dir/dartjni.c.o"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5j42t5x3/arm64-v8a/CMakeFiles/jni.dir/include/dart_api_dl.c.o"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5j42t5x3/arm64-v8a/CMakeFiles/jni.dir/third_party/global_jni_env.c.o"
+        },
+        {
+          "kind": "unrecognised binary",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5j42t5x3/arm64-v8a/configure_fingerprint.bin"
+        },
+        {
+          "kind": "unrecognised binary",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5j42t5x3/armeabi-v7a/.ninja_deps"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5j42t5x3/armeabi-v7a/CMakeFiles/3.22.1-g37088a8-dirty/CMakeDetermineCompilerABI_C.bin"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5j42t5x3/armeabi-v7a/CMakeFiles/3.22.1-g37088a8-dirty/CompilerIdC/CMakeCCompilerId.o"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5j42t5x3/armeabi-v7a/CMakeFiles/jni.dir/dartjni.c.o"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5j42t5x3/armeabi-v7a/CMakeFiles/jni.dir/include/dart_api_dl.c.o"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5j42t5x3/armeabi-v7a/CMakeFiles/jni.dir/third_party/global_jni_env.c.o"
+        },
+        {
+          "kind": "unrecognised binary",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5j42t5x3/armeabi-v7a/compile_commands.json.bin"
+        },
+        {
+          "kind": "unrecognised binary",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5j42t5x3/armeabi-v7a/configure_fingerprint.bin"
+        },
+        {
+          "kind": "unrecognised binary",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5j42t5x3/x86/.ninja_deps"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5j42t5x3/x86/CMakeFiles/3.22.1-g37088a8-dirty/CMakeDetermineCompilerABI_C.bin"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5j42t5x3/x86/CMakeFiles/3.22.1-g37088a8-dirty/CompilerIdC/CMakeCCompilerId.o"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5j42t5x3/x86/CMakeFiles/jni.dir/dartjni.c.o"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5j42t5x3/x86/CMakeFiles/jni.dir/include/dart_api_dl.c.o"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5j42t5x3/x86/CMakeFiles/jni.dir/third_party/global_jni_env.c.o"
+        },
+        {
+          "kind": "unrecognised binary",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5j42t5x3/x86/configure_fingerprint.bin"
+        },
+        {
+          "kind": "unrecognised binary",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5j42t5x3/x86_64/.ninja_deps"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5j42t5x3/x86_64/CMakeFiles/3.22.1-g37088a8-dirty/CMakeDetermineCompilerABI_C.bin"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5j42t5x3/x86_64/CMakeFiles/3.22.1-g37088a8-dirty/CompilerIdC/CMakeCCompilerId.o"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5j42t5x3/x86_64/CMakeFiles/jni.dir/dartjni.c.o"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5j42t5x3/x86_64/CMakeFiles/jni.dir/include/dart_api_dl.c.o"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5j42t5x3/x86_64/CMakeFiles/jni.dir/third_party/global_jni_env.c.o"
+        },
+        {
+          "kind": "unrecognised binary",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5j42t5x3/x86_64/configure_fingerprint.bin"
+        },
+        {
+          "kind": "unrecognised binary",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5p2h6f1h/arm64-v8a/.ninja_deps"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5p2h6f1h/arm64-v8a/CMakeFiles/3.22.1-g37088a8-dirty/CMakeDetermineCompilerABI_C.bin"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5p2h6f1h/arm64-v8a/CMakeFiles/3.22.1-g37088a8-dirty/CompilerIdC/CMakeCCompilerId.o"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5p2h6f1h/arm64-v8a/CMakeFiles/jni.dir/dartjni.c.o"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5p2h6f1h/arm64-v8a/CMakeFiles/jni.dir/include/dart_api_dl.c.o"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5p2h6f1h/arm64-v8a/CMakeFiles/jni.dir/third_party/global_jni_env.c.o"
+        },
+        {
+          "kind": "unrecognised binary",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5p2h6f1h/arm64-v8a/configure_fingerprint.bin"
+        },
+        {
+          "kind": "unrecognised binary",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5p2h6f1h/armeabi-v7a/.ninja_deps"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5p2h6f1h/armeabi-v7a/CMakeFiles/3.22.1-g37088a8-dirty/CMakeDetermineCompilerABI_C.bin"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5p2h6f1h/armeabi-v7a/CMakeFiles/3.22.1-g37088a8-dirty/CompilerIdC/CMakeCCompilerId.o"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5p2h6f1h/armeabi-v7a/CMakeFiles/jni.dir/dartjni.c.o"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5p2h6f1h/armeabi-v7a/CMakeFiles/jni.dir/include/dart_api_dl.c.o"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5p2h6f1h/armeabi-v7a/CMakeFiles/jni.dir/third_party/global_jni_env.c.o"
+        },
+        {
+          "kind": "unrecognised binary",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5p2h6f1h/armeabi-v7a/compile_commands.json.bin"
+        },
+        {
+          "kind": "unrecognised binary",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5p2h6f1h/armeabi-v7a/configure_fingerprint.bin"
+        },
+        {
+          "kind": "unrecognised binary",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5p2h6f1h/x86/.ninja_deps"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5p2h6f1h/x86/CMakeFiles/3.22.1-g37088a8-dirty/CMakeDetermineCompilerABI_C.bin"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5p2h6f1h/x86/CMakeFiles/3.22.1-g37088a8-dirty/CompilerIdC/CMakeCCompilerId.o"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5p2h6f1h/x86/CMakeFiles/jni.dir/dartjni.c.o"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5p2h6f1h/x86/CMakeFiles/jni.dir/include/dart_api_dl.c.o"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5p2h6f1h/x86/CMakeFiles/jni.dir/third_party/global_jni_env.c.o"
+        },
+        {
+          "kind": "unrecognised binary",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5p2h6f1h/x86/configure_fingerprint.bin"
+        },
+        {
+          "kind": "unrecognised binary",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5p2h6f1h/x86_64/.ninja_deps"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5p2h6f1h/x86_64/CMakeFiles/3.22.1-g37088a8-dirty/CMakeDetermineCompilerABI_C.bin"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5p2h6f1h/x86_64/CMakeFiles/3.22.1-g37088a8-dirty/CompilerIdC/CMakeCCompilerId.o"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5p2h6f1h/x86_64/CMakeFiles/jni.dir/dartjni.c.o"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5p2h6f1h/x86_64/CMakeFiles/jni.dir/include/dart_api_dl.c.o"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5p2h6f1h/x86_64/CMakeFiles/jni.dir/third_party/global_jni_env.c.o"
+        },
+        {
+          "kind": "unrecognised binary",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5p2h6f1h/x86_64/configure_fingerprint.bin"
+        },
+        {
+          "kind": "unrecognised binary",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5x3l5k4l/arm64-v8a/.ninja_deps"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5x3l5k4l/arm64-v8a/CMakeFiles/3.22.1-g37088a8-dirty/CMakeDetermineCompilerABI_C.bin"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5x3l5k4l/arm64-v8a/CMakeFiles/3.22.1-g37088a8-dirty/CompilerIdC/CMakeCCompilerId.o"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5x3l5k4l/arm64-v8a/CMakeFiles/jni.dir/dartjni.c.o"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5x3l5k4l/arm64-v8a/CMakeFiles/jni.dir/include/dart_api_dl.c.o"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5x3l5k4l/arm64-v8a/CMakeFiles/jni.dir/third_party/global_jni_env.c.o"
+        },
+        {
+          "kind": "unrecognised binary",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5x3l5k4l/arm64-v8a/configure_fingerprint.bin"
+        },
+        {
+          "kind": "unrecognised binary",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5x3l5k4l/armeabi-v7a/.ninja_deps"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5x3l5k4l/armeabi-v7a/CMakeFiles/3.22.1-g37088a8-dirty/CMakeDetermineCompilerABI_C.bin"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5x3l5k4l/armeabi-v7a/CMakeFiles/3.22.1-g37088a8-dirty/CompilerIdC/CMakeCCompilerId.o"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5x3l5k4l/armeabi-v7a/CMakeFiles/jni.dir/dartjni.c.o"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5x3l5k4l/armeabi-v7a/CMakeFiles/jni.dir/include/dart_api_dl.c.o"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5x3l5k4l/armeabi-v7a/CMakeFiles/jni.dir/third_party/global_jni_env.c.o"
+        },
+        {
+          "kind": "unrecognised binary",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5x3l5k4l/armeabi-v7a/compile_commands.json.bin"
+        },
+        {
+          "kind": "unrecognised binary",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5x3l5k4l/armeabi-v7a/configure_fingerprint.bin"
+        },
+        {
+          "kind": "unrecognised binary",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5x3l5k4l/x86/.ninja_deps"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5x3l5k4l/x86/CMakeFiles/3.22.1-g37088a8-dirty/CMakeDetermineCompilerABI_C.bin"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5x3l5k4l/x86/CMakeFiles/3.22.1-g37088a8-dirty/CompilerIdC/CMakeCCompilerId.o"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5x3l5k4l/x86/CMakeFiles/jni.dir/dartjni.c.o"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5x3l5k4l/x86/CMakeFiles/jni.dir/include/dart_api_dl.c.o"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5x3l5k4l/x86/CMakeFiles/jni.dir/third_party/global_jni_env.c.o"
+        },
+        {
+          "kind": "unrecognised binary",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5x3l5k4l/x86/configure_fingerprint.bin"
+        },
+        {
+          "kind": "unrecognised binary",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5x3l5k4l/x86_64/.ninja_deps"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5x3l5k4l/x86_64/CMakeFiles/3.22.1-g37088a8-dirty/CMakeDetermineCompilerABI_C.bin"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5x3l5k4l/x86_64/CMakeFiles/3.22.1-g37088a8-dirty/CompilerIdC/CMakeCCompilerId.o"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5x3l5k4l/x86_64/CMakeFiles/jni.dir/dartjni.c.o"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5x3l5k4l/x86_64/CMakeFiles/jni.dir/include/dart_api_dl.c.o"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5x3l5k4l/x86_64/CMakeFiles/jni.dir/third_party/global_jni_env.c.o"
+        },
+        {
+          "kind": "unrecognised binary",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5x3l5k4l/x86_64/configure_fingerprint.bin"
+        },
         {
           "kind": "zip",
           "path": "pub/hosted/pub.dev/jni-1.3.0/java/gradle/wrapper/gradle-wrapper.jar"
@@ -233,5 +698,5 @@
     "require": [],
     "systemPackages": []
   },
-  "sourceCommit": "5f0ab4eec6fb762ea4c1f8aeca3c97fee8aec2d9"
+  "sourceCommit": "db8b7ec3bdc8aab6a768434b56b202a8e6b9dd37"
 }

@@ -1,0 +1,34 @@
+# cibucan/crates/cibucan-kit at 8a66e2efbb7a3f5dd8067764c8868c508a647b6a, with what it inherits written out.
+[package]
+name = "cibucan-kit"
+description = "What a converter engine and its host share: a child process or a worker as a session, a conversion that falls back to the next device, MPEG-TS and fragmented MP4 followed and cut on the two-second clock, and a Matroska file read as a stream from a time"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.89"
+license = "MPL-2.0"
+publish = false
+readme = "README.md"
+exclude = [".*", "*.local.*"]
+[dependencies]
+[dependencies.cibucan]
+path = "crates/cibucan"
+[dependencies.cibucan-media]
+path = "crates/cibucan-media"
+[dependencies.matroska-demuxer]
+version = "0.8"
+default-features = false
+[dev-dependencies]
+[dev-dependencies.cibucan]
+path = "crates/cibucan"
+features = ["testing"]
+[dev-dependencies.cibucan-media]
+path = "crates/cibucan-media"
+features = ["testing"]
+[lints]
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+missing_debug_implementations = "warn"
+[lints.clippy]
+std_instead_of_core = "warn"
+std_instead_of_alloc = "warn"

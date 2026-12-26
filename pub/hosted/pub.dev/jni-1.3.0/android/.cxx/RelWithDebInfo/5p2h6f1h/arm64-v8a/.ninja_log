@@ -1,0 +1,5 @@
+# ninja log v5
+8	421	8200231297401624	CMakeFiles/jni.dir/include/dart_api_dl.c.o	60a4a32331a760f2
+13	602	8200231298264320	CMakeFiles/jni.dir/dartjni.c.o	9132a7ecab0ded45
+1	2179	8200231314872677	CMakeFiles/jni.dir/third_party/global_jni_env.c.o	277b12685ea3a898
+2179	3264	8200231325790799	C:/Users/jose/AppData/Local/Temp/caneyck_wp/app/build/jni/intermediates/cxx/RelWithDebInfo/5p2h6f1h/obj/arm64-v8a/libdartjni.so	8e3d8676fe858c3f

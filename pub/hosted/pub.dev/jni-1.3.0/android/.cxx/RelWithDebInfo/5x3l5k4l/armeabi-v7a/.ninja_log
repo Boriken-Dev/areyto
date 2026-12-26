@@ -1,0 +1,5 @@
+# ninja log v5
+1	335	8200152440417745	CMakeFiles/jni.dir/include/dart_api_dl.c.o	f6139cdb4c331e67
+14	433	8200152441405212	CMakeFiles/jni.dir/dartjni.c.o	2b8ed91227cdf329
+8	1743	8200152454403810	CMakeFiles/jni.dir/third_party/global_jni_env.c.o	d687fdfaaf1552a8
+1744	2085	8200152457450546	C:/t/lmx/scratch-app-matui/probe/old/build/jni/intermediates/cxx/RelWithDebInfo/5x3l5k4l/obj/armeabi-v7a/libdartjni.so	39d59264ddb5370e

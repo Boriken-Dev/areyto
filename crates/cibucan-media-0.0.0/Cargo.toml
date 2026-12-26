@@ -1,0 +1,39 @@
+# cibucan/crates/cibucan-media at 8a66e2efbb7a3f5dd8067764c8868c508a647b6a, with what it inherits written out.
+test = [{ name = "suite", required-features = ["testing"] }]
+[package]
+name = "cibucan-media"
+description = "Pictures, sound and video over cibucan: formats as MIME types, codecs, well-known limits, the forms and descriptions of frames and samples with typed views over a unit, byte sessions as a contract an engine implements, and the planner of every way a client can have an item"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.89"
+license = "MPL-2.0"
+publish = false
+readme = "README.md"
+exclude = [".*", "*.local.*"]
+[package.metadata]
+[package.metadata.docs]
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+[features]
+default = []
+testing = []
+[dependencies]
+[dependencies.cibucan]
+path = "crates/cibucan"
+[dependencies.guatiao]
+git = "https://github.com/Boriken-Dev/guatiao"
+rev = "cf1b1c9d0fdae98c35702299f3cff150fe985478"
+features = ["provider"]
+[dev-dependencies]
+[dev-dependencies.guatiao-serde]
+git = "https://github.com/Boriken-Dev/guatiao"
+rev = "cf1b1c9d0fdae98c35702299f3cff150fe985478"
+[lints]
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+missing_debug_implementations = "warn"
+[lints.clippy]
+std_instead_of_core = "warn"
+std_instead_of_alloc = "warn"
