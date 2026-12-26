@@ -12,7 +12,7 @@ use std::time::Instant;
 use areyto_core::{DbStore, Settings, Store as _};
 use areyto_server::access::Access;
 use areyto_server::api::{Running, item_ref};
-use areyto_server::config::Convert;
+use areyto_server::config::{Convert, Size};
 use areyto_server::convert::Conversions;
 use areyto_server::node::Node;
 use areyto_server::plugins::PluginHost;
@@ -108,6 +108,11 @@ struct Lab {
 
 impl Lab {
     fn with(films: &[(&str, &[u8])]) -> Lab {
+        Lab::of_sizes(films, &[])
+    }
+
+    /// One that offers films in each of `sizes` too: lines, and kilobits a second.
+    fn of_sizes(films: &[(&str, &[u8])], sizes: &[(u32, u64)]) -> Lab {
         let folder = Folder::new();
         let plugins = folder.0.join("plugins");
         let media = folder.0.join("media");
@@ -160,8 +165,18 @@ impl Lab {
         // On the processor alone, so every machine makes the same.
         let settings = json!({ "hardware": "off", "mode": "library" });
         lab.put("/api/v1/providers/cibucan_ffmpeg/settings", &settings);
-        let conversions = Conversions::new(Convert::default(), &lab._folder.0.join("segments"))
-            .expect("a folder");
+        let named = sizes.iter().map(|(height, rate_kbps)| Size {
+            name: format!("{height} lines"),
+            height: *height,
+            rate_kbps: *rate_kbps,
+        });
+        let settings = Convert {
+            sizes: named.collect(),
+            ..Convert::default()
+        };
+        let settings = settings.in_order().expect("sizes");
+        let conversions =
+            Conversions::new(settings, &lab._folder.0.join("segments")).expect("a folder");
         lab.node.set_conversions(Arc::clone(&conversions));
         let held = Arc::clone(&lab.clock);
         lab.node
@@ -268,6 +283,26 @@ impl Lab {
             .collect()
     }
 
+    /// Each size a choice of several lists, in order: the bits a second it says, and it as a choice of its own.
+    fn sizes(&self, choice: &Json) -> Vec<(u64, Json)> {
+        let path = choice["path"].as_str().expect("a path");
+        let (status, body) = self.get(path);
+        let list = String::from_utf8(body).expect("text");
+        assert_eq!(status, 200, "{path}: {list}");
+        let (folder, _) = path.split_once("/sizes").expect("a list of sizes");
+        let (tickets, _) = folder.rsplit_once('/').expect("a way");
+        let lines: Vec<&str> = list.lines().collect();
+        lines
+            .windows(2)
+            .filter_map(|pair| {
+                let said = pair[0].strip_prefix("#EXT-X-STREAM-INF:BANDWIDTH=")?;
+                let bits = said.split(',').next()?.parse().ok()?;
+                let way = pair[1].strip_prefix("../").expect("beside this one");
+                Some((bits, json!({ "path": format!("{tickets}/{way}") })))
+            })
+            .collect()
+    }
+
     fn running(&self) -> usize {
         self.node.conversions().expect("conversions").running()
     }
@@ -296,6 +331,9 @@ fn track(segments: &[Vec<u8>], medium: &str) -> Option<Probed> {
         .find(|track| track.medium == medium)
 }
 
+/// Shorter than a picture at the films' 25 a second: a listed end that may hold nothing.
+const NO_PICTURE_MS: u64 = 40;
+
 /// Every segment of `choice` asked in `order`, and what they are together: every one of `pictures` once, and the sound
 /// of each segment beginning where the one before ended.
 fn whole(lab: &Lab, choice: &Json, order: &[usize], pictures: usize) -> Vec<Vec<u8>> {
@@ -308,11 +346,12 @@ fn whole(lab: &Lab, choice: &Json, order: &[usize], pictures: usize) -> Vec<Vec<
         assert_eq!(picture.codec, "h264");
         assert_eq!(picture.count, pictures, "every picture once");
     }
-    let sounds: Vec<Probed> = made
+    let held = held(&lab.lengths(choice));
+    let sounds: Vec<Probed> = made[..held]
         .iter()
         .filter_map(|segment| track(core::slice::from_ref(segment), "sound"))
         .collect();
-    assert_eq!(sounds.len(), made.len(), "sound in each");
+    assert_eq!(sounds.len(), held, "sound in each");
     for (at, pair) in sounds.windows(2).enumerate() {
         let apart = pair[1].first - pair[0].end;
         assert!(
@@ -322,6 +361,11 @@ fn whole(lab: &Lab, choice: &Json, order: &[usize], pictures: usize) -> Vec<Vec<
         );
     }
     made
+}
+
+/// How many of the segments of `lengths` hold something: all but an end too short for a picture.
+fn held(lengths: &[u64]) -> usize {
+    lengths.len() - usize::from(lengths.last().is_some_and(|l| *l < NO_PICTURE_MS))
 }
 
 /// The last, the first, a middle one, then the others backwards.
@@ -446,6 +490,105 @@ fn sound_alone_is_converted() {
         (12.8..13.3).contains(&(sound.end - sound.first)),
         "{sound:?}"
     );
+}
+
+/// When the picture of each segment begins and ends, in seconds, and what the playlist says it does.
+fn times(lab: &Lab, size: &Json) -> (Vec<(f64, f64)>, Vec<f64>) {
+    let lengths = lab.lengths(size);
+    let shown = (0..held(&lengths))
+        .map(|n| {
+            let picture = track(&[lab.segment(size, n)], "picture").expect("a picture");
+            (picture.first, picture.end)
+        })
+        .collect();
+    let listed = lengths.iter().scan(0, |at, length| {
+        let begins = *at;
+        *at += length;
+        Some(begins as f64 / 1_000.0)
+    });
+    (shown, listed.collect())
+}
+
+/// Half a picture at the films' 25 a second.
+const HALF: f64 = 0.02;
+
+/// Every change from `one` to `other` after any segment of it: the segment holding that moment is there, so nothing
+/// is lost, and what it shows again is less than the segment itself, which a player writes over what it held.
+fn changes_whole(one: &[(f64, f64)], other: &[(f64, f64)]) {
+    for (n, (_, end)) in one.iter().enumerate().take(one.len() - 1) {
+        let next = other
+            .iter()
+            .rev()
+            .find(|(first, _)| *first <= end + HALF)
+            .expect("a segment that holds it");
+        assert!(
+            next.1 > end + HALF,
+            "after segment {n}, at {end}, nothing goes on: {other:?}"
+        );
+    }
+}
+
+#[test]
+fn a_film_changes_size_with_no_picture_lost() {
+    let sample = Sample {
+        sound_encoder: "ac3".to_string(),
+        channels: 6,
+        bit_rate: Some(8_000_000),
+        pictures: 25 * 24,
+        ..Sample::new("video/x-matroska", 1280, 720)
+    };
+    let film = made(&sample);
+    // Rates the engine can hold: it takes its sound's 160 kbit/s out of them and gives the picture 200 at least.
+    let lab = Lab::of_sizes(&[("Film (2006).mkv", &film)], &[(360, 450), (480, 700)]);
+    let choice = lab.choice("Film (2006).mkv", PLAYED);
+    let sizes = lab.sizes(&choice);
+    assert_eq!(sizes.len(), 3, "{sizes:?}");
+    let [(small_bits, small), (medium_bits, medium), (own_bits, own)] = &sizes[..] else {
+        panic!("{sizes:?}");
+    };
+    let path = own["path"].as_str().expect("a path");
+    assert!(path.contains("/v0copy-"), "its own is handed on: {path}");
+    let took = film.len() as f64 * 8.0 / 24.0;
+    assert!(
+        (*own_bits as f64 / took - 1.0).abs() < 0.05,
+        "the file takes {took}, and is said to take {own_bits}"
+    );
+
+    for size in [small, medium, own] {
+        let count = lab.lengths(size).len();
+        whole(&lab, size, &shuffled(count), 600);
+    }
+    for (said, size) in [(small_bits, small), (medium_bits, medium)] {
+        let lengths = lab.lengths(size);
+        let bytes: usize = (0..lengths.len()).map(|n| lab.segment(size, n).len()).sum();
+        let is = bytes as f64 * 8_000.0 / lengths.iter().sum::<u64>() as f64;
+        println!("said to take {said} bits a second, takes {is:.0}");
+        // Encoders hold a rate loosely: Windows' own by about a fifth.
+        assert!(is <= *said as f64 * 1.25, "said {said}, is {is}");
+    }
+
+    let ((small, listed), (medium, _), (own, cuts)) =
+        (times(&lab, small), times(&lab, medium), times(&lab, own));
+    let begins = small[0].0;
+    for (n, (one, other)) in small.iter().zip(&medium).enumerate() {
+        let apart = (one.0 - other.0).abs();
+        assert!(apart < 0.001, "segment {n} begins {apart} s apart");
+    }
+    // The handed-on size's segments are others, by the same clock.
+    for (shown, listed) in [(&small, &listed), (&own, &cuts)] {
+        for (n, (is, said)) in shown.iter().zip(listed).enumerate() {
+            let off = is.0 - begins - said;
+            assert!(off.abs() < HALF, "segment {n} is {off} s from its place");
+        }
+    }
+    for (one, other) in [
+        (&small, &medium),
+        (&medium, &small),
+        (&own, &small),
+        (&small, &own),
+    ] {
+        changes_whole(one, other);
+    }
 }
 
 /// The processor time this process took so far, in milliseconds.
