@@ -62,9 +62,9 @@ records in its catalog.
 - **Nodes and claims.** A node is what one process has: its devices, sources, interfaces, networks and converters
   (`[node]` in `areyto.cfg`). A job records what it needs (its lane) and the jobs it waits for; a job whose required
   job of the same item is still to run is `waiting`, and queued once that one ends. A node claims only jobs it can
-  run, reading the lanes present and then only its own lanes' jobs, for a lease it renews while they run, so nodes sharing a catalog never run one job twice and a job whose node
-  stops runs again elsewhere. One node at a time holds the `leader` lease for work that must run once, such as
-  forgetting the `temporary` items whose time is up. A worker (`areyto worker`) is a node with
+  run, reading the lanes present and then only its own lanes' jobs, for a lease it renews while they run, so nodes
+  sharing a catalog never run one job twice and a job whose node stops runs again elsewhere. One node at a time holds
+  the `leader` lease for work that must run once, such as forgetting the `temporary` items whose time is up. A worker (`areyto worker`) is a node with
   no catalog: it claims through the server's API with a key holding `node.work`, reads bytes from a mount it shares
   or through the stream API, and sends results back; a GPU box beside a NAS needs no shared database.
 - **The catalog.** In the database a coqui-db location names (a file, memory, a server), through coqui-db's records
