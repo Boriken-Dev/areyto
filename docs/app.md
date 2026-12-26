@@ -141,6 +141,14 @@ pause, back 10 and forward 30 seconds, a scrubber with each chapter's start mark
 a tap in the middle hides and shows them, and they hide by themselves only over a moving picture. A picture opens in
 the still view with the next and previous of the set it was opened from; one that fails to load says so, with a retry.
 
+A film or a sound the browser cannot play as it is plays all the same when the node can convert it: the app tells the
+node which formats and codecs the browser says it plays, and takes the first of the node's answers it can play, going
+on to the next when one fails. A line under the controls says what is being converted ("sound converted from AC-3 to
+AAC"). The player's menu has the sound tracks, the quality (as it is, or no taller than a height) and "As it is", which
+asks for the file untouched. The place is the item's own either way, so resuming, chapters and the scrubber are the
+same. What is converted is a playlist (HLS): Safari plays one itself, another browser needs `hls.js` beside the app's
+page (`web/hls.js` in a build), and without it the app says so.
+
 An item opens in the first target here that fits it, inside the chrome its shape calls for: a reader for a sequence
 (right to left when the item reads that way, a double page alone across a spread), a transport bar for a recorded
 stream, a live badge for a live one, zoom and pan for a still, and its parts for a container. The node's own targets

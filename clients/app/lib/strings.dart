@@ -236,6 +236,30 @@ class AppStrings {
   String get partFailed => 'This view could not be loaded. The node may have been updated since this page opened.';
   String get reload => 'Reload the page';
 
+  // Playing an item converted, or as it is.
+  String get playback => 'Playback';
+  String get asItIs => 'As it is';
+  String get asItIsHint => 'The item\'s own picture and sound, nothing converted';
+  String get quality => 'Quality';
+  String get automatic => 'Automatic';
+  String lines(int height) => '${height}p';
+  String get soundTracks => 'Sound';
+  String soundTrack(int n) => 'Sound $n';
+  String channelCount(int n) => switch (n) {
+    1 => 'Mono',
+    2 => 'Stereo',
+    6 => '5.1',
+    8 => '7.1',
+    _ => '$n channels',
+  };
+  String converting(List<String> changes, {bool asked = false}) =>
+      '${_capital(changes.join(', '))}, ${asked ? 'as you asked' : 'as this browser does not play it as it is'}';
+  String get playFailed => 'It could not be played here.';
+  String get noPlaylistPlayer =>
+      'This browser plays converted items only with hls.js, and this node\'s web app does not have it.';
+
+  static String _capital(String text) => text.isEmpty ? text : text[0].toUpperCase() + text.substring(1);
+
   // Why an item does not play here, after what it is.
   String cannotPlay(String what, String why) => '$what: $why';
   String get noFormat => 'its format is not known, so nothing here plays it';

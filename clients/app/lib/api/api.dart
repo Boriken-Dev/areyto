@@ -87,6 +87,10 @@ abstract interface class AreytoApi {
   /// A ticket and URL to read an item's bytes.
   Future<Ticket> ticket(String ref);
 
+  /// How the node can give [ref] to a client that asks [ask] (`POST /api/v1/items/{ref}/playback`): its choices, best
+  /// first, each with a ticketed address.
+  Future<Playback> playback(String ref, PlaybackAsk ask);
+
   /// Starts a session of one of the node's targets for an item at a destination; answers the session's id.
   Future<String> play(String ref, {required String target, String destination = ''});
 

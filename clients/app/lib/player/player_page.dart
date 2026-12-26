@@ -106,6 +106,8 @@ class _PlayerPageState extends State<PlayerPage> {
   /// Starts the bars' timer when a picture starts moving under them.
   void _changed() {
     if (_shown && _moving && _hide == null) _soon();
+    // With nothing to tap to bring them back, the bars stay over the words that say why nothing plays.
+    if (!_shown && _control.stopped) setState(() => _shown = true);
   }
 
   @override
@@ -169,6 +171,19 @@ class _PlayerPageState extends State<PlayerPage> {
     if (picked != null) _jump(picked);
   }
 
+  Future<void> _optionList() async {
+    final options = _control.options;
+    if (options == null) return;
+    final picked = await showModalBottomSheet<PlayPick>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      builder: (sheet) => PlayOptionList(options: options, onPick: (p) => Navigator.of(sheet).pop(p)),
+    );
+    if (picked != null) options.onPick(picked);
+    if (mounted) _touched();
+  }
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(listenable: _control, builder: _page, child: _player);
 
@@ -201,8 +216,11 @@ class _PlayerPageState extends State<PlayerPage> {
             ),
           ?player,
           // Over a stream the page's controls drive, any tap shows or hides the bars; over the reader and the still
-          // view, whose edges and corners hold their own buttons, a tap in the middle does.
-          if (drives)
+          // view, whose edges and corners hold their own buttons, a tap in the middle does. Words with a button take
+          // their own taps.
+          if (_control.stopped)
+            const SizedBox()
+          else if (drives)
             Positioned.fill(
               child: GestureDetector(
                 key: const ValueKey('player-surface'),
@@ -251,6 +269,13 @@ class _PlayerPageState extends State<PlayerPage> {
                               style: theme.textTheme.titleMedium,
                             ),
                           ),
+                          if (_control.options != null)
+                            IconButton(
+                              key: const ValueKey('player-options'),
+                              tooltip: strings.playback,
+                              icon: const Icon(Icons.tune),
+                              onPressed: _optionList,
+                            ),
                           if (widget.chapters.isNotEmpty)
                             IconButton(
                               key: const ValueKey('player-chapters'),
@@ -277,10 +302,22 @@ class _PlayerPageState extends State<PlayerPage> {
     final c = _control;
     final length = c.duration;
     final current = chapterAt(widget.chapters, c.position);
+    final note = c.options?.note;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        if (note != null)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Text(
+              note,
+              key: const ValueKey('player-note'),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodySmall,
+            ),
+          ),
         if (current != null)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -478,6 +515,82 @@ class _ScrubPainter extends CustomPainter {
   @override
   bool shouldRepaint(_ScrubPainter old) =>
       old.at != at || old.dragging != dragging || old.marks.length != marks.length || old.done != done;
+}
+
+/// How an item plays, as a list to pick from: as it is, smaller, or with another of its sound tracks; what plays now is
+/// marked.
+class PlayOptionList extends StatelessWidget {
+  const PlayOptionList({super.key, required this.options, required this.onPick});
+
+  final PlayOptions options;
+  final ValueChanged<PlayPick> onPick;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final picked = options.picked;
+    final sound = picked.sound ?? options.sounds.indexWhere((t) => t.isDefault).clamp(0, options.sounds.length);
+    Widget heading(String text) => Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+      child: Text(text, style: theme.textTheme.titleMedium),
+    );
+    Widget row(String key, String title, bool selected, PlayPick pick, {String? subtitle}) => ListTile(
+      key: ValueKey(key),
+      minTileHeight: 56,
+      selected: selected,
+      title: Text(title),
+      subtitle: subtitle == null ? null : Text(subtitle),
+      trailing: selected ? const Icon(Icons.check) : null,
+      onTap: () => onPick(pick),
+    );
+    return ListView(
+      shrinkWrap: true,
+      children: [
+        heading(strings.quality),
+        row(
+          'play-automatic',
+          strings.automatic,
+          !picked.original && picked.height == null,
+          PlayPick(sound: picked.sound),
+        ),
+        row(
+          'play-original',
+          strings.asItIs,
+          picked.original,
+          const PlayPick(original: true),
+          subtitle: strings.asItIsHint,
+        ),
+        for (final height in options.heights)
+          row(
+            'play-height:$height',
+            strings.lines(height),
+            picked.height == height,
+            PlayPick(sound: picked.sound, height: height),
+          ),
+        if (options.sounds.length > 1) ...[
+          heading(strings.soundTracks),
+          for (final (i, track) in options.sounds.indexed)
+            row(
+              'play-sound:$i',
+              soundName(track, i),
+              // As it is, the player plays the default track.
+              i == (picked.original ? options.sounds.indexWhere((t) => t.isDefault).clamp(0, i) : sound),
+              PlayPick(sound: i, height: picked.height),
+            ),
+        ],
+      ],
+    );
+  }
+}
+
+/// A sound track for a person: its name or language, its codec and its channels.
+String soundName(MediaTrack track, int at) {
+  final parts = [
+    ?track.name ?? track.language,
+    ?track.codecName ?? track.codec?.toUpperCase(),
+    ?track.layout ?? (track.channels == null ? null : strings.channelCount(track.channels!)),
+  ];
+  return parts.isEmpty ? strings.soundTrack(at + 1) : parts.join(' · ');
 }
 
 /// An item's chapters as a list to pick one from, the one playing marked.

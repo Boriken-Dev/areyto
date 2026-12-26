@@ -239,6 +239,10 @@ class HttpAreytoApi implements AreytoApi {
   Future<Ticket> ticket(String ref) async => Ticket.of(await _send('POST', '/api/v1/items/$ref/ticket'));
 
   @override
+  Future<Playback> playback(String ref, PlaybackAsk ask) async =>
+      Playback.of(await _send('POST', '/api/v1/items/$ref/playback', body: ask.body));
+
+  @override
   Future<List<LibraryInfo>> libraries() async =>
       Fields.of(await _send('GET', '/api/v1/libraries')).list('libraries', LibraryInfo.of);
 

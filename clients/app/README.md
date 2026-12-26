@@ -77,7 +77,8 @@ with a way home. A middle click on a card or a row, or a click with Ctrl or Cmd,
 | `GET /api/v1/items/{ref}`, `/parts`, `/targets` | an item's page: its facet values and chapters, a container's parts, the node's targets that fit |
 | `GET /api/v1/items/{ref}/artwork/{role}?edge=N` | the pictures of cards, rows, the hero and an item's page, only in the roles the item's `art` names, at 256, 512, 1024 or 2048 pixels |
 | `POST /api/v1/items/{ref}/parts` | an entry made from a run of chapters (`title`, `first`, `last`) |
-| `POST /api/v1/items/{ref}/ticket` | the stream the browser's player and the picture target read |
+| `POST /api/v1/items/{ref}/playback` | how the node can give the item to this browser, by what `canPlayType` says it plays, the sound track and quality picked: the browser's player takes the first choice it can play |
+| `POST /api/v1/items/{ref}/ticket` | the stream the picture target reads |
 | `PUT /api/v1/items/{ref}/visibility` | hiding an item for everyone, or showing it again, from its menu |
 | `PUT /api/v1/items/{ref}/state` | the person's place and when it was last played: 2 s after it settles, on pause, when the page is hidden, on close and every 30 s while it moves; at the end, played once more and no place |
 | `PUT /api/v1/items/{ref}/state/hidden` | hiding an item for the person alone, or showing it again, from its menu; the rest of their state is left as it is |
@@ -106,3 +107,9 @@ A target the app hosts draws one output: `platform` (the browser's media element
 that follows the clock when the item is live). A `render` target of the node's is drawn the same way from a session:
 its rows or its pages. The node's other targets (replay, export, casting) are offered beside them. An item nothing
 fits says "No way to play this here".
+
+The `platform` target asks the node for choices and tries those the browser takes in order, keeping the place. A choice
+that is a playlist (`application/vnd.apple.mpegurl`) is played by the browser itself where it says it can; elsewhere by
+[hls.js](https://github.com/video-dev/hls.js) from `web/hls.js`, loaded from beside the page the first time it is
+needed. That file is not in this repository: put the release's `hls.min.js` there under that name before `flutter build
+web`. Without it such an item says which file is missing.

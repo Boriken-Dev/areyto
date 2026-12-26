@@ -286,6 +286,29 @@ class FakeApi implements AreytoApi {
     return 's1';
   }
 
+  /// How each item can be played, by ref; one not here plays as it is.
+  final Map<String, Playback> playbacks = {};
+
+  /// What each playback was asked with, in order.
+  final List<PlaybackAsk> playbackAsks = [];
+
+  @override
+  Future<Playback> playback(String ref, PlaybackAsk ask) async {
+    asked.add('playback $ref');
+    playbackAsks.add(ask);
+    return playbacks[ref] ??
+        Playback(
+          choices: [
+            PlaybackChoice(
+              how: 'original',
+              format: itemList.where((i) => i.ref == ref).firstOrNull?.format ?? '',
+              url: 'http://node.invalid/api/v1/items/$ref/stream',
+              takes: true,
+            ),
+          ],
+        );
+  }
+
   @override
   Future<Ticket> ticket(String ref) async => Ticket(ticket: 't', url: 'http://node.invalid/api/v1/items/$ref/stream');
 
@@ -388,6 +411,18 @@ class PlayingViewers implements PlatformViewers {
   bool plays(String? format) => true;
 
   @override
-  Widget player(String url, {String? format, Duration? start, PositionCallback? onPosition, MediaControl? control}) =>
-      const SizedBox(key: ValueKey('fake-player'));
+  bool hosts(String? format) => true;
+
+  @override
+  List<String> get takes => const [];
+
+  @override
+  Widget player(
+    String url, {
+    String? format,
+    Duration? start,
+    PositionCallback? onPosition,
+    MediaControl? control,
+    ValueChanged<String>? onFailed,
+  }) => const SizedBox(key: ValueKey('fake-player'));
 }

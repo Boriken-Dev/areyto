@@ -909,6 +909,97 @@ class Ticket {
   final int seconds;
 }
 
+/// What a client asks of the node before it plays an item: the formats it plays, and what the person picked.
+class PlaybackAsk {
+  const PlaybackAsk({this.takes = const [], this.sound, this.maxHeight, this.maxRateKbps});
+
+  /// The formats it plays, each a MIME type with every codec of it the client plays.
+  final List<String> takes;
+
+  /// The sound track wanted, by its place among the item's sound tracks; the item's default when null.
+  final int? sound;
+
+  /// The most lines of picture, and kilobits a second, wanted.
+  final int? maxHeight;
+  final int? maxRateKbps;
+
+  Map<String, Object?> get body => {
+    'takes': [
+      for (final format in takes) {'format': format},
+    ],
+    if (maxHeight != null || maxRateKbps != null) 'limits': {'max_height': ?maxHeight, 'max_rate_kbps': ?maxRateKbps},
+    if (sound != null) 'tracks': {'sound': sound},
+  };
+}
+
+/// One way the node gives an item: as it is, or converted as it is watched.
+class PlaybackChoice {
+  const PlaybackChoice({
+    required this.how,
+    required this.format,
+    required this.url,
+    this.takes = false,
+    this.changes = const [],
+  });
+
+  factory PlaybackChoice.of(Object? value) {
+    final f = Fields.of(value);
+    return PlaybackChoice(
+      how: f.text('how'),
+      format: f.text('format'),
+      url: f.text('url'),
+      takes: f.flag('takes'),
+      changes: f.texts('changes'),
+    );
+  }
+
+  final String how;
+  final String format;
+  final String url;
+
+  /// Whether the client said it plays it.
+  final bool takes;
+
+  /// What differs from the item as it is, in words.
+  final List<String> changes;
+
+  bool get original => how == 'original';
+}
+
+/// What the node answers a [PlaybackAsk]: its choices, best first, the original always among them.
+class Playback {
+  const Playback({this.choices = const [], this.sounds = const [], this.height, this.why});
+
+  factory Playback.of(Object? value) {
+    final f = Fields.of(value);
+    final tracks = Fields.of(f.map['item']).list('tracks', Fields.of);
+    List<MediaTrack> of(String kind, String as) => [
+      for (final t in tracks)
+        if (t.text('kind') == kind)
+          MediaTrack.of({...Fields.of(t.map['detail']).map, 'codec': t.maybeText('codec')}, kind: as),
+    ];
+    return Playback(
+      choices: f.list('choices', PlaybackChoice.of),
+      sounds: of('audio', MediaTrack.sound),
+      height: of('video', MediaTrack.picture).firstOrNull?.height,
+      why: f.maybeText('why'),
+    );
+  }
+
+  final List<PlaybackChoice> choices;
+
+  /// The item's sound tracks, in the order [PlaybackAsk.sound] counts them.
+  final List<MediaTrack> sounds;
+
+  /// The lines of its picture, when known.
+  final int? height;
+
+  /// Why none of the choices is one the client plays.
+  final String? why;
+
+  PlaybackChoice? get original => choices.where((c) => c.original).firstOrNull;
+}
+
 /// A tile set the node serves.
 class TileSet {
   const TileSet({

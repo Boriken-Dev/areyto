@@ -22,7 +22,20 @@ class FakeViewers implements PlatformViewers {
   bool plays(String? format) => true;
 
   @override
-  Widget player(String url, {String? format, Duration? start, PositionCallback? onPosition, MediaControl? control}) {
+  bool hosts(String? format) => true;
+
+  @override
+  List<String> get takes => const [];
+
+  @override
+  Widget player(
+    String url, {
+    String? format,
+    Duration? start,
+    PositionCallback? onPosition,
+    MediaControl? control,
+    ValueChanged<String>? onFailed,
+  }) {
     started = start;
     this.control = control;
     // As a browser's element does, the player takes the control once it is made, after the frame that drew it.

@@ -432,6 +432,66 @@ void main() {
     expect(made.title, 'Best bit');
   });
 
+  test('a playback says what the client plays and what was picked, and reads the choices', () async {
+    late http.Request seen;
+    final api = HttpAreytoApi(
+      base: Uri.parse('http://node.test'),
+      token: 'ck_test',
+      client: MockClient((request) async {
+        seen = request;
+        return wire({
+          'item': {
+            'structure': 'stream',
+            'tracks': [
+              {
+                'kind': 'video',
+                'codec': 'h264',
+                'detail': {'height': 1080},
+              },
+              {
+                'kind': 'audio',
+                'codec': 'ac3',
+                'detail': {'language': 'es', 'channels': 6, 'default': true},
+              },
+            ],
+          },
+          'choices': [
+            {'how': 'original', 'format': 'x/a', 'takes': false, 'url': 'http://node.test/a', 'seek': 'range'},
+            {
+              'how': 'converted',
+              'format': 'x/b',
+              'takes': true,
+              'url': 'http://node.test/b',
+              'seek': 'time',
+              'changes': ['sound converted'],
+            },
+          ],
+        });
+      }),
+    );
+    final answer = await api.playback('v', const PlaybackAsk(takes: ['x/b'], sound: 1, maxHeight: 720));
+    expect((seen.method, seen.url.path), ('POST', '/api/v1/items/v/playback'));
+    expect(wireToDart(seen.bodyBytes), {
+      'takes': [
+        {'format': 'x/b'},
+      ],
+      'limits': {'max_height': 720},
+      'tracks': {'sound': 1},
+    });
+    expect(answer.height, 1080);
+    expect(answer.sounds.single.channels, 6);
+    expect(answer.sounds.single.isDefault, isTrue);
+    expect(answer.original!.takes, isFalse);
+    expect(answer.choices[1].changes, ['sound converted']);
+
+    await api.playback('v', const PlaybackAsk(takes: ['x/b']));
+    expect(wireToDart(seen.bodyBytes), {
+      'takes': [
+        {'format': 'x/b'},
+      ],
+    }, reason: 'nothing picked, nothing said');
+  });
+
   test('making an entry without the right is a 403 refusal', () async {
     final api = HttpAreytoApi(
       base: Uri.parse('http://node.test'),
