@@ -68,7 +68,7 @@ class _BrowserViewers implements PlatformViewers {
     playlists: _playlists
         ? _says
         : globalContext.has('MediaSource')
-        ? web.MediaSource.isTypeSupported
+        ? (type) => web.MediaSource.isTypeSupported(type)
         : null,
   );
 
