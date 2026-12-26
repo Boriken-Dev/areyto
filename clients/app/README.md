@@ -109,7 +109,7 @@ its rows or its pages. The node's other targets (replay, export, casting) are of
 fits says "No way to play this here".
 
 The `platform` target asks the node for choices and tries those the browser takes in order, keeping the place. A choice
-that is a playlist (`application/vnd.apple.mpegurl`) is played by the browser itself where it says it can; elsewhere by
-[hls.js](https://github.com/video-dev/hls.js) from `web/hls.js`, loaded from beside the page the first time it is
-needed. That file is not in this repository: put the release's `hls.min.js` there under that name before `flutter build
-web`. Without it such an item says which file is missing.
+that is a playlist (`application/vnd.apple.mpegurl`) is played by [hls.js](https://github.com/video-dev/hls.js), loaded
+from beside the page the first time it is needed: `web/hls.js` is its release 1.7.3 (`hls.light.min.js`), Apache-2.0 as
+`web/hls.js.LICENSE` says. Only a browser without media sources, as on an iPhone, is left to play one itself: others
+say they may and then fail on the segments.

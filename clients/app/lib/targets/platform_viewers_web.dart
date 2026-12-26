@@ -14,7 +14,7 @@ import 'platform_viewers.dart';
 /// The browser's media elements: whatever it plays of sound and pictures that move.
 final PlatformViewers viewers = _BrowserViewers();
 
-/// hls.js, which plays a playlist where the browser plays none by itself: served beside the page, and loaded when first
+/// hls.js, which plays a playlist through the browser's media source: served beside the page, and loaded when first
 /// needed.
 @JS('Hls')
 extension type _Hls._(JSObject _) implements JSObject {
@@ -47,8 +47,9 @@ Future<bool> _hlsLoaded() => _hls ??= () {
 class _BrowserViewers implements PlatformViewers {
   late final web.HTMLVideoElement _asked = web.HTMLVideoElement();
 
-  /// Whether the browser plays a playlist by itself.
-  late final bool _playlists = _says(playlistFormat);
+  /// Whether playlists are left to the browser: only where hls.js has no media source to play through, as on an iPhone.
+  /// Chrome too says it may play a playlist, and then fails on segments that are transport streams.
+  late final bool _playlists = !globalContext.has('MediaSource') && _says(playlistFormat);
 
   bool _says(String format) => _asked.canPlayType(format).isNotEmpty;
 
