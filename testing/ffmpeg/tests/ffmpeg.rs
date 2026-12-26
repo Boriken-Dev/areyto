@@ -26,14 +26,39 @@ areyto_api::guatiao::local_providers!(
     providers = [areyto_content_video::Video, areyto_source_fs::Fs]
 );
 
-/// A folder of the test's own, gone when it ends.
+/// How the tests' folders are named, before the process and a number.
+const NAMED: &str = "areyto-ffmpeg-";
+
+/// Removes what earlier runs left. Windows deletes no library while it is loaded, so each leaves its copies of the
+/// engine to the next; one of the last hour may be of a run still going.
+fn clear_earlier() {
+    let hour = Duration::from_secs(60 * 60);
+    for entry in std::fs::read_dir(std::env::temp_dir())
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let old = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .is_ok_and(|at| at.elapsed().is_ok_and(|past| past > hour));
+        if old && entry.file_name().to_string_lossy().starts_with(NAMED) {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+/// A folder of the test's own, gone when it ends but for a library still loaded.
 struct Folder(PathBuf);
 
 impl Folder {
     fn new() -> Folder {
         static MADE: AtomicU32 = AtomicU32::new(0);
         let at = MADE.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!("areyto-ffmpeg-{}-{at}", std::process::id()));
+        if at == 0 {
+            clear_earlier();
+        }
+        let path = std::env::temp_dir().join(format!("{NAMED}{}-{at}", std::process::id()));
         std::fs::create_dir_all(&path).expect("a folder");
         Folder(path)
     }
@@ -41,7 +66,11 @@ impl Folder {
 
 impl Drop for Folder {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        // Each on its own: one that cannot go keeps none of the others.
+        for made in ["media", "segments", "plugins"] {
+            let _ = std::fs::remove_dir_all(self.0.join(made));
+        }
+        let _ = std::fs::remove_dir(&self.0);
     }
 }
 
