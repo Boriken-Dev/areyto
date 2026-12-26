@@ -432,6 +432,22 @@ fn sound_alone_is_converted_too() {
 }
 
 #[test]
+fn an_end_with_no_picture_is_an_empty_segment_wherever_a_conversion_begins() {
+    let mut film = Film::on_the_grid(Some("V_MPEG2"), "A_MPEG/L2", 20_000);
+    film.past_ms = 5;
+    let lab = lab("convert-tail", 1, &[("film.mkv", &film)]);
+    let id = lab.ids("kind:video").remove(0);
+    let watched = Watched::of(&lab, &choice(&lab, &id));
+    let lengths = watched.lengths();
+    assert_eq!((lengths.len(), lengths[10]), (11, 5));
+    // Begun there, as by who goes to the very end.
+    let last = watched.segment(10);
+    assert_eq!(begun(&last, true), Vec::<u64>::new());
+    let whole: Vec<u8> = (0..11).flat_map(|n| watched.segment(n)).collect();
+    assert_eq!(begun(&whole, true), film.times());
+}
+
+#[test]
 fn another_sound_track_is_another_way() {
     let mut film = Film::common(12_000);
     film.sounds = vec![("A_AC3", 6), ("A_DTS", 2)];

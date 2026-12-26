@@ -182,8 +182,8 @@ impl Keeping<'_> {
     }
 
     /// The item ended: what is listed after the last segment is empty, when that is no more than its end without
-    /// pictures.
-    fn finish(&self, preamble: &[u8]) -> Result<(), String> {
+    /// pictures. A conversion begun there keeps nothing, and has `cut` only what comes before.
+    fn finish(&self, preamble: &[u8], cut: bool) -> Result<(), String> {
         let made = self.shared.state().made;
         let missing: u64 = self
             .segments
@@ -191,7 +191,7 @@ impl Keeping<'_> {
             .skip(made)
             .map(|(_, length)| length)
             .sum();
-        if missing > EMPTY_END_MS || made == self.first {
+        if missing > EMPTY_END_MS || !cut {
             let (time, _) = self.segments.get(made).copied().unwrap_or_default();
             return Err(format!(
                 "it ended at {} s, {} s before the item does",
@@ -266,6 +266,7 @@ fn make(work: Work, first: usize, shared: &Shared, cache: &Cache) -> Result<(), 
     // after it: the engine, its input ended, may have cut that one short.
     let mut stopped: Option<String> = None;
     let mut held: Option<Segment> = None;
+    let mut cut = false;
     loop {
         // What woke this before now is seen: a wake after this line ends the wait below at once.
         let seen = shared.waker.generation();
@@ -302,6 +303,7 @@ fn make(work: Work, first: usize, shared: &Shared, cache: &Cache) -> Result<(), 
         moved += pulled.count;
         while let Some(unit) = from.take() {
             for segment in cutter.push(unit.bytes(0).unwrap_or(&[])) {
+                cut = true;
                 let whole = match stopped {
                     Some(_) => held.replace(segment),
                     None => Some(segment),
@@ -319,9 +321,10 @@ fn make(work: Work, first: usize, shared: &Shared, cache: &Cache) -> Result<(), 
                 return Err("the engine ended before the item did".to_string());
             }
             if let Some(last) = cutter.finish() {
+                cut = true;
                 keeping.cut(&last, cutter.preamble())?;
             }
-            return keeping.finish(cutter.preamble());
+            return keeping.finish(cutter.preamble(), cut);
         }
         if moved == 0 {
             shared.waker.wait(seen);

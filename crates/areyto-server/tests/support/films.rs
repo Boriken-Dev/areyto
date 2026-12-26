@@ -24,6 +24,8 @@ pub struct Film {
     /// Where it can be begun, the first at 0.
     pub keys_ms: Vec<u64>,
     pub duration_ms: u64,
+    /// How much longer than that the file says it runs: an end with no picture.
+    pub past_ms: u64,
     /// What its filling is of: two films that differ in this differ in their bytes alone.
     pub mark: u8,
 }
@@ -45,6 +47,7 @@ impl Film {
             sounds: vec![("A_AC3", 6)],
             keys_ms,
             duration_ms,
+            past_ms: 0,
             mark: 7,
         }
     }
@@ -60,6 +63,7 @@ impl Film {
             sounds: vec![(sound, 2)],
             keys_ms: (0..duration_ms).step_by(2_000).collect(),
             duration_ms,
+            past_ms: 0,
             mark: 7,
         }
     }
@@ -118,7 +122,10 @@ impl Film {
             &[0x15, 0x49, 0xa9, 0x66],
             &[
                 uint(&[0x2a, 0xd7, 0xb1], 1_000_000),
-                el(&[0x44, 0x89], &(self.duration_ms as f64).to_be_bytes()),
+                el(
+                    &[0x44, 0x89],
+                    &((self.duration_ms + self.past_ms) as f64).to_be_bytes(),
+                ),
                 el(&[0x4d, 0x80], b"test"),
                 el(&[0x57, 0x41], b"test"),
             ]
