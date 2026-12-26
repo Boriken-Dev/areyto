@@ -178,6 +178,10 @@ that one alone. Names are unique and the numbers above zero, or the server does 
 height or a rate is given one size within it. A player that moves to another size has one conversion still: the size it
 left finishes only the segments already asked of it.
 
+A size's rate is what its picture and sound are held to together. The FFmpeg engine takes its sound's rate (its
+`audio_kbps` setting, 160) out of it and gives the picture 200 at least, so a size under about 400 takes more than it
+says. So does a size whose sound is handed on as it is and takes more than that setting.
+
 - One conversion serves everybody who watches the same thing at about the same place. It keeps about 30 seconds ahead of
   them, and ends 30 seconds after the last segment was asked for.
 - When `at_once` conversions run, one that nobody asked for 10 seconds makes room; else the answer is 503 with
