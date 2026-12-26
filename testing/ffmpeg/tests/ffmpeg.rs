@@ -441,6 +441,8 @@ fn measure() {
     let older = Sample {
         sound_encoder: "mp2".to_string(),
         encoder: Some("mpeg2video".to_string()),
+        // One rate is asked of both encoders, and no MP2 is made at the picture's.
+        bit_rate: None,
         ..common.clone()
     };
     for (said, sample) in [
