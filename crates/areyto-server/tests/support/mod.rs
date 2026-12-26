@@ -166,8 +166,35 @@ pub fn plugins(name: &str) -> Folder {
     folder
 }
 
-/// [`plugins`] with every library: to load them, not to scan with.
+/// [`plugins`] with every provider's library: to load them, not to scan with.
 pub fn every_plugin(name: &str) -> Folder {
+    let folder = every_library(name);
+    for lib in walk(&folder.0, 0) {
+        if is_made_up(&lib) {
+            std::fs::remove_file(&lib).expect("a library left out");
+        }
+    }
+    folder
+}
+
+/// [`plugins`] with the made-up medium's library beside them, as a person adds one.
+pub fn plugins_and_the_made_up(name: &str) -> Folder {
+    let folder = every_library(name);
+    for lib in walk(&folder.0, 0) {
+        if lib.to_string_lossy().contains("metadata_cinemeta") {
+            std::fs::remove_file(&lib).expect("a library left out");
+        }
+    }
+    folder
+}
+
+/// Whether `lib` is the made-up medium's, which only a test that asks for it loads.
+fn is_made_up(lib: &Path) -> bool {
+    lib.to_string_lossy().contains("areyto_testing_")
+}
+
+/// Every plugin library this test run built, the made-up medium's with them.
+fn every_library(name: &str) -> Folder {
     let folder = Folder::new(name);
     let exe_dir = std::env::current_exe().expect("the test binary");
     let mut found: Vec<PathBuf> = exe_dir
@@ -401,10 +428,76 @@ impl Lab {
         Lab::on(name, store, access, link)
     }
 
+    /// A node that also loads the made-up medium's library, its catalog a file so [`Lab::without_the_made_up`] can
+    /// open it again.
+    pub fn with_the_made_up(name: &str) -> Lab {
+        let catalog = Folder::new(&format!("{name}-catalog"));
+        let store = DbStore::open(
+            Location::file(&catalog.0.join("catalog.db")),
+            Settings::default(),
+        )
+        .expect("a catalog");
+        let mut lab = Lab::loaded(
+            plugins_and_the_made_up(&format!("{name}-plugins")),
+            Folder::new(&format!("{name}-media")),
+            Folder::new(&format!("{name}-state")),
+            store,
+            Access::in_memory(),
+            |_| {},
+        );
+        lab.catalog = Some(catalog);
+        lab
+    }
+
+    /// The node stopped and started again over the same catalog and files, the made-up medium's library taken out.
+    pub fn without_the_made_up(self, name: &str) -> Lab {
+        let Lab {
+            node,
+            server,
+            media,
+            state,
+            catalog,
+            ..
+        } = self;
+        drop(server);
+        drop(node);
+        let catalog = catalog.expect("a catalog in a file");
+        let store = DbStore::open(
+            Location::file(&catalog.0.join("catalog.db")),
+            Settings::default(),
+        )
+        .expect("the catalog again");
+        let mut lab = Lab::loaded(
+            plugins(&format!("{name}-fewer-plugins")),
+            media,
+            state,
+            store,
+            Access::in_memory(),
+            |_| {},
+        );
+        lab.catalog = Some(catalog);
+        lab
+    }
+
     fn on(name: &str, store: DbStore, access: Access, link: fn(&mut PluginHost)) -> Lab {
-        let plugins = plugins(&format!("{name}-plugins"));
-        let media = Folder::new(&format!("{name}-media"));
-        let state = Folder::new(&format!("{name}-state"));
+        Lab::loaded(
+            plugins(&format!("{name}-plugins")),
+            Folder::new(&format!("{name}-media")),
+            Folder::new(&format!("{name}-state")),
+            store,
+            access,
+            link,
+        )
+    }
+
+    fn loaded(
+        plugins: Folder,
+        media: Folder,
+        state: Folder,
+        store: DbStore,
+        access: Access,
+        link: fn(&mut PluginHost),
+    ) -> Lab {
         let mut host = PluginHost::scan(core::slice::from_ref(&plugins.0));
         link(&mut host);
         // A second node over the same people holds the first one's admin, its key given anew.

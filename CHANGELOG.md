@@ -421,6 +421,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - A test that only providers know a medium: no crate under `crates/` but `areyto-kit`, and nothing of the app, is to
   name a format, a codec, a medium or a measure of one, or depend on a library that knows one. What still does is held
   at a count for each part, which only goes down.
+- `testing/loom`, a made-up medium (weaving drafts) the server's tests load as a library and nothing else, to show what
+  a new medium gets today; what it cannot get yet is a test marked ignored, saying what is missing.
 
 ### Changed
 

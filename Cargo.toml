@@ -5,7 +5,8 @@ resolver = "3"
 # `providers/<group>/<name>`.
 # A program an extension ships (a helper holding a capability, a tool's plugin) is a third crate
 # beside them.
-members = ["crates/*", "providers/*/*", "providers/*/*/plugin", "providers/*/*/helper", "providers/*/*/extcap"]
+# `testing/loom` is a made-up medium, an extension the server's tests load and nothing ships.
+members = ["crates/*", "providers/*/*", "providers/*/*/plugin", "providers/*/*/helper", "providers/*/*/extcap", "testing/loom", "testing/loom/plugin"]
 
 [workspace.package]
 version = "0.0.0"

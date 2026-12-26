@@ -98,6 +98,8 @@ areyto-target-export-plugin = { path = "../../providers/targets/export/plugin" }
 areyto-target-replay-plugin = { path = "../../providers/targets/replay/plugin" }
 areyto-target-wireshark-plugin = { path = "../../providers/targets/wireshark/plugin" }
 areyto-vocabulary-basic-plugin = { path = "../../providers/vocabularies/basic/plugin" }
+# A medium nobody has, loaded only by the test that shows what a library alone does.
+areyto-testing-loom-plugin = { path = "../../testing/loom/plugin" }
 
 [lints]
 workspace = true

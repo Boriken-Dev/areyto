@@ -1,0 +1,20 @@
+[package]
+name = "areyto-testing-loom"
+description = "A medium nobody has, weaving drafts, as an areyto extension: what the server's tests load to show that a library is enough for a new medium"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+readme = "README.md"
+exclude = [".*", "*.local.*"]
+
+[dependencies]
+areyto-api = { workspace = true }
+areyto-kit = { workspace = true }
+
+[dev-dependencies]
+areyto-api = { workspace = true, features = ["testing"] }
+
+[lints]
+workspace = true

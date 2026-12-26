@@ -517,6 +517,7 @@ dependencies = [
  "areyto-target-export-plugin",
  "areyto-target-replay-plugin",
  "areyto-target-wireshark-plugin",
+ "areyto-testing-loom-plugin",
  "areyto-tiles-pmtiles-plugin",
  "areyto-tiles-xyz-plugin",
  "areyto-vocabulary-basic-plugin",
@@ -623,6 +624,22 @@ version = "0.0.0"
 dependencies = [
  "areyto-api",
  "areyto-target-wireshark",
+]
+
+[[package]]
+name = "areyto-testing-loom"
+version = "0.0.0"
+dependencies = [
+ "areyto-api",
+ "areyto-kit",
+]
+
+[[package]]
+name = "areyto-testing-loom-plugin"
+version = "0.0.0"
+dependencies = [
+ "areyto-api",
+ "areyto-testing-loom",
 ]
 
 [[package]]
