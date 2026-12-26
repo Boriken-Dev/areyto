@@ -80,7 +80,7 @@ class _BrowserViewers implements PlatformViewers {
     _says,
     // Browsers that play no playlist whole still say they may: where hls.js can play, what it plays by is asked.
     playlists: globalContext.has('MediaSource')
-        ? web.MediaSource.isTypeSupported
+        ? (type) => web.MediaSource.isTypeSupported(type)
         : _says(playlistFormat)
         ? _says
         : null,
