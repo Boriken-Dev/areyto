@@ -20,8 +20,12 @@ and how to call it); this file says how the repository fits together and how to 
 
 ## Rules that are easy to miss
 
-- The core depends on `areyto-api` only and never quotes a content type's name (a test fails if it does). A provider
-  depends on `areyto-api`, `areyto-kit` and at most a format crate; never on another provider.
+- Only providers know a medium. No crate under `crates/` but `areyto-kit`, nor the app outside `lib/players/`, names a
+  format, a codec, a medium or a measure only some media have, or depends on a library that does:
+  `crates/areyto-server/tests/no_medium_named.rs` counts what each part still names, in `HELD`, which only goes down.
+  Removing a name fails the test until the count is lowered.
+- The core depends on `areyto-api` only and never quotes a content type's name (the same test fails if it does). A
+  provider depends on `areyto-api`, `areyto-kit` and at most a format crate; never on another provider.
 - A provider is built by `Default` when loaded, unless it declares a settings type (`config =`); then the server builds
   it from its settings record. Environment variables are a fallback, not the way to configure one.
 - The server's tests load every provider library: it dev-depends on each `plugin` crate so Cargo builds them, and

@@ -418,6 +418,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   changes them on the items already read without reading a file (`library::say`); a facet no loaded provider fills is
   refused (`library::check`, `Providers::knows_facet`). Films kept apart in a folder of their own join the same library
   and are still found by a filter.
+- A test that only providers know a medium: no crate under `crates/` but `areyto-kit`, and nothing of the app, is to
+  name a format, a codec, a medium or a measure of one, or depend on a library that knows one. What still does is held
+  at a count for each part, which only goes down.
 
 ### Changed
 
