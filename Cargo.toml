@@ -27,7 +27,7 @@ areyto-vocabulary-basic = { path = "providers/vocabularies/basic" }
 # The catalog on the database its location names (a SQLite file or memory, a PostgreSQL server), its models kept as
 # typed columns through `records`; pinned by commit.
 # This revision uses rusqlite 0.41 and the Guatiao below.
-coqui-db = { git = "https://github.com/Boriken-Dev/coqui-db", rev = "59d192cab78c5dc423d8ec2d50ad4ab2018f7ece", default-features = false, features = ["records", "databases"] }
+coqui-db = { git = "https://github.com/Boriken-Dev/coqui-db", rev = "0f084be5a239b1d084747660d3c658693902aa1e", default-features = false, features = ["records", "databases"] }
 # Packet captures: pcap and pcapng read block by block into a buffer of a fixed size.
 pcap-parser = { version = "0.17", default-features = false }
 pktbaffle = { version = "0.2", default-features = false, features = ["vm"] }
@@ -95,16 +95,16 @@ guatiao-intake = { git = "https://github.com/Boriken-Dev/guatiao", rev = "db837c
 # Reads the LDAP accounts' settings type, at the Guatiao above.
 guatiao-builder = { git = "https://github.com/Boriken-Dev/guatiao", rev = "db837c57707d59e77779b903b5ba987f4c03292d" }
 # People and rights: keys, password, directory and certificate accounts, and ACLs. This revision pins the Guatiao above.
-coqui-access = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "4a23d36ef9957fe953bc6e37d08b5b4e4749c819" }
-coqui-access-acl = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "4a23d36ef9957fe953bc6e37d08b5b4e4749c819" }
+coqui-access = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "2bbb57bfb796c8b4c540d41203ce1d3b4f490185" }
+coqui-access-acl = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "2bbb57bfb796c8b4c540d41203ce1d3b4f490185" }
 # Who a proxied request comes from (`forwarded`).
-coqui-access-claims = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "4a23d36ef9957fe953bc6e37d08b5b4e4749c819" }
-coqui-access-key = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "4a23d36ef9957fe953bc6e37d08b5b4e4749c819" }
-coqui-access-kit = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "4a23d36ef9957fe953bc6e37d08b5b4e4749c819" }
-coqui-access-password = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "4a23d36ef9957fe953bc6e37d08b5b4e4749c819" }
-coqui-access-ldap = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "4a23d36ef9957fe953bc6e37d08b5b4e4749c819" }
-coqui-access-mtls = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "4a23d36ef9957fe953bc6e37d08b5b4e4749c819" }
-coqui-access-signin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "4a23d36ef9957fe953bc6e37d08b5b4e4749c819" }
+coqui-access-claims = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "2bbb57bfb796c8b4c540d41203ce1d3b4f490185" }
+coqui-access-key = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "2bbb57bfb796c8b4c540d41203ce1d3b4f490185" }
+coqui-access-kit = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "2bbb57bfb796c8b4c540d41203ce1d3b4f490185" }
+coqui-access-password = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "2bbb57bfb796c8b4c540d41203ce1d3b4f490185" }
+coqui-access-ldap = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "2bbb57bfb796c8b4c540d41203ce1d3b4f490185" }
+coqui-access-mtls = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "2bbb57bfb796c8b4c540d41203ce1d3b4f490185" }
+coqui-access-signin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "2bbb57bfb796c8b4c540d41203ce1d3b4f490185" }
 # The TLS listener, and what a client certificate says; at the commit coqui-access above uses.
 coqui-peer-tls = { git = "https://github.com/Boriken-Dev/coqui-peer-tls", rev = "8244831bf9904413f0ddcd68e27bcd5528ceada1", features = ["fields"] }
 # TLS on tokio's sockets, over rustls with ring.
