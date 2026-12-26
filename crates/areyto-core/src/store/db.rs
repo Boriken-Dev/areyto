@@ -2661,7 +2661,19 @@ mod tests {
             })
             .expect("the plan");
         let text = plan.join("\n");
-        assert!(text.contains("coqui_ix_"), "{text}");
+        // Each branch (one per state) walks the index by its lane: SQLite's `SEARCH ... (state=? AND lane=? ...)`,
+        // PostgreSQL's `Index Cond: ((state = ...) AND (lane = ...))`.
+        let walks: Vec<&str> = text
+            .lines()
+            .filter(|l| l.contains("USING INDEX coqui_ix_") || l.contains("Index Cond: ((state"))
+            .collect();
+        assert!(walks.len() >= 2, "{text}");
+        assert!(
+            walks
+                .iter()
+                .all(|l| l.contains("lane=?") || l.contains("(lane = ")),
+            "{text}"
+        );
         assert!(
             !text.contains("Seq Scan on jobs")
                 && !text.lines().any(|l| l.trim_end().ends_with("SCAN jobs")),
