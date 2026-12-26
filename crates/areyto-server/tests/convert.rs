@@ -9,7 +9,7 @@ mod support;
 use alloc::sync::Arc;
 use core::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use core::time::Duration;
-use std::sync::Mutex;
+use std::sync::{Condvar, Mutex};
 use std::time::Instant;
 
 use areyto_api::guatiao::Provider;
@@ -17,7 +17,7 @@ use areyto_api::guatiao::library::{Object, ProviderError};
 use areyto_api::kinds::source::{Entry, EntryPage, SourceInfo};
 use areyto_api::testing::mocks::{MemorySource, MockStream};
 use areyto_api::{ByteStream, Source};
-use areyto_server::config::Convert;
+use areyto_server::config::{Convert, Size};
 use areyto_server::plugins::PluginHost;
 use serde_json::{Value as Json, json};
 use support::films::{Film, Films, begun};
@@ -87,10 +87,80 @@ impl ByteStream for HaltingStream {
     }
 }
 
+/// The film `held` serves, and whether its reading waits: a disk so slow that nothing is made while a test looks.
+static HELD: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+static WAITS: Mutex<bool> = Mutex::new(false);
+static GOES_ON: Condvar = Condvar::new();
+/// The tests of `held`, one at a time.
+static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+fn hold(waits: bool) {
+    *WAITS.lock().expect("the gate") = waits;
+    GOES_ON.notify_all();
+}
+
+/// Lets the reading go on when a test ends, however it does: a conversion still reading would never end.
+struct LetGo;
+
+impl Drop for LetGo {
+    fn drop(&mut self) {
+        *WAITS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = false;
+        GOES_ON.notify_all();
+    }
+}
+
+/// A source whose one file is read only while nobody holds it.
+#[derive(Debug, Clone, Default, Provider)]
+#[provider(Source, crate = ::areyto_api::guatiao, id = "test_held", name = "Held")]
+struct Held;
+
+impl Held {
+    fn inner() -> MemorySource {
+        let film = HELD.lock().expect("the film");
+        MemorySource::with_files([("film.mkv", film.as_slice())])
+    }
+}
+
+impl Source for Held {
+    fn describe(&self) -> Result<SourceInfo, ProviderError> {
+        Held::inner().describe()
+    }
+    fn list(&self, cursor: &str) -> Result<EntryPage, ProviderError> {
+        Held::inner().list(cursor)
+    }
+    fn stat(&self, key: &str) -> Result<Entry, ProviderError> {
+        Held::inner().stat(key)
+    }
+    fn open(&self, key: &str, offset: u64) -> Result<Object<dyn ByteStream>, ProviderError> {
+        let _ = key;
+        let mut inner = MockStream::new(HELD.lock().expect("the film").clone());
+        inner.seek(offset)?;
+        Ok(HeldStream(inner).into_object())
+    }
+}
+
+struct HeldStream(MockStream);
+
+impl ByteStream for HeldStream {
+    fn read(&mut self, dst: &mut [u8]) -> Result<i64, ProviderError> {
+        let waits = WAITS.lock().expect("the gate");
+        drop(GOES_ON.wait_while(waits, |waits| *waits).expect("the gate"));
+        self.0.read(dst)
+    }
+    fn size(&mut self) -> Result<i64, ProviderError> {
+        self.0.size()
+    }
+    fn seek(&mut self, offset: u64) -> Result<u64, ProviderError> {
+        self.0.seek(offset)
+    }
+}
+
 areyto_api::guatiao::local_providers!(
     id = "areyto-convert-tests",
     version = "0.0.0",
-    providers = [Films, Halting]
+    providers = [Films, Halting, Held]
 );
 
 fn link(host: &mut PluginHost) {
@@ -117,8 +187,25 @@ impl Clock {
 
 /// A lab converting at most `at_once` things, its library of `films`.
 fn lab(name: &str, at_once: u32, films: &[(&str, &Film)]) -> Lab {
+    lab_of_sizes(name, at_once, films, &[])
+}
+
+/// Sizes of `(name, height, rate)`.
+fn sizes(of: &[(&str, u32, u64)]) -> Vec<Size> {
+    of.iter()
+        .map(|&(name, height, rate_kbps)| Size {
+            name: name.to_string(),
+            height,
+            rate_kbps,
+        })
+        .collect()
+}
+
+/// As [`lab`], its films offered in the sizes `of` too.
+fn lab_of_sizes(name: &str, at_once: u32, films: &[(&str, &Film)], of: &[(&str, u32, u64)]) -> Lab {
     let settings = Convert {
         at_once: Some(at_once),
+        sizes: sizes(of),
         ..Convert::default()
     };
     let lab = Lab::converting(name, settings, link);
@@ -629,6 +716,432 @@ fn what_cannot_be_converted_says_why() {
         Some(2),
         "{engine}"
     );
+}
+
+/// The tests' films are 1080 lines at about 250 kilobits a second.
+const SMALLER: [(&str, u32, u64); 2] = [("half", 720, 150), ("small", 480, 60)];
+
+/// What a playlist of sizes lists: each size's attributes, and the address of its playlist.
+fn listed(lab: &Lab, path: &str) -> Vec<(String, String)> {
+    let answer = lab.get_as(path, None, &[]);
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    assert_eq!(
+        answer.header("content-type"),
+        Some("application/vnd.apple.mpegurl")
+    );
+    let text = answer.text();
+    assert!(text.starts_with("#EXTM3U\n"), "{text}");
+    let folder = path.rsplit_once('/').expect("a file").0;
+    let ways = folder.rsplit_once('/').expect("a way").0;
+    let lines: Vec<&str> = text.lines().collect();
+    lines
+        .windows(2)
+        .filter_map(|pair| {
+            let said = pair[0].strip_prefix("#EXT-X-STREAM-INF:")?;
+            let beside = pair[1].strip_prefix("../").expect("a relative address");
+            Some((said.to_string(), format!("{ways}/{beside}")))
+        })
+        .collect()
+}
+
+/// The ways a playlist of sizes lists, by name.
+fn ways_listed(lab: &Lab, path: &str) -> Vec<String> {
+    listed(lab, path)
+        .iter()
+        .map(|(_, path)| path.rsplit('/').nth(1).expect("a way").to_string())
+        .collect()
+}
+
+#[test]
+fn a_film_is_listed_in_its_own_size_and_each_smaller_one() {
+    let film = Film::common(60_000);
+    let lab = lab_of_sizes(
+        "sizes-listed",
+        2,
+        &[("film.mkv", &film)],
+        &[
+            ("larger", 2160, 100),
+            ("as large", 1080, 120),
+            ("as large and no less", 1080, 240),
+            ("half", 720, 150),
+            ("half and more than the film", 720, 9_000),
+            ("small", 480, 60),
+            ("the same again", 480, 60),
+        ],
+    );
+    let id = lab.ids("kind:video").remove(0);
+    let first = choice(&lab, &id);
+    let path = path_of(&first);
+    assert!(path.ends_with("/v0copy-a0aac-c2/sizes.m3u8"), "{path}");
+    let own = first["limits"]["max_rate_kbps"].as_u64().expect("a rate");
+    assert!((240..=300).contains(&own), "{own}");
+
+    let codecs = |level: &str| format!("CODECS=\"avc1.{level},mp4a.40.2\"");
+    let bits = own * 1_000;
+    let expected = [
+        (
+            format!("BANDWIDTH=60000,RESOLUTION=852x480,{}", codecs("64001f")),
+            "v0h264-a0aac-h480-r60-c2",
+        ),
+        (
+            format!("BANDWIDTH=150000,RESOLUTION=1280x720,{}", codecs("64001f")),
+            "v0h264-a0aac-h720-r150-c2",
+        ),
+        (
+            format!("BANDWIDTH=120000,RESOLUTION=1920x1080,{}", codecs("640028")),
+            "v0h264-a0aac-r120-c2",
+        ),
+        (
+            format!(
+                "BANDWIDTH={bits},AVERAGE-BANDWIDTH={bits},RESOLUTION=1920x1080,{}",
+                codecs("640028")
+            ),
+            "v0copy-a0aac-c2",
+        ),
+    ];
+    let found = listed(&lab, &path);
+    assert_eq!(found.len(), expected.len(), "{found:#?}");
+    for ((said, address), (wanted, way)) in found.iter().zip(&expected) {
+        // How often this film's pictures come is known from their lasting half a second.
+        let said = said.trim_end_matches(",FRAME-RATE=2.000");
+        assert_eq!(said, wanted);
+        assert!(
+            address.ends_with(&format!("/{way}/index.m3u8")),
+            "{address}"
+        );
+    }
+
+    // The choice says the same, by the names the settings give.
+    let said: Vec<(&str, u64)> = first["sizes"]
+        .as_array()
+        .expect("sizes")
+        .iter()
+        .map(|size| {
+            (
+                size["name"].as_str().unwrap_or_default(),
+                size["limits"]["max_height"].as_u64().expect("lines"),
+            )
+        })
+        .collect();
+    assert_eq!(
+        said,
+        [
+            ("small", 480),
+            ("half", 720),
+            ("as large", 1080),
+            ("", 1080)
+        ]
+    );
+
+    // Each is watched as any way is, the converted ones cut on one grid.
+    let lengths = |at: usize| {
+        let index = found[at].1.clone();
+        Watched { lab: &lab, index }.lengths()
+    };
+    assert_eq!(lengths(0), lengths(1));
+    assert_eq!(lengths(0).len(), 30);
+    assert_eq!(lengths(0).iter().sum::<u64>(), 60_000);
+    assert_eq!(lengths(3).iter().sum::<u64>(), 60_000);
+    assert_eq!(running(&lab), 0, "a list begins nothing");
+}
+
+#[test]
+fn a_picture_encoded_in_its_own_size_is_held_to_a_rate_among_others() {
+    let film = Film::on_the_grid(Some("V_MPEG2"), "A_MPEG/L2", 20_000);
+    let lab = lab_of_sizes("sizes-encoded", 1, &[("film.mkv", &film)], &SMALLER);
+    let id = lab.ids("kind:video").remove(0);
+    let first = choice(&lab, &id);
+    let path = path_of(&first);
+    assert!(path.ends_with("/v0h264-a0aac/sizes.m3u8"), "{first}");
+    let own = first["limits"]["max_rate_kbps"].as_u64().expect("a rate");
+    assert_eq!(
+        ways_listed(&lab, &path),
+        [
+            "v0h264-a0aac-h480-r60".to_string(),
+            "v0h264-a0aac-h720-r150".to_string(),
+            format!("v0h264-a0aac-r{own}"),
+        ]
+    );
+    assert!(own < 400, "no more than the film takes: {own}");
+}
+
+#[test]
+fn a_client_is_given_no_more_than_it_asked_for() {
+    let film = Film::common(20_000);
+    let lab = lab_of_sizes("sizes-asked", 1, &[("film.mkv", &film)], &SMALLER);
+    let id = lab.ids("kind:video").remove(0);
+    let asked = |limits: Json, takes: Json| {
+        taken(&ask(
+            &lab,
+            &id,
+            &json!({ "takes": takes, "limits": limits }),
+        ))
+    };
+    // One size asked for is that one: what the settings call it when it is one of theirs, and the same way.
+    for (limits, way) in [
+        (json!({ "max_height": 720 }), "v0h264-a0aac-h720-r150-c2"),
+        (json!({ "max_height": 600 }), "v0h264-a0aac-h600-c2"),
+        (json!({ "max_rate_kbps": 100 }), "v0h264-a0aac-r100-c2"),
+        (
+            json!({ "max_height": 720, "max_rate_kbps": 90 }),
+            "v0h264-a0aac-h720-r90-c2",
+        ),
+    ] {
+        let one = asked(limits.clone(), browser());
+        assert!(
+            path_of(&one).ends_with(&format!("/{way}/index.m3u8")),
+            "{limits}: {one}"
+        );
+        assert_eq!(one["sizes"], json!([]), "{limits}");
+    }
+    // A bound the film is within asks for nothing less.
+    let all = asked(json!({ "max_height": 1080 }), browser());
+    assert!(path_of(&all).ends_with("/v0copy-a0aac-c2/sizes.m3u8"));
+
+    // A client whose H.264 ends at level 3.1 plays no 1080 lines, handed on or not.
+    let little = json!([{
+        "format": "application/vnd.apple.mpegurl; codecs=\"avc1.64001f,mp4a.40.2\"",
+        "limits": { "max_height": 720 }
+    }]);
+    let less = asked(json!({}), little);
+    assert!(
+        path_of(&less).contains("/v0h264-a0aac-h720-r150-c2/index.m3u8"),
+        "{less}"
+    );
+}
+
+#[test]
+fn a_list_may_be_of_the_sizes_converted_to_so_many_lines() {
+    let film = Film::common(20_000);
+    let of = [("as large", 1080, 120), SMALLER[0], SMALLER[1]];
+    let lab = lab_of_sizes("sizes-played", 1, &[("film.mkv", &film)], &of);
+    let id = lab.ids("kind:video").remove(0);
+    let all = choice(&lab, &id);
+    assert_eq!(ways_listed(&lab, &path_of(&all)).len(), 4);
+    // The film's own size stays: what is left out is what would be encoded to more lines.
+    let index = path_of(&all).replace("sizes.m3u8", "sizes-1079.m3u8");
+    assert_eq!(
+        ways_listed(&lab, &index),
+        [
+            "v0h264-a0aac-h480-r60-c2",
+            "v0h264-a0aac-h720-r150-c2",
+            "v0copy-a0aac-c2"
+        ]
+    );
+    // Fewer than two sizes is no list.
+    let none = path_of(&all).replace("sizes.m3u8", "sizes-479.m3u8");
+    assert_eq!(lab.get_as(&none, None, &[]).status, 404);
+}
+
+#[test]
+fn with_one_size_the_answer_is_the_playlist_itself() {
+    let film = Film::common(20_000);
+    let id_of = |lab: &Lab| lab.ids("kind:video").remove(0);
+    let none = lab("sizes-none", 1, &[("film.mkv", &film)]);
+    let larger = lab_of_sizes(
+        "sizes-larger",
+        1,
+        &[("film.mkv", &film)],
+        &[("larger", 2160, 100)],
+    );
+    for lab in [&none, &larger] {
+        let first = choice(lab, &id_of(lab));
+        let path = path_of(&first);
+        assert!(path.ends_with("/v0copy-a0aac-c2/index.m3u8"), "{path}");
+        assert_eq!(first["sizes"], json!([]));
+        let sizes = path.replace("index.m3u8", "sizes.m3u8");
+        assert_eq!(lab.get_as(&sizes, None, &[]).status, 404);
+    }
+    // Sound alone has no sizes.
+    let sound = Film::on_the_grid(None, "A_AC3", 10_000);
+    let lab = lab_of_sizes("sizes-sound", 1, &[("concert.mkv", &sound)], &SMALLER);
+    let first = taken(&ask(
+        &lab,
+        &id_of(&lab),
+        &json!({ "takes": [{ "format": "application/vnd.apple.mpegurl; codecs=\"mp4a.40.2\"" }] }),
+    ));
+    assert!(path_of(&first).ends_with("/a0aac/index.m3u8"), "{first}");
+}
+
+#[test]
+fn sizes_of_a_way_the_item_has_not_are_not_found() {
+    let film = Film::common(20_000);
+    let lab = lab_of_sizes("sizes-ways", 1, &[("film.mkv", &film)], &SMALLER);
+    let id = lab.ids("kind:video").remove(0);
+    let path = path_of(&choice(&lab, &id));
+    for way in [
+        "v0copy-a1aac-c2",
+        "v1copy-a0aac-c2",
+        "v0copy-a0aac-h480-c2",
+        "v0h264-a0aac-h720-r150-c2",
+        "a0aac-c2",
+        "sizes",
+    ] {
+        let path = path.replace("v0copy-a0aac-c2", way);
+        assert_eq!(lab.get_as(&path, None, &[]).status, 404, "{way}");
+    }
+    for file in ["sizes.mpd", "sizes-.m3u8", "sizes-0720.m3u8", "Sizes.m3u8"] {
+        let path = path.replace("sizes.m3u8", file);
+        assert_eq!(lab.get_as(&path, None, &[]).status, 404, "{file}");
+    }
+}
+
+/// Every size of the first choice for `id`, the smallest first, as somebody of their own watches it.
+fn watched_in_sizes<'a>(lab: &'a Lab, id: &str) -> Vec<Watched<'a>> {
+    listed(lab, &path_of(&choice(lab, id)))
+        .into_iter()
+        .map(|(_, index)| Watched { lab, index })
+        .collect()
+}
+
+#[test]
+fn who_goes_on_to_another_size_has_one_conversion_and_two_who_watch_two_sizes_two() {
+    let film = Film::common(300_000);
+    let lab = lab_of_sizes("sizes-switch", 3, &[("film.mkv", &film)], &SMALLER);
+    let id = lab.ids("kind:video").remove(0);
+    let ana = watched_in_sizes(&lab, &id);
+    let bea = watched_in_sizes(&lab, &id);
+    let (small, half, own) = (&ana[0], &ana[1], &ana[2]);
+    for n in 0..3 {
+        small.segment(n);
+    }
+    assert_eq!(running(&lab), 1);
+    // Up: the first asks may still be mixed with the last of the size before, and end neither.
+    half.segment(3);
+    small.segment(3);
+    half.segment(4);
+    assert_eq!(
+        running(&lab),
+        2,
+        "the one left waits for a player to be done"
+    );
+    for n in 5..8 {
+        half.segment(n);
+    }
+    come_to(&lab, 1);
+    // To the film's own pictures, cut elsewhere, and down again.
+    for n in 4..8 {
+        own.segment(n);
+    }
+    come_to(&lab, 1);
+
+    // Another person in another size has their own, which goes on whatever the first does.
+    for n in 0..4 {
+        bea[0].segment(n + 60);
+        own.segment(n + 8);
+    }
+    come_to(&lab, 2);
+}
+
+#[test]
+fn a_size_left_ends_by_itself_when_nothing_more_is_asked() {
+    let film = Film::common(300_000);
+    let lab = lab_of_sizes("sizes-left", 2, &[("film.mkv", &film)], &SMALLER);
+    let clock = Clock::on(&lab);
+    let id = lab.ids("kind:video").remove(0);
+    let sizes = watched_in_sizes(&lab, &id);
+    sizes[0].segment(0);
+    clock.pass(5);
+    sizes[1].segment(1);
+    assert_eq!(running(&lab), 2);
+    clock.pass(6);
+    come_to(&lab, 1);
+    // The one that is left is the one watched: it goes on.
+    sizes[1].segment(2);
+    assert_eq!(running(&lab), 1);
+}
+
+/// A library of the film `held` serves, in the sizes of [`SMALLER`].
+fn held_lab(name: &str, at_once: u32) -> (Lab, String) {
+    *HELD.lock().expect("the film") = Film::common(300_000).matroska();
+    let settings = Convert {
+        at_once: Some(at_once),
+        sizes: sizes(&SMALLER),
+        ..Convert::default()
+    };
+    let lab = Lab::converting(name, settings, link);
+    let put = lab.put(
+        "/api/v1/sources/held",
+        &json!({ "provider": "test_held", "settings": {} }),
+    );
+    assert_eq!(put.status, 204, "{}", put.text());
+    let put = lab.put(
+        "/api/v1/libraries/lab",
+        &json!({ "id": "lab", "name": "Lab", "sources": ["held"] }),
+    );
+    assert_eq!(put.status, 204, "{}", put.text());
+    lab.scan();
+    let id = lab.ids("kind:video").remove(0);
+    (lab, id)
+}
+
+/// Asks for each of `asks` while the one before it is still waited for, a moment later each, then has the film read
+/// on. Answers how many conversions ran at most, and each status.
+fn asked_together(lab: &Lab, asks: &[(&Watched<'_>, usize)]) -> (usize, Vec<u16>) {
+    hold(true);
+    std::thread::scope(|scope| {
+        let asked: Vec<_> = asks
+            .iter()
+            .map(|&(watched, number)| {
+                let asked = scope.spawn(move || watched.ask(number).status);
+                std::thread::sleep(Duration::from_millis(150));
+                asked
+            })
+            .collect();
+        let mut most = 0;
+        for _ in 0..10 {
+            most = most.max(running(lab));
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        hold(false);
+        let statuses = asked
+            .into_iter()
+            .map(|a| a.join().expect("asked"))
+            .collect();
+        (most, statuses)
+    })
+}
+
+#[test]
+fn a_segment_of_the_last_size_still_waited_for_and_the_next_size_do_not_end_each_other() {
+    let _one = ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _let_go = LetGo;
+    let (lab, id) = held_lab("sizes-together", 3);
+    let sizes = watched_in_sizes(&lab, &id);
+    // Two segments of the next size are asked for while the last one's is not made.
+    let asks = [(&sizes[1], 0), (&sizes[0], 1), (&sizes[0], 2)];
+    let (most, statuses) = asked_together(&lab, &asks);
+    assert_eq!(statuses, [200, 200, 200]);
+    assert_eq!(most, 2, "each begun once");
+    sizes[0].segment(3);
+    come_to(&lab, 1);
+
+    // A place left in the same size is not gone back to: who asked for it is told to ask again.
+    let (most, statuses) = asked_together(&lab, &[(&sizes[0], 60), (&sizes[0], 100)]);
+    assert_eq!(statuses, [503, 200]);
+    assert!(most <= 2, "{most} ran, the one left still reading");
+    come_to(&lab, 1);
+}
+
+#[test]
+fn where_one_conversion_may_run_the_next_size_waits_for_what_the_last_one_owes() {
+    let _one = ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _let_go = LetGo;
+    let (lab, id) = held_lab("sizes-one", 1);
+    let sizes = watched_in_sizes(&lab, &id);
+    let (most, statuses) = asked_together(&lab, &[(&sizes[1], 0), (&sizes[0], 1)]);
+    assert_eq!(statuses, [200, 200]);
+    assert_eq!(most, 1);
+    come_to(&lab, 1);
+    // One after another, as a player goes on.
+    for n in 2..6 {
+        sizes[n % 2].segment(n);
+    }
+    come_to(&lab, 1);
 }
 
 #[test]

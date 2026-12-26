@@ -49,3 +49,23 @@ fn an_encoded_picture_says_the_level_its_size_and_rate_need() {
         assert_eq!(encoded_codecs(width, height, thousandths), codecs);
     }
 }
+
+#[test]
+fn a_playlist_of_sizes_is_named_one_way() {
+    for (file, most) in [("sizes.m3u8", None), ("sizes-720.m3u8", Some(720))] {
+        assert_eq!(sizes_of(file), Some(most));
+        assert_eq!(sizes_file(most), file);
+    }
+    for file in [
+        "index.m3u8",
+        "sizes",
+        "sizes-.m3u8",
+        "sizes-0720.m3u8",
+        "sizes-+720.m3u8",
+        "sizes720.m3u8",
+        "sizes-720p.m3u8",
+        "sizes-99999999999.m3u8",
+    ] {
+        assert_eq!(sizes_of(file), None, "{file}");
+    }
+}

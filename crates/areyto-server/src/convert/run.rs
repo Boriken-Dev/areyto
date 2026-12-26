@@ -67,6 +67,8 @@ pub struct State {
     pub ended: Option<Result<(), String>>,
     /// Whether it was told to end.
     pub closed: bool,
+    /// Whether everybody who watched it has gone on to another size: it goes no further than what they asked for.
+    pub left: bool,
 }
 
 /// What a conversion's thread shares with those who ask for its segments.
@@ -101,6 +103,16 @@ impl Shared {
         let mut state = self.state();
         if state.wanted < number {
             state.wanted = number;
+            drop(state);
+            self.waker.wake();
+        }
+    }
+
+    /// Whether everybody who watched it has gone on to another size, or somebody is back.
+    pub fn leave(&self, left: bool) {
+        let mut state = self.state();
+        if state.left != left {
+            state.left = left;
             drop(state);
             self.waker.wake();
         }
@@ -196,6 +208,9 @@ impl Keeping<'_> {
     /// Whether it is far enough ahead of the last segment asked for.
     fn ahead(&self) -> bool {
         let state = self.shared.state();
+        if state.left {
+            return state.made > state.wanted;
+        }
         let time = |at: usize| self.segments.get(at).map(|(time, _)| *time);
         match (time(state.made), time(state.wanted)) {
             (Some(made), Some(wanted)) => made > wanted + AHEAD_MS,

@@ -772,7 +772,7 @@ pub const SECTION_FORMAT: &str = "application/xhtml+xml";
 pub const PICTURE_WRITES: [&str; 3];                  // image/jpeg, image/png, image/webp
 pub enum Serve { Bytes, Units { edge: Option<u32>, format: Option<String> }, Way(String) }   // Way: a `Way::id`
 pub struct Way { pub id: String, pub how: String, pub format: String, pub changes: Vec<String>, pub limits: Limits,
-                 pub last: bool }                    // Default
+                 pub sizes: Vec<Size> /* the choice's */, pub last: bool }                    // Default
 pub struct Ways { pub ways: Vec<Way> /* cheapest first */, pub why: Option<String>, pub rate_kbps: Option<u64> }
 pub struct Chosen { pub picture: Option<u32>, pub sound: Option<u32> }   // places among the tracks of the kind
 pub fn chosen_tracks(item: &Item, asked: &TrackChoice) -> Result<Chosen>;

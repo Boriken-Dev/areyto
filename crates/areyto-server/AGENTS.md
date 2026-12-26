@@ -81,8 +81,10 @@ impl Catalog { pub fn location(&self) -> String; pub fn shown(&self) -> String /
 impl Config { pub fn check(&self) -> Result<(), String>; }   // parse runs it
 pub struct Plugins { pub path: Vec<String> }
 pub struct Convert { pub enabled: bool /* true */, pub at_once: Option<u32>, pub device: Option<String>,
-                     pub cache_mb: u64 /* 2048 */ }   // `[convert]`
-impl Convert { pub fn at_once(&self) -> usize /* default: processors / 4, at least 1 */; }
+                     pub cache_mb: u64 /* 2048 */, pub sizes: Vec<Size> /* highest first once read */ }   // `[convert]`
+pub struct Size { pub name: String, pub height: u32, pub rate_kbps: u64 }   // `[[convert.sizes]]`
+impl Convert { pub fn at_once(&self) -> usize /* default: processors / 4, at least 1 */;
+               pub fn in_order(self) -> Result<Convert, String> /* the sizes checked and sorted; parse runs it */; }
 pub struct Node { pub id: String /* default_node_id() */, pub devices: Vec<DeviceLimit>, pub interfaces: Vec<Interface>,
                   pub networks: Vec<String>, pub converters: Vec<String>, pub lease_s: u64 /* 60 */,
                   pub sources: Vec<NodeSource> }   // a worker's own; a server's are its catalog's
@@ -191,7 +193,8 @@ pub struct BuiltEngine { pub id: String, pub settings: Option<Value>, pub step: 
 ## Conversions (`convert`)
 
 ```rust
-pub const IDLE_S: i64 = 30;  pub const ROOM_S: i64 = 10;  pub const REACH: usize = 3;  pub const WAIT: Duration; // 60 s
+pub const IDLE_S: i64 = 30;  pub const ROOM_S: i64 = 10;  pub const REACH: usize = 3;
+pub const GONE_ON: usize = 3;  pub const WAIT: Duration; // 60 s
 pub struct Conversions;
 impl Conversions {
     pub fn new(settings: Convert, folder: &Path) -> io::Result<Arc<Conversions>>;   // `folder` is its cache's alone
@@ -201,6 +204,7 @@ impl Conversions {
     pub fn abilities(&self) -> Vec<cibucan_media::Abilities>;
     pub fn ways(&self, subject: Subject, chosen: Chosen, ask: &PlaybackAsk) -> areyto_core::playback::Ways;
     pub fn offer(&self, subject: Subject, way: &str) -> Result<Offer, NoSegment>;   // `Offer::playlist() -> String`
+    pub fn sizes(&self, subject: Subject, way: &str, most: Option<u32>) -> Result<Sizes, NoSegment>;   // `Sizes::playlist()`
     pub fn segment(&self, subject: Subject, offer: &Offer, number: usize, viewer: &Viewer) -> Result<Vec<u8>, NoSegment>;
     pub fn running(&self) -> usize;
 }
@@ -212,6 +216,11 @@ pub enum NoSegment { NotFound(String), Busy(u64 /* seconds */), Failed(String) }
   its cache in `segments` in the state directory. A node without one offers items as they are.
 - A way's name says the tracks, codecs and limits (`convert::ways::Recipe`); it is parsed strictly and made again from
   the item's plan, and one the plan does not offer is `NotFound`. Nothing in it reaches a command line.
+- A choice of several sizes is addressed by the way of its own size and `sizes.m3u8` (`sizes-720.m3u8`: only sizes of
+  at most 720 lines beside it, for a client that does not play the larger). Fewer than two sizes: `NotFound`.
+- A viewer asking another size leaves the one before: its conversion finishes what it owes, makes nothing more, and
+  ends after `GONE_ON` asks elsewhere or `ROOM_S`. An ask still waiting on a conversion that ended so is `Busy(1)`,
+  and begins none.
 - Pictures handed on are cut at the file's key frames (`cibucan_kit::slice::places`), encoded ones and sound alone on
   the two-second grid, so a segment is the same whichever conversion made it.
 - `segment` blocks up to `WAIT`: from the cache, else from the conversion that reaches it within `REACH` segments, else
@@ -599,6 +608,7 @@ is a `Refusal` `{"error", "code"}` in the negotiated format; every answer has `X
 | `GET /api/v1/items/{ref}/files/{path}`, `GET /api/v1/items/{ref}/tickets/{ticket}/files/{path}` [play.stream, or that ticket] | a member of a reflowable book, its manifest's alone, in its own type, under `api::units::POLICY` (a sandbox: no script runs); a path with `..`, an empty or absolute part or past `api::units::MAX_PATH` is 400; a script's type is refused. Relative links from a section keep the path's ticket |
 | `POST /api/v1/items/{ref}/playback` [play.stream] | `{item: {format, structure, tracks, units, duration_ms}, choices: [{how, format, takes, changes, limits, seek, url, path}], why}`; body an `areyto_api::playback::PlaybackAsk` (all optional; an unknown limit is 400 naming it); choices best first, the original always, each `url` ticketed (see `areyto_core::playback`) |
 | `GET /api/v1/items/{ref}/hls/{ticket}/{way}/index.m3u8` [ticket] | a converted choice's playlist (`application/vnd.apple.mpegurl`): VOD, every segment with its length, begins no conversion |
+| `GET /api/v1/items/{ref}/hls/{ticket}/{way}/sizes.m3u8`, `…/sizes-{lines}.m3u8` [ticket] | a choice of several sizes: an `#EXT-X-STREAM-INF` for each, the smallest first, with its own `../{way}/index.m3u8`; 404 where the item has one size |
 | `GET /api/v1/items/{ref}/hls/{ticket}/{way}/{n}.ts` [ticket] | segment `n`, from 0 (`video/mp2t`), whole or refused: 401 when the ticket, its session or its account ended; 404 for a way or number the item does not offer; 502 when the source or converter failed; 503 with `Retry-After` when `[convert] at_once` conversions run |
 | `GET /api/v1/conversions` [play] | `{conversions: [{from, to, limits, devices, node}]}`: what the node's converters and converter engines say they make |
 | `GET /api/v1/items/{ref}/targets` [play] | `{targets: [Offer]}` |

@@ -1,5 +1,5 @@
-//! An item converted as it is watched: a playlist of the whole of it and its segments, each made when asked for
-//! ([`crate::convert`]).
+//! An item converted as it is watched: a playlist of the whole of it and its segments, each made when asked for, and a
+//! playlist of the sizes it is given in, where there are several ([`crate::convert`]).
 //!
 //! A player follows a playlist's relative links with no header of its own, so the item's ticket rides in the path, as
 //! it does for a publication's members. Each request is judged anew: once the ticket, its session or its account
@@ -17,9 +17,6 @@ use crate::access::Access;
 use crate::convert::{NoSegment, Subject, Viewer, ways};
 use crate::tickets::Ticket;
 
-/// The playlist's name beside its segments.
-const INDEX: &str = "index.m3u8";
-
 /// The routes, outside the model negotiation: they answer bytes.
 pub(super) fn routes() -> axum::Router<Shared> {
     axum::Router::new().route(
@@ -28,26 +25,32 @@ pub(super) fn routes() -> axum::Router<Shared> {
     )
 }
 
-/// The path of the playlist of `way` of item `id`, with `ticket` in it.
+/// The path of `way` of item `id`, a way's name and its playlist's, with `ticket` in it.
 pub(super) fn playlist_path(id: &str, ticket: &str, way: &str) -> String {
+    let way: Vec<String> = way.split('/').map(escape).collect();
     format!(
-        "/api/v1/items/{}/hls/{}/{}/{INDEX}",
+        "/api/v1/items/{}/hls/{}/{}",
         item_ref(id),
         escape(ticket),
-        escape(way)
+        way.join("/")
     )
 }
 
-/// What a request names under a way: `index.m3u8`, or `{n}.ts` as the playlist writes it.
+/// What a request names under a way: `index.m3u8`, the playlist of its sizes, or `{n}.ts` as the playlist writes it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Named {
     Playlist,
+    /// The sizes converted to at most so many lines.
+    Sizes(Option<u32>),
     Segment(usize),
 }
 
 fn named(file: &str) -> Option<Named> {
-    if file == INDEX {
+    if file == ways::INDEX {
         return Some(Named::Playlist);
+    }
+    if let Some(most) = ways::sizes_of(file) {
+        return Some(Named::Sizes(most));
     }
     let digits = file.strip_suffix(".ts")?;
     let number: usize = digits.parse().ok()?;
@@ -73,8 +76,8 @@ enum Found {
     Busy(u64),
 }
 
-/// `GET /api/v1/items/{id}/hls/{ticket}/{way}/{file}`: the playlist of a way the item's plan offers, or a segment of
-/// it. 404 for any other way or segment; 503 with `Retry-After` when as many conversions run as may; 502 when the
+/// `GET /api/v1/items/{id}/hls/{ticket}/{way}/{file}`: the playlist of a way the item's plan offers, the playlist of
+/// the sizes that way is given in, or a segment of it. 404 for any other way, size or segment; 503 with `Retry-After` when as many conversions run as may; 502 when the
 /// source or the converter failed.
 async fn file(
     State(node): State<Shared>,
@@ -99,20 +102,23 @@ async fn file(
             item: &item,
             providers: built.providers(),
         };
-        let answered = conversions
-            .offer(subject, &way)
-            .and_then(|offer| match named {
-                Named::Playlist => Ok(Found::Playlist(offer.playlist())),
-                Named::Segment(number) => {
-                    let viewer = Viewer {
-                        who: granted.session.clone().unwrap_or(ticket),
-                        item: id,
-                    };
-                    conversions
-                        .segment(subject, &offer, number, &viewer)
-                        .map(Found::Segment)
-                }
-            });
+        let answered = match named {
+            Named::Sizes(most) => conversions
+                .sizes(subject, &way, most)
+                .map(|sizes| Found::Playlist(sizes.playlist())),
+            Named::Playlist => conversions
+                .offer(subject, &way)
+                .map(|offer| Found::Playlist(offer.playlist())),
+            Named::Segment(number) => conversions.offer(subject, &way).and_then(|offer| {
+                let viewer = Viewer {
+                    who: granted.session.clone().unwrap_or(ticket),
+                    item: id,
+                };
+                conversions
+                    .segment(subject, &offer, number, &viewer)
+                    .map(Found::Segment)
+            }),
+        };
         match answered {
             Ok(found) => Ok(found),
             Err(NoSegment::Busy(after)) => Ok(Found::Busy(after)),
@@ -149,6 +155,8 @@ mod tests {
     #[test]
     fn a_file_is_the_playlist_or_a_segment_as_the_playlist_writes_it() {
         assert_eq!(named("index.m3u8"), Some(Named::Playlist));
+        assert_eq!(named("sizes.m3u8"), Some(Named::Sizes(None)));
+        assert_eq!(named("sizes-720.m3u8"), Some(Named::Sizes(Some(720))));
         assert_eq!(named("0.ts"), Some(Named::Segment(0)));
         assert_eq!(named("120.ts"), Some(Named::Segment(120)));
         for other in [

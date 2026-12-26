@@ -369,8 +369,9 @@ How a client and a node agree on how an item is played, for every kind of item; 
   place among the item's tracks of that kind, from 0.
 - The node answers `Playback { item: PlaybackItem { format (with the chosen tracks' codecs), structure, tracks, units,
   duration_ms }, choices: Vec<Choice>, why: Option<String> }`. `Choice { how (how::{ORIGINAL, CONTAINER, CONVERTED}),
-  format, takes: bool, changes: Vec<String>, limits (what it will be), seek (seek::{RANGE, TIME, UNITS}), url, path }`,
-  best first. The original is always one of them. With `seek: units`, `path` names unit 0 (`/units/0`) and unit `n` is
+  format, takes: bool, changes: Vec<String>, limits (what it will be), sizes: Vec<Size>, seek (seek::{RANGE, TIME,
+  UNITS}), url, path }`, best first. `Size { name: Option<String> (none: the item's own), limits }`: what a player moves
+  between by itself, the smallest first; empty for a choice of one. The original is always one of them. With `seek: units`, `path` names unit 0 (`/units/0`) and unit `n` is
   the same path with `/units/n`.
 - `Conversions { conversions: Vec<Conversion { from, to, limits, devices, node }> }`: what a node converts, from its
   converters' edges.

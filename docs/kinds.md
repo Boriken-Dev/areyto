@@ -67,7 +67,8 @@ A client asks a node how to play an item with one contract for every kind (`arey
 or what plays `automatic`ally, and which `tracks`. The node answers the item as it is and its choices, best first:
 the original always, then each unit or picture it can fit, then what its converter engines make of a film or a sound
 (see [Deploying](deploying.md#films-and-sound-converted-as-they-are-watched)), each saying whether the client takes it,
-what it changes, how it seeks (`range`, `time`, `units`) and where it is. Nothing is offered that the node cannot
+what it changes, the `sizes` it holds when a player can move between several, how it seeks (`range`, `time`, `units`)
+and where it is. Nothing is offered that the node cannot
 serve.
 
 A converter engine is a library of cibucan's kind `cibucan_converter`, loaded beside the kinds here from the same

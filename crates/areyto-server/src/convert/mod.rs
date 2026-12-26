@@ -5,6 +5,10 @@
 //! the cache, else by the conversion of its item and way that reaches it soon, else by one begun there. One conversion
 //! serves everybody who watches the same way at about the same place; it runs a bounded way ahead of them, and ends
 //! when nobody asked for a while. What is made of an item, and how a way is named, is in [`ways`].
+//!
+//! Somebody watches one place of an item at a time, in one size. Going elsewhere in it ends the conversion they leave.
+//! Going on to another size does not at once: a player asks for the next size while what it asked of the last is still
+//! being made, so the last makes that, waits, and ends once the player has gone on for good ([`GONE_ON`]).
 
 use alloc::collections::VecDeque;
 use alloc::sync::{Arc, Weak};
@@ -39,12 +43,14 @@ pub mod ways;
 use cache::Cache;
 use reader::{Opener, Reader};
 use run::{Shared, Work};
-use ways::{Facts, Made, Recipe};
+use ways::{Facts, Made, Recipe, Sized};
 
 /// How long after the last segment was asked for a conversion ends, in seconds.
 pub const IDLE_S: i64 = 30;
 /// How long nobody asked a conversion before it makes room for another, in seconds.
 pub const ROOM_S: i64 = 10;
+/// How many segments of another size somebody asks for in a row before the conversion of the size they left ends.
+pub const GONE_ON: usize = 3;
 /// How many segments a conversion may still have to make before one is waited for rather than begun at.
 pub const REACH: usize = 3;
 /// How long a segment is waited for.
@@ -106,10 +112,17 @@ pub struct Viewer {
     pub item: String,
 }
 
+/// Somebody who watches a conversion.
+struct Watching {
+    viewer: Viewer,
+    /// The asks they made of other sizes since they last asked for a segment of this one.
+    elsewhere: Vec<u64>,
+}
+
 struct Live {
     key: String,
     first: usize,
-    viewers: Vec<Viewer>,
+    viewers: Vec<Watching>,
     /// When a segment of it was last asked for, or when it failed, by the node's clock.
     asked: i64,
     shared: Arc<Shared>,
@@ -119,11 +132,57 @@ impl Live {
     fn ended(&self) -> bool {
         self.shared.state().ended.is_some()
     }
+
+    /// Whether `viewer` watches it, here or having gone on to another size.
+    fn watched_by(&self, viewer: &Viewer) -> bool {
+        self.viewers.iter().any(|w| w.viewer == *viewer)
+    }
+
+    /// Whether everybody who watched it has gone on to another size.
+    fn left(&self) -> bool {
+        self.viewers.iter().all(|w| !w.elsewhere.is_empty())
+    }
+
+    /// Whether a segment asked of it is still to be made.
+    fn owes(&self) -> bool {
+        let state = self.shared.state();
+        state.made <= state.wanted && state.ended.is_none()
+    }
+
+    /// `viewer` watches it now.
+    fn watch(&mut self, viewer: &Viewer) {
+        match self.viewers.iter_mut().find(|w| w.viewer == *viewer) {
+            Some(watching) => watching.elsewhere.clear(),
+            None => self.viewers.push(Watching {
+                viewer: viewer.clone(),
+                elsewhere: Vec::new(),
+            }),
+        }
+    }
+}
+
+/// One request for a segment: who makes it, and its number among all of them.
+#[derive(Clone, Copy)]
+struct Ask<'a> {
+    viewer: &'a Viewer,
+    number: u64,
+}
+
+/// What a segment not made yet is waited for from.
+enum Waits {
+    /// The conversion that makes it.
+    This(Arc<Shared>),
+    /// One that must first make what it still owes the same viewer: no more may run at once.
+    After(Arc<Shared>),
 }
 
 #[derive(Default)]
 struct Running {
     live: Vec<Live>,
+    /// The last ask of each viewer of `live`.
+    asks: Vec<(Viewer, u64)>,
+    /// Counts the asks.
+    asked: u64,
     threads: Vec<JoinHandle<()>>,
     /// Whether the thread that looks them over runs.
     watched: bool,
@@ -144,6 +203,10 @@ pub struct Offer {
     key: String,
     step: Arc<dyn Step>,
 }
+
+/// The sizes a choice of an item is given in, ready to be listed.
+#[derive(Debug, Clone)]
+pub struct Sizes(Vec<Sized>);
 
 impl core::fmt::Debug for Offer {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -382,7 +445,7 @@ impl Conversions {
             Ok(facts) => {
                 let abilities: Vec<Abilities> =
                     engines.iter().map(|e| e.abilities.clone()).collect();
-                ways::offered(item, facts, &abilities, chosen, ask)
+                ways::offered(item, facts, &abilities, chosen, ask, &self.settings.sizes)
             }
             Err(why) => because(why),
         }
@@ -430,6 +493,44 @@ impl Conversions {
         Ok(Offer { made, key, step })
     }
 
+    /// The sizes the way of `subject` named `way` is given in, those converted to at most `most` lines.
+    ///
+    /// # Errors
+    ///
+    /// [`NoSegment::NotFound`] for a way the item's plan has not, or has in one size; [`NoSegment::Failed`] when its
+    /// file cannot be read.
+    pub fn sizes(
+        &self,
+        subject: Subject<'_>,
+        way: &str,
+        most: Option<u32>,
+    ) -> Result<Sizes, NoSegment> {
+        // It is one the item has, by the same rules as its own playlist.
+        self.offer(subject, way)?;
+        let none = || NoSegment::NotFound(format!("sizes of way {way} of this item"));
+        let recipe = Recipe::parse(way).ok_or_else(none)?;
+        let stamp = self.stamp(subject).ok_or_else(none)?;
+        let known = self.facts(subject, &stamp);
+        let facts = known
+            .as_ref()
+            .as_ref()
+            .map_err(|why| NoSegment::Failed(why.clone()))?;
+        let sizes: Vec<Sized> = ways::sizes(
+            subject.item,
+            facts,
+            &self.abilities(),
+            &recipe,
+            &self.settings.sizes,
+        )
+        .into_iter()
+        .filter(|size| ways::within(size, most))
+        .collect();
+        match sizes.len() {
+            0 | 1 => Err(none()),
+            _ => Ok(Sizes(sizes)),
+        }
+    }
+
     /// Segment `number` of `offer`, for `viewer`: kept, or made now. It blocks until it is there: never call it on an
     /// async worker.
     ///
@@ -447,16 +548,43 @@ impl Conversions {
             return Err(NoSegment::NotFound(format!("segment {number}")));
         }
         let until = Instant::now() + WAIT;
+        let ask = Ask {
+            viewer,
+            number: unpoisoned(&self.running).ask(viewer),
+        };
+        let mut waited = false;
         loop {
-            let found = self.reaching(&offer.key, number, viewer);
+            let found = self.reaching(&offer.key, number, ask);
             if let Some(bytes) = self.cache.get(&offer.key, number) {
                 return Ok(bytes);
             }
-            let shared = match found {
-                Some(shared) => shared,
-                None => self.begin(subject, offer, number, viewer)?,
+            let from = match found {
+                Some(shared) => Waits::This(shared),
+                // What was waited for ended because the same viewer has gone elsewhere: begun again it would end what
+                // they watch now, and that this one.
+                None if waited && unpoisoned(&self.running).passed(ask) => {
+                    return Err(NoSegment::Busy(1));
+                }
+                None => self.begin(subject, offer, number, ask)?,
             };
+            waited = true;
             let left = until.saturating_duration_since(Instant::now());
+            let shared = match from {
+                Waits::This(shared) => shared,
+                Waits::After(shared) => {
+                    let (state, waited) = shared
+                        .moved
+                        .wait_timeout_while(shared.state(), left, |state| {
+                            state.made <= state.wanted && state.ended.is_none() && !state.closed
+                        })
+                        .unwrap_or_else(PoisonError::into_inner);
+                    drop(state);
+                    if waited.timed_out() {
+                        return Err(NoSegment::Busy(5));
+                    }
+                    continue;
+                }
+            };
             let (state, waited) = shared
                 .moved
                 .wait_timeout_while(shared.state(), left, |state| {
@@ -474,8 +602,8 @@ impl Conversions {
         }
     }
 
-    /// The conversion of `key` that has made or soon makes segment `number`, now asked for by `viewer`.
-    fn reaching(&self, key: &str, number: usize, viewer: &Viewer) -> Option<Arc<Shared>> {
+    /// The conversion of `key` that has made or soon makes segment `number`, now asked for by `ask`.
+    fn reaching(&self, key: &str, number: usize, ask: Ask<'_>) -> Option<Arc<Shared>> {
         let now = self.now();
         let mut running = unpoisoned(&self.running);
         let at = running.live.iter().position(|live| {
@@ -486,54 +614,59 @@ impl Conversions {
                 && !state.closed
                 && !(matches!(state.ended, Some(Ok(()))))
         })?;
-        // Who watches this one has left any other of the item.
-        for (other, live) in running.live.iter_mut().enumerate() {
-            if other != at {
-                live.viewers.retain(|v| v != viewer);
-            }
-        }
         let live = &mut running.live[at];
         if !live.ended() {
             live.asked = now;
         }
-        if !live.viewers.contains(viewer) {
-            live.viewers.push(viewer.clone());
-        }
+        live.watch(ask.viewer);
         live.shared.want(number);
         let shared = Arc::clone(&live.shared);
-        running.close(|live| live.viewers.is_empty());
+        running.gone_to(key, Some(&shared), ask);
         // Made and gone from the cache since, it is made again.
         let gone = number < shared.state().made && !self.cache.has(key, number);
         (!gone).then_some(shared)
     }
 
-    /// Begins a conversion of `offer` at segment `number` for `viewer`, who leaves any other of the item.
+    /// Begins a conversion of `offer` at segment `number` for `ask`, whose viewer goes there from any other of the item.
     fn begin(
         &self,
         subject: Subject<'_>,
         offer: &Offer,
         number: usize,
-        viewer: &Viewer,
-    ) -> Result<Arc<Shared>, NoSegment> {
+        ask: Ask<'_>,
+    ) -> Result<Waits, NoSegment> {
         let open = opener(subject).map_err(|(why, _)| NoSegment::Failed(why))?;
         let now = self.now();
         let mut running = unpoisoned(&self.running);
         // Somebody else may have begun it since.
-        let same = running.live.iter().find(|live| {
+        let same = running.live.iter_mut().find(|live| {
             let state = live.shared.state();
             live.key == offer.key && live.first == number && !state.closed && state.ended.is_none()
         });
         if let Some(live) = same
             && live.shared.state().made <= number
         {
-            return Ok(Arc::clone(&live.shared));
+            live.watch(ask.viewer);
+            let shared = Arc::clone(&live.shared);
+            running.gone_to(&offer.key, Some(&shared), ask);
+            return Ok(Waits::This(shared));
         }
-        for live in &mut running.live {
-            live.viewers.retain(|v| v != viewer);
+        running.gone_to(&offer.key, None, ask);
+        let most = self.settings.at_once();
+        if running.busy() >= most {
+            // What was left goes first, but never before it made what its viewer waits for.
+            running.close(|live| live.left() && !live.owes());
+            let owing = running
+                .live
+                .iter()
+                .find(|live| live.left() && live.watched_by(ask.viewer));
+            if running.busy() >= most
+                && let Some(live) = owing
+            {
+                return Ok(Waits::After(Arc::clone(&live.shared)));
+            }
         }
-        running.close(|live| live.viewers.is_empty());
-        let busy = running.live.iter().filter(|live| !live.ended()).count();
-        if busy >= self.settings.at_once() {
+        if running.busy() >= most {
             let quiet = running
                 .live
                 .iter()
@@ -575,7 +708,10 @@ impl Conversions {
         running.live.push(Live {
             key: offer.key.clone(),
             first: number,
-            viewers: vec![viewer.clone()],
+            viewers: vec![Watching {
+                viewer: ask.viewer.clone(),
+                elsewhere: Vec::new(),
+            }],
             asked: now,
             shared: Arc::clone(&shared),
         });
@@ -589,7 +725,7 @@ impl Conversions {
                 running.watched = false;
             }
         }
-        Ok(shared)
+        Ok(Waits::This(shared))
     }
 
     /// Ends the conversions nobody watches, after a moment; whether any is left to look over.
@@ -605,6 +741,7 @@ impl Conversions {
             Some(Ok(())) => true,
             // A failure is told to who asks again at once, and tried again after.
             Some(Err(_)) => now - live.asked >= ROOM_S,
+            None if live.left() => now - live.asked >= ROOM_S,
             None => now - live.asked >= IDLE_S,
         });
         let (over, still): (Vec<_>, Vec<_>) = core::mem::take(&mut running.threads)
@@ -631,6 +768,52 @@ impl Conversions {
 }
 
 impl Running {
+    /// How many run that have not ended.
+    fn busy(&self) -> usize {
+        self.live.iter().filter(|live| !live.ended()).count()
+    }
+
+    /// The number of an ask `viewer` makes now.
+    fn ask(&mut self, viewer: &Viewer) -> u64 {
+        self.asked += 1;
+        let live = &self.live;
+        self.asks
+            .retain(|(who, _)| who != viewer && live.iter().any(|live| live.watched_by(who)));
+        self.asks.push((viewer.clone(), self.asked));
+        self.asked
+    }
+
+    /// Whether the viewer of `ask` has asked for something since.
+    fn passed(&self, ask: Ask<'_>) -> bool {
+        self.asks
+            .iter()
+            .any(|(who, number)| who == ask.viewer && *number > ask.number)
+    }
+
+    /// The viewer of `ask` now watches the way of `key`, in the conversion `here` when it runs already. They have left
+    /// any other of that way; one of another size they are still to be done with.
+    fn gone_to(&mut self, key: &str, here: Option<&Arc<Shared>>, ask: Ask<'_>) {
+        for live in &mut self.live {
+            if here.is_some_and(|here| Arc::ptr_eq(here, &live.shared)) {
+                continue;
+            }
+            if live.key == key {
+                live.viewers.retain(|w| w.viewer != *ask.viewer);
+                continue;
+            }
+            live.viewers.retain_mut(|w| {
+                if w.viewer == *ask.viewer && !w.elsewhere.contains(&ask.number) {
+                    w.elsewhere.push(ask.number);
+                }
+                w.elsewhere.len() < GONE_ON
+            });
+        }
+        self.close(|live| live.viewers.is_empty());
+        for live in &self.live {
+            live.shared.leave(live.left());
+        }
+    }
+
     /// Ends the conversions `over` says.
     fn close(&mut self, over: impl Fn(&Live) -> bool) {
         self.live.retain(|live| {
@@ -654,6 +837,35 @@ impl Drop for Conversions {
         for thread in threads {
             let _ = thread.join();
         }
+    }
+}
+
+impl Sizes {
+    /// The playlist of them, the smallest first: each with what it takes and is, and its own playlist's address from
+    /// this one's.
+    pub fn playlist(&self) -> String {
+        use core::fmt::Write as _;
+        let mut out = "#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-INDEPENDENT-SEGMENTS\n".to_string();
+        for size in &self.0 {
+            let way = &size.made.way;
+            let bits = size.rate_kbps().saturating_mul(1_000);
+            let _ = write!(out, "#EXT-X-STREAM-INF:BANDWIDTH={bits}");
+            // What an encoder is held to is no average, and a file's rate is only that.
+            if size.made.handed_on {
+                let _ = write!(out, ",AVERAGE-BANDWIDTH={bits}");
+            }
+            if let (Some(width), Some(height)) = (way.limits.max_width, way.limits.max_height) {
+                let _ = write!(out, ",RESOLUTION={width}x{height}");
+            }
+            if let Some((_, codecs)) = way.format.split_once("codecs=") {
+                let _ = write!(out, ",CODECS={codecs}");
+            }
+            if let Some(rate) = way.limits.max_frame_rate {
+                let _ = write!(out, ",FRAME-RATE={rate:.3}");
+            }
+            let _ = write!(out, "\n../{}/{}\n", way.id, ways::INDEX);
+        }
+        out
     }
 }
 

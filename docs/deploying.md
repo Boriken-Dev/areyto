@@ -159,7 +159,24 @@ enabled = true          # false: nothing is converted
 at_once = 2             # conversions at once; default a quarter of the processors, at least 1
 device = "software"     # where pictures are encoded; default the engine's choice
 cache_mb = 2048         # the most the segments made take on disk
+
+[[convert.sizes]]       # smaller sizes a film is offered in, beside its own
+name = "720p"
+height = 720            # lines
+rate_kbps = 3000        # the most picture and sound take together
+
+[[convert.sizes]]
+name = "480p"
+height = 480
+rate_kbps = 1200
 ```
+
+With `sizes`, the one playlist of a film lists its own size and each of these smaller than it, and the player moves
+between them as its link allows. A size as tall as the film is offered when it takes at most three quarters of what the
+film does. None is larger than the film, and with nothing to list beside its own size, or no `sizes`, the playlist holds
+that one alone. Names are unique and the numbers above zero, or the server does not start. A client that asks for a
+height or a rate is given one size within it. A player that moves to another size has one conversion still: the size it
+left finishes only the segments already asked of it.
 
 - One conversion serves everybody who watches the same thing at about the same place. It keeps about 30 seconds ahead of
   them, and ends 30 seconds after the last segment was asked for.

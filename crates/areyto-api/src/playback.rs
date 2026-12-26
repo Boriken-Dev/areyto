@@ -157,6 +157,16 @@ pub struct PlaybackItem {
     pub duration_ms: Option<u64>,
 }
 
+/// One size of a choice that holds several.
+#[derive(Debug, Clone, Default, PartialEq, ToValue, FromValue, Schema)]
+pub struct Size {
+    /// What the node's settings call it; none for the item's own size.
+    pub name: Option<String>,
+    /// What it will be.
+    #[map(default)]
+    pub limits: Limits,
+}
+
 /// One way the node can give the item.
 #[derive(Debug, Clone, Default, PartialEq, ToValue, FromValue, Schema)]
 pub struct Choice {
@@ -172,6 +182,10 @@ pub struct Choice {
     /// What it will be: its size, rate and channels, as far as they are known.
     #[map(default)]
     pub limits: Limits,
+    /// The sizes it holds, which a player moves between by itself as its link allows, the smallest first; empty for
+    /// a choice of one size. Its `limits` are the largest's.
+    #[map(default)]
+    pub sizes: Vec<Size>,
     /// [`seek`].
     pub seek: String,
     /// Where it is, ready to use: the node's public address and [`path`](Choice::path).

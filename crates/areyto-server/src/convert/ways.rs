@@ -10,7 +10,7 @@ use areyto_api::guatiao::FromValue;
 use areyto_api::playback::{self, PlaybackAsk, how};
 use areyto_api::shape::{self, Track, detail};
 use areyto_core::Item;
-use areyto_core::playback::{Chosen, Way, Ways, format_takes};
+use areyto_core::playback::{Chosen, Way, Ways, exceeds, format_takes};
 use cibucan_kit::segment;
 use cibucan_kit::slice::Places;
 use cibucan_media::formats::{codec, family_of, tag_of};
@@ -18,10 +18,38 @@ use cibucan_media::limits::{self, Limits, property};
 use cibucan_media::plan::{self, Accept, Request, change};
 use cibucan_media::{Abilities, Media, Spec, StreamSpec};
 
+use crate::config::Size;
+
 /// The format of a playlist.
 pub const PLAYLIST: &str = "application/vnd.apple.mpegurl";
 /// The format of a segment.
 pub const SEGMENT: &str = "video/mp2t";
+
+/// The name of a way's playlist, beside its segments.
+pub const INDEX: &str = "index.m3u8";
+/// What the name of a playlist of several sizes begins and ends with: `sizes.m3u8` lists every size there is, and
+/// `sizes-720.m3u8` those converted to at most 720 lines, for a client that plays none larger.
+const SIZES: (&str, &str) = ("sizes", ".m3u8");
+
+/// The name of the playlist of the sizes converted to at most `most` lines.
+pub fn sizes_file(most: Option<u32>) -> String {
+    let (name, ending) = SIZES;
+    most.map_or_else(
+        || format!("{name}{ending}"),
+        |lines| format!("{name}-{lines}{ending}"),
+    )
+}
+
+/// The most lines a playlist named `file` lists sizes of, when it is named as [`sizes_file`] does.
+pub fn sizes_of(file: &str) -> Option<Option<u32>> {
+    let (name, ending) = SIZES;
+    let rest = file.strip_prefix(name)?.strip_suffix(ending)?;
+    let most = match rest {
+        "" => None,
+        lines => Some(lines.strip_prefix('-')?.parse().ok()?),
+    };
+    (sizes_file(most) == file).then_some(most)
+}
 
 /// The picture codecs a segment carries as they are.
 const PICTURES: [&str; 3] = [codec::H264, codec::HEVC, codec::MPEG2];
@@ -236,6 +264,9 @@ fn same_again(height: u64) -> u64 {
     }
 }
 
+/// The least a limit on a side or a rate says: nothing smaller is a picture.
+const LEAST: u64 = 16;
+
 /// Plans `recipe` over `item` with `engines`. `None` when it is not a way the item has: a track it lacks, a codec a
 /// segment does not carry, a file that cannot be begun part of the way through, an engine that makes no such thing.
 pub fn make(item: &Item, facts: &Facts, engines: &[Abilities], recipe: &Recipe) -> Option<Made> {
@@ -257,7 +288,7 @@ pub fn make(item: &Item, facts: &Facts, engines: &[Abilities], recipe: &Recipe) 
         let least = match letter {
             'c' => 1,
             'f' => 1_000,
-            _ => 16,
+            _ => LEAST,
         };
         recipe.limits.get(name).is_some_and(|most| most < least)
     });
@@ -403,7 +434,7 @@ pub fn make(item: &Item, facts: &Facts, engines: &[Abilities], recipe: &Recipe) 
             max_frame_rate: out.get(property::FRAME_RATE).map(|n| n as f64 / 1_000.0),
             max_channels: small(property::CHANNELS),
         },
-        last: false,
+        ..Way::default()
     };
     Some(Made {
         way,
@@ -416,6 +447,134 @@ pub fn make(item: &Item, facts: &Facts, engines: &[Abilities], recipe: &Recipe) 
         },
         handed_on,
     })
+}
+
+/// One size of a way that has several.
+#[derive(Debug, Clone)]
+pub struct Sized {
+    /// What the settings call it; none for the item's own.
+    pub name: Option<String>,
+    /// The way it is.
+    pub made: Made,
+}
+
+impl Sized {
+    /// The most it takes, in kilobits a second.
+    pub fn rate_kbps(&self) -> u64 {
+        self.made.way.limits.max_rate_kbps.unwrap_or(0)
+    }
+}
+
+/// The sizes the way `recipe` of `item` is given in, the smallest first: a player that knows nothing of its link
+/// begins with the first listed. The item's own is as `recipe` says; each of `sizes` that is smaller is encoded, its
+/// sound as the item's own size has it, so a player that moves between them hears no join. Only the own size, for a
+/// recipe already held to less than the item; none, for one that is not a way of it.
+pub fn sizes(
+    item: &Item,
+    facts: &Facts,
+    engines: &[Abilities],
+    recipe: &Recipe,
+    sizes: &[Size],
+) -> Vec<Sized> {
+    let Some(mut own) = make(item, facts, engines, recipe) else {
+        return Vec::new();
+    };
+    let one = |made| vec![Sized { name: None, made }];
+    let held = |name| recipe.limits.get(name);
+    let less = [
+        limits::MAX_WIDTH,
+        limits::MAX_HEIGHT,
+        limits::MAX_EDGE,
+        limits::MAX_FRAME_RATE,
+    ];
+    let Some(lines) = own.way.limits.max_height else {
+        return one(own);
+    };
+    let again = same_again(u64::from(lines));
+    let to_a_rate = held(limits::MAX_RATE_KBPS).is_some_and(|rate| rate != again);
+    if less.into_iter().any(|name| held(name).is_some()) || to_a_rate {
+        return one(own);
+    }
+    if recipe.picture.is_some_and(|p| p.encoded) && held(limits::MAX_RATE_KBPS).is_none() {
+        // Among others each says its rate, so the own size is held to one: no more than the file itself takes.
+        let mut recipe = recipe.clone();
+        let rate = rate_kbps(item, facts).map_or(again, |rate| rate.clamp(LEAST, again));
+        recipe.limits.set(limits::MAX_RATE_KBPS, rate);
+        match make(item, facts, engines, &recipe) {
+            Some(held) => own = held,
+            None => return one(own),
+        }
+    }
+    let Some(rate) = own.way.limits.max_rate_kbps else {
+        return one(own);
+    };
+    let mut out = one(own);
+    for size in sizes {
+        let smaller = match size.height.cmp(&lines) {
+            core::cmp::Ordering::Less => size.rate_kbps < rate,
+            // As large, it is another only when it takes clearly less.
+            core::cmp::Ordering::Equal => {
+                size.rate_kbps.saturating_mul(4) <= rate.saturating_mul(3)
+            }
+            core::cmp::Ordering::Greater => false,
+        };
+        let mut held = Limits::new()
+            .with(limits::MAX_HEIGHT, u64::from(size.height))
+            .with(limits::MAX_RATE_KBPS, size.rate_kbps);
+        if let Some(most) = recipe.limits.get(limits::MAX_CHANNELS) {
+            held.set(limits::MAX_CHANNELS, most);
+        }
+        let recipe = Recipe {
+            picture: recipe.picture.map(|p| Taken { encoded: true, ..p }),
+            sound: recipe.sound,
+            limits: held,
+        };
+        if let Some(made) = smaller
+            .then(|| make(item, facts, engines, &recipe))
+            .flatten()
+            && !out.iter().any(|other| other.made.way.id == made.way.id)
+        {
+            out.push(Sized {
+                name: Some(size.name.clone()),
+                made,
+            });
+        }
+    }
+    out.sort_by_key(|size| (size.made.way.limits.max_height, size.rate_kbps()));
+    out
+}
+
+/// Whether `size` is among those converted to at most `most` lines; the item's own always is.
+pub fn within(size: &Sized, most: Option<u32>) -> bool {
+    let lines = size.made.way.limits.max_height;
+    size.name.is_none() || most.is_none_or(|most| lines.is_some_and(|lines| lines <= most))
+}
+
+/// Of `sizes`, those a client that asks `ask` plays, and the most lines that says it, when it is not all of them.
+fn played(sizes: Vec<Sized>, ask: &PlaybackAsk) -> (Vec<Sized>, Option<u32>) {
+    let plays = |size: &Sized| {
+        let way = &size.made.way;
+        ask.takes.is_empty()
+            || ask.takes.iter().any(|take| {
+                format_takes(&take.format, &way.format)
+                    && exceeds(&way.limits, &take.limits.over(&ask.limits)).is_none()
+            })
+    };
+    // A larger picture never needs less of a decoder: the first not played is the end of them.
+    let not = sizes
+        .iter()
+        .filter(|size| size.name.is_some() && !plays(size))
+        .filter_map(|size| size.made.way.limits.max_height)
+        .min();
+    let Some(not) = not else {
+        return (sizes, None);
+    };
+    let most = not.saturating_sub(1);
+    let kept = sizes
+        .into_iter()
+        .filter(|size| within(size, Some(most)))
+        .collect();
+    (kept, Some(most))
 }
 
 /// A track's own `codecs` entry, else its codec's bare one.
@@ -528,13 +687,15 @@ pub fn unknown(item: &Item, chosen: Chosen) -> Option<String> {
 }
 
 /// Every way `engines` can give `item`, of its `chosen` tracks, to a client that asks `ask`: its container changed,
-/// its sound alone converted, its picture converted, each held to what is asked only where it is encoded.
+/// its sound alone converted, its picture converted, each held to what is asked only where it is encoded. One not held
+/// to less than the item is a list of it and of the smaller `sizes` the client plays, when there is any.
 pub fn offered(
     item: &Item,
     facts: &Facts,
     engines: &[Abilities],
     chosen: Chosen,
     ask: &PlaybackAsk,
+    sizes: &[Size],
 ) -> Ways {
     let asked = asked_limits(ask);
     let mut picture_limits = Limits::new();
@@ -552,15 +713,52 @@ pub fn offered(
             picture_limits.set(name, value);
         }
     }
+    // Asked for by its height alone, one of the sizes is what it is in a list of them.
+    if let Some(lines) = asked.max_height
+        && asked.max_rate_kbps.is_none()
+        && let Some(size) = sizes.iter().find(|size| size.height == lines)
+        && rate_kbps(item, facts).is_none_or(|rate| size.rate_kbps < rate)
+    {
+        picture_limits.set(limits::MAX_RATE_KBPS, size.rate_kbps);
+    }
     let channels = asked.max_channels.map_or(2, |most| most.clamp(1, 2));
     let mut out = Ways {
         rate_kbps: rate_kbps(item, facts),
         ..Ways::default()
     };
-    let mut push = |made: Option<Made>, last: bool| -> bool {
-        let Some(made) = made else { return false };
-        if !out.ways.iter().any(|way| way.id == made.way.id) {
-            out.ways.push(Way { last, ..made.way });
+    let mut push = |recipe: &Recipe, last: bool| -> bool {
+        let Some(made) = make(item, facts, engines, recipe) else {
+            return false;
+        };
+        let several = match exceeds(&made.way.limits, &asked) {
+            None => self::sizes(item, facts, engines, recipe, sizes),
+            // More than was asked: what is smaller is another way.
+            Some(_) => Vec::new(),
+        };
+        let (several, most) = played(several, ask);
+        let recipe = &made.way.id;
+        let way = match several.last() {
+            Some(largest) if several.len() > 1 => Way {
+                id: format!("{recipe}/{}", sizes_file(most)),
+                limits: largest.made.way.limits.clone(),
+                sizes: several
+                    .iter()
+                    .map(|size| playback::Size {
+                        name: size.name.clone(),
+                        limits: size.made.way.limits.clone(),
+                    })
+                    .collect(),
+                last,
+                ..made.way
+            },
+            _ => Way {
+                id: format!("{recipe}/{INDEX}"),
+                last,
+                ..made.way
+            },
+        };
+        if !out.ways.iter().any(|other| other.id == way.id) {
+            out.ways.push(way);
         }
         true
     };
@@ -583,7 +781,7 @@ pub fn offered(
                 sound: taken(chosen.sound, sound),
                 limits,
             };
-            if push(make(item, facts, engines, &recipe), false) || !picture {
+            if push(&recipe, false) || !picture {
                 continue;
             }
             // The picture is H.264 already and within what is asked: encoding it again is for a client that plays
@@ -593,7 +791,7 @@ pub fn offered(
             recipe
                 .limits
                 .set(limits::MAX_RATE_KBPS, same_again(height.unwrap_or(1_080)));
-            push(make(item, facts, engines, &recipe), true);
+            push(&recipe, true);
         }
     }
     if out.ways.is_empty() {

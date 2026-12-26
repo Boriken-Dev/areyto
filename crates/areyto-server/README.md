@@ -79,7 +79,7 @@ trusted proxy forwards.
   (`/units/{n}`, `/files/{path}`), sandboxed, with the sign-in cookie or the item's ticket.
 - **Films and sound converted as they are watched**, with a cibucan converter engine among the plugins: an HLS playlist
   of the whole item whose segments are made when asked for, the picture handed on as it is when the client plays it.
-  `[convert]` turns it off and bounds it.
+  `[convert]` turns it off and bounds it, and its `sizes` are what one playlist holds for a player to move between.
 - **Play**: an item's targets for the person asking, their sessions (a `records` target's rows, a `pages` target's
   pages), and an audit of what left.
 - **Events** on a WebSocket, each numbered, a session's only to its owner; where the database listens every frontend's clients hear

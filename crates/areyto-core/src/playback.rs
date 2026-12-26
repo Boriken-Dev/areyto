@@ -9,7 +9,7 @@
 use areyto_api::formats;
 use areyto_api::guatiao::FromValue;
 use areyto_api::playback::{
-    Choice, Limits, PlaybackAsk, PlaybackItem, Take, TrackChoice, how, limit, prefer, seek,
+    Choice, Limits, PlaybackAsk, PlaybackItem, Size, Take, TrackChoice, how, limit, prefer, seek,
 };
 use areyto_api::shape::{self, Track, detail};
 
@@ -53,6 +53,8 @@ pub struct Way {
     pub changes: Vec<String>,
     /// What it will be.
     pub limits: Limits,
+    /// The sizes it holds when it holds several, the smallest first.
+    pub sizes: Vec<Size>,
     /// Offered only when nothing before it is taken: the same content encoded again for a client that plays its
     /// kind but not as this item has it.
     pub last: bool,
@@ -410,6 +412,7 @@ fn converted(ask: &PlaybackAsk, ways: &Ways, taken_before: bool) -> Vec<Planned>
                 takes,
                 changes: way.changes.clone(),
                 limits: way.limits.clone(),
+                sizes: way.sizes.clone(),
                 seek: seek::TIME.to_string(),
                 ..Choice::default()
             },
