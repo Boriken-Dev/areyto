@@ -154,6 +154,9 @@ measured, a modest one when nothing is known. Picking a size stays in it, withou
 prefers these sizes to a file the browser plays as it is, unless the link last carried that file's rate with room to
 spare. Where the playlist holds one size, the menu has heights to make the picture smaller to.
 
+A size just moved to is made from then on, so its first piece is a few seconds coming. "Automatic" moves to a larger
+size only while it holds ten seconds or more, and does not count that wait against the link.
+
 An item opens in the first target here that fits it, inside the chrome its shape calls for: a reader for a sequence
 (right to left when the item reads that way, a double page alone across a spread), a transport bar for a recorded
 stream, a live badge for a live one, zoom and pan for a still, and its parts for a container. The node's own targets

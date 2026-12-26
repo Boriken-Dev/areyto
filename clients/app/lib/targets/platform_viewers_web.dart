@@ -16,6 +16,9 @@ import 'platform_viewers.dart';
 /// The browser's media elements: whatever it plays of sound and pictures that move.
 final PlatformViewers viewers = _BrowserViewers();
 
+/// The seconds a player holds before it moves to a larger size.
+const _aheadToMoveUp = 10;
+
 /// hls.js, which plays a playlist and moves between its sizes: served beside the page, and loaded when first needed.
 @JS('Hls')
 extension type _Hls._(JSObject _) implements JSObject {
@@ -35,6 +38,7 @@ extension type _Hls._(JSObject _) implements JSObject {
 
   /// As [loadLevel], and what is held of another size is dropped from the next segment on.
   external set nextLevel(int level);
+  external set autoLevelCapping(int level);
 }
 
 /// One size as hls.js holds it.
@@ -289,7 +293,20 @@ class _MediaViewState extends State<_MediaView> {
       }
       player.startLoad(at);
     });
-    on('hlsFragBuffered', (_) => _link.kbps = player.bandwidthEstimate ~/ 1000);
+    // A node makes a segment when it is asked for, so one of a size just moved to is long in starting. That wait is not
+    // the link's: hls.js, which measures the link after this, is given the time from the first byte on.
+    on('hlsFragLoaded', (data) {
+      final loading = ((data['frag'] as JSObject)['stats'] as JSObject)['loading'] as JSObject;
+      loading['start'] = loading['first'];
+    });
+    on('hlsFragBuffered', (data) {
+      _link.kbps = player.bandwidthEstimate ~/ 1000;
+      // The player moves up only with enough in hand to sit that wait out; it moves down whenever it has to.
+      final held = element.buffered;
+      final ahead = held.length == 0 ? 0 : held.end(held.length - 1) - element.currentTime;
+      final level = ((data['frag'] as JSObject)['level'] as JSNumber).toDartInt;
+      player.autoLevelCapping = ahead < _aheadToMoveUp ? level : -1;
+    });
     on('hlsLevelSwitched', (data) {
       final levels = player.levels.toDart, level = (data['level'].dartify() as num?)?.toInt() ?? -1;
       if (level < 0 || level >= levels.length || levels.length < 2) return;

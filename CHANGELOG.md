@@ -349,7 +349,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   (`areyto_api::playback::Size`), and a client that asks for less is given one size. A viewer moving between sizes has
   one conversion: the size left finishes what was asked of it, and a segment no longer waited for begins nothing.
 - The app's player moves between those sizes by itself, names the one playing under "Automatic", and holds one picked
-  without starting again. `hls.js` is asked before the browser's own word on playlists.
+  without starting again. It moves up only with ten seconds in hand, and a size's late start is not counted against the
+  link. `hls.js` is asked before the browser's own word on playlists.
 - The app plays what the browser cannot play as it is through those choices, says what is converted, and has the sound
   tracks and the quality in the player's menu.
 - Playback choices: `areyto_api::playback` (what a client takes, its limits, its preference and tracks; a choice's
