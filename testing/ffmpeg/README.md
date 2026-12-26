@@ -1,0 +1,21 @@
+# The conversions, with FFmpeg
+
+The server's own tests run its conversions with an engine that hands on what test films hold, so they run on any
+machine. Here the same server converts real films with the FFmpeg engine, loaded as a plugin, and what it answers is
+decoded again: every picture once, the sound in step at every join.
+
+It is a project of its own, outside the workspace, because it needs FFmpeg's development files (the shared libraries,
+headers and `pkg-config` files of 7 or 8) and libclang to build. Where they are not in the system's own places, name
+them, and have the libraries where programs find them:
+
+```sh
+export FFMPEG_DIR=/opt/ffmpeg LD_LIBRARY_PATH=/opt/ffmpeg/lib
+cargo test --manifest-path testing/ffmpeg/Cargo.toml
+```
+
+How long the first segment takes and how much processor time a minute of film costs is printed by a test asked for by
+name, in a release build:
+
+```sh
+cargo test --release --manifest-path testing/ffmpeg/Cargo.toml -- --ignored --nocapture measure
+```

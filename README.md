@@ -77,6 +77,13 @@ RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features
 NO_MKDOCS_2_WARNING=1 mkdocs build --strict
 ```
 
+The server's tests convert with a stand-in engine, so they need nothing else. The same rules with FFmpeg's engine are a
+package outside the workspace, `testing/ffmpeg`, which needs FFmpeg's development files and says how to give them:
+
+```sh
+cargo test --manifest-path testing/ffmpeg/Cargo.toml
+```
+
 The app (`clients/app`) builds with the Flutter the lock's `app` group names, from that folder:
 
 ```sh

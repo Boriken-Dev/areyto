@@ -13,6 +13,7 @@ and how to call it); this file says how the repository fits together and how to 
 | `crates/areyto-server/` | the `areyto` binary: `areyto.cfg`, the plugin host, people and rights, the HTTP API |
 | `providers/<group>/<name>/` | one extension: a library, its loadable `plugin/` (a cdylib, one `providers!` line), and any program it ships (`helper/`, `extcap/`) |
 | `clients/app/` | the Flutter app, a project of its own outside the workspace: one node's client, on caney; its `README.md` |
+| `testing/ffmpeg/` | the server converting with FFmpeg's engine, a package outside the workspace since it needs FFmpeg's development files |
 | `docs/`, `mkdocs.yml` | the documentation site; `docs/rust-index.html` lists every library's API reference |
 | `examples/config/` | a commented `areyto.cfg` |
 | `tools/` | `sdk.lock` (the only toolchain pin) and `build.py` (installs it, checks the pins) |
