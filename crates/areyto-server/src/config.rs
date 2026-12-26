@@ -52,8 +52,46 @@ pub struct Config {
     pub node: Node,
     /// For `areyto worker`: the server it works for.
     pub worker: Worker,
+    /// Films and sound converted as they are watched.
+    pub convert: Convert,
     /// Who may do what.
     pub access: Access,
+}
+
+/// `[convert]`: films and sound a client cannot play as they are, converted as they are watched, by the converter
+/// engines among the plugins.
+#[derive(Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(crate = ::areyto_api::guatiao, deny_unknown_fields, default)]
+pub struct Convert {
+    /// Whether anything is converted. Default true.
+    pub enabled: bool,
+    /// How many conversions run at once. Default: a quarter of the processors, at least 1.
+    pub at_once: Option<u32>,
+    /// Where pictures are encoded: `software`, or a device as the engine names it. Default: the engine's choice.
+    pub device: Option<String>,
+    /// The most the segments made are kept in, in mebibytes, those unused longest going first. Default 2048.
+    pub cache_mb: u64,
+}
+
+impl Default for Convert {
+    fn default() -> Convert {
+        Convert {
+            enabled: true,
+            at_once: None,
+            device: None,
+            cache_mb: 2048,
+        }
+    }
+}
+
+impl Convert {
+    /// [`Convert::at_once`], or its default on this machine.
+    pub fn at_once(&self) -> usize {
+        let processors = std::thread::available_parallelism().map_or(1, usize::from);
+        self.at_once
+            .map_or(processors / 4, |most| most as usize)
+            .max(1)
+    }
 }
 
 /// `[access]`.

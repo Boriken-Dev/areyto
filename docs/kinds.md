@@ -65,9 +65,14 @@ A client asks a node how to play an item with one contract for every kind (`arey
 `takes` (media types, with `codecs` or a pattern, each with optional `limits`), its own `limits` (`max_width`,
 `max_height`, `max_edge`, `max_rate_kbps`, `max_frame_rate`, `max_channels`), whether it `prefer`s the `original`
 or what plays `automatic`ally, and which `tracks`. The node answers the item as it is and its choices, best first:
-the original always, then each unit or picture it can fit, each saying whether the client takes it, what it changes,
-how it seeks (`range`, `time`, `units`) and where it is. Nothing is offered that the node cannot serve; a converter
-(`areyto_converter`) is what will add converted choices, by the edges it describes.
+the original always, then each unit or picture it can fit, then what its converter engines make of a film or a sound
+(see [Deploying](deploying.md#films-and-sound-converted-as-they-are-watched)), each saying whether the client takes it,
+what it changes, how it seeks (`range`, `time`, `units`) and where it is. Nothing is offered that the node cannot
+serve.
+
+A converter engine is a library of cibucan's kind `cibucan_converter`, loaded beside the kinds here from the same
+folders, its settings a record of its provider like any other's. It says which formats it reads and writes and on which
+devices; the node decides from that and from what an item's probe found.
 
 ## Rules every extension keeps
 

@@ -57,7 +57,7 @@ write events, and with `web` one to read them (plus a listener) and with `worker
 pub const FILE: &str = "areyto/areyto.cfg";   pub const VARIABLE: &str = "AREYTO_CONFIG";
 pub const EXTENSIONS: [&str; 3] = ["cfg", "toml", "json"];
 pub const LISTEN: &str = "127.0.0.1:8650";    pub const CATALOG: &str = "catalog.db";
-pub struct Config { pub database: Database, pub server: Server, pub plugins: Plugins, pub node: Node,
+pub struct Config { pub database: Database, pub server: Server, pub plugins: Plugins, pub convert: Convert, pub node: Node,
                     pub worker: Worker, pub access: Access }
 pub struct Database { pub path: Option<String> /* in the state directory */, pub location: Option<String>,
                       pub password_file: Option<String> }
@@ -79,6 +79,9 @@ pub enum Catalog { File(PathBuf), Location(String) }
 impl Catalog { pub fn location(&self) -> String; pub fn shown(&self) -> String /* password hidden */; }
 impl Config { pub fn check(&self) -> Result<(), String>; }   // parse runs it
 pub struct Plugins { pub path: Vec<String> }
+pub struct Convert { pub enabled: bool /* true */, pub at_once: Option<u32>, pub device: Option<String>,
+                     pub cache_mb: u64 /* 2048 */ }   // `[convert]`
+impl Convert { pub fn at_once(&self) -> usize /* default: processors / 4, at least 1 */; }
 pub struct Node { pub id: String /* default_node_id() */, pub devices: Vec<DeviceLimit>, pub interfaces: Vec<Interface>,
                   pub networks: Vec<String>, pub converters: Vec<String>, pub lease_s: u64 /* 60 */,
                   pub sources: Vec<NodeSource> }   // a worker's own; a server's are its catalog's
@@ -152,7 +155,7 @@ pub fn default_state_dir() -> PathBuf;
 ## Plugins (`plugins`)
 
 ```rust
-pub const KIND_PREFIXES: [&str; 2] = ["areyto_", "coqui_"];
+pub const KIND_PREFIXES: [&str; 3] = ["areyto_", "coqui_", "cibucan_"];
 pub struct PluginHost;
 impl PluginHost {
     pub fn scan(path: &[PathBuf]) -> PluginHost;
@@ -168,7 +171,8 @@ impl PluginHost {
 pub enum PluginError { NotFound(String), WrongKind(String), Unavailable(String), Off(String) }
 pub struct Assembled { pub providers: Providers, pub tiles: Vec<(String, Arc<dyn Tiles>)>,
                        pub vocabularies: Vec<(String, Arc<dyn Vocabulary>)>, pub notices: Vec<String>,
-                       pub off: Vec<String> }
+                       pub off: Vec<String>, pub engines: Vec<BuiltEngine> }
+pub struct BuiltEngine { pub id: String, pub settings: Option<Value>, pub step: Arc<dyn cibucan::Step> }
 ```
 
 - One registry for the life of the process; a library is mapped only when it declares a kind starting with one of
@@ -181,6 +185,39 @@ pub struct Assembled { pub providers: Providers, pub tiles: Vec<(String, Arc<dyn
   the id it describes (`pcap`, `replay`), not its provider id (`areyto_content_pcap`). `tiles` are ordered: those
   built from a settings record first, then those whose `describe` says `offline`, each group in registry order; the
   app draws the first, so a file someone set up comes before a service that works with no settings.
+- `engines` are the `cibucan_converter` providers, built and not yet asked what they do (that may take seconds).
+
+## Conversions (`convert`)
+
+```rust
+pub const IDLE_S: i64 = 30;  pub const ROOM_S: i64 = 10;  pub const REACH: usize = 3;  pub const WAIT: Duration; // 60 s
+pub struct Conversions;
+impl Conversions {
+    pub fn new(settings: Convert, folder: &Path) -> io::Result<Arc<Conversions>>;   // `folder` is its cache's alone
+    pub fn set_engines(&self, built: &[BuiltEngine]);              // asked in the background; the node calls it
+    pub fn wait_for_engines(&self, most: Duration) -> bool;        // for tests
+    pub fn set_clock(&self, clock: Clock);
+    pub fn abilities(&self) -> Vec<cibucan_media::Abilities>;
+    pub fn ways(&self, subject: Subject, chosen: Chosen, ask: &PlaybackAsk) -> areyto_core::playback::Ways;
+    pub fn offer(&self, subject: Subject, way: &str) -> Result<Offer, NoSegment>;   // `Offer::playlist() -> String`
+    pub fn segment(&self, subject: Subject, offer: &Offer, number: usize, viewer: &Viewer) -> Result<Vec<u8>, NoSegment>;
+    pub fn running(&self) -> usize;
+}
+pub struct Subject<'a> { pub item: &'a Item, pub providers: &'a Providers }
+pub enum NoSegment { NotFound(String), Busy(u64 /* seconds */), Failed(String) }
+```
+
+- `serve` with the `web` role gives the node one (`Node::set_conversions`, the first call wins; `Node::conversions()`),
+  its cache in `segments` in the state directory. A node without one offers items as they are.
+- A way's name says the tracks, codecs and limits (`convert::ways::Recipe`); it is parsed strictly and made again from
+  the item's plan, and one the plan does not offer is `NotFound`. Nothing in it reaches a command line.
+- Pictures handed on are cut at the file's key frames (`cibucan_kit::slice::places`), encoded ones and sound alone on
+  the two-second grid, so a segment is the same whichever conversion made it.
+- `segment` blocks up to `WAIT`: from the cache, else from the conversion that reaches it within `REACH` segments, else
+  from one begun there, the one the same viewer left behind ending. Each conversion has one thread of its own; it waits
+  while it is 30 s ahead, ends `IDLE_S` after the last ask and when the `Conversions` is dropped.
+- The cache is keyed by the item's stamp, holds whole segments only, and drops those unused longest. A file's stamp once
+  asked stands for 5 s.
 
 ## Who asks, and how they may sign in (`tls`, `caller`, `gate`, `directory`)
 
@@ -560,7 +597,9 @@ is a `Refusal` `{"error", "code"}` in the negotiated format; every answer has `X
 | `GET /api/v1/items/{ref}/units/{n}?edge=&format=&ticket=` [ticket, or play.stream] | unit `n` of a sequence in its own `Content-Type`: a page as it is, or fitted to `edge` pixels (`format`, else `Accept`'s picture types, says which it may be); a reflowable book's section is 303 to its member's path (the ticket in the path when given). `ETag` and `Cache-Control: private, max-age=3600`, `If-None-Match` → 304; 400 for an edge of 0 or past the most; 404 past the last |
 | `GET /api/v1/items/{ref}/files/{path}`, `GET /api/v1/items/{ref}/tickets/{ticket}/files/{path}` [play.stream, or that ticket] | a member of a reflowable book, its manifest's alone, in its own type, under `api::units::POLICY` (a sandbox: no script runs); a path with `..`, an empty or absolute part or past `api::units::MAX_PATH` is 400; a script's type is refused. Relative links from a section keep the path's ticket |
 | `POST /api/v1/items/{ref}/playback` [play.stream] | `{item: {format, structure, tracks, units, duration_ms}, choices: [{how, format, takes, changes, limits, seek, url, path}], why}`; body an `areyto_api::playback::PlaybackAsk` (all optional; an unknown limit is 400 naming it); choices best first, the original always, each `url` ticketed (see `areyto_core::playback`) |
-| `GET /api/v1/conversions` [play] | `{conversions: [{from, to, limits, devices, node}]}`: what the node's converters say they make |
+| `GET /api/v1/items/{ref}/hls/{ticket}/{way}/index.m3u8` [ticket] | a converted choice's playlist (`application/vnd.apple.mpegurl`): VOD, every segment with its length, begins no conversion |
+| `GET /api/v1/items/{ref}/hls/{ticket}/{way}/{n}.ts` [ticket] | segment `n`, from 0 (`video/mp2t`), whole or refused: 401 when the ticket, its session or its account ended; 404 for a way or number the item does not offer; 502 when the source or converter failed; 503 with `Retry-After` when `[convert] at_once` conversions run |
+| `GET /api/v1/conversions` [play] | `{conversions: [{from, to, limits, devices, node}]}`: what the node's converters and converter engines say they make |
 | `GET /api/v1/items/{ref}/targets` [play] | `{targets: [Offer]}` |
 | `POST /api/v1/items/{ref}/play` [play and the target's right] | 201 `{session}`; body `{target, destination, options}` |
 | `GET /api/v1/sessions`, `DELETE /api/v1/sessions/{id}` [play] | the person's own (every one with manage): `{sessions: [{session, item, state}]}`; 204, else 404 |

@@ -770,10 +770,15 @@ pub fn export(store: &mut dyn Store, providers: &Providers, item: &Item, person:
 ```rust
 pub const SECTION_FORMAT: &str = "application/xhtml+xml";
 pub const PICTURE_WRITES: [&str; 3];                  // image/jpeg, image/png, image/webp
-pub enum Serve { Bytes, Units { edge: Option<u32>, format: Option<String> } }
+pub enum Serve { Bytes, Units { edge: Option<u32>, format: Option<String> }, Way(String) }   // Way: a `Way::id`
+pub struct Way { pub id: String, pub how: String, pub format: String, pub changes: Vec<String>, pub limits: Limits,
+                 pub last: bool }                    // Default
+pub struct Ways { pub ways: Vec<Way> /* cheapest first */, pub why: Option<String>, pub rate_kbps: Option<u64> }
+pub struct Chosen { pub picture: Option<u32>, pub sound: Option<u32> }   // places among the tracks of the kind
+pub fn chosen_tracks(item: &Item, asked: &TrackChoice) -> Result<Chosen>;
 pub struct Planned { pub choice: Choice, pub serve: Serve }
 pub struct Plan { pub item: PlaybackItem, pub choices: Vec<Planned>, pub why: Option<String> }
-pub fn plan(item: &Item, ask: &PlaybackAsk, unit_formats: &[String]) -> Result<Plan>;
+pub fn plan(item: &Item, ask: &PlaybackAsk, unit_formats: &[String], ways: &Ways) -> Result<Plan>;
 pub fn format_takes(take: &str, format: &str) -> bool;
 pub fn codec_takes(take: &str, codec: &str) -> bool;
 pub fn exceeds(is: &Limits, limits: &Limits) -> Option<String>;
@@ -791,12 +796,17 @@ pub fn exceeds(is: &Limits, limits: &Limits) -> Option<String>;
   limit asks a size (`max_edge`, else the smaller of `max_width` and `max_height`) and then `converted`; else a
   sequence's pages are `container` (each as it is when drawn) and a single picture is offered only when its original
   is not taken.
+- `ways` are what the caller's converters make of the item with the tracks `chosen_tracks` answers, in its own words;
+  `Ways::default()` for none. Each is a choice with `seek: time`; when the ask names what it takes, a way it does not
+  take is left out, and a way marked `last` (the same kind of content encoded again) is offered only when nothing before
+  it is taken. `rate_kbps` is the original's rate, compared with `max_rate_kbps`. `why` ends the plan's `why`.
 - `format_takes`: the type matches (patterns allowed); when the take names codecs, the format must name its own and
   each must be one a take codec plays. `codec_takes`: equal (any case); a bare name (`avc1`, `opus`) for any detail of
   it; AVC of the same profile and constraints at a level no higher. `exceeds` says, in words, the first limit
   exceeded; an unknown value exceeds nothing.
 - Order: with `automatic`, taken first, then (when a size was asked) those whose size is known, then the original
-  before the rest; with `original`, the original first. `why` says why nothing is taken, only when something was
+  before the rest, unless another track than the default was asked: then what has that track goes before it; with
+  `original`, the original first. `why` says why nothing is taken, only when something was
   asked and nothing is.
 
 ## Playlists and personal state (`playlists`, `state`)

@@ -3,12 +3,13 @@
 //! convert, from the converters it has.
 
 use areyto_api::playback::{Conversion, Conversions, Limits, Playback, PlaybackAsk};
-use areyto_core::playback::{self, Serve};
+use areyto_core::playback::{self, Serve, Ways};
 
 use super::{
     Answer, ApiError, Path, Person, Shared, State, blocking, item_id, item_ref, known, rights,
     stream_path,
 };
+use crate::convert::Subject;
 use crate::negotiate::{Model, answer};
 
 /// The routes, merged into the API's.
@@ -23,6 +24,7 @@ pub(super) fn routes() -> axum::Router<Shared> {
 fn path_of(id: &str, ticket: &str, serve: &Serve) -> String {
     match serve {
         Serve::Bytes => stream_path(id, ticket),
+        Serve::Way(way) => super::hls::playlist_path(id, ticket, way),
         Serve::Units { edge, format } => {
             let mut path = format!("/api/v1/items/{}/units/0?ticket={ticket}", item_ref(id));
             if let Some(edge) = edge {
@@ -55,7 +57,17 @@ async fn playback(
             .content_type(&item.content_type)
             .map(|t| t.info.unit_formats.clone())
             .unwrap_or_default();
-        let plan = playback::plan(&item, &ask, &unit_formats)?;
+        let chosen = playback::chosen_tracks(&item, &ask.tracks)?;
+        let ways = node
+            .conversions()
+            .map_or_else(Ways::default, |conversions| {
+                let subject = Subject {
+                    item: &item,
+                    providers: built.providers(),
+                };
+                conversions.ways(subject, chosen, &ask)
+            });
+        let plan = playback::plan(&item, &ask, &unit_formats, &ways)?;
         let (ticket, _) = node.issue_ticket(
             &id,
             &person.who.person,
@@ -89,7 +101,7 @@ async fn conversions(State(node): State<Shared>, person: Person) -> Answer {
     blocking(move || {
         let here = node.identity().0.id;
         let built = node.built();
-        let conversions = built
+        let mut conversions: Vec<Conversion> = built
             .providers()
             .converters
             .iter()
@@ -102,6 +114,16 @@ async fn conversions(State(node): State<Shared>, person: Person) -> Answer {
                 node: here.clone(),
             })
             .collect();
+        let engines = node.conversions().map(|c| c.abilities());
+        for ability in engines.iter().flatten().flat_map(|e| &e.abilities) {
+            conversions.push(Conversion {
+                from: ability.from.clone(),
+                to: ability.to.clone(),
+                limits: Limits::default(),
+                devices: Vec::new(),
+                node: here.clone(),
+            });
+        }
         Ok(answer(Conversions { conversions }))
     })
     .await

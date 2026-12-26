@@ -13,6 +13,7 @@ use areyto_core::{DbStore, Settings, Store as _, lease};
 use areyto_server::access::Access;
 use areyto_server::api::Running;
 use areyto_server::config::{self, Loaded};
+use areyto_server::convert::Conversions;
 use areyto_server::gate::Gate;
 use areyto_server::node::Node;
 use areyto_server::plugins::PluginHost;
@@ -244,6 +245,12 @@ fn serve(loaded: &Loaded) -> Result<(), String> {
     node.set_gate(Gate::new(&loaded.config.access)?)?;
     node.set_scan_store(opener.open()?);
     node.set_artwork_dir(&state.join("artwork"));
+    if roles::has(served, roles::WEB) {
+        let segments = state.join("segments");
+        let conversions = Conversions::new(loaded.config.convert.clone(), &segments)
+            .map_err(|e| format!("{}: {e}", segments.display()))?;
+        node.set_conversions(conversions);
+    }
     let node = Arc::new(node);
     let web = roles::has(served, roles::WEB);
     if shared {

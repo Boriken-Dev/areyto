@@ -7,6 +7,7 @@ use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+pub mod films;
 pub mod ldap;
 
 /// The start of the name of every folder these tests make; the process's number follows.
@@ -215,6 +216,8 @@ use areyto_core::{DbStore, Settings};
 use areyto_kit::capture::{Frame, write};
 use areyto_server::access::Access;
 use areyto_server::api::Running;
+use areyto_server::config::Convert;
+use areyto_server::convert::Conversions;
 use areyto_server::node::Node;
 use areyto_server::plugins::PluginHost;
 use etherparse::PacketBuilder;
@@ -355,6 +358,19 @@ impl Lab {
     /// A node with no library yet whose plugin host also has what `link` registers.
     pub fn linking(name: &str, link: fn(&mut PluginHost)) -> Lab {
         Lab::built(name, Access::in_memory(), link)
+    }
+
+    /// As [`Lab::linking`], converting as `convert` says once the converters have said what they do.
+    pub fn converting(name: &str, convert: Convert, link: fn(&mut PluginHost)) -> Lab {
+        let lab = Lab::linking(name, link);
+        let conversions =
+            Conversions::new(convert, &lab.state.0.join("segments")).expect("a folder");
+        lab.node.set_conversions(Arc::clone(&conversions));
+        assert!(
+            conversions.wait_for_engines(Duration::from_secs(60)),
+            "the converters said nothing"
+        );
+        lab
     }
 
     /// As [`Lab::linking`], its catalog a file whose scans have a connection of their own, as `areyto serve` gives them.

@@ -20,6 +20,10 @@ areyto-core = { workspace = true }
 # Items' pictures fitted to the edge a client asks.
 areyto-kit = { workspace = true, features = ["thumbnail"] }
 axum = { workspace = true }
+# Films and sound converted as they are watched, by engines loaded as plugins.
+cibucan = { workspace = true }
+cibucan-kit = { workspace = true }
+cibucan-media = { workspace = true }
 clap = { workspace = true }
 coqui-access = { workspace = true }
 coqui-access-acl = { workspace = true }
@@ -51,6 +55,8 @@ ureq = { workspace = true }
 
 [dev-dependencies]
 areyto-api = { workspace = true, features = ["testing"] }
+# An engine that copies what it is given, so the rules of converting are tested where there is no real one.
+cibucan-media = { workspace = true, features = ["testing"] }
 # A schema of the test's own on the PostgreSQL server `AREYTO_TEST_POSTGRES_URL` names.
 coqui-db = { workspace = true, features = ["testing"] }
 # The directory stand-in the tests sign in through.

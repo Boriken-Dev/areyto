@@ -60,7 +60,7 @@ trusted proxy forwards.
 
 ## What it serves
 
-- **Plugins**: provider libraries from the plugin path, mapped only when they declare an areyto or coqui kind;
+- **Plugins**: provider libraries from the plugin path, mapped only when they declare an areyto, coqui or cibucan kind;
   `GET /api/v1/plugins` says what loaded, what was skipped and why.
 - **Libraries and sources** as records, each source's settings checked against its provider's schema (an unknown key
   is a `400` naming it), and every settings form made from a schema.
@@ -77,6 +77,9 @@ trusted proxy forwards.
 - **Playback choices**: `POST /api/v1/items/{ref}/playback` takes what a client plays and its limits and answers the
   ways this node can serve the item, best first; a page or section opens by itself in a browser
   (`/units/{n}`, `/files/{path}`), sandboxed, with the sign-in cookie or the item's ticket.
+- **Films and sound converted as they are watched**, with a cibucan converter engine among the plugins: an HLS playlist
+  of the whole item whose segments are made when asked for, the picture handed on as it is when the client plays it.
+  `[convert]` turns it off and bounds it.
 - **Play**: an item's targets for the person asking, their sessions (a `records` target's rows, a `pages` target's
   pages), and an audit of what left.
 - **Events** on a WebSocket, each numbered, a session's only to its owner; where the database listens every frontend's clients hear

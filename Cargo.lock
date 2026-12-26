@@ -522,6 +522,9 @@ dependencies = [
  "areyto-vocabulary-basic-plugin",
  "axum",
  "base64 0.22.1",
+ "cibucan",
+ "cibucan-kit",
+ "cibucan-media",
  "clap",
  "coqui-access",
  "coqui-access-acl",
@@ -977,6 +980,33 @@ dependencies = [
  "cfg-if",
  "cpufeatures 0.3.2",
  "rand_core 0.10.1",
+]
+
+[[package]]
+name = "cibucan"
+version = "0.0.0"
+source = "git+https://github.com/Boriken-Dev/cibucan?rev=8a66e2efbb7a3f5dd8067764c8868c508a647b6a#8a66e2efbb7a3f5dd8067764c8868c508a647b6a"
+dependencies = [
+ "guatiao",
+]
+
+[[package]]
+name = "cibucan-kit"
+version = "0.0.0"
+source = "git+https://github.com/Boriken-Dev/cibucan?rev=8a66e2efbb7a3f5dd8067764c8868c508a647b6a#8a66e2efbb7a3f5dd8067764c8868c508a647b6a"
+dependencies = [
+ "cibucan",
+ "cibucan-media",
+ "matroska-demuxer",
+]
+
+[[package]]
+name = "cibucan-media"
+version = "0.0.0"
+source = "git+https://github.com/Boriken-Dev/cibucan?rev=8a66e2efbb7a3f5dd8067764c8868c508a647b6a#8a66e2efbb7a3f5dd8067764c8868c508a647b6a"
+dependencies = [
+ "cibucan",
+ "guatiao",
 ]
 
 [[package]]

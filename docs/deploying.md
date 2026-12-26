@@ -139,6 +139,38 @@ build:
 - **No online map at all**: `{"enabled": false}`. The provider is then not built, and no request leaves the node for
   tiles; the map says it has no tile set and draws the places on a plain background.
 
+## Films and sound converted as they are watched
+
+A browser plays few of the formats films are kept in. With a converter engine among its plugins, a node offers what it
+can make of such an item beside the original, and makes it while it is watched: a playlist (HLS) of the whole item,
+whose two-second segments, or a little longer, are made when a player asks for them, from any place.
+
+What costs least is offered first. A picture the browser plays is handed on as it is and only its sound converted, at a
+small part of what encoding a picture takes; a picture is encoded again only when the client plays none like it, or
+asked for less (a height, a rate). An item nobody has probed yet is offered as it is only.
+
+The engine is a plugin, `cibucan_ffmpeg` with the FFmpeg libraries it needs beside it, put in a folder of `[plugins]
+path`; without one, items are answered as they are. `GET /api/v1/conversions` says what the engines here do: they are
+asked in the background when the server starts, which takes seconds for one that proves its devices.
+
+```toml
+[convert]
+enabled = true          # false: nothing is converted
+at_once = 2             # conversions at once; default a quarter of the processors, at least 1
+device = "software"     # where pictures are encoded; default the engine's choice
+cache_mb = 2048         # the most the segments made take on disk
+```
+
+- One conversion serves everybody who watches the same thing at about the same place. It keeps about 30 seconds ahead of
+  them, and ends 30 seconds after the last segment was asked for.
+- When `at_once` conversions run, one that nobody asked for 10 seconds makes room; else the answer is 503 with
+  `Retry-After`, and players ask again.
+- The segments are kept in `segments` in the state directory, those unused longest going first. A file that changed is
+  converted anew. Each web process has its own conversions and its own cache: behind a balancer, send one viewer to one
+  process, or each of them converts.
+- The proxy must pass `/api/v1/items/…/hls/…` like any other route. Its addresses hold a ticket, as a stream's do: keep
+  them out of the logs you share.
+
 ## Health checks
 
 `GET /healthz` answers 200 while the process answers; `GET /readyz` answers 200 `{status: "ready", node, roles,

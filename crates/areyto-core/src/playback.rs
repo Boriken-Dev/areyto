@@ -2,14 +2,14 @@
 //! codec by codec, and its size, rate and channels against the client's limits. Pure: what the item is and what its
 //! type answers units of come in, the choices go out, and the caller says where each is served.
 //!
-//! Today's choices are the original of any item, an item's units (a page or a picture fitted to the client, a
-//! section as a document) when its type answers units of its format, and nothing converted from a stream: a node's
-//! converters become choices once a chain can serve them.
+//! The choices are the original of any item, an item's units (a page or a picture fitted to the client, a section as a
+//! document) when its type answers units of its format, and the [`Ways`] the node's converters can make of a stream,
+//! which come in as plain data: their formats, words and limits are the node's, and only compared here.
 
 use areyto_api::formats;
 use areyto_api::guatiao::FromValue;
 use areyto_api::playback::{
-    Choice, Limits, PlaybackAsk, PlaybackItem, Take, how, limit, prefer, seek,
+    Choice, Limits, PlaybackAsk, PlaybackItem, Take, TrackChoice, how, limit, prefer, seek,
 };
 use areyto_api::shape::{self, Track, detail};
 
@@ -36,6 +36,46 @@ pub enum Serve {
         /// The format each picture is written in.
         format: Option<String>,
     },
+    /// What the node's converters make of it, by the [`Way::id`] the node gave it.
+    Way(String),
+}
+
+/// One way the node's converters can give an item, as the node says it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Way {
+    /// What the node names it by, and reads back when it is asked for.
+    pub id: String,
+    /// [`how`]: `container` when nothing is encoded again.
+    pub how: String,
+    /// The format it is given in.
+    pub format: String,
+    /// What differs from the original, in words.
+    pub changes: Vec<String>,
+    /// What it will be.
+    pub limits: Limits,
+    /// Offered only when nothing before it is taken: the same content encoded again for a client that plays its
+    /// kind but not as this item has it.
+    pub last: bool,
+}
+
+/// Every way the node's converters can give an item, cheapest first.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Ways {
+    /// The ways.
+    pub ways: Vec<Way>,
+    /// Why there is none, or not every one, in words.
+    pub why: Option<String>,
+    /// The original's kilobits a second, when the node knows them.
+    pub rate_kbps: Option<u64>,
+}
+
+/// The tracks a client's choice comes to, each by its place among the item's tracks of its kind.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Chosen {
+    /// The picture track; none for an item without one.
+    pub picture: Option<u32>,
+    /// The sound track.
+    pub sound: Option<u32>,
 }
 
 /// One choice, and where it is served from: the caller fills its `url` and `path`.
@@ -172,32 +212,61 @@ pub fn exceeds(is: &Limits, limits: &Limits) -> Option<String> {
     })
 }
 
-/// The track of `kind` chosen: the `asked`th of that kind, else its default, else its first.
+/// The track of `kind` chosen and its place among them: the `asked`th of that kind, else its default, else its first.
 fn chosen<'a>(
     tracks: &'a [Track],
     kind: &str,
     asked: Option<u32>,
     said: &str,
-) -> Result<Option<&'a Track>> {
+) -> Result<Option<(u32, &'a Track)>> {
     let of_kind: Vec<&Track> = tracks.iter().filter(|t| t.kind == kind).collect();
+    let numbered = |at: usize| Some((u32::try_from(at).ok()?, *of_kind.get(at)?));
     match asked {
-        Some(n) => of_kind.get(n as usize).copied().map(Some).ok_or_else(|| {
+        Some(n) => numbered(n as usize).map(Some).ok_or_else(|| {
             Error::Invalid(format!(
                 "no {said} track {n}: the item has {} of them",
                 of_kind.len()
             ))
         }),
-        None => Ok(of_kind
-            .iter()
-            .find(|t| {
-                t.detail
-                    .get(detail::DEFAULT)
-                    .and_then(|v| bool::from_value(v).ok())
-                    == Some(true)
-            })
-            .or(of_kind.first())
-            .copied()),
+        None => Ok(numbered(
+            of_kind
+                .iter()
+                .position(|t| {
+                    t.detail
+                        .get(detail::DEFAULT)
+                        .and_then(|v| bool::from_value(v).ok())
+                        == Some(true)
+                })
+                .unwrap_or(0),
+        )),
     }
+}
+
+/// The tracks of `item`'s stream.
+fn tracks_of(item: &Item) -> &[Track] {
+    item.shape
+        .stream
+        .as_ref()
+        .map_or(&[], |s| s.tracks.as_slice())
+}
+
+/// The picture and sound tracks of `item` that `asked` comes to: those asked for, else its defaults, else its first.
+///
+/// # Errors
+///
+/// `Invalid` for a track the item does not have.
+pub fn chosen_tracks(item: &Item, asked: &TrackChoice) -> Result<Chosen> {
+    let tracks = tracks_of(item);
+    let place = |found: Option<(u32, &Track)>| found.map(|(at, _)| at);
+    Ok(Chosen {
+        picture: place(chosen(
+            tracks,
+            shape::track::VIDEO,
+            asked.picture,
+            "picture",
+        )?),
+        sound: place(chosen(tracks, shape::track::AUDIO, asked.sound, "sound")?),
+    })
 }
 
 fn real(track: Option<&Track>, key: &str) -> Option<f64> {
@@ -320,12 +389,43 @@ fn pictures(ask: &PlaybackAsk, page: bool, original_taken: bool) -> Option<Plann
     })
 }
 
-/// How `item` can be given to a client that asks `ask`, when its type answers units of the formats `unit_formats`.
+/// The choices for the node's `ways`, in their order, marked by what `ask` takes; when it says what it takes, those it
+/// does not take are left out, since a client is told of the original anyway.
+fn converted(ask: &PlaybackAsk, ways: &Ways, taken_before: bool) -> Vec<Planned> {
+    let mut any = taken_before;
+    let mut out = Vec::new();
+    for way in &ways.ways {
+        if way.last && any {
+            continue;
+        }
+        let takes = taken(&ask.takes, &ask.limits, &way.format, &way.limits).is_ok();
+        if !takes && (!ask.takes.is_empty() || way.last) {
+            continue;
+        }
+        any |= takes;
+        out.push(Planned {
+            choice: Choice {
+                how: way.how.clone(),
+                format: way.format.clone(),
+                takes,
+                changes: way.changes.clone(),
+                limits: way.limits.clone(),
+                seek: seek::TIME.to_string(),
+                ..Choice::default()
+            },
+            serve: Serve::Way(way.id.clone()),
+        });
+    }
+    out
+}
+
+/// How `item` can be given to a client that asks `ask`, when its type answers units of the formats `unit_formats` and
+/// the node's converters can make `ways` of it, of the tracks [`chosen_tracks`] answers.
 ///
 /// # Errors
 ///
 /// `Invalid` for a `prefer` that is neither `original` nor `automatic`, or a track the item does not have.
-pub fn plan(item: &Item, ask: &PlaybackAsk, unit_formats: &[String]) -> Result<Plan> {
+pub fn plan(item: &Item, ask: &PlaybackAsk, unit_formats: &[String], ways: &Ways) -> Result<Plan> {
     let prefers_original = match ask.prefer.as_deref() {
         None | Some(prefer::AUTOMATIC) => false,
         Some(prefer::ORIGINAL) => true,
@@ -337,15 +437,16 @@ pub fn plan(item: &Item, ask: &PlaybackAsk, unit_formats: &[String]) -> Result<P
             )));
         }
     };
-    let tracks: &[Track] = item
-        .shape
-        .stream
-        .as_ref()
-        .map_or(&[], |s| s.tracks.as_slice());
+    let tracks = tracks_of(item);
+    let of = |found: Option<(u32, &Track)>| found.map(|(at, _)| at);
     let picture = chosen(tracks, shape::track::VIDEO, ask.tracks.picture, "picture")?;
     let sound = chosen(tracks, shape::track::AUDIO, ask.tracks.sound, "sound")?;
     chosen(tracks, shape::track::SUBTITLE, ask.tracks.text, "text")?;
-    let (format, is) = original(item, picture, sound);
+    // A client that plays the original plays its default tracks: one that asked for another wants what has it.
+    let usual = chosen_tracks(item, &TrackChoice::default())?;
+    let other_track = (of(picture), of(sound)) != (usual.picture, usual.sound);
+    let (format, mut is) = original(item, picture.map(|(_, t)| t), sound.map(|(_, t)| t));
+    is.max_rate_kbps = ways.rate_kbps;
 
     let original_taken = taken(&ask.takes, &ask.limits, &format, &is);
     let mut why = original_taken.as_ref().err().map(|reason| match reason {
@@ -402,24 +503,31 @@ pub fn plan(item: &Item, ask: &PlaybackAsk, unit_formats: &[String]) -> Result<P
         }
     }
 
+    choices.extend(converted(ask, ways, original_taken.is_ok()));
+
     if ask.takes.is_empty() || choices.iter().any(|c| c.choice.takes) {
         why = None;
     } else if let Some(said) = &mut why {
-        said.push_str("; this node makes no other format that is taken");
+        said.push_str("; ");
+        said.push_str(
+            ways.why
+                .as_deref()
+                .unwrap_or("this node makes no other format that is taken"),
+        );
     }
     // A size asked of a choice whose size is not known (a picture never probed for it) is not shown to be met: such
     // a choice comes after one that meets it.
     let sized =
         |l: &Limits| l.max_width.is_some() || l.max_height.is_some() || l.max_edge.is_some();
     let size_asked = sized(&ask.limits) || ask.takes.iter().any(|t| sized(&t.limits));
-    // Stable: among equals, the original, then units as they are, then converted.
+    // Stable: among equals, the original, then units as they are, then converted, the cheapest first.
     choices.sort_by_key(|c| {
         let original = c.choice.how == how::ORIGINAL;
         let unproven = size_asked && c.choice.limits.max_edge.is_none();
         if prefers_original {
             (!original, !c.choice.takes, unproven)
         } else {
-            (!c.choice.takes, unproven, !original)
+            (!c.choice.takes, unproven, original == other_track)
         }
     });
     Ok(Plan {

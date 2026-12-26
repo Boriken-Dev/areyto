@@ -1,7 +1,7 @@
 //! The plugin host: the only code that maps a library.
 //!
 //! One Guatiao [`Registry`] lives as long as the process; a library it mapped stays mapped. A
-//! library is mapped only when it declares an areyto or coqui kind, read from the file before it
+//! library is mapped only when it declares an areyto, coqui or cibucan kind, read from the file before it
 //! is mapped. A library already loaded under another file name is reported as skipped, never
 //! loaded twice. One provider that fails is a notice; the others load.
 
@@ -18,11 +18,12 @@ use areyto_api::{
     ContentType, Converter, Enricher, Geocoder, Metadata, PlayTarget, Source, Tiles, Vocabulary,
 };
 use areyto_core::registry::Providers;
+use cibucan::Step;
 
 extern crate alloc;
 
-/// The kinds a library must declare one of to be mapped: areyto's and coqui-access's.
-pub const KIND_PREFIXES: [&str; 2] = ["areyto_", "coqui_"];
+/// The kinds a library must declare one of to be mapped: areyto's, coqui-access's and cibucan's converter engines.
+pub const KIND_PREFIXES: [&str; 3] = ["areyto_", "coqui_", "cibucan_"];
 
 /// A file the scan read, and what became of it.
 #[derive(Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema)]
@@ -43,7 +44,7 @@ pub struct ScanSummary {
     /// Libraries loaded, each with its key.
     pub loaded: Vec<FileOutcome>,
     /// Libraries not loaded on purpose: a copy of one already loaded, an ABI this build does not
-    /// speak. A file declaring no areyto or coqui kind is not listed.
+    /// speak. A file declaring none of [`KIND_PREFIXES`] is not listed.
     pub skipped: Vec<FileOutcome>,
     /// Files that could not be read or loaded.
     pub failed: Vec<FileOutcome>,
@@ -100,10 +101,31 @@ pub struct Assembled {
     pub tiles: Vec<(String, Arc<dyn Tiles>)>,
     /// Vocabularies, by provider id.
     pub vocabularies: Vec<(String, Arc<dyn Vocabulary>)>,
+    /// Converter engines, not yet asked what they can do: that may take them seconds.
+    pub engines: Vec<BuiltEngine>,
     /// One line per provider left out, `<id>: <why>`, and the core's notices.
     pub notices: Vec<String>,
     /// The providers left out because their settings turn them off ([`PluginError::Off`]), by id: no notice.
     pub off: Vec<String>,
+}
+
+/// A converter engine as built.
+#[derive(Clone)]
+pub struct BuiltEngine {
+    /// Its provider's id.
+    pub id: String,
+    /// The settings record it was built from.
+    pub settings: Option<Value>,
+    /// The engine.
+    pub step: Arc<dyn Step>,
+}
+
+impl core::fmt::Debug for BuiltEngine {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("BuiltEngine")
+            .field("id", &self.id)
+            .finish_non_exhaustive()
+    }
 }
 
 impl core::fmt::Debug for Assembled {
@@ -115,6 +137,7 @@ impl core::fmt::Debug for Assembled {
             .field("providers", &self.providers)
             .field("tiles", &ids(&self.tiles))
             .field("vocabularies", &ids(&self.vocabularies))
+            .field("engines", &self.engines)
             .field("notices", &self.notices)
             .field("off", &self.off)
             .finish()
@@ -129,8 +152,7 @@ pub struct PluginHost {
 }
 
 impl PluginHost {
-    /// Scans `path` (folders and files, in order) and loads every library declaring an areyto or
-    /// coqui kind.
+    /// Scans `path` (folders and files, in order) and loads every library declaring one of [`KIND_PREFIXES`].
     pub fn scan(path: &[PathBuf]) -> PluginHost {
         let mut registry = Registry::new("areyto", env!("CARGO_PKG_VERSION"));
         let mut search = SearchPath::new();
@@ -176,6 +198,7 @@ impl PluginHost {
             dyn Geocoder,
             dyn PlayTarget,
             dyn Source,
+            dyn Step,
             dyn Tiles,
             dyn Vocabulary
         )
@@ -322,6 +345,16 @@ impl PluginHost {
                                 .add_converter(p)
                                 .map_err(|e| Why::Failed(e.to_string()))
                         }),
+                    "cibucan_converter" => self
+                        .build::<dyn Step>(id, config)
+                        .map(|step| {
+                            out.engines.push(BuiltEngine {
+                                id: id.to_string(),
+                                settings: config.cloned(),
+                                step,
+                            });
+                        })
+                        .map_err(Why::from),
                     "areyto_tiles" => self
                         .build::<dyn Tiles>(id, config)
                         .map(|p| {
@@ -387,7 +420,7 @@ fn ours(declared: &Declared) -> Result<(), String> {
     {
         Ok(())
     } else {
-        Err("it declares no areyto or coqui kind".to_string())
+        Err("it declares no kind this server loads".to_string())
     }
 }
 

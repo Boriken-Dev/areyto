@@ -3,7 +3,7 @@
 //! [`config`] reads the launch configuration, `areyto.cfg`; [`plugins`] maps provider libraries;
 //! [`access`] says who a key or a password is and what rights they hold, [`signins`] keeps their sign-ins; [`node`] is a
 //! running node,
-//! [`api`] its HTTP API, [`tls`] its listener's certificate, [`caller`] who a request comes from and [`gate`] how
+//! [`api`] its HTTP API, [`convert`] the films and sound converted as they are watched, [`tls`] its listener's certificate, [`caller`] who a request comes from and [`gate`] how
 //! they may sign in, [`negotiate`] the formats it speaks and [`health`] the routes a supervisor asks; [`records`]
 //! names providers' own tables as a person does; [`roles`]
 //! says what one process of a catalog does and [`events`] shares events between the processes of a catalog whose database
@@ -17,6 +17,7 @@ pub mod access;
 pub mod api;
 pub mod caller;
 pub mod config;
+pub mod convert;
 pub mod directory;
 mod drawing;
 pub mod error;
