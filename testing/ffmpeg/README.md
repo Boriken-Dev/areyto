@@ -19,3 +19,11 @@ name, in a release build:
 ```sh
 cargo test --release --manifest-path testing/ffmpeg/Cargo.toml -- --ignored --nocapture measure
 ```
+
+A film of several sizes is played in a real browser, over a link slowed and let go again, by a test asked for by name
+too. It starts Chrome without a window, in a profile of its own, with the hls.js the app comes with:
+
+```sh
+export AREYTO_TEST_BROWSER=/usr/bin/google-chrome
+cargo test --manifest-path testing/ffmpeg/Cargo.toml -- --ignored --nocapture browser
+```

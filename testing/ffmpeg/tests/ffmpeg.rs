@@ -20,6 +20,9 @@ use cibucan_ffmpeg::steps::Library;
 use cibucan_ffmpeg::steps::sample::{self, Probed, Sample};
 use serde_json::{Value as Json, json};
 
+#[path = "support/browser.rs"]
+mod browser;
+
 areyto_api::guatiao::local_providers!(
     id = "areyto-ffmpeg-tests",
     version = "0.0.0",
@@ -200,6 +203,11 @@ impl Lab {
             std::thread::sleep(Duration::from_millis(20));
         }
         lab
+    }
+
+    /// Its folder, in which what a test makes beside the films goes with them.
+    fn folder(&self) -> &Path {
+        &self._folder.0
     }
 
     fn send(&self, method: &str, path: &str, body: &Json) -> (u16, Json) {
