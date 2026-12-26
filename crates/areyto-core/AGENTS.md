@@ -70,6 +70,8 @@ pub trait Store: Send {
     fn put_job(&mut self, job: &Job) -> Result<i64>;
     fn jobs(&self, state: Option<&str>) -> Result<Vec<Job>>;
     fn job(&self, id: i64) -> Result<Option<Job>>;
+    fn job_needs(&self, state: &str, idle: bool) -> Result<Vec<Needs>>;          // each once, by the queue's index
+    fn jobs_needing(&self, state: &str, needs: &Needs, idle: bool) -> Result<Vec<Job>>;   // that lane, queue order
     fn duplicates(&self, within: &Query) -> Result<Vec<Vec<String>>>;
     fn put_playlist(&mut self, playlist: &Playlist) -> Result<()>;
     fn playlist(&self, id: &str) -> Result<Option<Playlist>>;
@@ -87,7 +89,7 @@ pub trait Store: Send {
     fn put_node(&mut self, node: &Node) -> Result<()>;                   // `seen` set to now; last record wins
     fn nodes(&self) -> Result<Vec<Node>>;                                // by id
     fn claim(&mut self, node: &Node, lease: Duration, limit: usize, idle: bool) -> Result<Vec<Job>>;
-    fn renew(&mut self, id: i64, node: &str, lease: Duration) -> Result<bool>;   // false: no longer held
+    fn renew(&mut self, id: i64, node: &str, lease: Duration) -> Result<bool>;   // false: another holds it, or not running
     fn finish(&mut self, job: &Job, node: &str) -> Result<bool>;                 // false: nothing written
     fn hold_lease(&mut self, name: &str, holder: &str, ttl: Duration, take: bool) -> Result<bool>;
     fn release_lease(&mut self, name: &str, holder: &str) -> Result<()>;
@@ -164,27 +166,40 @@ pub trait Store: Send {
 - Settings are a server's records (libraries, sources' settings, profiles): one `Value` per family and id, kept
   as one column; the core reads none of them.
 - `put_job` inserts a job whose `id` is 0 and answers its id, else writes it under its id (never given to a later new
-  job); an id is never given twice, a removed job's included. `jobs` orders by priority (highest first), then id. `duplicates` groups the items `within` answers with the same `hash`, ids
+  job); an id is never given twice, a removed job's included. A job put `queued` or `waiting` is stored `waiting`
+  while a task it `requires` has a job of its item `queued`, `running` or `waiting`, else `queued`, whatever order the
+  two were queued in; in the same write the item's jobs that require its task wait for it, or are queued once nothing
+  they require is one of those (however it ended: done, failed, blocked, stale). `job_needs` answers the distinct
+  needs of the jobs in a state (by the queue's index, one step per need) and `jobs_needing` the jobs in a state of
+  exactly those needs (its devices a set). `jobs` orders by priority (highest first), then id. `duplicates` groups the items `within` answers with the same `hash`, ids
   sorted, groups sorted (a group of one is none).
-- `claim`: first every claim that lapsed, and every `running` job with no claim (left by a process that stopped),
-  returns its job to `queued`; then up to `limit` queued jobs, highest
-  priority then oldest, whose `needs` `node` meets and none of whose `requires` is queued or running for its item
-  (idle-priority ones only when `idle`), become `running`, held by `node.id` until now plus `lease`, `attempts` + 1
-  (a lapsed run counts, so its re-claim shows 2). Each claim, renewal, finish and lease change is one write
-  transaction (coqui-db's write), so connections to one catalog never claim a job
-  twice: a job is written only over its row as read (by its revision), and writers of the jobs table queue on it from
-  their first write, so of two claims one takes a job and the other passes it over; renewals, finishes and leases are
-  written the same way, so of two takers one holds a lease. Times (`lease_until`, a lease's end, a node's `seen`) are
-  the database's clock in ms. `finish` writes the job as given, keeps its `node` and clears `lease_until`, only while `node` holds it.
+- `claim`: up to `limit` jobs, highest priority then oldest, that are `queued`, or `running` with a claim that
+  lapsed or none (left by a process that stopped), in one claim: those whose `needs` `node` meets, whose `not_before`
+  has passed (the database's clock) and, idle-priority ones, only when `idle`, become `running`, held by `node.id`
+  until now plus `lease`, `attempts` + 1 (a lapsed run counts, so its re-claim shows 2). A `waiting` job is never
+  claimed. A lapsed claim stays `running` until a node that may take it claims it. The claim reads the lanes present
+  (each distinct `Needs::lane`, by the queue's index), keeps those `node` meets, and takes rows of those lanes by
+  the index `(state, lane, priority desc, id)`, stopping at `limit`: its cost follows the rows it takes and the lanes,
+  not the queue. Each claim, renewal, finish and lease change is one write transaction (coqui-db's write), and
+  every writer of the jobs table (a claim, `put_job`, `renew`, `finish`) takes the table's counter before it reads,
+  so connections to one catalog never claim a job twice, and a job queued as waiting while the one it requires ends
+  is seen by whichever of the two writes second. Times (`lease_until`, `not_before`, a lease's end, a node's `seen`)
+  are the database's clock, kept to the millisecond. `renew` extends `node`'s claim, a lapsed one that nobody took
+  included; `false` once another node holds it or it is no longer `running`. `finish` writes the job as given while
+  `node` holds it running (a lapsed claim nobody took included: renewed, then written under it in one transaction),
+  its claim ended: an ended job keeps its `node`, one given back as `queued` is let go (no `node`) and releases
+  nothing; the jobs of its item that wait for nothing more are queued in the same write.
   `hold_lease` renews for its holder and, with `take`, takes a free or lapsed lease.
 - Waits on a lock are coqui-db's defaults (30 s for a busy file, 15 s for a lock), opening included. The records are
-  version 13 under `areyto-catalog` (version 8 keeps the events as records, copied from the table an older catalog
+  version 14 under `areyto-catalog` (version 8 keeps the events as records, copied from the table an older catalog
   kept them in; version 9 adds `items.art`, empty for every item kept before; version 10 adds `jobs.not_before`,
   `jobs.needs_service`, `nodes.services`, `links.version`, `links.candidates` and `artwork.art_edge`; version 11 adds
   `access_records.account` and its index, empty for every record kept before; version 12 adds `items.visibility_*`,
   `items.out_of_view`, the `veils` table and indexes on them and on `user_state.item`: every item kept before is shown,
   and its people's `hidden` states are gathered into `veils` as it opens; version 13 changes no table but marks the
-  catalog as holding sign-in sessions, so an older build refuses it), and version 4 is the oldest this build opens: a catalog older than that, or one holding the
+  catalog as holding sign-in sessions, so an older build refuses it; version 14 copies every job, its times to the
+  millisecond as instants and what it needs as its `lane`, and the first open after it sorts the queued jobs into
+  `queued` and `waiting`, once), and version 4 is the oldest this build opens: a catalog older than that, or one holding the
   catalog's tables with no version recorded, is refused as it opens (`Error::Invalid`, saying to open it once with an
   areyto build of main at commit 03c5d7e, the last that upgrades it, then with this one) and left as it was. A newer
   build's catalog is `Error::Database` (`SchemaNewer`). A catalog an older build opened keeps its `catalog_version`
@@ -203,9 +218,11 @@ pub trait Store: Send {
   by `(item, value_source)`, `(value_facet, num)`, the rejections by `(item, value_facet, text)`, a hash index of
   `text` and a text index of `words`, each declared on the table and kept by coqui-db with every write; a time is `times(id, item, time_<field>...)`, indexed by `(item, time_source)`
   and `time_start`. A job is `jobs(id, item, task, device, state, priority, attempts, model_version, reason,
-  needs_<field>..., requires, node, lease_until)`, `id` its own field and the key the database assigns (never given
-  twice, moved past an id given), indexed by `(state, priority)`, `(state,
-  lease_until)` and `item`. Items are indexed by `hash` and by `parent`. The audit is keyed by an `id` outside the line, the
+  lane, requires, node, lease_until, not_before, needs_service)`, `id` its own field and the key the database assigns
+  (never given twice, moved past an id given); `lease_until` and `not_before` instants (seconds and nanoseconds),
+  `lane` what it needs as `Needs::lane` writes it (never null; empty for nothing), `needs_service` never written (the
+  step of version 10 adds it, the step of version 14 reads it); indexed by `(state, lane, priority desc, id)`, the
+  queue a claim walks, and `item`. Items are indexed by `hash` and by `parent`. The audit is keyed by an `id` outside the line, the
   largest kept plus one. `events(id, audience, event, at)` keeps each event as the value it was sent as, `id` its own field and the key the database assigns, indexed by `at`. A record is `record_layers(item, layer)`, `layer_fields(item, layer,
   position, field, list, value)`, `external_ids(item, layer, position, catalog, id, value)` (indexed by `(catalog,
   id)`), `people`, `layer_positions`, `artwork` and `layer_children`, each keyed by `(item, layer, position)`, and
@@ -617,10 +634,12 @@ pub fn hash::fingerprint(stream: &mut dyn ByteStream) -> Result<String, Provider
 pub const hash::{SHA256 = "sha256:", SAMPLED = "sample256:", SAMPLE: u64 = 1 MiB};
 ```
 
-- `task` is `jobs::HASH` or `enricher:<id>`. `state::{QUEUED, RUNNING, DONE, FAILED, STALE, BLOCKED}`;
+- `task` is `jobs::HASH` or `enricher:<id>`. `state::{QUEUED, WAITING, RUNNING, DONE, FAILED, STALE, BLOCKED}`
+  (`waiting`: a task of its item it `requires` is queued, running or waiting; the store moves a job between `queued`
+  and `waiting`);
   `priority::{PERSON (20), INGEST (10), IDLE (0)}`.
 - `queue_new` queues, for each item with bytes, the hash and every `ingest` enricher whose `applies_to` covers it,
-  skipping a job already queued; a part gets no hash (its bytes are its whole's). `applies`: an empty list covers every
+  skipping a job already queued or waiting (its count includes the waiting ones); a part gets no hash (its bytes are its whole's). `applies`: an empty list covers every
   whole; an entry covers an item when each of its non-empty lists names it (formats by `formats::matches`), and a
   part only when its `selectors` names the part's kind of slice.
 - A queued job's `needs`: `devices` the enricher's `compute` (the hash: `cpu`), `source` the item's source; its
@@ -631,9 +650,10 @@ pub const hash::{SHA256 = "sha256:", SAMPLED = "sample256:", SAMPLE: u64 = 1 MiB
   never run a job twice; it claims at most four times its devices' total concurrency at once, and again after each
   batch until nothing it can run is left. Claims are renewed every
   third of `lease` while jobs run, and an answer is written only while the claim is still held (a lapsed one is
-  another node's). A queued job needing a device neither this node nor any recorded node has is `blocked`; queued
-  jobs whose `requires` form a cycle for one item fail ("its enrichers require each other"); a job waiting on one
-  only another node can run stays queued.
+  another node's). A queued or waiting job needing a device neither this node nor any recorded node has is
+  `blocked`, read by need (`job_needs`), not job by job; waiting jobs whose `requires` form a cycle for one item fail
+  ("its enrichers require each other"), found among the waiting jobs alone; a job waiting on one only another node
+  can run stays waiting.
 - `run` runs queued jobs, idle ones only when `idle`. An enricher that `sends_content` under a profile that forbids
   it, or with no device in the profile, is `blocked` with a `reason`. Jobs run in waves (an enricher after the jobs
   of those it `requires`, for the same item), each device on as many threads as its concurrency; the store is
@@ -672,6 +692,10 @@ pub struct Interface { pub name: String, pub networks: Vec<String> }
 pub struct Needs { pub devices: Vec<String>, pub source: Option<String>, pub interface: Option<String>,
                    pub network: Option<String>, pub converter: Option<String>,
                    pub service: Option<String> }   // empty asks nothing
+impl Needs {
+    pub fn lane(&self) -> String;                      // one text per needs; "" for none
+    pub fn from_lane(lane: &str) -> Option<Needs>;     // None: a text `lane` does not write
+}
 impl Node { pub fn meets(&self, needs: &Needs) -> bool; }
 pub fn nodes::device_is(device: &str, wanted: &str) -> bool;   // `gpu:1` is `gpu` and `gpu:1`
 pub fn nodes::now_ms() -> i64;
@@ -685,7 +709,10 @@ pub fn lease::holder(store: &dyn Store, name: &str) -> Result<Option<String>>;
 `meets`: any one of `needs.devices` (by `device_is`), the named source, interface and converter among the node's,
 the network among its networks or its interfaces', and the service among its `services`; a node with `services`
 meets only needs naming one of them, so an enricher worker (none) never claims a lookup and a lookup runner never
-claims anything else. `acquire` takes a free or lapsed lease or renews its own;
+claims anything else. `lane` writes each part asked as `name=value`, in the order of their names (`converter`,
+`devices`, `interface`, `network`, `service`, `source`), joined by `;`, the devices sorted and each once, joined by
+`,`, and `%`, `;`, `,` and `=` in a value as `%25`, `%3B`, `%2C` and `%3D`: jobs asking the same are one lane however
+their lists were ordered, and `from_lane` reads it back (the devices sorted). `acquire` takes a free or lapsed lease or renews its own;
 `renew` only renews. The `leader` lease names the node that runs once-only work.
 
 ## Access (`access`)

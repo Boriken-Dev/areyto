@@ -405,6 +405,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **Breaking:** the job queue is claimed through coqui-db's claims, by lane. A job keeps what it needs as its `lane`
+  (`Needs::lane`, one text; `Needs::from_lane` reads it back) and its claim's end and wait as instants on the
+  database's clock; records version 14 copies every job, and the queue is indexed by `(state, lane, priority, id)`
+  in place of `(state, priority)` and `(state, lease_until)`. A claim reads the lanes present, keeps those its node
+  meets and takes queued jobs and lapsed running ones of those lanes in one statement, stopping at its limit: with
+  50,000 queued, half of them in lanes the node may not take, a claim takes about 2 ms on SQLite and 9 ms on
+  PostgreSQL from the first claim to the last, where it took 340 to 900 ms. A lapsed claim stays `running` until a
+  node that may take it claims it.
+- **Breaking:** a job whose required task of its item is queued, running or waiting is in the new state `waiting`
+  (`jobs::state::WAITING`) and no claim looks at it; it is queued in the same write as that task's job ends (done,
+  failed, blocked or stale), whichever was queued first. A catalog's queued jobs are sorted into the two once, as it
+  first opens with this build. `Store` gains `job_needs` and `jobs_needing`; blocking reads the queue by need and
+  the cycle check reads the waiting jobs alone. A scan's `jobs.queued` counts the waiting jobs it queued.
 - **Breaking (API):** a sign-in is a session kept in the catalog (coqui-access-kit's `session`), not a ticket with a
   fixed end: its token is `<id>.<secret>`, and a client that stored a token signs in again once the old one ends. It
   lasts as `[access] sign_in_s` (the most from when it is made) and the new `[access] sign_in_idle_s` (it ends when

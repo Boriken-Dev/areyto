@@ -60,8 +60,9 @@ records in its catalog.
   time is up, one with no file of its own is forgotten and one with a file stays hidden; no file is touched. This is
   tidiness, not access control: an item opened by its ref answers as the person's rights allow, hidden or not.
 - **Nodes and claims.** A node is what one process has: its devices, sources, interfaces, networks and converters
-  (`[node]` in `areyto.cfg`). A job records what it needs and the jobs it waits for; a node claims only jobs it can
-  run, for a lease it renews while they run, so nodes sharing a catalog never run one job twice and a job whose node
+  (`[node]` in `areyto.cfg`). A job records what it needs (its lane) and the jobs it waits for; a job whose required
+  job of the same item is still to run is `waiting`, and queued once that one ends. A node claims only jobs it can
+  run, reading the lanes present and then only its own lanes' jobs, for a lease it renews while they run, so nodes sharing a catalog never run one job twice and a job whose node
   stops runs again elsewhere. One node at a time holds the `leader` lease for work that must run once, such as
   forgetting the `temporary` items whose time is up. A worker (`areyto worker`) is a node with
   no catalog: it claims through the server's API with a key holding `node.work`, reads bytes from a mount it shares

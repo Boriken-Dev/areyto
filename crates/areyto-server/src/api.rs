@@ -811,7 +811,8 @@ struct ScanAnswer {
     jobs: JobCounts,
 }
 
-/// The jobs a scan queued, and of those it ran, how many were done, failed or blocked.
+/// The jobs a scan queued (those waiting for another task of their item included), and of those it ran, how many
+/// were done, failed or blocked.
 #[derive(Debug, ToValue)]
 #[map(crate = ::areyto_api::guatiao)]
 struct JobCounts {

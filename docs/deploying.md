@@ -53,7 +53,8 @@ folder, and a location is printed with its password hidden.
   idle hours, counted in UTC.
 
 The default is both. A process with neither is refused. A scan in a process without `worker` enters its items and
-queues their jobs, and its report says how many (`jobs.queued`); a process with `worker` runs them. A typical layout
+queues their jobs, and its report says how many (`jobs.queued`, counting those waiting for another job of their
+item); a process with `worker` runs them. A typical layout
 is two or more `web` processes behind the balancer and one `worker` per host with the devices the enrichers want.
 Claims are exclusive, so any number of workers share the queue and a job whose worker stops runs again elsewhere.
 
