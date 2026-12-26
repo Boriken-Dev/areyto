@@ -1,6 +1,7 @@
 //! What depends on the backend: a catalog file is in WAL, connections opening one new catalog at once all succeed,
 //! claims and leases keep the database's clock, and on PostgreSQL (`AREYTO_TEST_POSTGRES_URL`) connections claiming
-//! and taking the leader lease at once never share a job or the lease.
+//! and taking the leader lease at once never share a job or the lease, and a job queued while the one it requires
+//! ends never waits for ever.
 
 mod common;
 
@@ -257,6 +258,62 @@ fn postgres_connections_taking_the_leader_lease_at_once_leave_one_holder() {
         );
         lease::release(&mut stores[winner], lease::LEADER, &holder).expect("a release");
     }
+}
+
+/// A job queued on one connection while the job it requires ends on another is queued once both are written, never
+/// left waiting: whichever write comes second sees what the first committed.
+#[test]
+fn postgres_a_job_queued_while_the_one_it_requires_ends_never_waits_for_ever() {
+    let Some(url) =
+        server("postgres_a_job_queued_while_the_one_it_requires_ends_never_waits_for_ever")
+    else {
+        return;
+    };
+    let schema = TestSchema::create(&url).expect("a test schema");
+    let open = || DbStore::open(schema.location(), Settings::default()).expect("a store");
+    let (mut ending, mut queueing) = (open(), open());
+    let mut stuck = Vec::new();
+    for round in 0..100 {
+        let item = format!("item-{round}");
+        let running = Job {
+            state: state::RUNNING.to_string(),
+            node: Some("n".to_string()),
+            lease_until: Some(now_ms() + 60_000),
+            ..queued(&item)
+        };
+        let id = ending.put_job(&running).expect("a running job");
+        let geo = Job {
+            task: "enricher:geo".to_string(),
+            requires: vec!["hash".to_string()],
+            ..queued(&item)
+        };
+        let ready = Barrier::new(2);
+        let geo = std::thread::scope(|scope| {
+            let (ready, ending, queueing) = (&ready, &mut ending, &mut queueing);
+            scope.spawn(move || {
+                ready.wait();
+                let done = Job {
+                    id,
+                    state: state::DONE.to_string(),
+                    ..running
+                };
+                assert!(ending.finish(&done, "n").expect("a finish"));
+            });
+            let queued = scope.spawn(move || {
+                ready.wait();
+                queueing.put_job(&geo).expect("a job")
+            });
+            queued.join().expect("queued")
+        });
+        let kept = ending.job(geo).expect("read").expect("the job");
+        if kept.state != state::QUEUED {
+            stuck.push((round, kept.state));
+        }
+    }
+    assert!(
+        stuck.is_empty(),
+        "left waiting for a job that ended: {stuck:?}"
+    );
 }
 
 /// The other suites' stores are on the backend this run chose: PostgreSQL when `AREYTO_TEST_POSTGRES_URL` is set.

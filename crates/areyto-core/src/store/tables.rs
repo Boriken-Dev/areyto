@@ -6,7 +6,7 @@
 
 use areyto_api::facets::{Entity, FacetDef, FacetValue, Relation};
 use areyto_api::guatiao::{
-    Bytes, FromValue, FromWalk, Map, MapError, Schema, ToValue, TryAsRef, Value,
+    Bytes, FromValue, FromWalk, Map, MapError, Schema, Timestamp, ToValue, TryAsRef, Value,
 };
 use areyto_api::models::{ArtRef, Person};
 use areyto_api::place::PlaceValue;
@@ -41,8 +41,9 @@ const NAME: &str = "areyto-catalog";
 /// Version 12 adds an item's visibility and what keeps it out of view (`items.visibility_*`, `items.out_of_view`),
 /// and what each person's own hiding keeps out of their view (`veils`). Version 13 changes no table: the people's
 /// records hold sign-ins as sessions and every certificate pin names its owner, which a build before it would neither
-/// read nor keep, so such a build refuses the catalog rather than open it.
-const VERSION: i64 = 13;
+/// read nor keep, so such a build refuses the catalog rather than open it. Version 14 keeps a job's claim and wait as
+/// instants and what it needs as its lane ([`JobRow`]), and orders the queue by state, lane, priority and id.
+const VERSION: i64 = 14;
 
 /// The oldest version this build opens: the records of a catalog older than it have no step here.
 pub(crate) const OLDEST: i64 = 4;
@@ -302,6 +303,110 @@ pub(crate) struct LeaseRow {
     pub until: i64,
 }
 
+/// A job as the jobs table keeps it: [`Job`] with its claim's end and its wait as instants on the database's clock,
+/// and what it needs as its lane ([`crate::nodes::Needs::lane`]), which a claim names.
+#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(crate = ::areyto_api::guatiao)]
+pub(crate) struct JobRow {
+    /// Its id; 0 until the database gives one.
+    #[map(default)]
+    pub id: i64,
+    pub item: String,
+    pub task: String,
+    pub device: Option<String>,
+    pub state: String,
+    pub priority: i32,
+    #[map(default)]
+    pub attempts: u32,
+    pub model_version: Option<String>,
+    pub reason: Option<String>,
+    /// What a node must have to run it, written one way; empty for nothing.
+    pub lane: String,
+    #[map(default)]
+    pub requires: Vec<String>,
+    /// Who holds it while it runs, and ran it once it ends.
+    pub node: Option<String>,
+    /// When its claim lapses unless renewed.
+    pub lease_until: Option<Timestamp>,
+    /// Not claimed before this.
+    pub not_before: Option<Timestamp>,
+    /// Never written: the step of version 10 adds it to the jobs of a catalog older than that, for the step of
+    /// version 14 to read into the lane, and a step may add only a column the table still declares.
+    pub needs_service: Option<String>,
+}
+
+/// `ms` since the Unix epoch as an instant.
+///
+/// # Errors
+///
+/// [`crate::Error::Invalid`] past what an instant holds (years 0 to 9999).
+pub(crate) fn instant_of_ms(ms: i64) -> Result<Timestamp> {
+    let nanos = u32::try_from(ms.rem_euclid(1000) * 1_000_000).unwrap_or(0);
+    Timestamp::from_unix(ms.div_euclid(1000), nanos)
+        .map_err(|e| crate::Error::Invalid(format!("{ms} ms is no instant: {e:?}")))
+}
+
+/// `at` in whole milliseconds since the Unix epoch, as [`Job`] keeps its times.
+pub(crate) fn ms_of_instant(at: Timestamp) -> i64 {
+    at.seconds()
+        .saturating_mul(1000)
+        .saturating_add(i64::from(at.nanoseconds() / 1_000_000))
+}
+
+impl JobRow {
+    /// `job` as the table keeps it.
+    ///
+    /// # Errors
+    ///
+    /// [`crate::Error::Invalid`] for a time past what an instant holds.
+    pub(crate) fn of(job: &Job) -> Result<JobRow> {
+        Ok(JobRow {
+            id: job.id,
+            item: job.item.clone(),
+            task: job.task.clone(),
+            device: job.device.clone(),
+            state: job.state.clone(),
+            priority: job.priority,
+            attempts: job.attempts,
+            model_version: job.model_version.clone(),
+            reason: job.reason.clone(),
+            lane: job.needs.lane(),
+            requires: job.requires.clone(),
+            node: job.node.clone(),
+            lease_until: job.lease_until.map(instant_of_ms).transpose()?,
+            not_before: job.not_before.map(instant_of_ms).transpose()?,
+            needs_service: None,
+        })
+    }
+
+    /// The job this row keeps.
+    ///
+    /// # Errors
+    ///
+    /// [`crate::Error::Invalid`] for a lane no needs write.
+    pub(crate) fn job(self) -> Result<Job> {
+        let needs = crate::nodes::Needs::from_lane(&self.lane).ok_or_else(|| {
+            crate::Error::Invalid(format!("job {} has a lane no needs write", self.id))
+        })?;
+        Ok(Job {
+            id: self.id,
+            item: self.item,
+            task: self.task,
+            device: self.device,
+            state: self.state,
+            priority: self.priority,
+            attempts: self.attempts,
+            model_version: self.model_version,
+            reason: self.reason,
+            needs,
+            requires: self.requires,
+            node: self.node,
+            lease_until: self.lease_until.map(ms_of_instant),
+            not_before: self.not_before.map(ms_of_instant),
+        })
+    }
+}
+
 /// That an item is out of one person's view: they hid it ([`UserState::hidden`]), or something it is in or a part
 /// of. Worked out by the store from the people's states as items and states are written; never written otherwise.
 #[derive(Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema)]
@@ -362,8 +467,8 @@ pub(crate) struct Tables {
     pub record_tables: Table<RecordTable>,
     /// The events the processes sharing a catalog tell each other: keyed by their own id, which the database assigns.
     pub events: Table<EventRow>,
-    /// Jobs by their own id, which the database assigns: what a job needs a column per field.
-    pub jobs: Table<Job>,
+    /// Jobs by their own id, which the database assigns: what a job needs is its lane.
+    pub jobs: Table<JobRow>,
 }
 
 /// The audit's key column.
@@ -477,13 +582,11 @@ impl Tables {
             events: Table::new::<EventRow>("events")
                 .assigned_key_field(EVENT_ID)
                 .index(&["at"]),
-            // The queue by priority and the claims by when they lapse, as a claim reads them; an item's jobs go
-            // with it.
-            jobs: Table::new::<Job>("jobs")
+            // The queue as a claim reads it: one ordered run per state and lane, so a claim walks only the lanes its
+            // node may take and stops at its limit; an item's jobs go with it, and wait on each other.
+            jobs: Table::new::<JobRow>("jobs")
                 .assigned_key_field(JOB_ID)
-                .flatten("needs")
-                .index(&["state", "priority"])
-                .index(&["state", "lease_until"])
+                .index_ordered(&["state", "lane", "priority", JOB_ID], &["priority"])
                 .index(&["item"]),
         }
     }
@@ -549,8 +652,25 @@ impl Tables {
             Step::add_index("items", &[column::VISIBILITY, column::VISIBILITY_UNTIL]),
         )
         .step(12, Step::add_index("user_state", &["item"]))
-        .step(12, Step::add_table("veils"));
+        .step(12, Step::add_table("veils"))
+        // Every job kept, its times to the millisecond as instants and what it needs as its lane; the indexes of the
+        // table as it was go with it.
+        .step(
+            14,
+            Step::copy(&Self::jobs_before_14(), "jobs", jobs_from_13),
+        );
         Ok(schema.build()?)
+    }
+
+    /// The jobs as versions 10 to 13 kept them: [`Job`]'s fields, what it needs a column per field, times in
+    /// milliseconds.
+    pub(crate) fn jobs_before_14() -> Table<Job> {
+        Table::new::<Job>("jobs")
+            .assigned_key_field(JOB_ID)
+            .flatten("needs")
+            .index(&["state", "priority"])
+            .index(&["state", "lease_until"])
+            .index(&["item"])
     }
 
     /// The events as the table before version 8 kept them: each whole, in the wire encoding.
@@ -564,7 +684,7 @@ impl Tables {
     }
 
     /// Every table of the catalog but the events, with `items` as given: a test makes a catalog of an older build
-    /// with the items it kept.
+    /// with the items it kept. The jobs are the table `version` kept.
     pub(crate) fn builder_of<I>(
         &self,
         version: i64,
@@ -576,7 +696,7 @@ impl Tables {
             .table(&self.playlists)
             .table(&self.settings)
             .table(&self.facet_defs);
-        AccessTables::declare(schema, &TableNames::default())
+        let schema = AccessTables::declare(schema, &TableNames::default())
             .table(&self.entries)
             .table(&self.audit)
             .table(&self.collections)
@@ -591,8 +711,13 @@ impl Tables {
             .table(&self.members)
             .table(&self.leases)
             .table(&self.facet_values)
-            .table(&self.times)
-            .table(&self.jobs)
+            .table(&self.times);
+        let schema = if version < 14 {
+            schema.table(&Self::jobs_before_14())
+        } else {
+            schema.table(&self.jobs)
+        };
+        schema
             .table(&self.record_layers)
             .table(&self.layer_fields)
             .table(&self.external_ids)
@@ -647,6 +772,21 @@ fn events_from_blob(old: Value) -> core::result::Result<Value, MapError> {
         key: "event".to_string(),
         expected: format!("an event with a Guatiao value ({e:?})"),
     })
+}
+
+/// A job as version 13 kept it as the row version 14 keeps: its id left out, which the key carries across.
+fn jobs_from_13(old: Value) -> core::result::Result<Value, MapError> {
+    let bad = |e: String| MapError::BadValue {
+        key: "job".to_string(),
+        expected: e,
+    };
+    let job = Job::from_value(&old)?;
+    let row = JobRow {
+        id: 0,
+        ..JobRow::of(&job).map_err(|e| bad(e.to_string()))?
+    };
+    row.to_value()
+        .map_err(|e| bad(format!("a job as a Guatiao value ({e:?})")))
 }
 
 /// What [`ValueRow::words`] holds for `row`: the words of a text a layer wrote; none for a number or a rejection.
@@ -720,6 +860,8 @@ mod tests {
                 "facet_values.value_at",
                 "times.time_start",
                 "times.time_end",
+                "jobs.lease_until",
+                "jobs.not_before",
             ]
         );
         let third = [

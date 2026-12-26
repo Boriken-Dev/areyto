@@ -77,7 +77,6 @@ const BYTES_COLUMNS: &[(&str, &str)] = &[
     ("items", "shape_sequence"),
     ("items", "shape_stream"),
     ("items", "shape_toc"),
-    ("jobs", "needs_devices"),
     ("jobs", "requires"),
     // A record of a part, whose fields the core does not know.
     ("layer_children", "child"),

@@ -106,9 +106,175 @@ impl Node {
     }
 }
 
+/// The characters a lane's value escapes: the separators, and the escape itself.
+const LANE_ESCAPED: [char; 4] = ['%', ';', ',', '='];
+
+/// `value` as it stands in a lane: each of [`LANE_ESCAPED`] as `%` and its two hex digits.
+fn lane_value(value: &str, into: &mut String) {
+    for c in value.chars() {
+        if LANE_ESCAPED.contains(&c) {
+            into.push_str(&format!("%{:02X}", u32::from(c)));
+        } else {
+            into.push(c);
+        }
+    }
+}
+
+/// A value of a lane read back; `None` for an escape [`lane_value`] does not write.
+fn from_lane_value(text: &str) -> Option<String> {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('%') {
+        out.push_str(&rest[..at]);
+        let hex = rest.get(at + 1..at + 3)?;
+        let c = char::from(u8::from_str_radix(hex, 16).ok()?);
+        if !LANE_ESCAPED.contains(&c) {
+            return None;
+        }
+        out.push(c);
+        rest = &rest[at + 3..];
+    }
+    out.push_str(rest);
+    Some(out)
+}
+
+impl Needs {
+    /// What it asks, written one way: each part asked as `name=value`, in the order of their names, joined by `;`;
+    /// the devices sorted, each once, joined by `,`; `%`, `;`, `,` and `=` in a value as `%25`, `%3B`, `%2C` and
+    /// `%3D`. Empty when it asks nothing. Jobs that ask the same are in one lane, however their lists were ordered.
+    pub fn lane(&self) -> String {
+        let mut devices = self.devices.clone();
+        devices.sort();
+        devices.dedup();
+        fn one(v: &Option<String>) -> Vec<&str> {
+            v.iter().map(String::as_str).collect()
+        }
+        let parts: [(&str, Vec<&str>); 6] = [
+            ("converter", one(&self.converter)),
+            ("devices", devices.iter().map(String::as_str).collect()),
+            ("interface", one(&self.interface)),
+            ("network", one(&self.network)),
+            ("service", one(&self.service)),
+            ("source", one(&self.source)),
+        ];
+        let mut lane = String::new();
+        for (name, values) in parts.iter().filter(|(_, values)| !values.is_empty()) {
+            if !lane.is_empty() {
+                lane.push(';');
+            }
+            lane.push_str(name);
+            lane.push('=');
+            for (n, value) in values.iter().enumerate() {
+                if n > 0 {
+                    lane.push(',');
+                }
+                lane_value(value, &mut lane);
+            }
+        }
+        lane
+    }
+
+    /// The needs `lane` ([`Needs::lane`]) writes; `None` for a text it does not write.
+    pub fn from_lane(lane: &str) -> Option<Needs> {
+        let mut needs = Needs::default();
+        if lane.is_empty() {
+            return Some(needs);
+        }
+        let mut last = "";
+        for part in lane.split(';') {
+            let (name, value) = part.split_once('=')?;
+            // Each part once, in the order of their names.
+            if name <= last {
+                return None;
+            }
+            last = name;
+            let slot = match name {
+                "devices" => {
+                    needs.devices = value
+                        .split(',')
+                        .map(from_lane_value)
+                        .collect::<Option<Vec<_>>>()?;
+                    continue;
+                }
+                "converter" => &mut needs.converter,
+                "interface" => &mut needs.interface,
+                "network" => &mut needs.network,
+                "service" => &mut needs.service,
+                "source" => &mut needs.source,
+                _ => return None,
+            };
+            *slot = Some(from_lane_value(value)?);
+        }
+        Some(needs)
+    }
+}
+
 /// Now, in milliseconds since the Unix epoch: what claims, leases and `seen` are kept in.
 pub fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn some(v: &str) -> Option<String> {
+        Some(v.to_string())
+    }
+
+    /// Needs written as a lane read back as they were, their devices sorted, and two orders of one list are one lane.
+    #[test]
+    fn a_lane_reads_back_as_the_needs_it_was_written_from() {
+        let needs = Needs {
+            devices: vec!["npu".to_string(), "gpu:1".to_string(), "gpu:1".to_string()],
+            source: some("a;b=c,d%e"),
+            interface: some(""),
+            network: some("10.0.0.0/8"),
+            converter: some("pcap-to-text"),
+            service: some("tmdb"),
+        };
+        let lane = needs.lane();
+        assert_eq!(
+            lane,
+            "converter=pcap-to-text;devices=gpu:1,npu;interface=;network=10.0.0.0/8;service=tmdb;\
+             source=a%3Bb%3Dc%2Cd%25e"
+        );
+        let back = Needs::from_lane(&lane).expect("a lane");
+        assert_eq!(
+            back,
+            Needs {
+                devices: vec!["gpu:1".to_string(), "npu".to_string()],
+                ..needs.clone()
+            }
+        );
+        let reordered = Needs {
+            devices: vec!["gpu:1".to_string(), "npu".to_string()],
+            ..needs
+        };
+        assert_eq!(reordered.lane(), lane);
+        assert_eq!(Needs::default().lane(), "");
+        assert_eq!(Needs::from_lane(""), Some(Needs::default()));
+        let device = Needs {
+            devices: vec![String::new()],
+            ..Needs::default()
+        };
+        assert_eq!(Needs::from_lane(&device.lane()), Some(device));
+    }
+
+    /// A text no needs write is no lane: an unknown part, a part twice or out of order, an escape of another character.
+    #[test]
+    fn a_text_no_needs_write_is_no_lane() {
+        for text in [
+            "speed=fast",
+            "source=a;source=b",
+            "source=a;converter=b",
+            "source",
+            "source=%41",
+            "source=%2",
+        ] {
+            assert_eq!(Needs::from_lane(text), None, "{text}");
+        }
+    }
 }

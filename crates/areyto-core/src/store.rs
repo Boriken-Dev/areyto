@@ -5,6 +5,7 @@ mod joined;
 mod layers;
 mod own;
 pub(crate) use own::facets_given;
+mod queue;
 mod tables;
 mod visible;
 
@@ -31,7 +32,7 @@ use crate::collections::Collection;
 use crate::entities::Graph;
 use crate::jobs::Job;
 use crate::model::{Item, Visibility};
-use crate::nodes::Node;
+use crate::nodes::{Needs, Node};
 use crate::pair::MetaLink;
 use crate::places::{Cluster, Line};
 use crate::play::AuditLine;
@@ -343,7 +344,9 @@ pub trait Store: Send {
     /// The item's stale layers.
     fn stale(&self, item: &str) -> Result<Vec<String>>;
 
-    /// Stores a job: a new one when its id is 0. Answers its id.
+    /// Stores a job: a new one when its id is 0. Answers its id. A job queued or waiting is stored `waiting` while a
+    /// task it `requires` has a job of its item queued, running or waiting, else `queued`; the item's jobs that require
+    /// its task wait while it is one of those, and are queued again once none is, in the same write.
     fn put_job(&mut self, job: &Job) -> Result<i64>;
 
     /// The jobs in `state`, or all, highest priority first, then oldest.
@@ -351,6 +354,14 @@ pub trait Store: Send {
 
     /// The job `id`, when there is one.
     fn job(&self, id: i64) -> Result<Option<Job>>;
+
+    /// What the jobs in `state` need, each once, in no promised order; idle-priority jobs only when `idle`. Read by the
+    /// queue's index, one step per distinct need, not per job.
+    fn job_needs(&self, state: &str, idle: bool) -> Result<Vec<Needs>>;
+
+    /// The jobs in `state` that need exactly what `needs` asks (its devices as a set), highest priority first, then
+    /// oldest; idle-priority jobs only when `idle`.
+    fn jobs_needing(&self, state: &str, needs: &Needs, idle: bool) -> Result<Vec<Job>>;
 
     /// Items `within` answers with the same content hash, each group's ids in order, groups in order.
     fn duplicates(&self, within: &Query) -> Result<Vec<Vec<String>>>;
@@ -401,19 +412,23 @@ pub trait Store: Send {
     /// Every node recorded, by id.
     fn nodes(&self) -> Result<Vec<Node>>;
 
-    /// Claims up to `limit` queued jobs for `node`, highest priority first, then oldest: each one
-    /// whose needs `node` meets and none of whose `requires` is queued or running for its item;
-    /// idle-priority jobs only when `idle`. A claimed job is `running`, held by `node` until now
-    /// plus `lease`, its `attempts` counted. First, every claim that lapsed returns its job to the
-    /// queue. Times are the database's clock. No two claims, on any connections to the catalog, take one job.
+    /// Claims up to `limit` jobs for `node`, highest priority first, then oldest: queued ones, and running ones whose
+    /// claim lapsed or that have none, whose needs `node` meets and whose `not_before` has passed; idle-priority jobs
+    /// only when `idle`. A waiting job is never claimed (none of a queued job's `requires` is queued, running or
+    /// waiting for its item). A claimed job is `running`, held by `node` until now plus `lease`, its `attempts`
+    /// counted (a lapsed run counts too). A job whose claim lapsed stays `running` until a node that may take it
+    /// claims it. Times are the database's clock. No two claims, on any connections to the catalog, take one job.
     fn claim(&mut self, node: &Node, lease: Duration, limit: usize, idle: bool)
     -> Result<Vec<Job>>;
 
-    /// Extends `node`'s claim on job `id` to now plus `lease`; `false` when it no longer holds it.
+    /// Extends `node`'s claim on job `id` to now plus `lease`, a claim that lapsed and that nobody took included;
+    /// `false` when another node holds it, or it is no longer running.
     fn renew(&mut self, id: i64, node: &str, lease: Duration) -> Result<bool>;
 
-    /// Stores the outcome of job `job.id` when `node` still holds it, its claim ended; `false`, and
-    /// nothing written, when another node claimed it since.
+    /// Stores the outcome of job `job.id` when `node` still holds it running (a claim that lapsed and that nobody took
+    /// included), its claim ended: an ended job keeps `node`, one queued again is let go. The jobs of its item that
+    /// waited for it and wait for nothing more are queued in the same write. `false`, and nothing written, when another
+    /// node claimed it since or it is no longer running.
     fn finish(&mut self, job: &Job, node: &str) -> Result<bool>;
 
     /// Holds lease `name` for `holder` until now plus `ttl`: renewed when `holder` holds it, taken

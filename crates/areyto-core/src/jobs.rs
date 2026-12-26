@@ -26,8 +26,11 @@ pub const HASH: &str = "hash";
 
 /// A job's states.
 pub mod state {
-    /// Waiting to run.
+    /// Waiting to run: nothing it requires is queued, running or waiting.
     pub const QUEUED: &str = "queued";
+    /// Waiting for a task of its item it requires, queued, running or waiting itself; queued once none is. No claim
+    /// takes it.
+    pub const WAITING: &str = "waiting";
     /// Running.
     pub const RUNNING: &str = "running";
     /// Finished; its values are written.
@@ -77,7 +80,8 @@ pub struct Job {
     /// What a node must have to run it.
     #[map(default)]
     pub needs: Needs,
-    /// The tasks of the same item that must finish before it runs.
+    /// The tasks of the same item that must end before it runs: while a job of one is queued, running or waiting,
+    /// this one is [`state::WAITING`].
     #[map(default)]
     pub requires: Vec<String>,
     /// The node that holds it while it runs, and ran it once it ends.
@@ -333,7 +337,8 @@ impl Scheduler {
     }
 
     /// Queues the hash and every `ingest` enricher that applies, for each of `items` with bytes, unless that job is
-    /// already queued; a part gets its enrichers and no hash. Answers how many it queued.
+    /// already queued or waiting; a part gets its enrichers and no hash. Answers how many it queued, waiting ones
+    /// included.
     ///
     /// # Errors
     ///
@@ -344,11 +349,15 @@ impl Scheduler {
         providers: &Providers,
         items: &[String],
     ) -> Result<usize> {
-        let queued: BTreeSet<(String, String)> = store
-            .jobs(Some(state::QUEUED))?
-            .into_iter()
-            .map(|j| (j.item, j.task))
-            .collect();
+        let mut queued: BTreeSet<(String, String)> = BTreeSet::new();
+        for pending in [state::QUEUED, state::WAITING] {
+            queued.extend(
+                store
+                    .jobs(Some(pending))?
+                    .into_iter()
+                    .map(|j| (j.item, j.task)),
+            );
+        }
         let mut count = 0;
         for id in items {
             let Some(item) = store.item(id)? else {
@@ -489,14 +498,14 @@ impl Scheduler {
             }
             self.run_wave(store, providers, &node, wave, report, new_parts)?;
         }
-        // Jobs whose `requires` form a cycle for one item wait on each other for ever: they fail. A cycle's jobs can
-        // never be claimed, so no other node holds one.
-        let queued: Vec<Job> = store
-            .jobs(Some(state::QUEUED))?
+        // Jobs whose `requires` form a cycle for one item wait on each other for ever: they fail. Each is waiting, so
+        // the waiting jobs are all there is to read; none can be claimed, so no other node holds one.
+        let waiting: Vec<Job> = store
+            .jobs(Some(state::WAITING))?
             .into_iter()
             .filter(|j| idle || j.priority > priority::IDLE)
             .collect();
-        for mut job in cyclic(queued) {
+        for mut job in cyclic(waiting) {
             job.state = state::FAILED.to_string();
             job.reason = Some("its enrichers require each other".to_string());
             store.put_job(&job)?;
@@ -505,7 +514,8 @@ impl Scheduler {
         Ok(())
     }
 
-    /// Blocks the queued jobs that need a device neither this node nor any other recorded node has.
+    /// Blocks the queued and waiting jobs that need a device neither this node nor any other recorded node has: read
+    /// by what they need, so only the jobs of a need nobody meets are read.
     fn block_unrunnable(
         &self,
         store: &mut dyn Store,
@@ -518,27 +528,29 @@ impl Scheduler {
             .into_iter()
             .filter(|n| n.id != node.id)
             .collect();
-        let has_device = |n: &Node, job: &Job| {
-            job.needs.devices.is_empty()
+        let has_device = |n: &Node, needs: &Needs| {
+            needs.devices.is_empty()
                 || n.devices
                     .iter()
-                    .any(|d| job.needs.devices.iter().any(|w| device_is(&d.device, w)))
+                    .any(|d| needs.devices.iter().any(|w| device_is(&d.device, w)))
         };
-        for mut job in store.jobs(Some(state::QUEUED))? {
-            if (!idle && job.priority <= priority::IDLE)
-                || has_device(node, &job)
-                || others.iter().any(|n| has_device(n, &job))
-            {
-                continue;
+        // Waiting ones first: blocking a job only ever releases those waiting for it into the queue, read next.
+        for pending in [state::WAITING, state::QUEUED] {
+            for needs in store.job_needs(pending, idle)? {
+                if has_device(node, &needs) || others.iter().any(|n| has_device(n, &needs)) {
+                    continue;
+                }
+                for mut job in store.jobs_needing(pending, &needs, idle)? {
+                    job.state = state::BLOCKED.to_string();
+                    job.reason = Some(format!(
+                        "compute profile '{}' has no device for {}",
+                        self.profile.name,
+                        job.needs.devices.join(", ")
+                    ));
+                    store.put_job(&job)?;
+                    report.blocked += 1;
+                }
             }
-            job.state = state::BLOCKED.to_string();
-            job.reason = Some(format!(
-                "compute profile '{}' has no device for {}",
-                self.profile.name,
-                job.needs.devices.join(", ")
-            ));
-            store.put_job(&job)?;
-            report.blocked += 1;
         }
         Ok(())
     }

@@ -29,9 +29,9 @@ use coqui_db::{Database, ErrorKind, Location, Value as DbValue};
 use crate::collections::Collection;
 use crate::entities::Graph;
 use crate::facets::{filed_as, indexed};
-use crate::jobs::{Job, priority, state};
+use crate::jobs::{Job, state};
 use crate::model::{Item, Visibility};
-use crate::nodes::Node;
+use crate::nodes::{Needs, Node};
 use crate::pair::{MetaLink, link_state};
 use crate::places::{Bounds, Cluster, Line, cell, lines};
 use crate::play::AuditLine;
@@ -41,9 +41,10 @@ use crate::state::UserState;
 use crate::store::joined;
 use crate::store::layers::{self, Owns, Placed};
 use crate::store::own::{self, Change, OwnTable};
+use crate::store::queue;
 use crate::store::tables::{
-    self, AUDIT_ID, EVENT_ID, JOB_ID, LeaseRow, Member, OLDEST, PlaceRow, ROW_ID, RelationRow,
-    Setting, StaleRow, Tables, TimeRow, ValueRow, column, words_of,
+    self, AUDIT_ID, EVENT_ID, LeaseRow, Member, OLDEST, PlaceRow, ROW_ID, RelationRow, Setting,
+    StaleRow, Tables, TimeRow, ValueRow, column, words_of,
 };
 use crate::store::visible;
 use crate::store::{
@@ -152,33 +153,6 @@ fn parts_of(parent: &str) -> Filter {
     Filter::eq("parent", parent).and(Filter::not_null(column::PART_LAYER))
 }
 
-/// The queue's order: higher priority first, then the order jobs were added in.
-fn by_priority() -> Order {
-    Order::desc("priority").then_asc(JOB_ID)
-}
-
-/// Writes `job` over its row as `stored` read it; whether it was written. A row another writer changed since is left
-/// to it.
-fn update_job_if(
-    tx: &mut RecordTx<'_>,
-    t: &Tables,
-    stored: &Stored<Job>,
-    job: &Job,
-) -> Result<bool> {
-    match tx.update_if(&t.jobs, &[DbValue::from(job.id)], stored.revision, job) {
-        Ok(_) => Ok(true),
-        Err(e) if is_conflict(&e) => Ok(false),
-        Err(e) => Err(Error::from(e)),
-    }
-}
-
-/// The job `id` as read, when `node` holds it running.
-fn held(tx: &mut RecordTx<'_>, t: &Tables, id: i64, node: &str) -> Result<Option<Stored<Job>>> {
-    Ok(tx.get(&t.jobs, &[DbValue::from(id)])?.filter(|stored| {
-        stored.row.state == state::RUNNING && stored.row.node.as_deref() == Some(node)
-    }))
-}
-
 impl DbStore {
     /// The store in the database `location` names: a file (created if missing) or memory ([`Location::file`],
     /// [`Location::memory`]), or any other the location can name.
@@ -237,6 +211,9 @@ impl DbStore {
         let t = &store.tables;
         if store.records.read(|tx| visible::behind(tx, t))? {
             store.records.write(|tx| visible::catch_up_in(tx, t))?;
+        }
+        if store.records.read(|tx| queue::behind(tx, t))? {
+            store.records.write(|tx| queue::catch_up_in(tx, t))?;
         }
         Ok(store)
     }
@@ -1966,37 +1943,38 @@ impl Store for DbStore {
 
     fn put_job(&mut self, job: &Job) -> Result<i64> {
         let t = &self.tables;
-        // A job under an id of its own keeps it, and the ids the database gives later are past it.
-        self.records.write(|tx| {
-            if job.id == 0 {
-                Ok(tx.insert_assigned(&t.jobs, job)?.key)
-            } else {
-                tx.put(&t.jobs, job)?;
-                Ok(job.id)
-            }
-        })
+        self.records.write(|tx| queue::put_in(tx, t, job))
     }
 
     fn jobs(&self, state: Option<&str>) -> Result<Vec<Job>> {
         let t = &self.tables;
         let filter = state.map_or_else(Filter::all, |state| Filter::eq("state", state));
         self.records.read(|tx| {
-            Ok(rows(tx.find(
-                &t.jobs,
-                &filter,
-                &by_priority(),
-                usize::MAX,
-            )?))
+            tx.find(&t.jobs, &filter, &queue::by_priority(), usize::MAX)?
+                .into_iter()
+                .map(|stored| stored.row.job())
+                .collect()
         })
     }
 
     fn job(&self, id: i64) -> Result<Option<Job>> {
         let t = &self.tables;
         self.records.read(|tx| {
-            Ok(tx
-                .get(&t.jobs, &[DbValue::from(id)])?
-                .map(|stored| stored.row))
+            tx.get(&t.jobs, &[DbValue::from(id)])?
+                .map(|stored| stored.row.job())
+                .transpose()
         })
+    }
+
+    fn job_needs(&self, state: &str, idle: bool) -> Result<Vec<Needs>> {
+        let t = &self.tables;
+        self.records.read(|tx| queue::needs_in(tx, t, state, idle))
+    }
+
+    fn jobs_needing(&self, state: &str, needs: &Needs, idle: bool) -> Result<Vec<Job>> {
+        let t = &self.tables;
+        self.records
+            .read(|tx| queue::needing_in(tx, t, state, needs, idle))
     }
 
     fn duplicates(&self, within: &Query) -> Result<Vec<Vec<String>>> {
@@ -2223,101 +2201,19 @@ impl Store for DbStore {
         idle: bool,
     ) -> Result<Vec<Job>> {
         let t = &self.tables;
-        self.records.write(|tx| {
-            let now = now_ms_in(tx)?;
-            // Every write is made over the row as read: a job another claimer took since is passed over. Writers of
-            // the jobs queue on the table from their first write, so none crosses another on a row.
-            let lapsed = tx.find(
-                &t.jobs,
-                &Filter::eq("state", state::RUNNING)
-                    .and(Filter::is_null("lease_until").or(Filter::lt("lease_until", now))),
-                &Order::by_key(),
-                usize::MAX,
-            )?;
-            for stored in &lapsed {
-                let queued = Job {
-                    state: state::QUEUED.to_string(),
-                    node: None,
-                    lease_until: None,
-                    ..stored.row.clone()
-                };
-                update_job_if(tx, t, stored, &queued)?;
-            }
-            let queued = tx.find(
-                &t.jobs,
-                &Filter::eq("state", state::QUEUED),
-                &by_priority(),
-                usize::MAX,
-            )?;
-            let busy: BTreeSet<(String, String)> = tx
-                .select::<(String, String)>(
-                    &records::Query::table(&t.jobs)
-                        .columns(&["item", "task"])
-                        .filter(Filter::in_list("state", [state::QUEUED, state::RUNNING]))
-                        .distinct(),
-                )?
-                .into_iter()
-                .collect();
-            let mut claimed = Vec::new();
-            for stored in &queued {
-                if claimed.len() >= limit {
-                    break;
-                }
-                let job = &stored.row;
-                let waits = job
-                    .requires
-                    .iter()
-                    .any(|task| busy.contains(&(job.item.clone(), task.clone())));
-                let waiting = job.not_before.is_some_and(|t| t > now);
-                if (job.priority <= priority::IDLE && !idle)
-                    || waits
-                    || waiting
-                    || !node.meets(&job.needs)
-                {
-                    continue;
-                }
-                let running = Job {
-                    state: state::RUNNING.to_string(),
-                    node: Some(node.id.clone()),
-                    lease_until: Some(now.saturating_add(millis(lease))),
-                    attempts: job.attempts + 1,
-                    ..job.clone()
-                };
-                if update_job_if(tx, t, stored, &running)? {
-                    claimed.push(running);
-                }
-            }
-            Ok(claimed)
-        })
+        self.records
+            .write(|tx| queue::claim_in(tx, t, node, lease, limit, idle))
     }
 
     fn renew(&mut self, id: i64, node: &str, lease: Duration) -> Result<bool> {
         let t = &self.tables;
-        self.records.write(|tx| {
-            let Some(stored) = held(tx, t, id, node)? else {
-                return Ok(false);
-            };
-            let renewed = Job {
-                lease_until: Some(now_ms_in(tx)?.saturating_add(millis(lease))),
-                ..stored.row.clone()
-            };
-            update_job_if(tx, t, &stored, &renewed)
-        })
+        self.records
+            .write(|tx| queue::renew_in(tx, t, id, node, lease))
     }
 
     fn finish(&mut self, job: &Job, node: &str) -> Result<bool> {
         let t = &self.tables;
-        self.records.write(|tx| {
-            let Some(stored) = held(tx, t, job.id, node)? else {
-                return Ok(false);
-            };
-            let ended = Job {
-                node: Some(node.to_string()),
-                lease_until: None,
-                ..job.clone()
-            };
-            update_job_if(tx, t, &stored, &ended)
-        })
+        self.records.write(|tx| queue::finish_in(tx, t, job, node))
     }
 
     fn hold_lease(&mut self, name: &str, holder: &str, ttl: Duration, take: bool) -> Result<bool> {
@@ -2390,7 +2286,7 @@ mod tests {
     use coqui_db::testing::{Alone, Scratch};
 
     use super::*;
-    use crate::store::tables::EventBlob;
+    use crate::store::tables::{EventBlob, JobRow};
 
     /// The variable naming the server the tests run on instead of a file.
     const SERVER: &str = "AREYTO_TEST_POSTGRES_URL";
@@ -2618,6 +2514,167 @@ mod tests {
         assert!(
             next > KEPT,
             "the next id is {next}, after the {KEPT} given before"
+        );
+    }
+
+    /// A job as a build of records version 13 kept it.
+    fn job_of_13(id: i64, item: &str, task: &str, job_state: &str, requires: &[&str]) -> Job {
+        Job {
+            id,
+            item: item.to_string(),
+            task: task.to_string(),
+            device: Some("cpu".to_string()),
+            state: job_state.to_string(),
+            priority: crate::jobs::priority::INGEST,
+            attempts: 2,
+            model_version: Some("v1".to_string()),
+            reason: Some(format!("{job_state} for a reason")),
+            needs: Needs {
+                devices: vec!["gpu".to_string(), "cpu".to_string()],
+                source: Some("files".to_string()),
+                service: (job_state == state::FAILED).then(|| "tmdb".to_string()),
+                ..Needs::default()
+            },
+            requires: requires.iter().map(|r| (*r).to_string()).collect(),
+            node: Some("node-a".to_string()),
+            lease_until: Some(1_766_000_000_123 + id),
+            not_before: (id % 2 == 0).then_some(1_766_000_000_999 - id),
+        }
+    }
+
+    /// A catalog of records version 13 keeps every job across the step to 14: its id, state, node, attempts, reason and
+    /// times to the millisecond, what it needs as its lane, and a queued job whose required task is still queued is
+    /// waiting once the catalog opens.
+    #[test]
+    fn the_jobs_of_a_version_13_catalog_are_kept_and_sorted_into_queued_and_waiting() {
+        let scratch =
+            Scratch::new(SERVER, Alone::File("catalog.db")).expect("a database of the test's own");
+        let tables = Tables::new();
+        let schema = tables
+            .builder(13)
+            .table(&tables.events)
+            .build()
+            .expect("the old schema");
+        let old = Tables::jobs_before_14();
+        let kept = vec![
+            job_of_13(4, "a", "hash", state::QUEUED, &[]),
+            job_of_13(5, "a", "enricher:geo", state::QUEUED, &["hash"]),
+            job_of_13(6, "b", "enricher:geo", state::QUEUED, &["hash"]),
+            job_of_13(7, "c", "hash", state::RUNNING, &[]),
+            job_of_13(8, "c", "enricher:geo", state::QUEUED, &["hash"]),
+            job_of_13(9, "d", "hash", state::DONE, &[]),
+            job_of_13(10, "d", "enricher:geo", state::FAILED, &["hash"]),
+            job_of_13(11, "d", "enricher:faces", state::STALE, &[]),
+            job_of_13(12, "d", "enricher:words", state::BLOCKED, &[]),
+        ];
+        let store =
+            records::Store::open(scratch.location(), &schema, coqui_db::Settings::default())
+                .expect("the old catalog");
+        store
+            .write(|tx| {
+                for job in &kept {
+                    tx.put(&old, job)?;
+                }
+                Ok::<_, Error>(())
+            })
+            .expect("the old jobs");
+        drop(store);
+        let mut store = DbStore::open(scratch.location(), Settings::default()).expect("upgraded");
+        let sorted = |job: &Job| Needs {
+            devices: vec!["cpu".to_string(), "gpu".to_string()],
+            ..job.needs.clone()
+        };
+        let expected: Vec<Job> = kept
+            .iter()
+            .map(|job| Job {
+                needs: sorted(job),
+                state: if [5, 8].contains(&job.id) {
+                    state::WAITING.to_string()
+                } else {
+                    job.state.clone()
+                },
+                ..job.clone()
+            })
+            .collect();
+        let mut read = store.jobs(None).expect("the jobs");
+        read.sort_by_key(|j| j.id);
+        assert_eq!(read, expected);
+        let next = store
+            .put_job(&job_of_13(0, "e", "hash", state::QUEUED, &[]))
+            .expect("a new job");
+        assert!(next > 12, "the next id {next} follows the kept ones");
+        // Sorted once: a waiting job made queued by hand stays as written the next time the catalog opens.
+        drop(store);
+        let store = DbStore::open(scratch.location(), Settings::default()).expect("again");
+        assert_eq!(
+            store.job(5).expect("read").map(|j| j.state).as_deref(),
+            Some(state::WAITING)
+        );
+    }
+
+    /// With 5,000 queued jobs of lanes a node may not take ahead of its own, its claim reads the queue's index, not
+    /// the table.
+    #[test]
+    fn a_claim_past_lanes_its_node_may_not_take_reads_the_index() {
+        let scratch =
+            Scratch::new(SERVER, Alone::File("catalog.db")).expect("a database of the test's own");
+        let mut store = DbStore::open(scratch.location(), Settings::default()).expect("a store");
+        let t = Tables::new();
+        let job = |n: usize, source: &str, priority: i32| Job {
+            item: format!("i{n}"),
+            task: "hash".to_string(),
+            state: state::QUEUED.to_string(),
+            priority,
+            needs: Needs {
+                source: Some(source.to_string()),
+                ..Needs::default()
+            },
+            ..Job::default()
+        };
+        let far: Vec<JobRow> = (0..5_000)
+            .map(|n| JobRow::of(&job(n, &format!("far-{}", n % 5), 20)).expect("a row"))
+            .collect();
+        store
+            .records
+            .write(|tx| {
+                tx.hold(&[&t.jobs])?;
+                for row in &far {
+                    tx.insert_assigned(&t.jobs, row)?;
+                }
+                Ok::<_, Error>(())
+            })
+            .expect("the jobs ahead");
+        for n in 0..10 {
+            store.put_job(&job(5_000 + n, "near", 10)).expect("a job");
+        }
+        let node = Node {
+            id: "n".to_string(),
+            sources: vec!["near".to_string()],
+            ..Node::default()
+        };
+        let plan = store
+            .records
+            .write(|tx| {
+                tx.hold(&[&t.jobs])?;
+                let claims = queue::claim_of(tx, &t, &node, false)?.expect("a lane it may take");
+                Ok::<_, Error>(claims.explain(tx, &node.id, Duration::from_secs(60), 4, &[])?)
+            })
+            .expect("the plan");
+        let text = plan.join("\n");
+        assert!(text.contains("coqui_ix_"), "{text}");
+        assert!(
+            !text.contains("Seq Scan on jobs")
+                && !text.lines().any(|l| l.trim_end().ends_with("SCAN jobs")),
+            "{text}"
+        );
+        let claimed = store
+            .claim(&node, Duration::from_secs(60), 4, false)
+            .expect("a claim");
+        assert_eq!(claimed.len(), 4);
+        assert!(
+            claimed
+                .iter()
+                .all(|j| j.needs.source.as_deref() == Some("near"))
         );
     }
 }

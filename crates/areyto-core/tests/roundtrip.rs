@@ -327,7 +327,8 @@ fn full_record() -> Record {
 
 fn full_needs() -> Needs {
     Needs {
-        devices: vec!["npu".to_string(), "gpu:1".to_string()],
+        // A job's devices are a set, read back sorted.
+        devices: vec!["gpu:1".to_string(), "npu".to_string()],
         source: Some("mem".to_string()),
         interface: Some("eth0".to_string()),
         network: Some("10.0.0.0/8".to_string()),
@@ -759,8 +760,8 @@ fn jobs_keep_every_field_in_every_state() {
     assert_eq!(s.job(replaced.id).expect("read"), Some(replaced));
 }
 
-/// A job is a column per field, the claim's and the lease's among them; what nests (what it needs of a device, the
-/// tasks it waits on) is one column in Guatiao's wire encoding.
+/// A job is a column per field, the claim's and the lease's among them, its times instants; what it needs is its lane,
+/// one text, and the tasks it waits on one column in Guatiao's wire encoding.
 #[test]
 fn a_job_is_kept_a_column_per_field() {
     let db = TempDb::new("job-columns");
@@ -770,15 +771,13 @@ fn a_job_is_kept_a_column_per_field() {
     let row = db
         .raw()
         .read_one(
-            "SELECT item, task, device, state, priority, attempts, model_version, reason, needs_devices, \
-             needs_source, needs_interface, needs_network, needs_converter, requires, node, lease_until \
-             FROM jobs WHERE id = $1",
+            "SELECT item, task, device, state, priority, attempts, model_version, reason, lane, requires, node, \
+             lease_until, lease_until_nsec, not_before, not_before_nsec FROM jobs WHERE id = $1",
             &[coqui_db::Value::from(id)],
         )
         .expect("its columns")
         .pop()
         .expect("its row");
-    let needs = &job.needs;
     assert_eq!(row.text(0).expect("item"), job.item);
     assert_eq!(row.text(1).expect("task"), job.task);
     assert_eq!(row.opt_text(2).expect("device"), job.device);
@@ -787,18 +786,27 @@ fn a_job_is_kept_a_column_per_field() {
     assert_eq!(row.int(5).expect("attempts"), i64::from(job.attempts));
     assert_eq!(row.opt_text(6).expect("model version"), job.model_version);
     assert_eq!(row.opt_text(7).expect("reason"), job.reason);
-    let devices: Vec<String> =
-        areyto_core::wire::decode(&row.bytes(8).expect("devices")).expect("a list");
-    assert_eq!(devices, needs.devices);
-    assert_eq!(row.opt_text(9).expect("source"), needs.source);
-    assert_eq!(row.opt_text(10).expect("interface"), needs.interface);
-    assert_eq!(row.opt_text(11).expect("network"), needs.network);
-    assert_eq!(row.opt_text(12).expect("converter"), needs.converter);
+    assert_eq!(row.text(8).expect("lane"), job.needs.lane());
     let requires: Vec<String> =
-        areyto_core::wire::decode(&row.bytes(13).expect("requires")).expect("a list");
+        areyto_core::wire::decode(&row.bytes(9).expect("requires")).expect("a list");
     assert_eq!(requires, job.requires);
-    assert_eq!(row.opt_text(14).expect("node"), job.node);
-    assert_eq!(row.opt_int(15).expect("lease"), job.lease_until);
+    assert_eq!(row.opt_text(10).expect("node"), job.node);
+    // An instant: whole seconds and the nanoseconds past them.
+    let ms = |seconds: i64, nanos: i64| seconds * 1000 + nanos / 1_000_000;
+    assert_eq!(
+        Some(ms(
+            row.int(11).expect("lease's seconds"),
+            row.int(12).expect("lease's nanoseconds")
+        )),
+        job.lease_until
+    );
+    assert_eq!(
+        Some(ms(
+            row.int(13).expect("wait's seconds"),
+            row.int(14).expect("wait's nanoseconds")
+        )),
+        job.not_before
+    );
     assert_eq!(s.job(id).expect("read"), Some(Job { id, ..job }));
 }
 

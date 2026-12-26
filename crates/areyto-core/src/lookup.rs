@@ -139,10 +139,10 @@ fn job(item: &str, provider: &str, priority: i32) -> Job {
     }
 }
 
-/// The (item, task) pairs with a job queued or running.
+/// The (item, task) pairs with a job queued, waiting or running.
 fn busy(store: &dyn Store) -> Result<BTreeSet<(String, String)>> {
     let mut busy = BTreeSet::new();
-    for s in [state::QUEUED, state::RUNNING] {
+    for s in [state::QUEUED, state::WAITING, state::RUNNING] {
         busy.extend(store.jobs(Some(s))?.into_iter().map(|j| (j.item, j.task)));
     }
     Ok(busy)
