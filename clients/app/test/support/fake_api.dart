@@ -417,6 +417,9 @@ class PlayingViewers implements PlatformViewers {
   List<String> get takes => const [];
 
   @override
+  int? get linkKbps => null;
+
+  @override
   Widget player(
     String url, {
     String? format,
@@ -424,5 +427,6 @@ class PlayingViewers implements PlatformViewers {
     PositionCallback? onPosition,
     MediaControl? control,
     ValueChanged<String>? onFailed,
+    List<PlaySize> sizes = const [],
   }) => const SizedBox(key: ValueKey('fake-player'));
 }

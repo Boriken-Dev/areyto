@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../api/api.dart';
 import '../api/models.dart';
 import '../player/control.dart';
 import '../player/progress.dart';
+import '../player/sizes.dart';
 import '../strings.dart';
 import 'platform_viewers.dart';
 import 'target.dart';
@@ -77,6 +80,9 @@ class _SystemPlayerState extends State<SystemPlayer> {
   String? _failed;
   Duration? _at;
 
+  /// The sizes the item is given in, as last answered.
+  List<PlaySize> _sizes = const [];
+
   /// The player, made once for each choice: built again, a browser's would be a new element.
   Widget? _player;
 
@@ -90,7 +96,13 @@ class _SystemPlayerState extends State<SystemPlayer> {
   Future<void> _ask() async {
     final asked = ++_asked;
     final pick = _pick;
-    final ask = PlaybackAsk(takes: widget.viewers.takes, sound: pick.sound, maxHeight: pick.height);
+    final size = pick.size;
+    final ask = PlaybackAsk(
+      takes: widget.viewers.takes,
+      sound: pick.sound,
+      maxHeight: pick.height ?? size?.height,
+      maxRateKbps: size?.rateKbps,
+    );
     try {
       final answer = await widget.api.playback(widget.item.ref, ask);
       if (!mounted || asked != _asked) return;
@@ -115,7 +127,11 @@ class _SystemPlayerState extends State<SystemPlayer> {
         if (c.takes) c,
     ];
     final unsaid = original != null && !original.takes && !original.format.contains('codecs=');
-    return [...taken, if (unsaid && widget.viewers.plays(original.format)) original];
+    final link = widget.viewers.linkKbps;
+    return [
+      ...pick.automatic ? inOrder(taken, link) : taken,
+      if (unsaid && widget.viewers.plays(original.format)) original,
+    ];
   }
 
   void _start() {
@@ -128,6 +144,7 @@ class _SystemPlayerState extends State<SystemPlayer> {
               child: widget.viewers.player(
                 choice.url,
                 format: choice.format,
+                sizes: choice.sizes,
                 start: _at,
                 onPosition: _moved,
                 control: widget.control,
@@ -152,8 +169,21 @@ class _SystemPlayerState extends State<SystemPlayer> {
   }
 
   void _picked(PlayPick pick) {
+    final before = _pick;
     _pick = pick;
-    _ask();
+    final choice = _choices.firstOrNull, control = widget.control;
+    // Another of the sizes playing, or none held any more: the player goes on where it is.
+    final goesOn =
+        choice != null &&
+        control != null &&
+        control.holds &&
+        pick.sound == before.sound &&
+        !pick.original &&
+        pick.height == null &&
+        (pick.size == null || choice.sizes.contains(pick.size));
+    if (!goesOn) return unawaited(_ask());
+    control.hold(pick.size);
+    _offer(choice);
   }
 
   /// Tells the page's menu what can be picked, after the frame: the page draws this under itself.
@@ -161,18 +191,27 @@ class _SystemPlayerState extends State<SystemPlayer> {
     final control = widget.control, answer = _answer;
     if (control == null) return;
     final height = answer?.height ?? 0;
+    // A size held may be asked of the node alone: the others are still there to pick.
+    if (answer != null && _pick.size == null && _pick.height == null) {
+      _sizes = answer.choices.where((c) => c.takes && c.sizes.isNotEmpty).firstOrNull?.sizes ?? const [];
+    }
     final options = PlayOptions(
       picked: _pick,
       onPick: _picked,
       asItIs: choice?.original ?? false,
       sounds: answer?.sounds ?? const [],
+      sizes: _sizes,
       heights: [
-        for (final h in _heights)
-          if (h < height) h,
+        if (_sizes.isEmpty)
+          for (final h in _heights)
+            if (h < height) h,
       ],
       note: choice == null || choice.changes.isEmpty
           ? null
-          : strings.converting(choice.changes, asked: _pick.height != null || _pick.sound != null),
+          : strings.converting(
+              choice.changes,
+              asked: _pick.height != null || _pick.size != null || _pick.sound != null,
+            ),
     );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;

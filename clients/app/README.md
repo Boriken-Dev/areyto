@@ -111,5 +111,6 @@ fits says "No way to play this here".
 The `platform` target asks the node for choices and tries those the browser takes in order, keeping the place. A choice
 that is a playlist (`application/vnd.apple.mpegurl`) is played by [hls.js](https://github.com/video-dev/hls.js), loaded
 from beside the page the first time it is needed: `web/hls.js` is its release 1.7.3 (`hls.light.min.js`), Apache-2.0 as
-`web/hls.js.LICENSE` says. Only a browser without media sources, as on an iPhone, is left to play one itself: others
-say they may and then fail on the segments.
+`web/hls.js.LICENSE` says. Only a browser hls.js does not run in, as on an iPhone, is left to play one itself: others
+say they may and then fail on the segments. Of a choice of several sizes it begins with one the link carried last (kept
+in the browser's local storage under `areyto.link`) and moves by itself; the menu holds one through `MediaControl.hold`.

@@ -1,5 +1,6 @@
 import 'package:flutter/widgets.dart';
 
+import '../api/models.dart';
 import '../player/control.dart';
 
 import 'platform_viewers_none.dart' if (dart.library.js_interop) 'platform_viewers_web.dart' as here;
@@ -20,9 +21,13 @@ abstract interface class PlatformViewers {
   /// The formats this platform's player says it plays, as the node is told them: each with every codec of it.
   List<String> get takes;
 
+  /// What the link to the node carried when a player last measured it, in kilobits a second; null when none did.
+  int? get linkKbps;
+
   /// The platform's player over [url], a ticketed stream of the node's or the playlist of a converted one, starting at
   /// [start]; it tells [onPosition] where it is as it plays, and when it pauses or ends (`playing` false), and
-  /// [onFailed] why it cannot play. Given [control], it shows no controls of its own and takes that control's commands.
+  /// [onFailed] why it cannot play. Over a playlist of several [sizes] it moves between them by itself, beginning with
+  /// one its link carries, says on [control] which plays, and holds the one it is told to. Given [control], it shows no controls of its own and takes that control's commands.
   Widget player(
     String url, {
     String? format,
@@ -30,6 +35,7 @@ abstract interface class PlatformViewers {
     PositionCallback? onPosition,
     MediaControl? control,
     ValueChanged<String>? onFailed,
+    List<PlaySize> sizes = const [],
   });
 }
 
@@ -112,6 +118,9 @@ class NoPlatformViewers implements PlatformViewers {
   List<String> get takes => const [];
 
   @override
+  int? get linkKbps => null;
+
+  @override
   Widget player(
     String url, {
     String? format,
@@ -119,5 +128,6 @@ class NoPlatformViewers implements PlatformViewers {
     PositionCallback? onPosition,
     MediaControl? control,
     ValueChanged<String>? onFailed,
+    List<PlaySize> sizes = const [],
   }) => const SizedBox();
 }

@@ -28,6 +28,9 @@ class FakeViewers implements PlatformViewers {
   List<String> get takes => const [];
 
   @override
+  int? get linkKbps => null;
+
+  @override
   Widget player(
     String url, {
     String? format,
@@ -35,6 +38,7 @@ class FakeViewers implements PlatformViewers {
     PositionCallback? onPosition,
     MediaControl? control,
     ValueChanged<String>? onFailed,
+    List<PlaySize> sizes = const [],
   }) {
     started = start;
     this.control = control;

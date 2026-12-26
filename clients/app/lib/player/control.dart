@@ -9,6 +9,7 @@ class PlayOptions {
     required this.onPick,
     this.asItIs = false,
     this.sounds = const [],
+    this.sizes = const [],
     this.heights = const [],
     this.note,
   });
@@ -22,7 +23,10 @@ class PlayOptions {
   /// The item's sound tracks.
   final List<MediaTrack> sounds;
 
-  /// The sizes of picture it can be made smaller to, in lines.
+  /// The sizes the player moves between by itself, the smallest first; empty when it plays one.
+  final List<PlaySize> sizes;
+
+  /// Where it plays one, the sizes of picture it can be made smaller to, in lines.
   final List<int> heights;
 
   /// What is being converted and why, in a line; null when nothing is.
@@ -31,7 +35,7 @@ class PlayOptions {
 
 /// How a person wants an item played.
 class PlayPick {
-  const PlayPick({this.original = false, this.sound, this.height});
+  const PlayPick({this.original = false, this.sound, this.height, this.size});
 
   /// As it is, whatever the player says of it.
   final bool original;
@@ -41,6 +45,12 @@ class PlayPick {
 
   /// The most lines of picture; the item's own when null.
   final int? height;
+
+  /// The size held, of those a player moves between; it moves by itself when null.
+  final PlaySize? size;
+
+  /// Whether how it plays is left to the player.
+  bool get automatic => !original && height == null && size == null;
 }
 
 /// The app's own controls over a player that plays by itself (the browser's media element): what it reports, and the
@@ -52,6 +62,28 @@ class MediaControl extends ChangeNotifier {
   VoidCallback? _play;
   VoidCallback? _pause;
   ValueChanged<Duration>? _seek;
+
+  ValueChanged<PlaySize?>? _hold;
+  PlaySize? _size;
+
+  /// The size playing now, of a player that moves between several.
+  PlaySize? get size => _size;
+
+  /// Whether the player can hold a size, or be left to move again, going on where it is.
+  bool get holds => _hold != null;
+
+  /// Has the player stay in [size], or move between them by itself when null.
+  void hold(PlaySize? size) => _hold?.call(size);
+
+  /// The player moves between sizes, and [hold] keeps it in one.
+  void movesBetween(ValueChanged<PlaySize?> hold) => _hold = hold;
+
+  /// The player now plays [size].
+  void reportSize(PlaySize? size) {
+    if (size == _size) return;
+    _size = size;
+    notifyListeners();
+  }
 
   PlayOptions? _options;
 
@@ -79,6 +111,8 @@ class MediaControl extends ChangeNotifier {
   void stop() {
     _play = _pause = null;
     _seek = null;
+    _hold = null;
+    _size = null;
     _playing = false;
     _stopped = true;
     notifyListeners();
@@ -89,6 +123,8 @@ class MediaControl extends ChangeNotifier {
     _play = play;
     _pause = pause;
     _seek = seek;
+    _hold = null;
+    _size = null;
     _stopped = false;
     notifyListeners();
   }

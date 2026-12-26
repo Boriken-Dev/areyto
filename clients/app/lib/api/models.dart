@@ -932,6 +932,37 @@ class PlaybackAsk {
   };
 }
 
+/// One size of a choice that holds several, which a player moves between as its link allows.
+class PlaySize {
+  const PlaySize({required this.height, required this.rateKbps, this.name});
+
+  factory PlaySize.of(Object? value) {
+    final f = Fields.of(value);
+    final limits = Fields.of(f.map['limits']);
+    return PlaySize(
+      name: f.maybeText('name'),
+      height: limits.integer('max_height'),
+      rateKbps: limits.integer('max_rate_kbps'),
+    );
+  }
+
+  /// What the node calls it; null for the item's own size.
+  final String? name;
+
+  /// Its lines of picture.
+  final int height;
+
+  /// The most it takes, in kilobits a second.
+  final int rateKbps;
+
+  @override
+  bool operator ==(Object other) =>
+      other is PlaySize && other.name == name && other.height == height && other.rateKbps == rateKbps;
+
+  @override
+  int get hashCode => Object.hash(name, height, rateKbps);
+}
+
 /// One way the node gives an item: as it is, or converted as it is watched.
 class PlaybackChoice {
   const PlaybackChoice({
@@ -940,6 +971,8 @@ class PlaybackChoice {
     required this.url,
     this.takes = false,
     this.changes = const [],
+    this.sizes = const [],
+    this.rateKbps,
   });
 
   factory PlaybackChoice.of(Object? value) {
@@ -950,6 +983,8 @@ class PlaybackChoice {
       url: f.text('url'),
       takes: f.flag('takes'),
       changes: f.texts('changes'),
+      sizes: f.list('sizes', PlaySize.of),
+      rateKbps: Fields.of(f.map['limits']).maybeInteger('max_rate_kbps'),
     );
   }
 
@@ -962,6 +997,12 @@ class PlaybackChoice {
 
   /// What differs from the item as it is, in words.
   final List<String> changes;
+
+  /// The sizes it holds, the smallest first; empty for a choice of one.
+  final List<PlaySize> sizes;
+
+  /// The most it takes, in kilobits a second, when the node knows it.
+  final int? rateKbps;
 
   bool get original => how == 'original';
 }

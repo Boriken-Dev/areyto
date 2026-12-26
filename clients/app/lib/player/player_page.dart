@@ -10,6 +10,7 @@ import '../targets/picture.dart';
 import '../targets/registry.dart';
 import '../views/artwork.dart';
 import 'control.dart';
+import 'sizes.dart';
 import 'transport.dart';
 
 /// Where each chapter of [chapters] that is a time range starts.
@@ -178,7 +179,12 @@ class _PlayerPageState extends State<PlayerPage> {
       context: context,
       useSafeArea: true,
       isScrollControlled: true,
-      builder: (sheet) => PlayOptionList(options: options, onPick: (p) => Navigator.of(sheet).pop(p)),
+      // The size playing may change while the list is open.
+      builder: (sheet) => ListenableBuilder(
+        listenable: _control,
+        builder: (_, _) =>
+            PlayOptionList(options: options, playing: _control.size, onPick: (p) => Navigator.of(sheet).pop(p)),
+      ),
     );
     if (picked != null) options.onPick(picked);
     if (mounted) _touched();
@@ -520,10 +526,13 @@ class _ScrubPainter extends CustomPainter {
 /// How an item plays, as a list to pick from: as it is, smaller, or with another of its sound tracks; what plays now is
 /// marked.
 class PlayOptionList extends StatelessWidget {
-  const PlayOptionList({super.key, required this.options, required this.onPick});
+  const PlayOptionList({super.key, required this.options, required this.onPick, this.playing});
 
   final PlayOptions options;
   final ValueChanged<PlayPick> onPick;
+
+  /// The size playing now, of a player that moves between several.
+  final PlaySize? playing;
 
   @override
   Widget build(BuildContext context) {
@@ -550,8 +559,9 @@ class PlayOptionList extends StatelessWidget {
         row(
           'play-automatic',
           strings.automatic,
-          !picked.original && picked.height == null,
+          picked.automatic,
           PlayPick(sound: picked.sound),
+          subtitle: playing == null || !picked.automatic ? null : strings.playingNow(sizeName(playing!)),
         ),
         row(
           'play-original',
@@ -560,6 +570,13 @@ class PlayOptionList extends StatelessWidget {
           const PlayPick(original: true),
           subtitle: strings.asItIsHint,
         ),
+        for (final size in options.sizes.reversed)
+          row(
+            'play-size:${size.height}:${size.rateKbps}',
+            sizeName(size),
+            picked.size == size,
+            PlayPick(sound: picked.sound, size: size),
+          ),
         for (final height in options.heights)
           row(
             'play-height:$height',
@@ -575,7 +592,7 @@ class PlayOptionList extends StatelessWidget {
               soundName(track, i),
               // As it is, the player plays the default track.
               i == (picked.original ? options.sounds.indexWhere((t) => t.isDefault).clamp(0, i) : sound),
-              PlayPick(sound: i, height: picked.height),
+              PlayPick(sound: i, height: picked.height, size: picked.size),
             ),
         ],
       ],

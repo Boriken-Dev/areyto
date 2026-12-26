@@ -242,6 +242,7 @@ class AppStrings {
   String get asItIsHint => 'The item\'s own picture and sound, nothing converted';
   String get quality => 'Quality';
   String get automatic => 'Automatic';
+  String playingNow(String size) => 'Now $size';
   String lines(int height) => '${height}p';
   String get soundTracks => 'Sound';
   String soundTrack(int n) => 'Sound $n';
