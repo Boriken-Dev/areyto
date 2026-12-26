@@ -12,7 +12,7 @@ use coqui_db::{Database, Location};
 use coqui_peer_tls::{CertificateFields, Identity};
 
 /// The version of the records a catalog opened by this build is at.
-const RECORDS: i64 = 13;
+const RECORDS: i64 = 14;
 
 /// A catalog for one test: a file, or a schema of the test PostgreSQL.
 struct Catalog {
@@ -106,6 +106,35 @@ impl Catalog {
             raw.write(|tx| tx.batch(&format!("ALTER TABLE items DROP COLUMN \"{column}\"")))
                 .expect("dropped");
         }
+        // The jobs as versions 10 to 13 kept them (none here): what a job needs a column per field, no lane, its times
+        // whole milliseconds. SQLite drops the lane's index first; PostgreSQL drops it with the column.
+        if self.schema.is_none() {
+            let lane = names(
+                "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'jobs' AND sql LIKE '%lane%'",
+            );
+            for name in lane {
+                raw.write(|tx| tx.batch(&format!("DROP INDEX \"{name}\"")))
+                    .expect("dropped");
+            }
+        }
+        let bytes = if self.schema.is_some() {
+            "BYTEA"
+        } else {
+            "BLOB"
+        };
+        raw.write(|tx| {
+            tx.batch(&format!(
+                "ALTER TABLE jobs DROP COLUMN lane; \
+                 ALTER TABLE jobs DROP COLUMN lease_until_nsec; \
+                 ALTER TABLE jobs DROP COLUMN not_before_nsec; \
+                 ALTER TABLE jobs ADD COLUMN needs_devices {bytes}; \
+                 ALTER TABLE jobs ADD COLUMN needs_source TEXT; \
+                 ALTER TABLE jobs ADD COLUMN needs_interface TEXT; \
+                 ALTER TABLE jobs ADD COLUMN needs_network TEXT; \
+                 ALTER TABLE jobs ADD COLUMN needs_converter TEXT"
+            ))
+        })
+        .expect("the jobs as version 10 left them");
         raw.write(|tx| {
             tx.batch(
                 "ALTER TABLE access_records DROP COLUMN account; \
