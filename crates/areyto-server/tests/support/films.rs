@@ -291,7 +291,9 @@ pub fn begun(stream: &[u8], picture: bool) -> Vec<u64> {
     let wanted = if picture { PICTURE } else { SOUND };
     assert_eq!(stream.len() % 188, 0, "whole packets");
     stream
-        .chunks_exact(188)
+        .as_chunks::<188>()
+        .0
+        .iter()
         .filter(|p| p[1] & 0x40 != 0 && u16::from(p[1] & 0x1f) << 8 | u16::from(p[2]) == wanted)
         .map(|p| {
             let ticks = u64::from(p[13] >> 1 & 0x07) << 30

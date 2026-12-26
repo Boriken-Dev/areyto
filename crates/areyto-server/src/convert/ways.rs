@@ -1,7 +1,7 @@
 //! What the engines at hand can make of an item, as the plain [`Way`]s the core compares with what a client takes.
 //!
 //! Every way is a stream in segments a playlist lists: the picture handed on as it is or encoded, the sound likewise.
-//! [`cibucan_media::plan`] says whether an engine makes it and what changes. A way is named by a short text
+//! [`cibucan_media::plan::plan`] says whether an engine makes it and what changes. A way is named by a short text
 //! ([`Recipe`]) that is read back and planned again when a segment is asked for, so nothing a request holds is taken
 //! for more than a choice among what the item's own plan offers.
 

@@ -188,7 +188,7 @@ impl Conversions {
     ///
     /// # Errors
     ///
-    /// When the folder can be neither made nor read.
+    /// When the folder is there and cannot be read.
     pub fn new(settings: Convert, folder: &Path) -> std::io::Result<Arc<Conversions>> {
         let cache = Cache::open(folder, settings.cache_mb.saturating_mul(1024 * 1024))?;
         Ok(Arc::new_cyclic(|me| Conversions {

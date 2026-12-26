@@ -4,8 +4,9 @@
 //! it is far enough ahead of who watches it stops taking the output, and the engine, its output not taken, stops
 //! taking input: nothing polls and nothing is thrown away.
 
+use alloc::sync::Arc;
 use std::io::Read;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
 use cibucan::unit::unit_of_vec;
 use cibucan::{RunHandle, Slots, Step, Waker};
@@ -15,6 +16,8 @@ use cibucan_media::{Spec, edges};
 use super::cache::Cache;
 use super::reader::Reader;
 use super::ways::SEGMENT;
+
+extern crate alloc;
 
 /// How far ahead of the last segment asked for a conversion goes, in milliseconds of the item.
 pub const AHEAD_MS: u64 = 30_000;

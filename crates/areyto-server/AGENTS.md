@@ -43,7 +43,8 @@ name is refused ("there is no account named `NAME`"). `certificate` takes exactl
 unknown account, a pin another account holds, a fifth pin and a removal of what is not pinned. `records drop` of a table the catalog does not keep is refused
 ("there is no record table `TABLE`"); its rows and facet values go at once, the table when the catalog is next
 opened. A rotated or removed key is refused by every process on the catalog from its next request. A fresh catalog
-grants `group:admin` → `full`. The server writes no file but the catalog (and `serve`'s lock beside a catalog file).
+grants `group:admin` → `full`. The server writes no file but the catalog, `serve`'s lock beside a catalog file, and the
+caches of the pictures and segments it made.
 `serve` on a database that cannot be shared by several processes (`DbStore::listens()` false) holds `<file>.lock`
 beside a catalog file, else `catalog.lock` in the state directory, while it runs; a second `serve` exits 1 with
 "another areyto serves this catalog (...); its database does not support several processes at once". In-process

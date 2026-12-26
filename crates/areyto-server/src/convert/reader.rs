@@ -167,7 +167,10 @@ impl Seek for Reader {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Arc, Mutex};
+    extern crate alloc;
+
+    use alloc::sync::Arc;
+    use std::sync::Mutex;
 
     use super::*;
 

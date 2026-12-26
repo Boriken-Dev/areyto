@@ -110,7 +110,9 @@ pub fn mode(path: &Path, mode: u32) {
 
 fn is_library(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
-    name.contains("_plugin")
+    // This workspace's own: another's may lie in a build folder they share.
+    name.contains("areyto_")
+        && name.contains("_plugin")
         && (name.ends_with(".so") || name.ends_with(".dll") || name.ends_with(".dylib"))
 }
 

@@ -78,16 +78,19 @@ pub struct Cache {
 }
 
 impl Cache {
-    /// The cache in `folder`, made when it is not there, holding `most` bytes (at least [`LEAST`]). What an earlier
+    /// The cache in `folder`, made with the first segment kept, holding `most` bytes (at least [`LEAST`]). What an earlier
     /// process left whole is kept, its files used in the order they were written; what it left unfinished goes.
     ///
     /// # Errors
     ///
-    /// When the folder can be neither made nor read.
+    /// When the folder is there and cannot be read.
     pub fn open(folder: &Path, most: u64) -> io::Result<Cache> {
-        std::fs::create_dir_all(folder)?;
         let mut found = Vec::new();
-        for entry in std::fs::read_dir(folder)?.flatten() {
+        let there = match std::fs::read_dir(folder) {
+            Err(why) if why.kind() == io::ErrorKind::NotFound => None,
+            read => Some(read?),
+        };
+        for entry in there.into_iter().flatten().flatten() {
             let path = entry.path();
             let ends = |with: &str| path.extension().is_some_and(|e| e == with);
             if ends(PART) {
@@ -165,7 +168,8 @@ impl Cache {
             index.uses += 1;
             self.folder.join(format!("{name}.{}.{PART}", index.uses))
         };
-        let written = std::fs::write(&part, bytes)
+        let written = std::fs::create_dir_all(&self.folder)
+            .and_then(|()| std::fs::write(&part, bytes))
             .and_then(|()| std::fs::rename(&part, self.folder.join(&name)));
         if let Err(why) = written {
             let _ = std::fs::remove_file(&part);
@@ -212,6 +216,10 @@ mod tests {
     fn what_was_used_longest_ago_goes_first() {
         let folder = Folder::new("oldest");
         let mut cache = Cache::open(&folder.0, 0).expect("a cache");
+        assert!(
+            !folder.0.exists(),
+            "nothing is written before there is a segment"
+        );
         cache.most = 25;
         for n in 0..2 {
             cache.put("a", n, &[n as u8; 10]).expect("kept");
