@@ -461,6 +461,7 @@ fn ways() -> Ways {
             max_channels: Some(channels),
             ..Limits::default()
         },
+        sizes: Vec::new(),
         last: false,
     };
     Ways {
