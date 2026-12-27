@@ -241,12 +241,7 @@ pub fn siblings(store: &dyn Store, item: &Item) -> areyto_core::Result<Vec<Strin
 /// The subtitles in files beside `item`'s file `name`: of `siblings`, the names its content type pairs with it
 /// ([`Recognition::parts`](areyto_api::kinds::content_type::Recognition::parts)) that are in a subtitle format, a
 /// pair of VobSub files once.
-fn beside(
-    item: &Item,
-    providers: &Providers,
-    siblings: Vec<String>,
-    name: &str,
-) -> Vec<SubtitleLine> {
+pub(super) fn belonging(item: &Item, providers: &Providers, siblings: &[String]) -> Vec<String> {
     let (Some(source), Some(kind)) = (&item.source, providers.content_type(&item.content_type))
     else {
         return Vec::new();
@@ -255,25 +250,24 @@ fn beside(
         return Vec::new();
     }
     let probe = Probe {
-        name: name.to_string(),
+        name: source
+            .key
+            .rsplit('/')
+            .next()
+            .unwrap_or_default()
+            .to_string(),
         key: source.key.clone(),
-        siblings,
+        siblings: siblings.to_vec(),
         ..Probe::default()
     };
     let Ok(recognised) = kind.provider.recognise(probe) else {
         return Vec::new();
     };
-    let mut lines: Vec<SubtitleLine> = Vec::new();
-    for line in recognised
+    recognised
         .parts
-        .iter()
-        .filter_map(|part| subtitle_file(name, part))
-    {
-        if !lines.contains(&line) {
-            lines.push(line);
-        }
-    }
-    lines
+        .into_iter()
+        .filter(|part| siblings.contains(part))
+        .collect()
 }
 
 /// The badges a page shows under the title: the picture's size, codec and HDR, then the main sound's codec and
@@ -329,13 +323,13 @@ fn picture_size(own: &areyto_api::models::Record) -> (Option<u32>, Option<u32>) 
 }
 
 /// What `item`'s file is made of. `own` is its content type's own record (a still picture's size is there);
-/// `siblings` are the other names in its folder ([`siblings`]); `places` says whether the one asking may see the
+/// `beside` are the other names that belong to it; `places` says whether the one asking may see the
 /// folder it lies in.
 pub fn of(
     item: &Item,
     providers: &Providers,
     own: Option<&areyto_api::models::Record>,
-    siblings: Vec<String>,
+    beside: Vec<String>,
     places: bool,
 ) -> MediaInfo {
     let tracks = item
@@ -375,8 +369,11 @@ pub fn of(
             .and_then(|s| s.provider.stat(&source.key).ok());
         let size = entry.as_ref().and_then(|e| e.size);
         let duration = item.shape.stream.as_ref().and_then(|s| s.duration_ms);
-        info.subtitles
-            .extend(beside(item, providers, siblings, &name));
+        for line in beside.iter().filter_map(|part| subtitle_file(&name, part)) {
+            if !info.subtitles.contains(&line) {
+                info.subtitles.push(line);
+            }
+        }
         info.file = Some(FileInfo {
             library: item.library.clone(),
             name,

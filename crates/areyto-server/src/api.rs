@@ -58,6 +58,7 @@ mod hls;
 mod matches;
 mod media;
 mod nodes;
+mod page;
 mod parts;
 mod personal;
 mod playback;
@@ -1130,6 +1131,7 @@ struct ItemAnswer {
     notices: Vec<Notice>,
     /// What its file is made of: where it is, its picture, sound and subtitle tracks, badges for under its title.
     media: media::MediaInfo,
+    page: areyto_api::kinds::content_type::Page,
 }
 
 /// A part named by its id and its ref.
@@ -1151,7 +1153,7 @@ fn detail(node: &Node, id: &str, person: &Person) -> Result<ItemAnswer, ApiError
         .as_deref()
         .map(|l| node.library(l))
         .transpose()?;
-    let (values, parts, layers, own, siblings) = {
+    let (values, parts, layers, own, siblings, record) = {
         let store = node.store();
         let layers = match &library {
             Some(library) => areyto_core::pair::ordered(&*store, providers, library, id)?,
@@ -1166,12 +1168,21 @@ fn detail(node: &Node, id: &str, person: &Person) -> Result<ItemAnswer, ApiError
             .find(|(layer, _)| *layer == own_layer)
             .map(|(_, record)| record);
         let within = parsed(None, person)?;
+        let record = areyto_core::records::item_record(
+            &*store,
+            providers,
+            library
+                .as_ref()
+                .unwrap_or(&areyto_core::library::Library::default()),
+            &item,
+        )?;
         (
             store.values(id)?,
             areyto_core::query::members(&*store, id, &within)?,
             layers,
             own,
             media::siblings(&*store, &item)?,
+            record,
         )
     };
     let parts = parts
@@ -1198,7 +1209,24 @@ fn detail(node: &Node, id: &str, person: &Person) -> Result<ItemAnswer, ApiError
         .map(|(_, notice)| notice)
         .collect();
     let chapters = item.shape.chapters();
-    let media = media::of(&item, providers, own.as_ref(), siblings, person.places());
+    let beside = media::belonging(&item, providers, &siblings);
+    let media = media::of(
+        &item,
+        providers,
+        own.as_ref(),
+        beside.clone(),
+        person.places(),
+    );
+    let page = page::of(
+        providers,
+        &values,
+        areyto_api::kinds::content_type::PageItem {
+            item: record,
+            own: own.map_or_else(Vec::new, |record| record.own),
+            beside,
+            size: media.file.as_ref().and_then(|file| file.size),
+        },
+    );
     let mut item = artwork::answered(node, providers, item);
     artwork::inherits(node, providers, &mut item)?;
     Ok(ItemAnswer {
@@ -1209,6 +1237,7 @@ fn detail(node: &Node, id: &str, person: &Person) -> Result<ItemAnswer, ApiError
         people,
         notices,
         media,
+        page,
     })
 }
 

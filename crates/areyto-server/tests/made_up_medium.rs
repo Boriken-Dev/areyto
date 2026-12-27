@@ -251,11 +251,10 @@ fn an_output_takes_its_options() {
 }
 
 #[test]
-#[ignore = "the node does not ask a type for its page"]
 fn its_page_shows_the_types_own_sections() {
     let lab = lab("loom-sections");
     let page = page(&lab);
-    let sections = page["sections"]
+    let sections = page["page"]["sections"]
         .as_array()
         .unwrap_or_else(|| panic!("no sections in {page}"));
     assert!(
