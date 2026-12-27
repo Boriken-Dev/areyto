@@ -22,3 +22,7 @@ sha2 = { workspace = true }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+areyto-api = { workspace = true, features = ["testing"] }
+areyto-content-streams = { path = ".", features = ["testing"] }

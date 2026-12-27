@@ -244,6 +244,7 @@ name = "areyto-content-streams"
 version = "0.0.0"
 dependencies = [
  "areyto-api",
+ "areyto-content-streams",
  "areyto-kit",
  "cibucan",
  "cibucan-kit",

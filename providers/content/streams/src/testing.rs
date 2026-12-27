@@ -476,7 +476,6 @@ impl ByteConverter for Unwraps {
 /// The engine as a plugin's provider.
 #[derive(Debug, Clone, Default, Provider)]
 #[provider(Step, crate = ::areyto_api::guatiao, id = "test_films", name = "Test films")]
-#[derive(Debug)]
 pub struct Films;
 
 impl Step for Films {

@@ -7,7 +7,7 @@ use areyto_api::kinds::output::{Lent, Making, Offers, Output, OutputAsk, OutputI
 use areyto_content_streams::Settings;
 
 /// The stream output of the Audio provider.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Provider)]
 #[provider(Output, crate = ::areyto_api::guatiao, id = "areyto_output_audio", name = "Audio in pieces", config = Settings)]
 pub struct StreamOutput(Settings);
 
