@@ -1,0 +1,1188 @@
+//! Negotiation for items given by output providers.
+
+use alloc::sync::Arc;
+use core::cmp::Reverse;
+use std::sync::Mutex;
+
+extern crate alloc;
+
+use areyto_api::ByteStream;
+use areyto_api::formats;
+use areyto_api::guatiao::library::{Object, ProviderError};
+use areyto_api::guatiao::schema::FieldRef;
+use areyto_api::guatiao::{FromValue, Map, Status, ToValue, Value};
+use areyto_api::kinds::output::{
+    Offer, Original, OutputAsk, OutputInfo, OutputTake, Wanted, given, is_key,
+};
+use areyto_core::{Item, Store};
+use axum::body::Body;
+use axum::extract::RawQuery;
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header};
+use axum::response::IntoResponse;
+use cibucan::outlet::{
+    Answer as Named, Asked as OutletAsk, Item as ListingItem, Listing, OutletInfo, Pieces,
+};
+
+use super::{
+    Answer, ApiError, Asked, Path, PathRejection, Person, Shared, State, blocking, escape, item_id,
+    item_ref, known, rights, running, stream_answer,
+};
+use crate::negotiate::{answer, answer_with};
+use crate::node::{Built, Node};
+use crate::output::{Input, Job, PieceRequest, Viewer, digest};
+use crate::tickets::Ticket;
+
+const RAW: &str = "application/octet-stream";
+
+/// What an item's bytes are answered under: opened by itself, one runs no script and loads nothing else.
+const POLICY: &str = "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; \
+    style-src 'unsafe-inline'";
+
+pub(super) fn model_routes() -> axum::Router<Shared> {
+    axum::Router::new().route("/api/v1/items/{id}/outputs", axum::routing::get(outputs))
+}
+
+pub(super) fn byte_routes() -> axum::Router<Shared> {
+    axum::Router::new()
+        .route("/api/v1/items/{id}/content", axum::routing::get(content))
+        .route(
+            "/api/v1/items/{id}/content/{ticket}/{provider}/{key}/{*name}",
+            axum::routing::get(named),
+        )
+}
+
+fn failed(error: ProviderError) -> ApiError {
+    match error.status {
+        Status::GUATIAO_ERR_BAD_VALUE => ApiError::BadRequest(error.to_string()),
+        Status::GUATIAO_ERR_NOT_FOUND => ApiError::NotFound("output resource".to_string()),
+        Status::GUATIAO_ERR_BUSY => {
+            ApiError::Busy(areyto_api::error::retry_after(&error).unwrap_or(1))
+        }
+        _ => ApiError::Provider(error.to_string()),
+    }
+}
+
+fn item_path(id: &str) -> String {
+    format!("/api/v1/items/{}/content", item_ref(id))
+}
+
+#[derive(Clone, ToValue)]
+#[map(crate = ::areyto_api::guatiao)]
+struct Offered {
+    provider: String,
+    #[map(flatten)]
+    offer: Offer,
+    outlet: Option<OutletInfo>,
+    path: String,
+}
+
+impl Offered {
+    fn format(&self) -> &str {
+        self.outlet
+            .as_ref()
+            .map_or(&self.offer.format, |outlet| &outlet.format)
+    }
+}
+
+#[derive(ToValue)]
+#[map(crate = ::areyto_api::guatiao)]
+struct Judgement {
+    provider: String,
+    #[map(flatten)]
+    original: Original,
+}
+
+#[derive(ToValue)]
+#[map(crate = ::areyto_api::guatiao)]
+struct AsIs {
+    format: String,
+    path: String,
+    judgements: Vec<Judgement>,
+}
+
+#[derive(ToValue)]
+#[map(crate = ::areyto_api::guatiao)]
+struct Available {
+    original: Option<AsIs>,
+    offers: Vec<Offered>,
+    outputs: Vec<OutputInfo>,
+    why: Vec<String>,
+    /// Said when nothing fits what was asked, as every refusal says it.
+    error: Option<String>,
+    code: Option<String>,
+}
+
+pub(super) fn properties(schema: Option<&Value>) -> Map {
+    schema
+        .cloned()
+        .and_then(|schema| Map::try_from(schema).ok())
+        .and_then(|schema| schema.get("properties").cloned())
+        .and_then(|properties| Map::try_from(properties).ok())
+        .unwrap_or_default()
+}
+
+fn declares(properties: &Map, name: &str) -> bool {
+    properties.get(name).is_some()
+}
+
+fn ask_fits(info: &OutputInfo, ask: &OutputAsk) -> bool {
+    let options = properties(info.options.as_ref());
+    ask.options.keys().all(|name| declares(&options, name))
+        && ask
+            .limits
+            .keys()
+            .all(|name| info.limits.iter().any(|limit| limit == name))
+        && ask
+            .tracks
+            .keys()
+            .all(|name| info.tracks.iter().any(|track| track == name))
+        && ask.takes.iter().all(|take| {
+            take.limits
+                .keys()
+                .all(|name| info.limits.iter().any(|limit| limit == name))
+        })
+}
+
+fn input(node: &Node, built: &Built, item: &Item) -> Result<Input, ApiError> {
+    let (siblings, values, facts) = {
+        let store = node.store();
+        let layer =
+            areyto_api::names::source::of(areyto_api::names::source::TYPE, &item.content_type);
+        (
+            super::media::siblings(&*store, item)?,
+            store.values(&item.id)?,
+            store
+                .record(&item.id, &layer)?
+                .map_or_else(Map::new, |record| record.fields),
+        )
+    };
+    let beside = super::media::belonging(item, built.providers(), &siblings);
+    let mut input = Input::new(node, built, item, beside);
+    input.item.facets = facts;
+    crate::output::facets(&mut input.item, values);
+    Ok(input)
+}
+
+/// Each of `fields` as a parameter named after `prefix`.
+fn push_fields(path: &mut String, prefix: &str, fields: &Map) {
+    for field in fields {
+        let text = String::from_value(field.value()).unwrap_or_else(|_| {
+            let bytes = crate::negotiate::Format::Json
+                .render(field.value())
+                .unwrap_or_default();
+            String::from_utf8_lossy(&bytes).into_owned()
+        });
+        path.push_str(&format!(
+            "&{prefix}{}={}",
+            escape(field.key()),
+            escape(&text)
+        ));
+    }
+}
+
+/// An offer's address. It carries the ask's limits and tracks: an offer's key may follow from them.
+fn content_path(id: &str, offered: &Offered, ask: &OutputAsk) -> String {
+    let selected = format!("{}:{}", offered.provider, offered.offer.key);
+    let mut path = format!(
+        "{}?format={}&output={}",
+        item_path(id),
+        escape(offered.format()),
+        escape(&selected)
+    );
+    if offered.offer.given == given::UNITS {
+        path.push_str("&unit=0");
+    }
+    push_fields(&mut path, "limit.", &ask.limits);
+    push_fields(&mut path, "track.", &ask.tracks);
+    path
+}
+
+fn takes_item(info: &OutputInfo, item: &Item) -> bool {
+    let format = item.format.as_deref().unwrap_or(RAW);
+    info.takes.iter().any(|take| formats::matches(take, format))
+}
+
+fn available(
+    node: &Node,
+    built: &Arc<Built>,
+    item: &Item,
+    input: &Input,
+    ask: &OutputAsk,
+    only: Option<&str>,
+) -> Result<Available, ApiError> {
+    let state = node.outputs.get();
+    let mut available = Available {
+        original: item.source.as_ref().map(|_| AsIs {
+            format: item.format.clone().unwrap_or_else(|| RAW.to_string()),
+            path: item_path(&item.id),
+            judgements: Vec::new(),
+        }),
+        outputs: built
+            .assembled
+            .outputs
+            .iter()
+            .filter(|(info, _)| takes_item(info, item))
+            .map(|(info, _)| info.clone())
+            .collect(),
+        offers: Vec::new(),
+        why: Vec::new(),
+        error: None,
+        code: None,
+    };
+    for (info, provider) in &built.assembled.outputs {
+        if !takes_item(info, item) || !ask_fits(info, ask) || only.is_some_and(|id| id != info.id) {
+            continue;
+        }
+        let mut asked = ask.clone();
+        for take in &mut asked.takes {
+            take.format = pattern(&take.format);
+        }
+        for take in asked.takes.clone() {
+            for (outlet, _) in &built.assembled.outlets {
+                if core::iter::once(&outlet.format)
+                    .chain(&outlet.also)
+                    .any(|f| formats::matches(&take.format, f))
+                {
+                    asked
+                        .takes
+                        .extend(outlet.takes.iter().map(|format| OutputTake {
+                            format: format.clone(),
+                            limits: take.limits.clone(),
+                        }));
+                }
+            }
+        }
+        let offered = match provider.offers(
+            input.item.clone(),
+            asked,
+            input.lent(built, state, &info.id),
+        ) {
+            Ok(offered) => offered,
+            // A wrong ask is the asker's to hear, and so is the failure of the output they named.
+            Err(why) if only.is_some() || why.status == Status::GUATIAO_ERR_BAD_VALUE => {
+                return Err(failed(why));
+            }
+            Err(why) => {
+                available.why.push(format!("{}: {why}", info.id));
+                continue;
+            }
+        };
+        available.why.extend(offered.why);
+        if let (Some(as_is), Some(original)) = (&mut available.original, offered.original) {
+            as_is.judgements.push(Judgement {
+                provider: info.id.clone(),
+                original,
+            });
+        }
+        for offer in offered.offers {
+            if !is_key(&offer.key) || !given::ALL.contains(&offer.given.as_str()) {
+                available
+                    .why
+                    .push(format!("{} gave an invalid offer", info.id));
+                continue;
+            }
+            let outlet = if offer.given == given::PIECES {
+                let Some(outlet) = built
+                    .assembled
+                    .outlets
+                    .iter()
+                    .map(|(outlet, _)| outlet)
+                    .find(|outlet| Some(outlet.id.as_str()) == offer.through.as_deref())
+                    .filter(|outlet| safe_name(&outlet.entry))
+                    .filter(|_| state.is_some_and(|state| state.enabled))
+                else {
+                    continue;
+                };
+                Some(outlet.clone())
+            } else {
+                None
+            };
+            let mut offered = Offered {
+                provider: info.id.clone(),
+                offer,
+                outlet,
+                path: String::new(),
+            };
+            offered.path = content_path(&item.id, &offered, ask);
+            available.offers.push(offered);
+        }
+    }
+    Ok(available)
+}
+
+async fn outputs(State(node): State<Shared>, person: Person, Path(id): Path<String>) -> Answer {
+    person.needs(rights::STREAM)?;
+    let id = item_id(&id)?;
+    blocking(move || {
+        let item = known(&node, &id)?;
+        let built = node.built();
+        let input = input(&node, &built, &item)?;
+        Ok(answer(available(
+            &node,
+            &built,
+            &item,
+            &input,
+            &OutputAsk::default(),
+            None,
+        )?))
+    })
+    .await
+}
+
+#[derive(Default)]
+struct Query {
+    format: Option<String>,
+    output: Option<String>,
+    unit: Option<u64>,
+    ticket: Option<String>,
+    fields: Vec<(String, String)>,
+}
+
+fn query(params: Option<&str>) -> Result<Query, ApiError> {
+    let mut query = Query::default();
+    let params = params.unwrap_or_default();
+    if params.len() > 8192 {
+        return Err(ApiError::BadRequest("output query is too long".to_string()));
+    }
+    let mut seen = std::collections::HashSet::new();
+    for pair in params.split('&').filter(|part| !part.is_empty()) {
+        let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+        let name = decode(name, true)
+            .ok_or_else(|| ApiError::BadRequest("invalid query name".to_string()))?;
+        let value = decode(value, true)
+            .ok_or_else(|| ApiError::BadRequest(format!("invalid value for {name}")))?;
+        if !seen.insert(name.clone()) {
+            return Err(ApiError::BadRequest(format!("repeated {name}")));
+        }
+        match name.as_str() {
+            "format" => query.format = Some(value),
+            "output" => query.output = Some(value),
+            "ticket" => query.ticket = Some(value),
+            "unit" => {
+                query.unit = Some(
+                    value
+                        .parse()
+                        .map_err(|_| ApiError::BadRequest("invalid unit".to_string()))?,
+                )
+            }
+            _ => query.fields.push((name, value)),
+        }
+    }
+    Ok(query)
+}
+
+fn decode(text: &str, form: bool) -> Option<String> {
+    let mut bytes = text.bytes();
+    let mut decoded = Vec::with_capacity(text.len());
+    while let Some(byte) = bytes.next() {
+        decoded.push(match byte {
+            b'%' => {
+                let a = char::from(bytes.next()?).to_digit(16)?;
+                let b = char::from(bytes.next()?).to_digit(16)?;
+                (a * 16 + b) as u8
+            }
+            b'+' if form => b' ',
+            _ => byte,
+        });
+    }
+    String::from_utf8(decoded).ok()
+}
+
+fn safe_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 1024
+        && name.split('/').all(|part| {
+            !part.is_empty()
+                && part.len() <= 255
+                && part.bytes().all(|b| {
+                    b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~' | b'%')
+                })
+                && decode(part, false).is_some_and(|part| {
+                    !matches!(part.as_str(), "." | "..")
+                        && !part.contains(['/', '\\', '%', ':'])
+                        && !part.chars().any(char::is_control)
+                })
+        })
+}
+
+fn atom(text: &str, most: usize) -> bool {
+    !text.is_empty()
+        && text.len() <= most
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
+#[derive(Clone)]
+struct Take {
+    format: String,
+    weight: u16,
+    specificity: usize,
+}
+
+fn header_fields(text: &str, separator: char) -> impl Iterator<Item = &str> {
+    let mut quoted = false;
+    let mut escaped = false;
+    text.split(move |ch| {
+        if escaped {
+            escaped = false;
+            return false;
+        }
+        match ch {
+            '\\' if quoted => escaped = true,
+            '"' => quoted = !quoted,
+            _ => return !quoted && ch == separator,
+        }
+        false
+    })
+}
+
+/// `*/*` as the pattern [`formats::matches`] takes every format by.
+fn pattern(format: &str) -> String {
+    format
+        .strip_prefix("*/*")
+        .map_or_else(|| format.to_string(), |rest| format!("*{rest}"))
+}
+
+fn takes(format: Option<&str>, headers: &HeaderMap) -> Vec<Take> {
+    if let Some(format) = format {
+        return vec![Take {
+            format: pattern(format),
+            weight: 1000,
+            specificity: 0,
+        }];
+    }
+    headers
+        .get_all(header::ACCEPT)
+        .iter()
+        .filter_map(|header| header.to_str().ok())
+        .flat_map(|line| header_fields(line, ','))
+        .filter_map(|range| {
+            let mut parts = header_fields(range, ';');
+            let kind = parts.next()?.trim();
+            if kind.is_empty() {
+                return None;
+            }
+            let mut format = pattern(kind);
+            let mut weight = 1000;
+            let mut specificity =
+                usize::from(!kind.starts_with('*')) + usize::from(!kind.ends_with('*'));
+            for parameter in parts {
+                if let Some((name, value)) = parameter.trim().split_once('=') {
+                    if name.trim().eq_ignore_ascii_case("q") {
+                        let q: f32 = value.trim().parse().ok()?;
+                        if !(0.0..=1.0).contains(&q) {
+                            return None;
+                        }
+                        weight = (q * 1000.0).round() as u16;
+                        break;
+                    }
+                    format.push(';');
+                    format.push_str(parameter);
+                    specificity += 1;
+                }
+            }
+            Some(Take {
+                format,
+                weight,
+                specificity,
+            })
+        })
+        .collect()
+}
+
+fn rank(format: &str, takes: &[Take]) -> Option<(u16, usize, Reverse<usize>)> {
+    let (index, take) = takes
+        .iter()
+        .enumerate()
+        .filter(|(_, take)| formats::matches(&take.format, format))
+        .max_by_key(|(at, take)| (take.specificity, Reverse(*at)))?;
+    (take.weight > 0).then_some((take.weight, take.specificity, Reverse(index)))
+}
+
+fn query_ask(query: &Query, takes: &[Take], infos: &[OutputInfo]) -> Result<OutputAsk, ApiError> {
+    let mut wanted: Vec<_> = takes.iter().filter(|take| take.weight > 0).collect();
+    wanted.sort_by_key(|take| Reverse(take.weight));
+    let mut ask = OutputAsk {
+        takes: wanted
+            .into_iter()
+            .map(|take| OutputTake {
+                format: take.format.clone(),
+                limits: Map::new(),
+            })
+            .collect(),
+        ..OutputAsk::default()
+    };
+    for (name, text) in &query.fields {
+        if let Some(limit) = name.strip_prefix("limit.") {
+            ask.limits.set(limit, query_value(text)?);
+        } else if let Some(track) = name.strip_prefix("track.") {
+            let index: u32 = text
+                .parse()
+                .map_err(|_| ApiError::BadRequest(format!("invalid track {track}")))?;
+            ask.tracks.set(track, index);
+        } else {
+            let requested = query
+                .output
+                .as_deref()
+                .map(|output| output.split(':').next().unwrap_or_default());
+            let property = infos
+                .iter()
+                .filter(|info| Some(info.id.as_str()) == requested)
+                .chain(infos)
+                .find_map(|info| properties(info.options.as_ref()).get(name).cloned())
+                .ok_or_else(|| ApiError::BadRequest(format!("unknown option {name}")))?;
+            let is_string = FieldRef::new(name, &property).and_then(|field| field.declared_type())
+                == Some("string");
+            ask.options.set(
+                name,
+                if is_string {
+                    Value::from(text.as_str())
+                } else {
+                    query_value(text)?
+                },
+            );
+        }
+    }
+    ask.check(infos).map_err(failed)?;
+    Ok(ask)
+}
+
+fn query_value(text: &str) -> Result<Value, ApiError> {
+    match serde_json::from_str(text) {
+        Ok(value) => super::from_json(&value),
+        Err(_) => Ok(Value::from(text)),
+    }
+}
+
+enum Chosen {
+    Original,
+    Output(Box<Offered>),
+    Missing,
+}
+
+fn choose(available: &Available, query: &Query, takes: &[Take], constrained: bool) -> Chosen {
+    let mut best = None;
+    let mut chosen = Chosen::Missing;
+    // An offer named by its key was judged when it was offered.
+    let exact = query
+        .output
+        .as_ref()
+        .is_some_and(|selected| selected.contains(':'));
+    if query.output.is_none()
+        && query.unit.is_none()
+        && let Some(original) = &available.original
+        && !query
+            .fields
+            .iter()
+            .any(|(name, _)| !name.starts_with("limit.") && !name.starts_with("track."))
+        && (!constrained || original.judgements.iter().any(|said| said.original.played))
+        && let Some(score) = rank(&original.format, takes)
+    {
+        best = Some(score);
+        chosen = Chosen::Original;
+    }
+    for offered in &available.offers {
+        if query.output.as_ref().is_some_and(|selected| {
+            let (id, key) = selected
+                .split_once(':')
+                .map_or((selected.as_str(), None), |(id, key)| (id, Some(key)));
+            id != offered.provider || key.is_some_and(|key| key != offered.offer.key)
+        }) || (offered.offer.given == given::UNITS) != query.unit.is_some()
+            || query
+                .unit
+                .zip(offered.offer.units)
+                .is_some_and(|(unit, count)| unit >= count)
+            || (constrained && !exact && !offered.offer.played && !takes.is_empty())
+        {
+            continue;
+        }
+        let score = core::iter::once(offered.format())
+            .chain(
+                offered
+                    .outlet
+                    .iter()
+                    .flat_map(|outlet| outlet.also.iter().map(String::as_str)),
+            )
+            .filter_map(|format| rank(format, takes))
+            .max();
+        if let Some(score) = score
+            && best.is_none_or(|best| score > best)
+        {
+            best = Some(score);
+            chosen = Chosen::Output(Box::new(offered.clone()));
+        }
+    }
+    chosen
+}
+
+enum Content {
+    Response(Box<axum::response::Response>),
+    Bytes {
+        source: areyto_api::guatiao::library::Object<dyn ByteStream>,
+        size: i64,
+        format: String,
+        tag: Option<String>,
+    },
+}
+
+fn vary(response: &mut axum::response::Response) {
+    response
+        .headers_mut()
+        .append(header::VARY, HeaderValue::from_static("Accept"));
+    sandbox(response);
+}
+
+fn sandbox(response: &mut axum::response::Response) {
+    response.headers_mut().insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(POLICY),
+    );
+}
+
+fn grant(node: &Node, token: &str, id: &str) -> Result<Ticket, ApiError> {
+    let ticket = node
+        .check_ticket(token, id)?
+        .ok_or(ApiError::Unauthorized)?;
+    if !super::may_still(&node.access, &ticket)? {
+        return Err(ApiError::Unauthorized);
+    }
+    Ok(ticket)
+}
+
+fn scope(id: &str, output: &str, key: &str, outlet: &str, mode: &str) -> String {
+    format!("output:{}", digest(&[id, output, key, outlet, mode]))
+}
+
+fn output_entry(
+    node: &Node,
+    item: &Item,
+    offered: &Offered,
+    person: &str,
+    sign_in: Option<&crate::node::SignIn>,
+    inherited: Option<&Ticket>,
+) -> Result<String, ApiError> {
+    let outlet = offered
+        .outlet
+        .as_ref()
+        .ok_or_else(|| ApiError::Internal("the offer has no outlet".to_string()))?;
+    let key = &offered.offer.key;
+    let provider = &offered.provider;
+    let mode = if offered.offer.varies { "v" } else { "s" };
+    let scope = scope(&item.id, provider, key, &outlet.id, mode);
+    let (ticket, _) = match inherited {
+        Some(ticket) => node
+            .tickets
+            .issue_lasting(
+                &mut *node.store(),
+                &scope,
+                person,
+                ticket.session.as_deref(),
+                node.tickets.left(ticket),
+            )
+            .map_err(ApiError::Internal)?,
+        None => node.issue_ticket(&scope, person, sign_in, running(item))?,
+    };
+    Ok(format!(
+        "{}/{}.{}.{}/{}/{}/{}",
+        item_path(&item.id),
+        ticket,
+        mode,
+        outlet.id,
+        provider,
+        key,
+        outlet.entry
+    ))
+}
+
+/// Whether a request for an item's bytes begins it: a look at its headers or a seek within it does not.
+fn begins(method: &Method, headers: &HeaderMap) -> bool {
+    *method != Method::HEAD
+        && headers.get(header::RANGE).is_none_or(|range| {
+            range
+                .to_str()
+                .is_ok_and(|range| range.starts_with("bytes=0-"))
+        })
+}
+
+/// Whether the item as it is beats whatever could be offered: nothing outranks the best liked of what is taken.
+fn takes_best(format: &str, takes: &[Take]) -> bool {
+    let best = takes
+        .iter()
+        .enumerate()
+        .filter(|(_, take)| take.weight > 0)
+        .map(|(at, take)| (take.weight, take.specificity, Reverse(at)))
+        .max();
+    best.is_some() && rank(format, takes) == best
+}
+
+async fn content(
+    State(node): State<Shared>,
+    Path(id): Path<String>,
+    RawQuery(params): RawQuery,
+    asked: Result<Asked, ApiError>,
+    headers: HeaderMap,
+    method: Method,
+) -> Answer {
+    if !atom(&id, 4096) {
+        return Err(ApiError::BadRequest("invalid item reference".to_string()));
+    }
+    let id = item_id(&id)?;
+    let query = query(params.as_deref())?;
+    let head = method == Method::HEAD;
+    let begins = begins(&method, &headers);
+    let mut response = match blocking({
+        let headers = headers.clone();
+        move || {
+            let (person, sign_in, owner, inherited) = if let Some(token) = &query.ticket {
+                if !atom(token, 2048) {
+                    return Err(ApiError::Unauthorized);
+                }
+                let granted = grant(&node, token, &id)?;
+                let owner = granted.session.clone().unwrap_or(granted.person.clone());
+                (granted.person.clone(), None, owner, Some(granted))
+            } else {
+                let person = super::person_of(&node, &asked?)?;
+                person.needs(rights::STREAM)?;
+                let owner = person
+                    .sign_in
+                    .as_ref()
+                    .and_then(|sign_in| sign_in.session.clone())
+                    .unwrap_or(person.who.person.clone());
+                (person.who.person, person.sign_in, owner, None)
+            };
+            let item = known(&node, &id)?;
+            let built = node.built();
+            // Naming an output or a unit, and no format, takes whatever that gives.
+            let unsaid = if query.output.is_some() || query.unit.is_some() {
+                "*/*"
+            } else {
+                item.format.as_deref().unwrap_or(RAW)
+            };
+            let default_format = (!headers.contains_key(header::ACCEPT)).then_some(unsaid);
+            let takes = takes(query.format.as_deref().or(default_format), &headers);
+            // Then no output has anything to say, and none is asked.
+            let original = query.output.is_none()
+                && query.unit.is_none()
+                && query.fields.is_empty()
+                && item.source.is_some()
+                && takes_best(item.format.as_deref().unwrap_or(RAW), &takes);
+            let input = if original {
+                Input::new(&node, &built, &item, Vec::new())
+            } else {
+                input(&node, &built, &item)?
+            };
+            let ask = query_ask(
+                &query,
+                &takes,
+                &built
+                    .assembled
+                    .outputs
+                    .iter()
+                    .map(|(info, _)| info.clone())
+                    .collect::<Vec<_>>(),
+            )?;
+            let constrained = !ask.limits.is_empty() || !ask.tracks.is_empty();
+            let state = node.outputs.get();
+            let chosen = if original {
+                Chosen::Original
+            } else {
+                let only = query
+                    .output
+                    .as_deref()
+                    .and_then(|selected| selected.split(':').next());
+                let mut found = choose(
+                    &available(&node, &built, &item, &input, &ask, only)?,
+                    &query,
+                    &takes,
+                    constrained,
+                );
+                // A key may follow from what was taken when it was listed, which its address does not carry.
+                let keyed = query.output.as_ref().is_some_and(|o| o.contains(':'));
+                if keyed && matches!(found, Chosen::Missing) {
+                    let unsaid = OutputAsk {
+                        takes: Vec::new(),
+                        ..ask.clone()
+                    };
+                    let listed = available(&node, &built, &item, &input, &unsaid, only)?;
+                    found = choose(&listed, &query, &takes, constrained);
+                }
+                match found {
+                    Chosen::Missing => {
+                        let available = available_for_refusal(&node, &built, &item, &input)?;
+                        return Ok(Content::Response(Box::new(answer_with(
+                            StatusCode::NOT_ACCEPTABLE,
+                            available,
+                        ))));
+                    }
+                    chosen => chosen,
+                }
+            };
+            if begins && let Some(state) = state {
+                state.makings.visit(&owner, &item.id);
+            }
+            let (mut source, format, tag) = match chosen {
+                Chosen::Original => {
+                    let tag = format!("\"{}\"", input.stamp);
+                    if super::units::fresh(&headers, &tag) {
+                        let mut response = StatusCode::NOT_MODIFIED.into_response();
+                        response
+                            .headers_mut()
+                            .insert(header::ETAG, as_header(&tag)?);
+                        return Ok(Content::Response(Box::new(response)));
+                    }
+                    let source =
+                        areyto_core::play::bytes(&*node.store(), built.providers(), &item)?;
+                    (
+                        source,
+                        item.format.unwrap_or_else(|| RAW.to_string()),
+                        Some(tag),
+                    )
+                }
+                Chosen::Output(offered) if offered.outlet.is_some() => {
+                    let path = output_entry(
+                        &node,
+                        &item,
+                        &offered,
+                        &person,
+                        sign_in.as_ref(),
+                        inherited.as_ref(),
+                    )?;
+                    let mut response = StatusCode::SEE_OTHER.into_response();
+                    response
+                        .headers_mut()
+                        .insert(header::LOCATION, as_header(&path)?);
+                    return Ok(Content::Response(Box::new(response)));
+                }
+                Chosen::Output(offered) => {
+                    let (_, provider) = built
+                        .assembled
+                        .outputs
+                        .iter()
+                        .find(|(info, _)| info.id == offered.provider)
+                        .ok_or_else(|| ApiError::NotFound("output".to_string()))?;
+                    let lent = input.lent(&built, state, &offered.provider);
+                    let wanted = Wanted {
+                        key: offered.offer.key,
+                        unit: query.unit,
+                        options: ask.options,
+                    };
+                    let source = provider.open(input.item, wanted, lent).map_err(failed)?;
+                    (source, offered.offer.format, None)
+                }
+                Chosen::Missing => unreachable!("a missing offer is answered above"),
+            };
+            let size = ByteStream::size(&mut *source).map_err(failed)?;
+            Ok(Content::Bytes {
+                source,
+                size,
+                format,
+                tag,
+            })
+        }
+    })
+    .await?
+    {
+        Content::Response(response) => *response,
+        Content::Bytes {
+            source,
+            size,
+            format,
+            tag,
+        } => {
+            let mut response = stream_answer(source, size, Some(&format), &headers, head)?;
+            if let Some(tag) = tag {
+                response
+                    .headers_mut()
+                    .insert(header::ETAG, as_header(&tag)?);
+            }
+            response
+        }
+    };
+    vary(&mut response);
+    Ok(response)
+}
+
+/// Gives the outlet and the host the same listing object for a request.
+#[derive(Clone)]
+struct RequestListing(Arc<Mutex<Object<dyn Listing>>>);
+
+impl Listing for RequestListing {
+    fn item(&mut self) -> Result<ListingItem, ProviderError> {
+        crate::output::lock(&self.0).item()
+    }
+
+    fn pieces(&mut self, rendition: &str) -> Result<Pieces, ProviderError> {
+        crate::output::lock(&self.0).pieces(rendition)
+    }
+}
+
+fn as_header(text: &str) -> Result<HeaderValue, ApiError> {
+    HeaderValue::from_str(text)
+        .map_err(|_| ApiError::Provider("an output gave an invalid header value".to_string()))
+}
+
+fn available_for_refusal(
+    node: &Node,
+    built: &Arc<Built>,
+    item: &Item,
+    input: &Input,
+) -> Result<Available, ApiError> {
+    let mut available = available(node, built, item, input, &OutputAsk::default(), None)?;
+    available.error = Some("nothing this item is given in fits what was asked".to_string());
+    available.code = Some("not_acceptable".to_string());
+    Ok(available)
+}
+
+pub(super) fn playback_choices(
+    node: &Node,
+    built: &Arc<Built>,
+    item: &Item,
+    ask: &OutputAsk,
+    person: &Person,
+) -> Result<(Vec<areyto_api::playback::Choice>, bool), ApiError> {
+    use areyto_api::playback::Choice;
+    if !built
+        .assembled
+        .outputs
+        .iter()
+        .any(|(info, _)| takes_item(info, item))
+    {
+        return Ok((Vec::new(), false));
+    }
+    let input = input(node, built, item)?;
+    let offers = available(node, built, item, &input, ask, None)?;
+    let has_units = offers
+        .offers
+        .iter()
+        .any(|offer| offer.offer.given == given::UNITS);
+    let base = node.public_base();
+    let mut choices = Vec::new();
+    let mut ticket = None;
+    for offered in offers.offers {
+        let path = if offered.outlet.is_some() {
+            output_entry(
+                node,
+                item,
+                &offered,
+                &person.who.person,
+                person.sign_in.as_ref(),
+                None,
+            )?
+        } else {
+            if ticket.is_none() {
+                ticket = Some(
+                    node.issue_ticket(
+                        &item.id,
+                        &person.who.person,
+                        person.sign_in.as_ref(),
+                        running(item),
+                    )?
+                    .0,
+                );
+            }
+            let mut path = format!(
+                "{}&ticket={}",
+                offered.path,
+                ticket.as_deref().unwrap_or_default()
+            );
+            push_fields(&mut path, "", &ask.options);
+            path
+        };
+        choices.push(Choice {
+            format: offered.format().to_string(),
+            how: offered.offer.how,
+            takes: offered.offer.played,
+            changes: offered.offer.differs,
+            seek: offered.offer.seek.unwrap_or_default(),
+            url: format!("{base}{path}"),
+            path,
+            ..Choice::default()
+        });
+    }
+    Ok((choices, has_units))
+}
+
+type NamedPath = Result<Path<(String, String, String, String, String)>, PathRejection>;
+
+async fn named(State(node): State<Shared>, path: NamedPath, uri: Uri, method: Method) -> Answer {
+    let Path((id, token, provider, key, _)) = path?;
+    let raw = uri
+        .path()
+        .splitn(10, '/')
+        .nth(9)
+        .unwrap_or_default()
+        .to_string();
+    let query = uri.query().map(str::to_string);
+    let mut fields = token.splitn(3, '.');
+    let ticket = fields.next().unwrap_or_default();
+    let mode = fields.next().unwrap_or_default();
+    let outlet = fields.next().unwrap_or_default();
+    if !atom(&id, 4096)
+        || !atom(ticket, 2048)
+        || !matches!(mode, "v" | "s")
+        || !is_key(outlet)
+        || !is_key(&provider)
+        || !is_key(&key)
+        || !safe_name(&raw)
+        || uri
+            .path()
+            .split('/')
+            .skip(3)
+            .take(6)
+            .any(|part| part.contains('%'))
+        || query.as_ref().is_some_and(|query| query.len() > 8192)
+    {
+        return Err(ApiError::BadRequest("invalid output address".to_string()));
+    }
+    let id = item_id(&id)?;
+    let scoped = scope(&id, &provider, &key, outlet, mode);
+    let varies = mode == "v";
+    let ticket = ticket.to_string();
+    let outlet = outlet.to_string();
+    let head = method == Method::HEAD;
+    blocking(move || {
+        let granted = grant(&node, &ticket, &scoped)?;
+        let viewer = Viewer {
+            who: granted.session.clone().unwrap_or(ticket.clone()),
+            owner: granted.session.unwrap_or(granted.person),
+            item: id.clone(),
+        };
+        let item = known(&node, &id)?;
+        let built = node.built();
+        let state = node
+            .outputs
+            .get()
+            .filter(|state| state.enabled)
+            .ok_or_else(|| ApiError::NotFound("making service".to_string()))?;
+        let (_, output) = built
+            .assembled
+            .outputs
+            .iter()
+            .find(|(info, _)| info.id == provider)
+            .ok_or_else(|| ApiError::NotFound("output".to_string()))?;
+        let (told, outlet) = built
+            .assembled
+            .outlets
+            .iter()
+            .find(|(info, _)| info.id == outlet)
+            .ok_or_else(|| ApiError::NotFound("outlet".to_string()))?;
+        let input = input(&node, &built, &item)?;
+        // The entry is where an item is begun.
+        if !head && raw == told.entry {
+            state.makings.visit(&viewer.owner, &viewer.item);
+        }
+        let lent = input.lent(&built, Some(state), &provider);
+        let mut listing = RequestListing(Arc::new(Mutex::new(
+            output
+                .listing(input.item.clone(), key.clone(), lent)
+                .map_err(failed)?,
+        )));
+        let answer = outlet
+            .answer(
+                listing.clone().into_object(),
+                OutletAsk {
+                    name: raw,
+                    query,
+                    options: Map::new(),
+                },
+            )
+            .map_err(failed)?;
+        let mut response = match answer {
+            Named::Text { format, body, .. } => served(&format, body.into_bytes(), head)?,
+            Named::Missing => return Err(ApiError::NotFound("outlet name".to_string())),
+            answer => {
+                let (rendition, part, piece) = match answer {
+                    Named::Start { rendition } => (rendition, None, None),
+                    Named::Piece {
+                        rendition,
+                        piece,
+                        part,
+                    }
+                    | Named::Later {
+                        rendition,
+                        piece,
+                        part,
+                    } => (rendition, part, Some(piece)),
+                    _ => unreachable!("a list or missing resource was answered above"),
+                };
+                if part.is_some() {
+                    return Err(ApiError::NotFound("partial piece".to_string()));
+                }
+                let described = listing
+                    .item()
+                    .map_err(failed)?
+                    .renditions
+                    .into_iter()
+                    .find(|r| r.id == rendition)
+                    .ok_or_else(|| ApiError::NotFound("rendition".to_string()))?;
+                let pieces = listing.pieces(&rendition).map_err(failed)?.pieces;
+                if pieces.is_empty()
+                    || pieces
+                        .windows(2)
+                        .any(|pair| pair[0].number.checked_add(1) != Some(pair[1].number))
+                {
+                    return Err(ApiError::Provider(
+                        "the listing has no pieces or is out of order".to_string(),
+                    ));
+                }
+                let request = match piece {
+                    None => PieceRequest::Start,
+                    Some(number) => {
+                        let at = pieces
+                            .binary_search_by_key(&number, |piece| piece.number)
+                            .map_err(|_| ApiError::NotFound("listed piece".to_string()))?;
+                        PieceRequest::Piece(at)
+                    }
+                };
+                if head {
+                    let mut response = Body::empty().into_response();
+                    response
+                        .headers_mut()
+                        .insert(header::CONTENT_TYPE, as_header(&described.format)?);
+                    return Ok(response);
+                }
+                let lent = input.lent(&built, Some(state), &provider);
+                let bytes = state.makings.get(
+                    Job {
+                        cache_key: digest(&[&input.stamp, &provider, &key, &rendition]),
+                        group: digest(&[&input.stamp, &provider, &key]),
+                        beside: described.beside,
+                        provider,
+                        output: Arc::clone(output),
+                        item: input.item,
+                        key,
+                        rendition,
+                        lent,
+                        pieces,
+                        varies,
+                    },
+                    request,
+                    &viewer,
+                )?;
+                grant(&node, &ticket, &scoped)?;
+                served(&described.format, bytes, false)?
+            }
+        };
+        sandbox(&mut response);
+        Ok(response)
+    })
+    .await
+}
+
+fn served(format: &str, bytes: Vec<u8>, head: bool) -> Answer {
+    let length = bytes.len();
+    let mut response = if head {
+        Body::empty()
+    } else {
+        Body::from(bytes)
+    }
+    .into_response();
+    response
+        .headers_mut()
+        .insert(header::CONTENT_TYPE, as_header(format)?);
+    response
+        .headers_mut()
+        .insert(header::CONTENT_LENGTH, HeaderValue::from(length));
+    Ok(response)
+}

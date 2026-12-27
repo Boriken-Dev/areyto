@@ -525,6 +525,7 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "cibucan",
+ "cibucan-hls-plugin",
  "cibucan-kit",
  "cibucan-media",
  "clap",
@@ -1006,6 +1007,24 @@ version = "0.0.0"
 source = "git+https://github.com/Boriken-Dev/cibucan?rev=ec0a7d0fb49634bc330cf18bfb40329abb0ab8d4#ec0a7d0fb49634bc330cf18bfb40329abb0ab8d4"
 dependencies = [
  "guatiao",
+]
+
+[[package]]
+name = "cibucan-hls"
+version = "0.0.0"
+source = "git+https://github.com/Boriken-Dev/cibucan?rev=ec0a7d0fb49634bc330cf18bfb40329abb0ab8d4#ec0a7d0fb49634bc330cf18bfb40329abb0ab8d4"
+dependencies = [
+ "cibucan",
+ "cibucan-media",
+]
+
+[[package]]
+name = "cibucan-hls-plugin"
+version = "0.0.0"
+source = "git+https://github.com/Boriken-Dev/cibucan?rev=ec0a7d0fb49634bc330cf18bfb40329abb0ab8d4#ec0a7d0fb49634bc330cf18bfb40329abb0ab8d4"
+dependencies = [
+ "cibucan",
+ "cibucan-hls",
 ]
 
 [[package]]

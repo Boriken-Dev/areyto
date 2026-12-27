@@ -246,6 +246,8 @@ fn serve(loaded: &Loaded) -> Result<(), String> {
     node.set_scan_store(opener.open()?);
     node.set_artwork_dir(&state.join("artwork"));
     if roles::has(served, roles::WEB) {
+        node.set_output_dir(&state, &loaded.config.convert)
+            .map_err(|e| format!("{}: {e}", state.display()))?;
         let segments = state.join("segments");
         let conversions = Conversions::new(loaded.config.convert.clone(), &segments)
             .map_err(|e| format!("{}: {e}", segments.display()))?;

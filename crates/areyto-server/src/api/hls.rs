@@ -11,11 +11,9 @@ use axum::response::{IntoResponse, Response};
 
 use super::{
     Answer, ApiError, Path, PathRejection, Shared, State, blocking, escape, item_id, item_ref,
-    known, rights,
+    known, may_still,
 };
-use crate::access::Access;
 use crate::convert::{NoSegment, Subject, Viewer, ways};
-use crate::tickets::Ticket;
 
 /// The routes, outside the model negotiation: they answer bytes.
 pub(super) fn routes() -> axum::Router<Shared> {
@@ -55,18 +53,6 @@ fn named(file: &str) -> Option<Named> {
     let digits = file.strip_suffix(".ts")?;
     let number: usize = digits.parse().ok()?;
     (number.to_string() == digits).then_some(Named::Segment(number))
-}
-
-/// Whether the account `ticket` was issued to is still there and may still stream. A directory's account is judged by
-/// its sign-in, which the ticket's check looked at.
-fn may_still(access: &Access, ticket: &Ticket) -> Result<bool, ApiError> {
-    if Access::of_directory(&ticket.person) {
-        return Ok(true);
-    }
-    let who = access
-        .by_person(&ticket.person)
-        .map_err(|why| super::sign_in::unasked(&why))?;
-    Ok(who.is_some_and(|who| access.allows(&who, rights::STREAM)))
 }
 
 /// What a request is answered with.

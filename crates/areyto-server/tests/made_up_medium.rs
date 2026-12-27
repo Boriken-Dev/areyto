@@ -12,6 +12,7 @@ const DRAFT: &[u8] = b"LOOM 1\ntitle: Rosepath\nsett: 24\nthreading: 1 2 3 4 1 4
 const FORMAT: &str = "text/x-loom-draft";
 const ROW: &str = "text/x-loom-row";
 const CHART: &str = "text/x-loom-chart";
+const INDEX: &str = "text/x-loom-index";
 /// The draft's whole drawdown.
 const DRAWDOWN: &str = "##..#..#\n.##...##\n..##.##.\n#..###..\n##..#..#\n";
 
@@ -160,7 +161,6 @@ fn the_library_taken_out_the_node_still_runs() {
 // ---- What a library cannot bring yet. ----
 
 #[test]
-#[ignore = "no address lists what an item's outputs give it in"]
 fn what_it_can_be_given_in_is_listed() {
     let lab = lab("loom-outputs");
     let listed = lab.get(&format!("{}/outputs", item(&lab)));
@@ -172,7 +172,6 @@ fn what_it_can_be_given_in_is_listed() {
 }
 
 #[test]
-#[ignore = "an item has no address that takes its format in the query"]
 fn each_format_is_served_by_query() {
     let lab = lab("loom-query");
     let item = item(&lab);
@@ -188,10 +187,16 @@ fn each_format_is_served_by_query() {
         assert_eq!(answer.header("content-type"), Some(format));
         assert_eq!(answer.text(), body);
     }
+    let row = lab.get(&format!(
+        "{item}/content?format={}&unit=1",
+        support::escape(ROW)
+    ));
+    assert_eq!(row.status, 200, "{}", row.text());
+    assert_eq!(row.header("content-type"), Some(ROW));
+    assert_eq!(row.text(), ".##...##\n");
 }
 
 #[test]
-#[ignore = "an item has no address that chooses its format by the Accept header"]
 fn each_format_is_served_by_accept() {
     let lab = lab("loom-accept");
     let item = item(&lab);
@@ -206,7 +211,6 @@ fn each_format_is_served_by_accept() {
 }
 
 #[test]
-#[ignore = "a converter a library brings is listed and never run: an ask offers none of what it makes"]
 fn an_ask_is_offered_what_its_converter_makes() {
     let lab = lab("loom-chart");
     let asked = ask(&lab, &[CHART]);
@@ -215,39 +219,67 @@ fn an_ask_is_offered_what_its_converter_makes() {
 }
 
 #[test]
-#[ignore = "the core takes every fixed unit for a picture and offers pages as JPEG the library never writes"]
 fn an_ask_offers_only_what_its_library_gives() {
     let lab = lab("loom-pictures");
     let asked = ask(&lab, &["image/png"]);
     for offered in asked["choices"].as_array().expect("choices") {
         let format = offered["format"].as_str().unwrap_or_default();
         assert!(
-            [FORMAT, ROW, CHART].contains(&format),
+            [FORMAT, ROW, CHART, INDEX].contains(&format),
             "{format} in {asked}"
         );
     }
 }
 
 #[test]
-#[ignore = "no address hands out the pieces a library's output makes"]
 fn pieces_are_made_on_demand() {
     let lab = lab("loom-pieces");
     let listed = lab.get(&format!("{}/outputs", item(&lab)));
     assert_eq!(listed.status, 200, "{}", listed.text());
-    assert!(listed.text().contains("pieces"), "{}", listed.text());
+    let choices = listed.json();
+    let offer = choices["offers"]
+        .as_array()
+        .expect("offers")
+        .iter()
+        .find(|entry| entry["given"] == "pieces")
+        .expect("pieces");
+    let redirect = lab.get(offer["path"].as_str().expect("an address"));
+    assert_eq!(redirect.status, 303, "{}", redirect.text());
+    let entry = redirect.header("location").expect("an entry");
+    let head = lab.head(entry);
+    assert_eq!(head.status, 200);
+    assert_eq!(head.header("content-type"), Some(INDEX));
+    assert!(head.body.is_empty());
+    let index = lab.get_as(entry, None, &[]);
+    assert_eq!(index.status, 200, "{}", index.text());
+    assert_eq!(index.header("content-type"), Some(INDEX));
+    let (root, _) = entry.rsplit_once('/').expect("an outlet address");
+    let first = index.text().lines().next().unwrap_or_default().to_string();
+    let path = format!("{root}/{first}");
+    let head = lab.head(&path);
+    assert_eq!(head.status, 200);
+    assert_eq!(head.header("content-type"), Some(ROW));
+    assert!(head.body.is_empty());
+    let piece = lab.get_as(&path, None, &[]);
+    assert_eq!(piece.status, 200, "{}", piece.text());
+    assert_eq!(piece.header("content-type"), Some(ROW));
+    assert_eq!(piece.text(), "##..#..#\n.##...##\n");
 }
 
 #[test]
-#[ignore = "no address takes the options of what an item is given in"]
 fn an_output_takes_its_options() {
     let lab = lab("loom-options");
-    let answer = lab.get(&format!(
+    let path = format!(
         "{}/content?format={}&lifted=x",
         item(&lab),
         support::escape(CHART)
-    ));
+    );
+    let answer = lab.get(&path);
     assert_eq!(answer.status, 200, "{}", answer.text());
     assert_eq!(answer.text(), DRAWDOWN.replace('#', "x"));
+    let numeric_glyph = lab.get(&path.replace("lifted=x", "lifted=0"));
+    assert_eq!(numeric_glyph.status, 200, "{}", numeric_glyph.text());
+    assert_eq!(numeric_glyph.text(), DRAWDOWN.replace('#', "0"));
 }
 
 #[test]
@@ -263,4 +295,189 @@ fn its_page_shows_the_types_own_sections() {
             .any(|s| s.to_string().contains("24 ends/cm")),
         "{page}"
     );
+}
+
+#[test]
+fn the_format_query_wins_and_accept_weights_and_exclusions_apply() {
+    let lab = lab("loom-weighted");
+    let root = format!("{}/content", item(&lab));
+    let weighted = format!("{CHART};q=0.2, {FORMAT};q=0.9");
+    let answer = lab.get_as(&root, Some(&lab.admin), &[("Accept", &weighted)]);
+    assert_eq!(
+        answer.header("content-type"),
+        Some(FORMAT),
+        "{}",
+        answer.text()
+    );
+    let forced = format!("{root}?format={}", support::escape(CHART));
+    let answer = lab.get_as(&forced, Some(&lab.admin), &[("Accept", &weighted)]);
+    assert_eq!(
+        answer.header("content-type"),
+        Some(CHART),
+        "{}",
+        answer.text()
+    );
+    assert_eq!(answer.header("vary"), Some("Accept"));
+    let excluded = format!("{FORMAT};q=0, */*;q=1");
+    let answer = lab.get_as(&root, Some(&lab.admin), &[("Accept", &excluded)]);
+    assert_eq!(
+        answer.header("content-type"),
+        Some(CHART),
+        "{}",
+        answer.text()
+    );
+    let missing = lab.get_as(
+        &root,
+        Some(&lab.admin),
+        &[("Accept", "application/x-unavailable")],
+    );
+    assert_eq!(missing.status, 406);
+    assert_eq!(missing.json()["original"]["format"], FORMAT);
+    for field in [
+        "limit.no_such_limit",
+        "track.no_such_track",
+        "no_such_option",
+    ] {
+        let refused = lab.get(&format!("{forced}&{field}=1"));
+        assert_eq!(refused.status, 400, "{}", refused.text());
+        assert!(refused.text().contains("no_such_"), "{}", refused.text());
+    }
+}
+
+#[test]
+fn head_and_conditional_reads_report_the_original_without_its_body() {
+    let lab = lab("loom-head");
+    let root = format!("{}/content", item(&lab));
+    let head = lab.head(&root);
+    assert_eq!(head.status, 200);
+    assert!(head.body.is_empty());
+    assert_eq!(
+        head.header("content-length"),
+        Some(DRAFT.len().to_string().as_str())
+    );
+    let tag = head.header("etag").expect("an ETag");
+    let unchanged = lab.get_as(&root, Some(&lab.admin), &[("If-None-Match", tag)]);
+    assert_eq!(unchanged.status, 304);
+    let range = lab.get_as(&root, Some(&lab.admin), &[("Range", "bytes=0-3")]);
+    assert_eq!(range.status, 206);
+    assert_eq!(range.body, b"LOOM");
+}
+
+fn outlet_entry(lab: &Lab, key: &str) -> String {
+    let path = format!("{}/content?format={}", item(lab), support::escape(INDEX));
+    let entry = lab.get_as(&path, Some(key), &[]);
+    assert_eq!(entry.status, 303, "{}", entry.text());
+    entry.header("location").expect("an entry").to_string()
+}
+
+#[test]
+fn the_ticket_checks_its_item_and_each_request_checks_its_rights() {
+    let lab = lab("loom-piece-rights");
+    let entry = outlet_entry(&lab, &lab.admin);
+    let other = entry.replace(
+        &item(&lab),
+        &format!("/api/v1/items/{}", support::item_ref("different")),
+    );
+    assert_eq!(lab.get_as(&other, None, &[]).status, 401);
+    lab.node
+        .access
+        .grant("group:watchers", &["read", "play.stream"])
+        .expect("rights");
+    lab.node
+        .access
+        .add_password("ana", "a long secret phrase", &["watchers"])
+        .expect("an account");
+    let signed = lab.request(
+        "POST",
+        "/api/v1/sign-in",
+        None,
+        &[],
+        &json!({
+            "name": "ana", "password": "a long secret phrase"
+        }),
+    );
+    assert_eq!(signed.status, 200, "{}", signed.text());
+    let token = signed.json()["token"]
+        .as_str()
+        .expect("the session's token")
+        .to_string();
+    let entry = outlet_entry(&lab, &token);
+    let (root, _) = entry.rsplit_once('/').expect("entry");
+    assert_eq!(
+        lab.get_as(&format!("{root}/picks/0"), None, &[]).status,
+        200
+    );
+    assert_eq!(lab.delete_as("/api/v1/sign-in", Some(&token)).status, 204);
+    assert_eq!(
+        lab.get_as(&format!("{root}/picks/1"), None, &[]).status,
+        401
+    );
+    let key = lab
+        .node
+        .access
+        .add_key("reader", &["watchers"])
+        .expect("a key");
+    let entry = outlet_entry(&lab, &key);
+    let (root, _) = entry.rsplit_once('/').expect("entry");
+    assert_eq!(
+        lab.get_as(&format!("{root}/picks/0"), None, &[]).status,
+        200
+    );
+    lab.remove_grant("group:watchers");
+    assert_eq!(
+        lab.get_as(&format!("{root}/picks/1"), None, &[]).status,
+        401
+    );
+}
+
+#[test]
+fn unsafe_address_parts_are_refused_before_the_outlet_sees_them() {
+    use core::time::Duration;
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpStream;
+    let lab = lab("loom-piece-address");
+    let entry = outlet_entry(&lab, &lab.admin);
+    let valid = entry.split('/').collect::<Vec<_>>();
+    let status = |path: &str| {
+        let mut socket = TcpStream::connect(lab.server.addr()).expect("loopback server");
+        socket
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("a timeout");
+        write!(
+            socket,
+            "GET {path} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {}\r\nConnection: close\r\n\r\n",
+            lab.admin
+        )
+        .expect("request");
+        let mut line = String::new();
+        BufReader::new(socket)
+            .read_line(&mut line)
+            .expect("a status");
+        line.split_whitespace()
+            .nth(1)
+            .unwrap_or_default()
+            .to_string()
+    };
+    assert_eq!(status(&entry), "200");
+    let long = "a".repeat(5000);
+    for at in [4, 6, 7, 8, 9] {
+        for unsafe_part in ["..", "%2e", "%2f", "%5c", long.as_str()] {
+            let mut changed = valid.clone();
+            changed[at] = unsafe_part;
+            let path = changed.join("/");
+            assert_eq!(
+                status(&path),
+                "400",
+                "part {at}, {} bytes",
+                unsafe_part.len()
+            );
+        }
+    }
+    // The item's reference in the other two addresses.
+    for unsafe_part in ["..", "%2e", "%2f", "%5c", long.as_str()] {
+        let content = status(&format!("/api/v1/items/{unsafe_part}/content"));
+        assert_eq!(content, "400", "content, {} bytes", unsafe_part.len());
+        let outputs = status(&format!("/api/v1/items/{unsafe_part}/outputs"));
+        assert_eq!(outputs, "404", "outputs, {} bytes", unsafe_part.len());
+    }
 }

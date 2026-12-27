@@ -16,7 +16,9 @@
 #![forbid(unsafe_code)]
 
 use areyto_api::cibucan::Signal;
-use areyto_api::cibucan::outlet::{Item, Listing, Piece, Pieces, Rendition};
+use areyto_api::cibucan::outlet::{
+    Answer, Asked, Item, Listing, Outlet, OutletInfo, Piece, Pieces, Rendition,
+};
 use areyto_api::facets::{FacetDef, id};
 use areyto_api::guatiao::library::{Object, ProviderError};
 use areyto_api::guatiao::{FromValue, Map, Provider, Schema, ToValue, Value};
@@ -45,6 +47,8 @@ pub const FORMAT: &str = "text/x-loom-draft";
 pub const ROW: &str = "text/x-loom-row";
 /// The format of a draft's whole drawdown, one row a line.
 pub const CHART: &str = "text/x-loom-chart";
+/// The index of the draft's groups of picks.
+pub const INDEX: &str = "text/x-loom-index";
 
 /// The facets drafts fill: its measures.
 pub mod facet {
@@ -657,5 +661,58 @@ impl Making for Weaving {
     fn cancel(&mut self) -> Result<(), ProviderError> {
         self.draft.treadling.clear();
         Ok(())
+    }
+}
+
+/// Names the index and groups of picks for a draft.
+#[derive(Debug, Default, Provider)]
+#[provider(Outlet, crate = ::areyto_api::guatiao, id = "areyto_testing_loom_outlet", name = "Weaving index")]
+pub struct WeavingIndex;
+
+impl Outlet for WeavingIndex {
+    fn describe(&self) -> Result<OutletInfo, ProviderError> {
+        Ok(OutletInfo {
+            id: "loom-index".to_string(),
+            title: "Weaving index".to_string(),
+            format: INDEX.to_string(),
+            entry: "index".to_string(),
+            takes: vec![ROW.to_string()],
+            whole: true,
+            ..OutletInfo::default()
+        })
+    }
+
+    fn answer(
+        &self,
+        mut listing: Object<dyn Listing>,
+        asked: Asked,
+    ) -> Result<Answer, ProviderError> {
+        let pieces = listing.pieces(key::PICKS)?;
+        if asked.name == "index" {
+            let body = pieces
+                .pieces
+                .iter()
+                .map(|piece| format!("picks/{}\n", piece.number))
+                .collect();
+            return Ok(Answer::Text {
+                format: INDEX.to_string(),
+                body,
+                keep_ms: 0,
+            });
+        }
+        let piece = asked
+            .name
+            .strip_prefix("picks/")
+            .and_then(|n| n.parse::<u64>().ok());
+        Ok(match piece {
+            Some(piece) if pieces.pieces.iter().any(|listed| listed.number == piece) => {
+                Answer::Piece {
+                    rendition: key::PICKS.to_string(),
+                    piece,
+                    part: None,
+                }
+            }
+            _ => Answer::Missing,
+        })
     }
 }

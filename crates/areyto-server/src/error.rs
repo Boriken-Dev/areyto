@@ -38,6 +38,8 @@ pub enum ApiError {
     UnsupportedMediaType(String),
     /// 502: a provider failed.
     Provider(String),
+    /// 503: every making place is occupied. The argument is the number of seconds before retrying.
+    Busy(u64),
     /// 503: what the answer depends on could not be found out (the accounts could not be read); try again later.
     Unavailable(String),
     /// 500: the node failed.
@@ -53,6 +55,7 @@ impl core::fmt::Display for ApiError {
             | Self::Unavailable(m)
             | Self::Internal(m) => f.write_str(m),
             Self::Unauthorized => f.write_str("a key or a ticket is needed"),
+            Self::Busy(_) => f.write_str("the node has no place for another making"),
             Self::NoCertificate => f.write_str("no client certificate came with the request"),
             Self::Unpinned => {
                 f.write_str("the client certificate is not one an account has pinned")
@@ -98,7 +101,7 @@ impl ApiError {
             Self::Conflict(_) => StatusCode::CONFLICT,
             Self::UnsupportedMediaType(_) => StatusCode::UNSUPPORTED_MEDIA_TYPE,
             Self::Provider(_) => StatusCode::BAD_GATEWAY,
-            Self::Unavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
+            Self::Unavailable(_) | Self::Busy(_) => StatusCode::SERVICE_UNAVAILABLE,
             Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
@@ -122,6 +125,7 @@ impl ApiError {
             Self::Conflict(_) => "conflict",
             Self::UnsupportedMediaType(_) => "unsupported_media_type",
             Self::Provider(_) => "provider_failed",
+            Self::Busy(_) => "busy",
             Self::Unavailable(_) => "unavailable",
             Self::Internal(_) => "internal",
         }
@@ -214,6 +218,12 @@ impl IntoResponse for ApiError {
             response.headers_mut().insert(
                 axum::http::header::WWW_AUTHENTICATE,
                 axum::http::HeaderValue::from_static("Bearer"),
+            );
+        }
+        if let Self::Busy(seconds) = self {
+            response.headers_mut().insert(
+                axum::http::header::RETRY_AFTER,
+                axum::http::HeaderValue::from(seconds),
             );
         }
         response

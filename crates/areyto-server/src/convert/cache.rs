@@ -74,6 +74,7 @@ impl Index {
 pub struct Cache {
     folder: PathBuf,
     most: u64,
+    extension: &'static str,
     index: Mutex<Index>,
 }
 
@@ -85,6 +86,14 @@ impl Cache {
     ///
     /// When the folder is there and cannot be read.
     pub fn open(folder: &Path, most: u64) -> io::Result<Cache> {
+        Self::with_extension(folder, most.max(LEAST), WHOLE)
+    }
+
+    pub(crate) fn with_extension(
+        folder: &Path,
+        most: u64,
+        extension: &'static str,
+    ) -> io::Result<Self> {
         let mut found = Vec::new();
         let there = match std::fs::read_dir(folder) {
             Err(why) if why.kind() == io::ErrorKind::NotFound => None,
@@ -95,11 +104,17 @@ impl Cache {
             let ends = |with: &str| path.extension().is_some_and(|e| e == with);
             if ends(PART) {
                 let _ = std::fs::remove_file(&path);
-            } else if ends(WHOLE)
+            } else if ends(extension)
+                && entry.file_type().is_ok_and(|ty| ty.is_file())
                 && let Ok(meta) = entry.metadata()
                 && let Ok(name) = entry.file_name().into_string()
             {
-                found.push((meta.modified().ok(), name, meta.len()));
+                let size = if extension == WHOLE {
+                    meta.len()
+                } else {
+                    meta.len().max(4096)
+                };
+                found.push((meta.modified().ok(), name, size));
             }
         }
         found.sort();
@@ -109,7 +124,8 @@ impl Cache {
         }
         let cache = Cache {
             folder: folder.to_path_buf(),
-            most: most.max(LEAST),
+            most,
+            extension,
             index: Mutex::new(index),
         };
         cache.trim();
@@ -120,8 +136,8 @@ impl Cache {
         self.index.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn name(key: &str, number: usize) -> String {
-        format!("{key}-{number}.{WHOLE}")
+    fn name(&self, key: &str, number: usize) -> String {
+        format!("{key}-{number}.{}", self.extension)
     }
 
     fn trim(&self) {
@@ -133,7 +149,7 @@ impl Cache {
 
     /// Segment `number` of `key`, when it is kept.
     pub fn get(&self, key: &str, number: usize) -> Option<Vec<u8>> {
-        let name = Cache::name(key, number);
+        let name = self.name(key, number);
         {
             let mut index = self.index();
             if !index.files.contains_key(&name) {
@@ -141,8 +157,17 @@ impl Cache {
             }
             index.used(&name);
         }
-        match std::fs::read(self.folder.join(&name)) {
-            Ok(bytes) => Some(bytes),
+        let path = self.folder.join(&name);
+        match std::fs::read(&path) {
+            Ok(bytes) => {
+                // What a later process finds, it takes the longest unused of by this.
+                if self.extension != WHOLE
+                    && let Ok(file) = std::fs::OpenOptions::new().write(true).open(&path)
+                {
+                    let _ = file.set_modified(std::time::SystemTime::now());
+                }
+                Some(bytes)
+            }
             Err(_) => {
                 self.index().forget(&name);
                 None
@@ -152,7 +177,7 @@ impl Cache {
 
     /// Whether segment `number` of `key` is kept.
     pub fn has(&self, key: &str, number: usize) -> bool {
-        self.index().files.contains_key(&Cache::name(key, number))
+        self.index().files.contains_key(&self.name(key, number))
     }
 
     /// Keeps segment `number` of `key`, whole or not at all, and removes what is over the bound.
@@ -161,7 +186,7 @@ impl Cache {
     ///
     /// When it cannot be written.
     pub fn put(&self, key: &str, number: usize, bytes: &[u8]) -> io::Result<()> {
-        let name = Cache::name(key, number);
+        let name = self.name(key, number);
         // Two conversions may make the same segment at a time: each writes its own.
         let part = {
             let mut index = self.index();
@@ -175,7 +200,14 @@ impl Cache {
             let _ = std::fs::remove_file(&part);
             return Err(why);
         }
-        self.index().add(name, bytes.len() as u64);
+        let size = bytes.len() as u64;
+        // A small entry of the others still takes a block of the disk.
+        let size = if self.extension == WHOLE {
+            size
+        } else {
+            size.max(4096)
+        };
+        self.index().add(name, size);
         self.trim();
         Ok(())
     }

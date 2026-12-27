@@ -2,6 +2,8 @@
 //! choices, best first, each with a ticketed address ([`areyto_core::playback`] chooses); and what this node can
 //! convert, from the converters it has.
 
+use areyto_api::guatiao::{FromValue, Map, Schema, ToValue, Value};
+use areyto_api::kinds::output::{OutputAsk, OutputInfo};
 use areyto_api::playback::{Conversion, Conversions, Limits, Playback, PlaybackAsk};
 use areyto_core::playback::{self, Serve, Ways};
 
@@ -44,14 +46,17 @@ async fn playback(
     State(node): State<Shared>,
     person: Person,
     Path(id): Path<String>,
-    body: Result<Option<Model<PlaybackAsk>>, ApiError>,
+    body: Result<Option<Model<OutputAsk>>, ApiError>,
 ) -> Answer {
     person.needs(rights::STREAM)?;
     let id = item_id(&id)?;
-    let ask = body?.map(|Model(ask)| ask).unwrap_or_default();
+    let requested = body?.map(|Model(ask)| ask).unwrap_or_default();
     blocking(move || {
         let item = known(&node, &id)?;
         let built = node.built();
+        let ask = legacy_ask(&requested, &built)?;
+        let (extra, has_units) =
+            super::outputs::playback_choices(&node, &built, &item, &requested, &person)?;
         let unit_formats = built
             .providers()
             .content_type(&item.content_type)
@@ -67,7 +72,12 @@ async fn playback(
                 };
                 conversions.ways(subject, chosen, &ask)
             });
-        let plan = playback::plan(&item, &ask, &unit_formats, &ways)?;
+        let plan = playback::plan(
+            &item,
+            &ask,
+            if has_units { &[] } else { &unit_formats },
+            &ways,
+        )?;
         let (ticket, _) = node.issue_ticket(
             &id,
             &person.who.person,
@@ -75,7 +85,7 @@ async fn playback(
             super::running(&item),
         )?;
         let base = node.public_base().to_string();
-        let choices = plan
+        let mut choices: Vec<_> = plan
             .choices
             .into_iter()
             .map(|planned| {
@@ -86,13 +96,70 @@ async fn playback(
                 choice
             })
             .collect();
+        // Why today's choices fall short is not so when an output gives one that does not.
+        let why = plan
+            .why
+            .filter(|_| !extra.iter().any(|choice| choice.takes));
+        choices.extend(extra);
         Ok(answer(Playback {
             item: plan.item,
             choices,
-            why: plan.why,
+            why,
         }))
     })
     .await
+}
+
+fn legacy_ask(asked: &OutputAsk, built: &crate::node::Built) -> Result<PlaybackAsk, ApiError> {
+    let limits = Limits::schema().map_err(|e| ApiError::Internal(e.to_string()))?;
+    let tracks = areyto_api::playback::TrackChoice::schema()
+        .map_err(|e| ApiError::Internal(e.to_string()))?;
+    let limits = super::outputs::properties(Some(&limits));
+    let tracks = super::outputs::properties(Some(&tracks));
+    let legacy = OutputInfo {
+        limits: limits.keys().map(str::to_string).collect(),
+        tracks: tracks.keys().map(str::to_string).collect(),
+        ..OutputInfo::default()
+    };
+    let known: Vec<_> = core::iter::once(legacy)
+        .chain(built.assembled.outputs.iter().map(|(info, _)| info.clone()))
+        .collect();
+    asked
+        .check(&known)
+        .map_err(|e| ApiError::BadRequest(e.to_string()))?;
+    for option in asked.options.keys() {
+        if !known.iter().any(|info| {
+            super::outputs::properties(info.options.as_ref())
+                .get(option)
+                .is_some()
+        }) {
+            return Err(ApiError::BadRequest(format!("unknown option {option}")));
+        }
+    }
+    let retain = |values: &mut Map, keys: &Map| {
+        let unknown: Vec<_> = values
+            .keys()
+            .filter(|key| keys.get(key).is_none())
+            .map(str::to_string)
+            .collect();
+        for key in unknown {
+            values.remove(&key);
+        }
+    };
+    let mut asked = asked.clone();
+    retain(&mut asked.limits, &limits);
+    retain(&mut asked.tracks, &tracks);
+    for take in &mut asked.takes {
+        retain(&mut take.limits, &limits);
+    }
+    let mut raw = Map::try_from(
+        asked
+            .to_value()
+            .map_err(|e| ApiError::BadRequest(e.to_string()))?,
+    )
+    .map_err(|e| ApiError::BadRequest(e.to_string()))?;
+    raw.remove("options");
+    PlaybackAsk::from_value(&Value::from(raw)).map_err(|e| ApiError::BadRequest(e.to_string()))
 }
 
 /// `GET /api/v1/conversions`: every edge of every converter this node has. Needs `play`.

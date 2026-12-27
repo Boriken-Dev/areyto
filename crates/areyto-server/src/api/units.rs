@@ -97,7 +97,7 @@ fn validator(item: &Item, what: &str) -> String {
 }
 
 /// Whether the request already holds `etag`.
-fn fresh(headers: &HeaderMap, etag: &str) -> bool {
+pub(super) fn fresh(headers: &HeaderMap, etag: &str) -> bool {
     headers
         .get_all(header::IF_NONE_MATCH)
         .iter()

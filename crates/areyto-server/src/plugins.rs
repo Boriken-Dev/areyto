@@ -14,11 +14,13 @@ use areyto_api::guatiao::library::{
     scan_path_with,
 };
 use areyto_api::guatiao::{FromValue, Map, Schema, ToValue, Value};
+use areyto_api::kinds::output::{Output, OutputInfo};
 use areyto_api::{
     ContentType, Converter, Enricher, Geocoder, Metadata, PlayTarget, Source, Tiles, Vocabulary,
 };
 use areyto_core::registry::Providers;
 use cibucan::Step;
+use cibucan::outlet::{Outlet, OutletInfo};
 
 extern crate alloc;
 
@@ -103,6 +105,10 @@ pub struct Assembled {
     pub vocabularies: Vec<(String, Arc<dyn Vocabulary>)>,
     /// Converter engines, not yet asked what they can do: that may take them seconds.
     pub engines: Vec<BuiltEngine>,
+    /// Outputs in provider order, with the descriptions they gave when built.
+    pub outputs: Vec<(OutputInfo, Arc<dyn Output>)>,
+    /// Outlets in provider order, with the descriptions they gave when built.
+    pub outlets: Vec<(OutletInfo, Arc<dyn Outlet>)>,
     /// One line per provider left out, `<id>: <why>`, and the core's notices.
     pub notices: Vec<String>,
     /// The providers left out because their settings turn them off ([`PluginError::Off`]), by id: no notice.
@@ -138,6 +144,22 @@ impl core::fmt::Debug for Assembled {
             .field("tiles", &ids(&self.tiles))
             .field("vocabularies", &ids(&self.vocabularies))
             .field("engines", &self.engines)
+            .field(
+                "outputs",
+                &self
+                    .outputs
+                    .iter()
+                    .map(|(info, _)| &info.id)
+                    .collect::<Vec<_>>(),
+            )
+            .field(
+                "outlets",
+                &self
+                    .outlets
+                    .iter()
+                    .map(|(info, _)| &info.id)
+                    .collect::<Vec<_>>(),
+            )
             .field("notices", &self.notices)
             .field("off", &self.off)
             .finish()
@@ -344,6 +366,38 @@ impl PluginHost {
                             out.providers
                                 .add_converter(p)
                                 .map_err(|e| Why::Failed(e.to_string()))
+                        }),
+                    "areyto_output" => self
+                        .build::<dyn Output>(id, config)
+                        .map_err(Why::from)
+                        .and_then(|output| {
+                            let info = output.describe().map_err(|e| Why::Failed(e.to_string()))?;
+                            if !areyto_api::kinds::output::is_key(&info.id)
+                                || out.outputs.iter().any(|(other, _)| other.id == info.id)
+                            {
+                                return Err(Why::Failed(format!(
+                                    "invalid or repeated output id {}",
+                                    info.id
+                                )));
+                            }
+                            out.outputs.push((info, output));
+                            Ok(())
+                        }),
+                    "cibucan_outlet" => self
+                        .build::<dyn Outlet>(id, config)
+                        .map_err(Why::from)
+                        .and_then(|outlet| {
+                            let info = outlet.describe().map_err(|e| Why::Failed(e.to_string()))?;
+                            if !areyto_api::kinds::output::is_key(&info.id)
+                                || out.outlets.iter().any(|(other, _)| other.id == info.id)
+                            {
+                                return Err(Why::Failed(format!(
+                                    "invalid or repeated outlet id {}",
+                                    info.id
+                                )));
+                            }
+                            out.outlets.push((info, outlet));
+                            Ok(())
                         }),
                     "cibucan_converter" => self
                         .build::<dyn Step>(id, config)

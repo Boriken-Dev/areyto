@@ -39,13 +39,14 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use guatiao_serde::{Presentation, Walked};
 
-use crate::access::{Who, rights};
+use crate::access::{Access, Who, rights};
 use crate::caller::{Caller, Peer};
 use crate::error::ApiError;
 use crate::forms::Group;
 use crate::negotiate::{Format, Model, answer, answer_with};
 use crate::node::{Audience, Happening, Kept, Node, SourceSetting, family};
 use crate::plugins::{PluginProvider, ScanSummary};
+use crate::tickets::Ticket;
 use crate::tls::{Tls, TlsListener};
 
 extern crate alloc;
@@ -58,6 +59,7 @@ mod hls;
 mod matches;
 mod media;
 mod nodes;
+mod outputs;
 mod page;
 mod parts;
 mod personal;
@@ -82,6 +84,18 @@ pub const PAGE: usize = 100;
 pub const CHUNK: usize = 64 * 1024;
 /// How often the event stream pings a quiet client.
 pub const PING: Duration = Duration::from_secs(30);
+
+/// Whether the account `ticket` was issued to is still there and may still stream. A directory's account is judged by
+/// its sign-in, which the ticket's check looked at.
+fn may_still(access: &Access, ticket: &Ticket) -> Result<bool, ApiError> {
+    if Access::of_directory(&ticket.person) {
+        return Ok(true);
+    }
+    let who = access
+        .by_person(&ticket.person)
+        .map_err(|why| sign_in::unasked(&why))?;
+    Ok(who.is_some_and(|who| access.allows(&who, rights::STREAM)))
+}
 
 /// The API's routes over `node`. The routes answering models refuse an `Accept` they cannot meet before they run;
 /// the byte routes (a stream, a tile, an item's picture, the event stream) answer bytes whatever it says.
@@ -139,10 +153,12 @@ pub fn router_with_site(node: Shared, site: Option<std::path::PathBuf>) -> Route
         .merge(account::routes())
         .merge(certificates::routes())
         .merge(playback::routes())
+        .merge(outputs::model_routes())
         .route_layer(axum::middleware::from_fn(crate::negotiate::acceptable))
         .route("/api/v1/items/{id}/stream", get(stream))
         .merge(units::routes())
         .merge(hls::routes())
+        .merge(outputs::byte_routes())
         .route("/api/v1/tiles/{set}/{z}/{x}/{y}", get(tile))
         .route("/api/v1/items/{id}/artwork/{role}", get(artwork::artwork))
         .route("/api/v1/events", get(events))
@@ -1403,6 +1419,7 @@ async fn stream(
     param: Result<Params<TicketParam>, QueryRejection>,
     asked: Result<Asked, ApiError>,
     headers: HeaderMap,
+    method: axum::http::Method,
 ) -> Answer {
     let Params(param) = param?;
     let id = item_id(&id)?;
@@ -1420,10 +1437,26 @@ async fn stream(
         }
     })
     .await?;
-    let (item, mut source, size) = opened;
+    let (item, source, size) = opened;
+    stream_answer(
+        source,
+        size,
+        item.format.as_deref(),
+        &headers,
+        method == axum::http::Method::HEAD,
+    )
+}
+
+fn stream_answer(
+    mut source: areyto_api::guatiao::library::Object<dyn ByteStream>,
+    size: i64,
+    format: Option<&str>,
+    asked: &HeaderMap,
+    head: bool,
+) -> Answer {
     let size = u64::try_from(size).ok();
     let wanted = match size {
-        Some(size) => range(&headers, size),
+        Some(size) => range(asked, size),
         None => Ok(None),
     };
     let Ok(wanted) = wanted else {
@@ -1439,17 +1472,43 @@ async fn stream(
         (Some((start, end)), _) => (start, Some(end - start + 1)),
         (None, size) => (0, size),
     };
-    let (sender, receiver) = tokio::sync::mpsc::channel::<Result<Vec<u8>, std::io::Error>>(4);
-    tokio::task::spawn_blocking(move || {
-        let failed = |e: String| std::io::Error::other(e);
-        if start > 0 && ByteStream::seek(&mut *source, start).is_err() {
-            // A stream that cannot seek is read up to the start.
-            let mut skip = start;
+    let body = if head {
+        Body::empty()
+    } else {
+        let (sender, receiver) = tokio::sync::mpsc::channel::<Result<Vec<u8>, std::io::Error>>(4);
+        tokio::task::spawn_blocking(move || {
+            let failed = |e: String| std::io::Error::other(e);
+            if start > 0 && ByteStream::seek(&mut *source, start).is_err() {
+                // A stream that cannot seek is read up to the start.
+                let mut skip = start;
+                let mut buf = vec![0_u8; CHUNK];
+                while skip > 0 {
+                    let want = usize::try_from(skip).unwrap_or(CHUNK).min(CHUNK);
+                    match ByteStream::read(&mut *source, &mut buf[..want]) {
+                        Ok(n) if n > 0 => skip -= n.unsigned_abs(),
+                        Ok(_) => return,
+                        Err(e) => {
+                            let _ = sender.blocking_send(Err(failed(e.to_string())));
+                            return;
+                        }
+                    }
+                }
+            }
+            let mut left = length;
             let mut buf = vec![0_u8; CHUNK];
-            while skip > 0 {
-                let want = usize::try_from(skip).unwrap_or(CHUNK).min(CHUNK);
+            loop {
+                let want = left.map_or(CHUNK, |l| usize::try_from(l).unwrap_or(CHUNK).min(CHUNK));
+                if want == 0 {
+                    return;
+                }
                 match ByteStream::read(&mut *source, &mut buf[..want]) {
-                    Ok(n) if n > 0 => skip -= n.unsigned_abs(),
+                    Ok(n) if n > 0 => {
+                        let n = usize::try_from(n).unwrap_or(0);
+                        left = left.map(|l| l - n as u64);
+                        if sender.blocking_send(Ok(buf[..n].to_vec())).is_err() {
+                            return;
+                        }
+                    }
                     Ok(_) => return,
                     Err(e) => {
                         let _ = sender.blocking_send(Err(failed(e.to_string())));
@@ -1457,31 +1516,9 @@ async fn stream(
                     }
                 }
             }
-        }
-        let mut left = length;
-        let mut buf = vec![0_u8; CHUNK];
-        loop {
-            let want = left.map_or(CHUNK, |l| usize::try_from(l).unwrap_or(CHUNK).min(CHUNK));
-            if want == 0 {
-                return;
-            }
-            match ByteStream::read(&mut *source, &mut buf[..want]) {
-                Ok(n) if n > 0 => {
-                    let n = usize::try_from(n).unwrap_or(0);
-                    left = left.map(|l| l - n as u64);
-                    if sender.blocking_send(Ok(buf[..n].to_vec())).is_err() {
-                        return;
-                    }
-                }
-                Ok(_) => return,
-                Err(e) => {
-                    let _ = sender.blocking_send(Err(failed(e.to_string())));
-                    return;
-                }
-            }
-        }
-    });
-    let body = Body::from_stream(tokio_stream::wrappers::ReceiverStream::new(receiver));
+        });
+        Body::from_stream(tokio_stream::wrappers::ReceiverStream::new(receiver))
+    };
     let mut response = Response::new(body);
     let headers = response.headers_mut();
     if size.is_some() {
@@ -1491,10 +1528,8 @@ async fn stream(
         header::CACHE_CONTROL,
         HeaderValue::from_static("private, no-store"),
     );
-    let format = item
-        .format
-        .unwrap_or_else(|| "application/octet-stream".to_string());
-    if let Ok(v) = HeaderValue::from_str(&format) {
+    let format = format.unwrap_or("application/octet-stream");
+    if let Ok(v) = HeaderValue::from_str(format) {
         headers.insert(header::CONTENT_TYPE, v);
     }
     if let Some(length) = length

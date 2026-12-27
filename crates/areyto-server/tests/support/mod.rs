@@ -116,6 +116,33 @@ fn is_library(name: &str) -> bool {
         && (name.ends_with(".so") || name.ends_with(".dll") || name.ends_with(".dylib"))
 }
 
+/// Copies one library from another repository, built as a dev dependency, into `folder`.
+fn copy_library(folder: &Path, stem: &str) {
+    let exe = std::env::current_exe().expect("the test binary");
+    let wanted = [".dll", ".so", ".dylib"];
+    let matches = |path: &PathBuf| {
+        path.file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|name| name.contains(stem) && wanted.iter().any(|ext| name.ends_with(ext)))
+    };
+    let file = walk(exe.parent().expect("the test binaries"), 0)
+        .into_iter()
+        .find(matches)
+        .or_else(|| {
+            let package = stem.replace('_', "-");
+            let build = profile_dir().join("build");
+            std::fs::read_dir(build)
+                .ok()?
+                .flatten()
+                .filter(|entry| entry.file_name().to_string_lossy().starts_with(&package))
+                .flat_map(|entry| walk(&entry.path(), 3))
+                .filter(matches)
+                .max_by_key(|path| path.metadata().and_then(|m| m.modified()).ok())
+        })
+        .unwrap_or_else(|| panic!("Cargo did not build {stem}"));
+    std::fs::copy(&file, folder.join(file.file_name().expect("a name"))).expect("a copied library");
+}
+
 /// The profile folder (`target/debug`) holding this test binary.
 fn profile_dir() -> PathBuf {
     let exe = std::env::current_exe().expect("the test binary");
@@ -418,6 +445,20 @@ impl Lab {
         lab
     }
 
+    /// As [`Lab::linking`], its plugin folder also holding the library `stem` of another repository.
+    pub fn with_library(name: &str, stem: &str, link: fn(&mut PluginHost)) -> Lab {
+        let folder = plugins(&format!("{name}-plugins"));
+        copy_library(&folder.0, stem);
+        Lab::loaded(
+            folder,
+            Folder::new(&format!("{name}-media")),
+            Folder::new(&format!("{name}-state")),
+            DbStore::in_memory(Settings::default()).expect("a catalog"),
+            Access::in_memory(),
+            link,
+        )
+    }
+
     /// A node with no library yet over the people and rights `access`.
     pub fn over(name: &str, access: Access) -> Lab {
         Lab::built(name, access, |_| {})
@@ -432,21 +473,42 @@ impl Lab {
     /// open it again.
     pub fn with_the_made_up(name: &str) -> Lab {
         let catalog = Folder::new(&format!("{name}-catalog"));
-        let store = DbStore::open(
-            Location::file(&catalog.0.join("catalog.db")),
-            Settings::default(),
-        )
-        .expect("a catalog");
+        let open = || {
+            DbStore::open(
+                Location::file(&catalog.0.join("catalog.db")),
+                Settings::default(),
+            )
+            .expect("a catalog")
+        };
         let mut lab = Lab::loaded(
             plugins_and_the_made_up(&format!("{name}-plugins")),
             Folder::new(&format!("{name}-media")),
             Folder::new(&format!("{name}-state")),
-            store,
-            Access::in_memory(),
+            open(),
+            Access::open(open(), None).expect("catalog rights"),
             |_| {},
         );
         lab.catalog = Some(catalog);
         lab
+    }
+
+    pub fn remove_grant(&self, subject: &str) {
+        use areyto_server::access::{Grant, kinds};
+        use coqui_access_kit::table::Table as _;
+        let catalog = self.catalog.as_ref().expect("a catalog in a file");
+        let people = DbStore::open(
+            Location::file(&catalog.0.join("catalog.db")),
+            Settings::default(),
+        )
+        .expect("a catalog")
+        .into_people();
+        assert!(
+            people
+                .tables()
+                .table::<Grant>(kinds::GRANT)
+                .remove(subject)
+                .expect("the grant was removed")
+        );
     }
 
     /// The node stopped and started again over the same catalog and files, the made-up medium's library taken out.
@@ -510,6 +572,8 @@ impl Lab {
         };
         let node = Node::new(store, host, access);
         node.set_artwork_dir(&state.0.join("artwork"));
+        node.set_output_dir(&state.0, &Convert::default())
+            .expect("output storage");
         let node = Arc::new(node);
         let server = Running::start(Arc::clone(&node), "127.0.0.1:0").expect("a server");
         // A redirect is answered as it is, so a test reads where it points.
@@ -624,6 +688,15 @@ impl Lab {
 
     pub fn get(&self, path: &str) -> Answer {
         self.get_as(path, Some(&self.admin), &[])
+    }
+
+    pub fn head(&self, path: &str) -> Answer {
+        Lab::answer(
+            self.agent
+                .head(&self.url(path))
+                .header("Authorization", &format!("Bearer {}", self.admin))
+                .call(),
+        )
     }
 
     /// DELETE `path` with `key` (none when `None`).

@@ -7,6 +7,7 @@
 use std::io::{self, Read, Seek, SeekFrom};
 
 use areyto_api::ByteStream;
+use areyto_api::error;
 use areyto_api::guatiao::library::{Object, ProviderError};
 
 /// The bytes asked for at first, and after a seek.
@@ -55,15 +56,19 @@ impl Reader {
         let size = ByteStream::size(&mut *stream).map_err(|why| failed(&why))?;
         let size = u64::try_from(size)
             .map_err(|_| io::Error::other("its source does not say how large it is"))?;
-        Ok(Reader {
+        Ok(Self::at(open, stream, size, 0))
+    }
+
+    fn at(open: Opener, stream: Object<dyn ByteStream>, size: u64, offset: u64) -> Self {
+        Reader {
             open,
-            stream: Some((stream, 0)),
+            stream: Some((stream, offset)),
             size,
-            at: 0,
+            at: offset,
             held: Vec::new(),
             held_at: 0,
             ahead: LEAST,
-        })
+        }
     }
 
     /// How large the item is.
@@ -130,6 +135,37 @@ impl Reader {
         }
         self.stream = Some((stream, self.at + got as u64));
         Ok(())
+    }
+}
+
+/// Gives a provider the same buffering and reopening as the reader, where the size is known.
+pub(crate) fn buffered(open: Opener, offset: u64) -> Result<Object<dyn ByteStream>, ProviderError> {
+    let mut stream = open(offset)?;
+    let Ok(size) = ByteStream::size(&mut *stream)
+        .and_then(|size| u64::try_from(size).map_err(|_| error::unsupported("size is unknown")))
+    else {
+        return Ok(stream);
+    };
+    Ok(Buffered(Reader::at(open, stream, size, offset)).into_object())
+}
+
+struct Buffered(Reader);
+
+impl ByteStream for Buffered {
+    fn read(&mut self, buffer: &mut [u8]) -> Result<i64, ProviderError> {
+        self.0
+            .read(buffer)
+            .map(|n| n as i64)
+            .map_err(|e| error::internal(&e.to_string()))
+    }
+
+    fn size(&mut self) -> Result<i64, ProviderError> {
+        Ok(self.0.size as i64)
+    }
+
+    fn seek(&mut self, offset: u64) -> Result<u64, ProviderError> {
+        self.0.at = offset;
+        Ok(offset)
     }
 }
 

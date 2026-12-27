@@ -4,5 +4,6 @@
 areyto_api::guatiao::providers!(
     areyto_testing_loom::Loom,
     areyto_testing_loom::Chart,
-    areyto_testing_loom::Cloth
+    areyto_testing_loom::Cloth,
+    areyto_testing_loom::WeavingIndex
 );

@@ -70,6 +70,7 @@ pub struct Built {
     pub assembled: Assembled,
     /// Sources that could not be built, `<id>: <why>`.
     pub notices: Vec<String>,
+    pub(crate) output_engines: crate::output::Engines,
 }
 
 impl Built {
@@ -335,6 +336,7 @@ pub struct Node {
     gate: RwLock<Arc<Gate>>,
     artwork: OnceLock<PathBuf>,
     conversions: OnceLock<Arc<Conversions>>,
+    pub(crate) outputs: OnceLock<crate::output::State>,
     drawing: Drawing,
 }
 
@@ -384,6 +386,7 @@ impl Node {
             gate: RwLock::new(Arc::new(Gate::default())),
             artwork: OnceLock::new(),
             conversions: OnceLock::new(),
+            outputs: OnceLock::new(),
         };
         // A catalog whose records cannot be read builds nothing; every route then says why.
         let _ = node.rebuild();
@@ -413,6 +416,24 @@ impl Node {
     /// The conversions of what is watched, when set.
     pub fn conversions(&self) -> Option<Arc<Conversions>> {
         self.conversions.get().cloned()
+    }
+
+    /// Keeps provider working data and pieces below `state`, using the configured making and cache bounds.
+    ///
+    /// # Errors
+    ///
+    /// When an existing cache directory cannot be read.
+    pub fn set_output_dir(
+        &self,
+        state: &Path,
+        settings: &crate::config::Convert,
+    ) -> std::io::Result<()> {
+        if self.outputs.get().is_none() {
+            let _ = self
+                .outputs
+                .set(crate::output::State::new(state, settings)?);
+        }
+        Ok(())
     }
 
     /// The catalog, for one caller at a time.
@@ -470,6 +491,7 @@ impl Node {
         let mut built = Built {
             assembled: self.host.assemble(&settings),
             notices: Vec::new(),
+            output_engines: Default::default(),
         };
         for (id, value) in sources {
             let added = SourceSetting::from_value(&value)
@@ -498,6 +520,12 @@ impl Node {
         built.notices.extend(declared.into_iter().map(|n| n.text));
         if let Some(conversions) = self.conversions.get() {
             conversions.set_engines(&built.assembled.engines);
+        }
+        if !built.assembled.outputs.is_empty() {
+            let before = self.built();
+            built
+                .output_engines
+                .ask(&built.assembled.engines, &before.output_engines);
         }
         *unpoisoned(self.built.write()) = Arc::new(built);
         Ok(true)

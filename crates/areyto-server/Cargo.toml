@@ -54,6 +54,7 @@ tower-http = { workspace = true }
 ureq = { workspace = true }
 
 [dev-dependencies]
+cibucan-hls-plugin = { workspace = true }
 areyto-api = { workspace = true, features = ["testing"] }
 # An engine that copies what it is given, so the rules of converting are tested where there is no real one.
 cibucan-media = { workspace = true, features = ["testing"] }
