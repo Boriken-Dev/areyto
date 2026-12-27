@@ -1,16 +1,19 @@
 import 'dart:async';
 
+import 'package:caney/caney.dart' show PlayingInfo, PlayingPicture, WindowFullscreen;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api/api.dart';
 import '../api/models.dart';
+import '../language.dart';
 import '../strings.dart';
 import '../targets/picture.dart';
 import '../targets/registry.dart';
 import '../views/artwork.dart';
 import 'control.dart';
 import 'sizes.dart';
+import 'outside.dart';
 import 'transport.dart';
 
 /// Where each chapter of [chapters] that is a time range starts.
@@ -42,6 +45,8 @@ class PlayerPage extends StatefulWidget {
     this.chapters = const [],
     this.set = const [],
     this.hideAfter = const Duration(seconds: 3),
+    this.fullscreenOf = WindowFullscreen.of,
+    this.system = const PlayerSystem(),
   });
 
   final Item item;
@@ -55,16 +60,28 @@ class PlayerPage extends StatefulWidget {
   /// How long the bars stay after a tap while a moving picture plays.
   final Duration hideAfter;
 
+  /// The full screen of the window this is drawn in; null where the window has none to ask for, as on a phone, whose app
+  /// fills the screen already.
+  final WindowFullscreen? Function(BuildContext context) fullscreenOf;
+
+  /// Where the media keys and a screen that stays on are asked for.
+  final PlayerSystem system;
+
   @override
   State<PlayerPage> createState() => _PlayerPageState();
 }
 
 class _PlayerPageState extends State<PlayerPage> {
   final MediaControl _control = MediaControl();
+  late final PlayerOutside _outside = PlayerOutside(system: widget.system, control: _control);
   late Item _item = widget.item;
   int _opened = 0;
   bool _shown = true;
   Timer? _hide;
+  WindowFullscreen? _fullscreen;
+
+  /// Whether this page asked for the full screen, and so gives it back when it goes.
+  bool _filled = false;
 
   /// What plays the item, made once per opening: built again, a browser's player would be a new element.
   late Widget _player = _makePlayer();
@@ -109,6 +126,16 @@ class _PlayerPageState extends State<PlayerPage> {
     if (_shown && _moving && _hide == null) _soon();
     // With nothing to tap to bring them back, the bars stay over the words that say why nothing plays.
     if (!_shown && _control.stopped) setState(() => _shown = true);
+    _outside.tell(opened: _opened, info: _info, awake: _moving, why: strings.filmPlays);
+  }
+
+  /// What the system shows of the item. The browser fetches the picture itself, with its cookie and no bearer.
+  PlayingInfo _info() {
+    final role = widget.api.headers.isEmpty ? _item.artIn(ArtUse.square) : null;
+    return PlayingInfo(
+      title: _item.title ?? strings.untitled,
+      pictures: [if (role != null) PlayingPicture.address(Uri.parse(widget.api.artworkUrl(_item.ref, role)))],
+    );
   }
 
   @override
@@ -119,8 +146,16 @@ class _PlayerPageState extends State<PlayerPage> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _fullscreen = widget.fullscreenOf(context);
+  }
+
+  @override
   void dispose() {
     _hide?.cancel();
+    if (_filled) _fullscreen?.request(false);
+    _outside.dispose();
     _control
       ..removeListener(_changed)
       ..dispose();
@@ -145,6 +180,28 @@ class _PlayerPageState extends State<PlayerPage> {
   void _touched() {
     if (!_shown) setState(() => _shown = true);
     _soon();
+  }
+
+  /// Fills the screen or gives it back. A browser grants it only straight from the click.
+  void _fill(WindowFullscreen window) {
+    _filled = !window.value;
+    window.request(_filled);
+    _touched();
+  }
+
+  /// The button that fills the screen, where the window can.
+  Widget? _fillButton() {
+    final window = _fullscreen;
+    if (window == null) return null;
+    return ValueListenableBuilder(
+      valueListenable: window,
+      builder: (context, on, _) => IconButton(
+        key: const ValueKey('player-fullscreen'),
+        tooltip: on ? strings.leaveFullScreen : strings.fullScreen,
+        icon: Icon(on ? Icons.fullscreen_exit : Icons.fullscreen),
+        onPressed: () => _fill(window),
+      ),
+    );
   }
 
   /// Moves to [chapter]: a seek when the controls drive a stream, else the item opened again at its start.
@@ -289,6 +346,8 @@ class _PlayerPageState extends State<PlayerPage> {
                               icon: const Icon(Icons.format_list_numbered),
                               onPressed: _chapterList,
                             ),
+                          // Beside the time where there is a transport.
+                          if (!drives) ?_fillButton(),
                         ],
                       ),
                     ),
@@ -351,7 +410,7 @@ class _PlayerPageState extends State<PlayerPage> {
                 tooltip: strings.back10(),
                 icon: const Icon(Icons.replay_10),
                 onPressed: () {
-                  c.seek(c.position - const Duration(seconds: 10));
+                  c.seek(c.position - skipsBack);
                   _touched();
                 },
               ),
@@ -369,16 +428,22 @@ class _PlayerPageState extends State<PlayerPage> {
                 tooltip: strings.forward30(),
                 icon: const Icon(Icons.forward_30),
                 onPressed: () {
-                  c.seek(c.position + const Duration(seconds: 30));
+                  c.seek(c.position + skipsForward);
                   _touched();
                 },
               ),
-              const Spacer(),
-              Text(
-                length == null ? clockText(c.position) : '${clockText(c.position)} / ${clockText(length)}',
-                style: theme.textTheme.bodyMedium,
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  length == null ? clockText(c.position) : '${clockText(c.position)} / ${clockText(length)}',
+                  textAlign: TextAlign.end,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodyMedium,
+                ),
               ),
               const SizedBox(width: 8),
+              ?_fillButton(),
             ],
           ),
         ),
@@ -584,7 +649,7 @@ class PlayOptionList extends StatelessWidget {
             picked.height == height,
             PlayPick(sound: picked.sound, height: height),
           ),
-        if (options.sounds.length > 1) ...[
+        if (options.sounds.isNotEmpty) ...[
           heading(strings.soundTracks),
           for (final (i, track) in options.sounds.indexed)
             row(
@@ -600,12 +665,18 @@ class PlayOptionList extends StatelessWidget {
   }
 }
 
-/// A sound track for a person: its name or language, its codec and its channels.
+/// A sound track for a person: its language, its name, its codec and its channels, none said twice: tracks are often
+/// all named by their channels alone, `Surround 5.1`.
 String soundName(MediaTrack track, int at) {
+  final name = track.name?.trim() ?? '';
+  final said = name.toLowerCase();
+  final language = languageName(track.language);
+  final channels = track.layout ?? (track.channels == null ? null : strings.channelCount(track.channels!));
   final parts = [
-    ?track.name ?? track.language,
+    if (language != null && !said.contains(language.toLowerCase())) language,
+    if (name.isNotEmpty) name,
     ?track.codecName ?? track.codec?.toUpperCase(),
-    ?track.layout ?? (track.channels == null ? null : strings.channelCount(track.channels!)),
+    if (channels != null && !said.contains(channels.toLowerCase())) channels,
   ];
   return parts.isEmpty ? strings.soundTrack(at + 1) : parts.join(' · ');
 }

@@ -15,18 +15,25 @@ Uri _at(Uri base, String path, [Map<String, String>? query]) =>
 
 String _prefix(Uri base) => base.path.replaceAll(RegExp(r'/+$'), '');
 
-/// [answer] with each address the node answers as a bare path (`url` or `path` under `/api/`) put under [base]'s
-/// prefix: the node does not know where a proxy mounts it.
+/// [answer] with each of the node's own addresses made one under [base], where this client reaches the node: a bare path
+/// (`url` or `path` under `/api/`) is put under [base]'s prefix, which the node does not know, and a `url` that comes
+/// with its `path` is that path at [base]. The node writes such a `url` with its public address, and a browser that has
+/// the page from another one refuses to read pictures and playlists from there.
 Object? _mounted(Uri base, Object? answer) {
   final prefix = _prefix(base);
-  if (prefix.isEmpty) return answer;
+  String? own(Object? v) => v is String && v.startsWith('/api/') ? '$prefix$v' : null;
   Object? walk(Object? v) => switch (v) {
     final Map m => {
       for (final e in m.entries)
-        e.key: (e.key == 'url' || e.key == 'path') && e.value is String && (e.value as String).startsWith('/api/')
-            ? '$prefix${e.value}'
-            : walk(e.value),
+        e.key: switch (e.key) {
+          'url' when e.value is String =>
+            own(e.value) ?? (own(m['path']) == null ? e.value : '${base.origin}${own(m['path'])}'),
+          'path' => own(e.value) ?? walk(e.value),
+          _ => walk(e.value),
+        },
     },
+    // Bytes are a list too, and hold no address.
+    final TypedData bytes => bytes,
     final List l => [for (final x in l) walk(x)],
     _ => v,
   };

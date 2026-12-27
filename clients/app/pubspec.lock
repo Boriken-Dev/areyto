@@ -33,12 +33,21 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.1.2"
+  cabuya:
+    dependency: transitive
+    description:
+      path: "bindings/dart/cabuya"
+      ref: "0596853f416c178d3c600ae243554953e91d9f27"
+      resolved-ref: "0596853f416c178d3c600ae243554953e91d9f27"
+      url: "https://github.com/Boriken-Dev/cabuya.git"
+    source: git
+    version: "0.0.0-alpha.0"
   caney:
     dependency: "direct main"
     description:
       path: "."
-      ref: "25434de5b37cb1b51e24ac8cbe74bab731849fb6"
-      resolved-ref: "25434de5b37cb1b51e24ac8cbe74bab731849fb6"
+      ref: "85906c511934c6aad109bc62a0cfda352a16d222"
+      resolved-ref: "85906c511934c6aad109bc62a0cfda352a16d222"
       url: "https://github.com/Boriken-Dev/caney.git"
     source: git
     version: "0.0.0-alpha.0"
@@ -82,6 +91,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.19.1"
+  convert:
+    dependency: transitive
+    description:
+      name: convert
+      sha256: b30acd5944035672bc15c6b7a8b47d773e41e2f17de064350988c5d02adb1c68
+      url: "https://pub.dev"
+    source: hosted
+    version: "3.1.2"
   cross_file:
     dependency: transitive
     description:
@@ -130,6 +147,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "0.8.1"
+  equatable:
+    dependency: transitive
+    description:
+      name: equatable
+      sha256: "3bce007a596ff8b3119c45d68aaef631272537c03d30e5d4534dd24bf4c5eaa2"
+      url: "https://pub.dev"
+    source: hosted
+    version: "2.1.0"
   fake_async:
     dependency: transitive
     description:
@@ -266,8 +291,8 @@ packages:
     dependency: "direct main"
     description:
       path: "bindings/dart/guatiao"
-      ref: "2e2de028905cf9d5d272761a632d1281363987d0"
-      resolved-ref: "2e2de028905cf9d5d272761a632d1281363987d0"
+      ref: f1b8358e1258cb9ec1b57ddf7c6a974aeca6c783
+      resolved-ref: f1b8358e1258cb9ec1b57ddf7c6a974aeca6c783
       url: "https://github.com/Boriken-Dev/guatiao.git"
     source: git
     version: "0.0.0-alpha.1"
@@ -551,6 +576,22 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.2.1"
+  qr:
+    dependency: transitive
+    description:
+      name: qr
+      sha256: "2c0189dca64a3ab08dda7acd7911c89af2374f08eb4eaded3e8ef4609f3b9c8b"
+      url: "https://pub.dev"
+    source: hosted
+    version: "3.0.3"
+  quiver:
+    dependency: transitive
+    description:
+      name: quiver
+      sha256: ea0b925899e64ecdfbf9c7becb60d5b50e706ade44a85b2363be2a22d88117d2
+      url: "https://pub.dev"
+    source: hosted
+    version: "3.2.2"
   record_use:
     dependency: transitive
     description:
@@ -780,6 +821,22 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "7.0.1"
+  xterm2:
+    dependency: transitive
+    description:
+      name: xterm2
+      sha256: "712b3a75685fee29a7f536f8cff51dc2558c279a804ab4e4ca94a7fa02b1f7d4"
+      url: "https://pub.dev"
+    source: hosted
+    version: "5.6.0"
+  xterm2_core:
+    dependency: transitive
+    description:
+      name: xterm2_core
+      sha256: "36bb8b0db005ec9e187a5e9f79bb82a8159343579a6b4dea734cabe7c0eeecea"
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.1.0"
   yaml:
     dependency: transitive
     description:
@@ -788,6 +845,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "3.1.4"
+  zmodem:
+    dependency: transitive
+    description:
+      name: zmodem
+      sha256: "3b7e5b29f3a7d8aee472029b05165a68438eff2f3f7766edf13daba1e297adbf"
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.0.6"
 sdks:
   dart: ">=3.15.0-173.0.dev <4.0.0"
   flutter: ">=3.51.0-1.0.pre-291"

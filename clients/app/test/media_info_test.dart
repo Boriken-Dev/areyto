@@ -117,16 +117,16 @@ final Map<String, List<String>> lines = {
     '4.20 GB',
     '5.6 Mb/s',
     'H.264 · 1920 × 1080 (1080p) · High@4.1 · 23.976 fps · 8-bit · Default',
-    'eng · DTS · 7.1 · 48 kHz · Default',
-    'spa · AAC · Stereo',
-    'spa · SRT · Forced',
+    'English · DTS · 7.1 · 48 kHz · Default',
+    'Spanish · AAC · Stereo',
+    'Spanish · SRT · Forced',
   ],
   'episode': [
     'Show S01E02.mp4',
     'HEVC · 1280 × 720 (720p) · 10-bit · HDR10',
-    'jpn · AAC · Stereo · Default',
-    'eng · ASS · Default',
-    'spa · SRT · External',
+    'Japanese · AAC · Stereo · Default',
+    'English · ASS · Default',
+    'Spanish · SRT · External',
   ],
   'song': ['01 Song.flac', 'FLAC · Stereo · 96 kHz · 24-bit'],
   'issue': ['Issue 1.cbz', 'CBZ', '24'],
@@ -222,7 +222,7 @@ void main() {
     await show(tester, 'film', wide);
     await reachMedia(tester);
     expect(
-      find.bySemanticsLabel('Audio. 1: eng · DTS · 7.1 · 48 kHz · Default. 2: spa · AAC · Stereo'),
+      find.bySemanticsLabel('Audio. 1: English · DTS · 7.1 · 48 kHz · Default. 2: Spanish · AAC · Stereo'),
       findsOneWidget,
     );
     expect(find.bySemanticsLabel(RegExp(r'^Video\. H\.264 · 1920 × 1080')), findsOneWidget);

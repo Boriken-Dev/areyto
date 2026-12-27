@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../api/models.dart';
+import '../language.dart';
 import '../strings.dart';
 
 /// The short badges under an item's title (`1080p`, `H.264`, `DTS 7.1`), read by a screen reader as one line.
@@ -84,12 +85,12 @@ List<String> trackParts(MediaTrack t) {
       if (t.interlaced == true) strings.mediaInterlaced,
       ?t.hdr,
       if (t.bitRate != null) bitRateShown(t.bitRate!),
-      ?t.language,
+      ?languageName(t.language),
       ?t.name,
       if (t.isDefault) strings.mediaDefault,
     ],
     MediaTrack.sound => [
-      ?t.language,
+      ?languageName(t.language),
       ?codec,
       ?t.layout,
       if (t.sampleRate != null) _hertz(t.sampleRate!),
@@ -99,7 +100,7 @@ List<String> trackParts(MediaTrack t) {
       if (t.isDefault) strings.mediaDefault,
     ],
     _ => [
-      ?t.language,
+      ?languageName(t.language),
       ?codec,
       ?t.name,
       if (t.forced) strings.mediaForced,

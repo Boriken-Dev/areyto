@@ -434,6 +434,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   at a count for each part, which only goes down.
 - `testing/loom`, a made-up medium (weaving drafts) the server's tests load as a library and nothing else, to show what
   a new medium gets today; what it cannot get yet is a test marked ignored, saying what is missing.
+- App: the player fills the screen with a button beside the time, or in the bar at the top over a picture or pages,
+  wherever the window can be asked (a browser; not on an iPhone, which has none for a page). Leaving the player gives
+  the screen back.
+- App: in a browser the media keys play, pause and move in what plays, and the system shows its title and, where the
+  browser is signed in by its cookie, its picture; what has no length has no keys to move in it. The screen stays on
+  while a moving picture plays, and may go off when it is paused, over sound alone and after the player.
+- App: a photo opens as the node's own picture of it at the screen's size, and its file is read once a person zooms in,
+  where the screen shows more than that picture has, where the node has none, and for the formats that may move. A
+  circle turns until something is there. The file is drawn at up to 4096 pixels a side.
 
 ### Changed
 
@@ -705,6 +714,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The player's menu names each sound by its language and its name. It showed the name in place of the language, and
+  tracks all named `Surround 5.1` could not be told apart. An item's details name languages in words too.
+- The app shows pictures and plays films from whichever address its page was opened at. It read them from the node's
+  `public_url`, which a browser refuses to a page opened at another name or by an IP address. A session's page also comes
+  with its pixels where the node is served under a prefix.
 - An episode looked up beside its series, before the series was matched, is asked for again once it is; the first of a
   new series could stay without its title and picture.
 - A clip in a series' `Specials` folder is a video called by its file's name, not a film. The next scan reads a library's

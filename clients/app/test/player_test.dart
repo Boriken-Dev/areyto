@@ -1,5 +1,6 @@
 import 'package:areyto_app/api/models.dart';
 import 'package:areyto_app/player/control.dart';
+import 'package:areyto_app/player/outside.dart';
 import 'package:areyto_app/player/player_page.dart';
 import 'package:areyto_app/strings.dart';
 import 'package:areyto_app/targets/picture.dart';
@@ -7,6 +8,7 @@ import 'package:areyto_app/targets/platform_viewers.dart';
 import 'package:areyto_app/targets/registry.dart';
 import 'package:areyto_app/targets/system.dart';
 import 'package:areyto_app/theme.dart';
+import 'package:caney/caney.dart' show PlayingInfo, PlayingKeys, WindowFullscreen;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -63,6 +65,51 @@ class FakeViewers implements PlatformViewers {
   }
 }
 
+/// A window that fills the screen when asked, unless it [refuses].
+class FakeFullscreen extends ValueNotifier<bool> implements WindowFullscreen {
+  FakeFullscreen({this.refuses = false}) : super(false);
+
+  final bool refuses;
+  final List<bool> asked = [];
+
+  @override
+  void request(bool on, {Object? display}) {
+    asked.add(on);
+    if (!refuses) value = on;
+  }
+}
+
+/// A system that remembers what it was told and asked for.
+class FakeSystem implements PlayerSystem {
+  final List<String> told = [];
+  int awake = 0;
+  PlayingInfo? info;
+  PlayingKeys? keys;
+
+  @override
+  VoidCallback keepAwake(String why) {
+    awake++;
+    return () => awake--;
+  }
+
+  @override
+  void show(PlayingInfo info, PlayingKeys keys) {
+    this.info = info;
+    this.keys = keys;
+    told.add('show ${info.title}');
+  }
+
+  @override
+  void position({required Duration at, required Duration? length, required bool playing}) =>
+      told.add('${playing ? 'plays' : 'paused'} ${at.inSeconds} of ${length?.inSeconds}');
+
+  @override
+  void clear() {
+    keys = null;
+    told.add('clear');
+  }
+}
+
 const List<Chapter> chapters = [
   Chapter(
     title: 'Opening',
@@ -78,7 +125,13 @@ const List<Chapter> chapters = [
   ),
 ];
 
-Future<FakeViewers> play(WidgetTester tester, {Size size = const Size(390, 844)}) async {
+Future<FakeViewers> play(
+  WidgetTester tester, {
+  Size size = const Size(390, 844),
+  WindowFullscreen? window,
+  FakeSystem? system,
+  String format = 'x/moving',
+}) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
@@ -86,7 +139,7 @@ Future<FakeViewers> play(WidgetTester tester, {Size size = const Size(390, 844)}
   final item = fakeItem(
     'v',
     'broad',
-    format: 'x/moving',
+    format: format,
     shape: const Shape(temporality: 'recorded', structure: 'stream', stream: StreamShape(durationMs: 6000000)),
   );
   await tester.pumpWidget(
@@ -97,6 +150,8 @@ Future<FakeViewers> play(WidgetTester tester, {Size size = const Size(390, 844)}
         api: FakeApi(items: [item]),
         registry: TargetRegistry([SystemTarget(viewers: viewers)]),
         chapters: chapters,
+        fullscreenOf: (_) => window,
+        system: system ?? FakeSystem(),
       ),
     ),
   );
@@ -137,6 +192,68 @@ void main() {
     expect(controlsOpacity(tester), 1, reason: 'paused, they stay');
   });
 
+  testWidgets('the system is told what plays, its keys drive it, and the screen stays on while a picture moves', (
+    tester,
+  ) async {
+    final system = FakeSystem();
+    final viewers = await play(tester, system: system);
+    expect(system.told.sublist(system.told.length - 2), ['show ${system.info!.title}', 'plays 0 of 6000']);
+    expect(system.awake, 1);
+    system.told.clear();
+
+    viewers.control!.report(position: const Duration(seconds: 1), playing: true);
+    expect(system.told, isEmpty, reason: 'the system counts on by itself');
+
+    system.keys!.skip!(system.keys!.skipForward);
+    expect(viewers.told, ['seek 31']);
+    expect(system.told.last, 'plays 31 of 6000');
+    system.keys!.seek!(const Duration(minutes: 50));
+    expect(system.told.last, 'plays 3000 of 6000');
+
+    system.keys!.pause!();
+    expect(system.told.last, 'paused 3000 of 6000');
+    expect(system.awake, 0, reason: 'a paused picture lets the screen go off');
+    system.keys!.play!();
+    expect(system.awake, 1);
+
+    await tester.pumpWidget(const SizedBox());
+    expect(system.told.last, 'clear');
+    expect(system.awake, 0);
+  });
+
+  testWidgets('sound alone has the keys and lets the screen go off', (tester) async {
+    final system = FakeSystem();
+    await play(tester, system: system, format: 'audio/x-any');
+    expect(system.keys?.pause, isNotNull);
+    expect(system.awake, 0);
+  });
+
+  testWidgets('what has no length has no keys to move in it, and nothing playing takes the keys off', (tester) async {
+    final system = FakeSystem();
+    final control = MediaControl()..attach(play: () {}, pause: () {}, seek: (_) {});
+    final outside = PlayerOutside(system: system, control: control);
+    void tell() => outside.tell(
+      opened: 0,
+      info: () => const PlayingInfo(title: 'Now'),
+      awake: true,
+      why: 'a test',
+    );
+    control.report(position: const Duration(seconds: 5), playing: true);
+    tell();
+    expect(system.keys!.play, isNotNull);
+    expect(system.keys!.skip, isNull);
+    expect(system.keys!.seek, isNull);
+    control.report(position: const Duration(seconds: 5), duration: const Duration(minutes: 1), playing: true);
+    tell();
+    expect(system.keys!.seek, isNotNull, reason: 'the length came later');
+    control.stop();
+    tell();
+    expect(system.told.last, 'clear');
+    outside.dispose();
+    expect(system.told.where((t) => t == 'clear'), hasLength(1));
+    expect(system.awake, 0);
+  });
+
   testWidgets('the scrubber marks each chapter, and the list jumps to one', (tester) async {
     final viewers = await play(tester);
     final scrubber = tester.widget<ChapterScrubber>(find.byType(ChapterScrubber));
@@ -149,6 +266,53 @@ void main() {
     await tester.pumpAndSettle();
     expect(viewers.told, ['seek 3000']);
     expect(find.text('End'), findsOneWidget);
+  });
+
+  testWidgets('the full screen button fills the screen and gives it back, and leaving the player does too', (
+    tester,
+  ) async {
+    final window = FakeFullscreen();
+    await play(tester, window: window);
+    final button = find.byKey(const ValueKey('player-fullscreen'));
+    expect(find.descendant(of: button, matching: find.byIcon(Icons.fullscreen)), findsOneWidget);
+
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(window.asked, [true]);
+    expect(find.descendant(of: button, matching: find.byIcon(Icons.fullscreen_exit)), findsOneWidget);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(window.asked, [true, false]);
+
+    // Left by the person's own key, the button says so.
+    await tester.tap(button);
+    window.value = false;
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: button, matching: find.byIcon(Icons.fullscreen)), findsOneWidget);
+
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox());
+    expect(window.value, isFalse, reason: 'the page asked for it, so it gives it back');
+  });
+
+  testWidgets('a screen that was full already stays so when the player goes', (tester) async {
+    final window = FakeFullscreen()..value = true;
+    await play(tester, window: window);
+    await tester.pumpWidget(const SizedBox());
+    expect(window.asked, isEmpty);
+  });
+
+  testWidgets('a window that refuses keeps the button as it was, and one that has none shows none', (tester) async {
+    final window = FakeFullscreen(refuses: true);
+    await play(tester, window: window);
+    await tester.tap(find.byKey(const ValueKey('player-fullscreen')));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.fullscreen), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox());
+    await play(tester);
+    expect(find.byKey(const ValueKey('player-fullscreen')), findsNothing);
   });
 
   testWidgets('a tap on the scrubber seeks to where it falls', (tester) async {
@@ -168,6 +332,7 @@ void main() {
     final set = [
       for (final n in ['one', 'two', 'three']) fakeItem(n, 'even', title: 'Still $n', format: 'image/png'),
     ];
+    final still = FakeFullscreen();
     await tester.pumpWidget(
       MaterialApp(
         theme: mediaTheme(),
@@ -176,6 +341,7 @@ void main() {
           api: FakeApi(items: set),
           registry: const TargetRegistry([PictureTarget()]),
           set: set,
+          fullscreenOf: (_) => still,
         ),
       ),
     );
