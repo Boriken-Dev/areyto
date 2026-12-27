@@ -7,14 +7,15 @@
     "dropped": {
       "counts": {
         ".github": 1,
-        "benchmark": 79,
+        "benchmark": 80,
+        "benchmarks": 4,
         "der (certificate or key)": 1,
-        "doc": 705,
-        "docs": 2,
-        "elf executable": 100,
-        "example": 2368,
-        "test": 5644,
-        "unrecognised binary": 46,
+        "doc": 708,
+        "docs": 8,
+        "elf executable": 120,
+        "example": 2511,
+        "test": 5886,
+        "unrecognised binary": 55,
         "zip": 2
       },
       "deletedFlaggedFiles": [
@@ -249,6 +250,122 @@
         {
           "kind": "unrecognised binary",
           "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/2j4i1k5d/x86_64/configure_fingerprint.bin"
+        },
+        {
+          "kind": "unrecognised binary",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5a5a4g4h/arm64-v8a/.ninja_deps"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5a5a4g4h/arm64-v8a/CMakeFiles/3.22.1-g37088a8-dirty/CMakeDetermineCompilerABI_C.bin"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5a5a4g4h/arm64-v8a/CMakeFiles/3.22.1-g37088a8-dirty/CompilerIdC/CMakeCCompilerId.o"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5a5a4g4h/arm64-v8a/CMakeFiles/jni.dir/dartjni.c.o"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5a5a4g4h/arm64-v8a/CMakeFiles/jni.dir/include/dart_api_dl.c.o"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5a5a4g4h/arm64-v8a/CMakeFiles/jni.dir/third_party/global_jni_env.c.o"
+        },
+        {
+          "kind": "unrecognised binary",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5a5a4g4h/arm64-v8a/configure_fingerprint.bin"
+        },
+        {
+          "kind": "unrecognised binary",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5a5a4g4h/armeabi-v7a/.ninja_deps"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5a5a4g4h/armeabi-v7a/CMakeFiles/3.22.1-g37088a8-dirty/CMakeDetermineCompilerABI_C.bin"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5a5a4g4h/armeabi-v7a/CMakeFiles/3.22.1-g37088a8-dirty/CompilerIdC/CMakeCCompilerId.o"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5a5a4g4h/armeabi-v7a/CMakeFiles/jni.dir/dartjni.c.o"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5a5a4g4h/armeabi-v7a/CMakeFiles/jni.dir/include/dart_api_dl.c.o"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5a5a4g4h/armeabi-v7a/CMakeFiles/jni.dir/third_party/global_jni_env.c.o"
+        },
+        {
+          "kind": "unrecognised binary",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5a5a4g4h/armeabi-v7a/compile_commands.json.bin"
+        },
+        {
+          "kind": "unrecognised binary",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5a5a4g4h/armeabi-v7a/configure_fingerprint.bin"
+        },
+        {
+          "kind": "unrecognised binary",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5a5a4g4h/x86/.ninja_deps"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5a5a4g4h/x86/CMakeFiles/3.22.1-g37088a8-dirty/CMakeDetermineCompilerABI_C.bin"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5a5a4g4h/x86/CMakeFiles/3.22.1-g37088a8-dirty/CompilerIdC/CMakeCCompilerId.o"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5a5a4g4h/x86/CMakeFiles/jni.dir/dartjni.c.o"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5a5a4g4h/x86/CMakeFiles/jni.dir/include/dart_api_dl.c.o"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5a5a4g4h/x86/CMakeFiles/jni.dir/third_party/global_jni_env.c.o"
+        },
+        {
+          "kind": "unrecognised binary",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5a5a4g4h/x86/configure_fingerprint.bin"
+        },
+        {
+          "kind": "unrecognised binary",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5a5a4g4h/x86_64/.ninja_deps"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5a5a4g4h/x86_64/CMakeFiles/3.22.1-g37088a8-dirty/CMakeDetermineCompilerABI_C.bin"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5a5a4g4h/x86_64/CMakeFiles/3.22.1-g37088a8-dirty/CompilerIdC/CMakeCCompilerId.o"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5a5a4g4h/x86_64/CMakeFiles/jni.dir/dartjni.c.o"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5a5a4g4h/x86_64/CMakeFiles/jni.dir/include/dart_api_dl.c.o"
+        },
+        {
+          "kind": "elf executable",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5a5a4g4h/x86_64/CMakeFiles/jni.dir/third_party/global_jni_env.c.o"
+        },
+        {
+          "kind": "unrecognised binary",
+          "path": "pub/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/5a5a4g4h/x86_64/configure_fingerprint.bin"
         },
         {
           "kind": "unrecognised binary",
@@ -630,16 +747,23 @@
     "gitDependencies": [
       {
         "mode": "checkout",
+        "package": "cabuya",
+        "path": "bindings/dart/cabuya",
+        "ref": "0596853f416c178d3c600ae243554953e91d9f27",
+        "url": "https://github.com/Boriken-Dev/cabuya.git"
+      },
+      {
+        "mode": "checkout",
         "package": "caney",
         "path": ".",
-        "ref": "25434de5b37cb1b51e24ac8cbe74bab731849fb6",
+        "ref": "cca7096d29833d3ddf42ab5d08584e7506d3fe87",
         "url": "https://github.com/Boriken-Dev/caney.git"
       },
       {
         "mode": "checkout",
         "package": "guatiao",
         "path": "bindings/dart/guatiao",
-        "ref": "2e2de028905cf9d5d272761a632d1281363987d0",
+        "ref": "f1b8358e1258cb9ec1b57ddf7c6a974aeca6c783",
         "url": "https://github.com/Boriken-Dev/guatiao.git"
       }
     ],
@@ -683,6 +807,7 @@
       "devtools_shared-13.1.0",
       "dtd-4.0.0",
       "dwds-27.2.1",
+      "equatable-2.1.0",
       "extension_discovery-2.1.1",
       "fake_async-1.3.3",
       "ffi-2.2.0",
@@ -757,6 +882,8 @@
       "proj4dart-3.0.1",
       "pub_semver-2.2.1",
       "pubspec_parse-1.7.0",
+      "qr-3.0.3",
+      "quiver-3.2.2",
       "record_use-1.1.1",
       "shelf-1.4.3",
       "shelf_packages_handler-3.0.2",
@@ -808,11 +935,14 @@
       "xdg_directories-1.1.0",
       "xml-6.6.1",
       "xml-7.0.1",
+      "xterm2-5.6.0",
+      "xterm2_core-1.1.0",
       "yaml-3.1.4",
-      "yaml_edit-2.2.4"
+      "yaml_edit-2.2.4",
+      "zmodem-0.0.6"
     ],
     "require": [],
     "systemPackages": []
   },
-  "sourceCommit": "0888d2d3eb0ca59d86880674ef1425eabe0767d4"
+  "sourceCommit": "f1b9619504cf24ab47d8ea44f88f80f8d0b08591"
 }
