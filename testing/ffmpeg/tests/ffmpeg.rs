@@ -128,12 +128,13 @@ impl Lab {
         let exe = std::env::current_exe().expect("this program");
         // Beside this program, or in the package's own folder under `build`, as Cargo lays them out.
         for stem in ["cibucan_ffmpeg_plugin", "cibucan_hls_plugin"] {
+            let package = Path::new("build").join(stem.replace('_', "-"));
             let library = exe
                 .ancestors()
                 .skip(1)
                 .take(5)
                 .find_map(|dir| {
-                    plugin(dir, stem, 0).or_else(|| plugin(&dir.join("build"), stem, 2))
+                    plugin(dir, stem, 0).or_else(|| plugin(&dir.join(&package), stem, 2))
                 })
                 .unwrap_or_else(|| panic!("{stem}'s library beside the tests"));
             let extension = library.extension().and_then(|e| e.to_str()).unwrap_or("so");

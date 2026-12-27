@@ -142,10 +142,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "areyto-content-streams"
+version = "0.0.0"
+dependencies = [
+ "areyto-api",
+ "areyto-kit",
+ "cibucan",
+ "cibucan-kit",
+ "cibucan-media",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "areyto-content-video"
 version = "0.0.0"
 dependencies = [
  "areyto-api",
+ "areyto-content-streams",
  "areyto-kit",
  "hunch",
  "matroska-demuxer",
@@ -175,6 +188,7 @@ dependencies = [
  "areyto-source-fs",
  "cibucan-ffmpeg",
  "cibucan-ffmpeg-plugin",
+ "cibucan-hls-plugin",
  "serde_json",
  "sysinfo",
  "ureq",
@@ -199,8 +213,6 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "cibucan",
- "cibucan-kit",
- "cibucan-media",
  "clap",
  "coqui-access",
  "coqui-access-acl",
@@ -577,6 +589,24 @@ source = "git+https://github.com/Boriken-Dev/cibucan?rev=47331b78801427fb7aee533
 dependencies = [
  "cibucan",
  "cibucan-ffmpeg",
+]
+
+[[package]]
+name = "cibucan-hls"
+version = "0.0.0"
+source = "git+https://github.com/Boriken-Dev/cibucan?rev=47331b78801427fb7aee533fc48dc4054f687c57#47331b78801427fb7aee533fc48dc4054f687c57"
+dependencies = [
+ "cibucan",
+ "cibucan-media",
+]
+
+[[package]]
+name = "cibucan-hls-plugin"
+version = "0.0.0"
+source = "git+https://github.com/Boriken-Dev/cibucan?rev=47331b78801427fb7aee533fc48dc4054f687c57#47331b78801427fb7aee533fc48dc4054f687c57"
+dependencies = [
+ "cibucan",
+ "cibucan-hls",
 ]
 
 [[package]]
