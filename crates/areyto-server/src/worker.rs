@@ -31,6 +31,8 @@ use crate::plugins::PluginHost;
 /// Why a worker stopped: the server could not be reached, or refused a request. It never holds the key.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WorkerError {
+    /// No request can be sent: the system's trust cannot be read, or holds no authority.
+    Unprepared(String),
     /// The server could not be reached, or answered something unreadable.
     Unreachable(String),
     /// The server refused a request: its status and its error text.
@@ -45,6 +47,7 @@ pub enum WorkerError {
 impl fmt::Display for WorkerError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Unprepared(why) => f.write_str(why),
             Self::Unreachable(why) => write!(f, "the server: {why}"),
             Self::Refused { status, error } => write!(f, "the server refused ({status}): {error}"),
         }
@@ -97,7 +100,12 @@ impl fmt::Debug for Worker {
 
 impl Worker {
     /// A worker for the server at `server` (`http://host:port`), authenticated by `key`, as `node`, its claims lasting
-    /// `lease`. `profile` says which device runs what; its devices are the node's when the node names none.
+    /// `lease`. `profile` says which device runs what; its devices are the node's when the node names none. The server
+    /// is reached and trusted as [`areyto_kit::http`] says.
+    ///
+    /// # Errors
+    ///
+    /// When the system's trust cannot be read, or holds no authority.
     pub fn new(
         server: &str,
         key: String,
@@ -105,15 +113,16 @@ impl Worker {
         lease: Duration,
         profile: ComputeProfile,
         providers: Arc<Providers>,
-    ) -> Worker {
+    ) -> Result<Worker, WorkerError> {
         if node.devices.is_empty() {
             node.devices.clone_from(&profile.devices);
         }
-        let agent: ureq::Agent = ureq::Agent::config_builder()
+        let config = ureq::Agent::config_builder()
             .http_status_as_error(false)
-            .build()
-            .into();
-        Worker {
+            .build();
+        let agent =
+            areyto_kit::http::agent(config).map_err(|e| WorkerError::Unprepared(e.to_string()))?;
+        Ok(Worker {
             agent,
             server: server.trim_end_matches('/').to_string(),
             key,
@@ -121,7 +130,7 @@ impl Worker {
             lease: lease.max(Duration::from_secs(1)),
             scheduler: Scheduler::new(profile),
             providers,
-        }
+        })
     }
 
     /// This worker's node, as it checks in.

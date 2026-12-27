@@ -17,8 +17,8 @@ path = "src/main.rs"
 anycfg = { workspace = true }
 areyto-api = { workspace = true }
 areyto-core = { workspace = true }
-# Items' pictures fitted to the edge a client asks.
-areyto-kit = { workspace = true, features = ["thumbnail"] }
+# Items' pictures fitted to the edge a client asks; `areyto worker`'s requests, by the system's trust and proxy.
+areyto-kit = { workspace = true, features = ["http", "thumbnail"] }
 axum = { workspace = true }
 # Films and sound converted as they are watched, by engines loaded as plugins.
 cibucan = { workspace = true }
@@ -63,6 +63,8 @@ coqui-access-ldap = { workspace = true, features = ["test-support"] }
 # Certificates and keys made by the tests.
 coqui-peer-tls = { workspace = true, features = ["generate"] }
 areyto-kit = { workspace = true, features = ["capture", "thumbnail"] }
+# The servers with certificates the tests' workers are pointed at.
+rustls = { workspace = true }
 # Pictures made and read back by the tests.
 image = { workspace = true }
 etherparse = { workspace = true }

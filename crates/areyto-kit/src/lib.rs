@@ -15,6 +15,8 @@
 //! - [`score`]: how sure a search's hits are the item asked for, by title and year.
 //! - `fetch` (feature `fetch`): a data file downloaded once from a pinned address, kept only
 //!   when its SHA-256 and size are the pinned ones.
+//! - `http` (feature `http`, which `fetch` and `web` turn on): the client requests are sent with: the system's
+//!   trust and proxy.
 //! - `thumbnail` (feature `thumbnail`): a picture fitted to an edge, for a type's thumbnails and the
 //!   server's artwork.
 //! - `picture` (feature `pictures`): a picture fitted to a size and written in a format the
@@ -35,6 +37,8 @@ pub mod cue;
 pub mod dates;
 #[cfg(feature = "fetch")]
 pub mod fetch;
+#[cfg(feature = "http")]
+pub mod http;
 #[cfg(feature = "pictures")]
 pub mod picture;
 pub mod score;

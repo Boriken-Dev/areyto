@@ -368,7 +368,8 @@ fn work(loaded: &Loaded) -> Result<(), String> {
         loaded.config.node.lease(),
         profile,
         Arc::new(providers),
-    );
+    )
+    .map_err(|e| e.to_string())?;
     let idle = Duration::from_secs(loaded.config.worker.idle_s.unwrap_or(5).max(1));
     println!("working for {server} as {}", worker.node().id);
     worker

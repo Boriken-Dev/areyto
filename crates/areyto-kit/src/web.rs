@@ -5,6 +5,9 @@
 //! is sent only as a header: never in an address, so neither an error nor a log can show it. A redirect is
 //! followed only where [`Client::following`] says, and a header meant for one server is never sent to another. Only `GET` is sent: a provider that reads
 //! changes nothing where it reads.
+//!
+//! Requests go out as [`crate::http`] says, but for a pinned certificate ([`Trust::Pinned`]): such a service is one
+//! of the owner's own, and is reached straight, through no proxy.
 
 use alloc::sync::Arc;
 use core::fmt;
@@ -17,6 +20,7 @@ use areyto_api::error;
 use areyto_api::guatiao::library::ProviderError;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::WebPkiSupportedAlgorithms;
+use rustls::pki_types::pem::PemObject as _;
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{ClientConfig, ClientConnection, DigitallySignedStruct, SignatureScheme, StreamOwned};
 use sha2::{Digest, Sha256};
@@ -25,6 +29,8 @@ use ureq::unversioned::transport::{
     Buffers, ConnectionDetails, Connector, Either, LazyBuffers, NextTimeout, TcpConnector,
     Transport, TransportAdapter,
 };
+
+use crate::http::{self, plain};
 
 /// What a service's certificate is checked against.
 #[derive(Clone, PartialEq, Eq)]
@@ -206,7 +212,8 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// When the address is not `http` or `https`, or the CA file cannot be read.
+    /// When the address is not `http` or `https`, the CA file cannot be read or holds no certificate, or the system
+    /// trusts no authority.
     pub fn new(base: &str, trust: &Trust, headers: Vec<(String, String)>) -> io::Result<Client> {
         let base = base.trim().trim_end_matches('/').to_string();
         if !(base.starts_with("https://") || base.starts_with("http://")) {
@@ -218,36 +225,20 @@ impl Client {
                 "a fingerprint or a CA file is for an https:// address",
             ));
         }
-        // ring, as the rest of the workspace builds: it has no post-quantum key exchange, which the services read
-        // from do not ask for.
-        #[allow(deprecated)]
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
-        let tls = |roots| {
-            ureq::tls::TlsConfig::builder()
-                .root_certs(roots)
-                .unversioned_rustls_crypto_provider(Arc::clone(&provider))
-                .build()
-        };
-        let config = |tls_config| {
-            ureq::Agent::config_builder()
-                .max_redirects(0)
-                .http_status_as_error(false)
-                .timeout_global(Some(TIMEOUT))
-                .tls_config(tls_config)
-                .build()
-        };
+        // ureq's own reading of the proxy variables is off: it sends loopback addresses to the proxy too.
+        let config = ureq::Agent::config_builder()
+            .max_redirects(0)
+            .http_status_as_error(false)
+            .timeout_global(Some(TIMEOUT))
+            .proxy(None)
+            .build();
         let agent = match trust {
-            Trust::System => {
-                ureq::Agent::new_with_config(config(tls(ureq::tls::RootCerts::PlatformVerifier)))
-            }
+            Trust::System => http::agent(config)?,
             Trust::Authorities(path) => {
                 let pem = std::fs::read(path)
                     .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))?;
-                let certs: Vec<ureq::tls::Certificate<'static>> = ureq::tls::parse_pem(&pem)
-                    .filter_map(|item| match item {
-                        Ok(ureq::tls::PemItem::Certificate(c)) => Some(c),
-                        _ => None,
-                    })
+                let certs: Vec<CertificateDer<'static>> = CertificateDer::pem_slice_iter(&pem)
+                    .filter_map(Result::ok)
                     .collect();
                 if certs.is_empty() {
                     return Err(invalid(&format!(
@@ -255,16 +246,22 @@ impl Client {
                         path.display()
                     )));
                 }
-                ureq::Agent::new_with_config(config(tls(ureq::tls::RootCerts::new_with_certs(
-                    &certs,
-                ))))
+                http::agent_with(
+                    config,
+                    coqui_syshttp::tls::Trust::Roots(certs),
+                    coqui_syshttp::Resolver::system(),
+                )?
             }
             Trust::Pinned(digest) => {
+                // ring, as the rest of the workspace builds: it has no post-quantum key exchange, which the services
+                // read from do not ask for.
+                #[allow(deprecated)]
+                let provider = Arc::new(rustls::crypto::ring::default_provider());
                 let verifier = PinnedCertificate {
                     digest: *digest,
                     algorithms: provider.signature_verification_algorithms,
                 };
-                let tls_config = ClientConfig::builder_with_provider(Arc::clone(&provider))
+                let tls_config = ClientConfig::builder_with_provider(provider)
                     .with_safe_default_protocol_versions()
                     .map_err(|e| io::Error::other(e.to_string()))?
                     .dangerous()
@@ -273,11 +270,7 @@ impl Client {
                 let connector = ().chain(TcpConnector::default()).chain(PinnedTls {
                     config: Arc::new(tls_config),
                 });
-                ureq::Agent::with_parts(
-                    config(tls(ureq::tls::RootCerts::PlatformVerifier)),
-                    connector,
-                    DefaultResolver::default(),
-                )
+                ureq::Agent::with_parts(config, connector, DefaultResolver::default())
             }
         };
         Ok(Client {
@@ -505,16 +498,6 @@ pub struct Answer {
     pub body: Vec<u8>,
 }
 
-/// An error of ureq in plain words: what failed, never a header.
-fn plain(e: &ureq::Error) -> String {
-    match e {
-        ureq::Error::Io(io) => io.to_string(),
-        ureq::Error::Tls(text) => format!("TLS: {text}"),
-        ureq::Error::Rustls(tls) => format!("TLS: {tls}"),
-        other => other.to_string(),
-    }
-}
-
 /// Accepts exactly one certificate, by the SHA-256 of its DER bytes, whatever names or dates it carries; the
 /// handshake's signature is still checked against its key, so only the holder of that key is accepted.
 #[derive(Debug)]
@@ -592,7 +575,8 @@ impl<In: Transport> Connector<In> for PinnedTls {
             .trim_end_matches(']')
             .to_string();
         let name = ServerName::try_from(host).map_err(|_| ureq::Error::Tls("not a server name"))?;
-        let mut conn = ClientConnection::new(Arc::clone(&self.config), name)?;
+        let mut conn = ClientConnection::new(Arc::clone(&self.config), name)
+            .map_err(|e| ureq::Error::Io(io::Error::other(e)))?;
         let mut sock = TransportAdapter::new(transport.boxed(), details.current_time.clone());
         sock.set_timeout(details.timeout);
         conn.complete_io(&mut sock)?;

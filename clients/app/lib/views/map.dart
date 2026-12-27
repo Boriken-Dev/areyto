@@ -187,79 +187,82 @@ class _MapViewState extends State<MapView> {
     final theme = Theme.of(context);
     final most = (answer?.lines ?? const <MapLine>[]).fold<int>(1, (m, l) => math.max(m, l.bytes));
     final tiles = _tiles;
-    return FlutterMap(
-      mapController: _controller,
-      options: MapOptions(
-        initialCenter: const LatLng(20, 0),
-        initialZoom: 2,
-        backgroundColor: theme.colorScheme.surfaceContainerLow,
-        onMapReady: () {
-          _ready = true;
-          _fit();
-        },
-        onMapEvent: _moved,
-      ),
-      children: [
-        if (tiles != null && _placed)
-          TileLayer(
-            urlTemplate: widget.api.tileTemplate(tiles.set),
-            minZoom: tiles.minZoom.toDouble(),
-            maxNativeZoom: tiles.maxZoom,
-            // The browser keeps the tiles as long as the node says; a failed one leaves its place empty.
-            tileProvider:
-                widget.tileProvider ??
-                NetworkTileProvider(headers: widget.api.headers, cachingProvider: const DisabledMapCachingProvider()),
-            tileBuilder: _tile,
-            errorTileCallback: _tileFailed,
-            evictErrorTileStrategy: EvictErrorTileStrategy.notVisibleRespectMargin,
-            // Only the tiles in view: a tile service asks that nothing be fetched ahead.
-            panBuffer: 0,
-            reset: _askAgain.stream,
-          ),
-        if (answer != null && answer.lines.isNotEmpty)
-          PolylineLayer(
-            polylines: [
-              for (final l in answer.lines)
-                Polyline(
-                  points: [LatLng(l.fromLat, l.fromLon), LatLng(l.toLat, l.toLon)],
-                  strokeWidth: 1.5 + 6 * l.bytes / most,
-                  color: theme.colorScheme.tertiary.withValues(alpha: 0.8),
-                ),
-            ],
-          ),
-        if (answer != null)
-          MarkerLayer(
-            markers: [
-              for (final c in answer.clusters)
-                Marker(
-                  point: LatLng(c.lat, c.lon),
-                  width: _badge(c.count),
-                  height: _badge(c.count),
-                  child: GestureDetector(
-                    key: ValueKey('cluster:${c.x}:${c.y}'),
-                    onTap: () => _tapCluster(c),
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(color: theme.colorScheme.primary, shape: BoxShape.circle),
-                      child: Center(
-                        child: Text('${c.count}', style: TextStyle(color: theme.colorScheme.onPrimary)),
+    // A drag moves the map, on words too.
+    return SelectionContainer.disabled(
+      child: FlutterMap(
+        mapController: _controller,
+        options: MapOptions(
+          initialCenter: const LatLng(20, 0),
+          initialZoom: 2,
+          backgroundColor: theme.colorScheme.surfaceContainerLow,
+          onMapReady: () {
+            _ready = true;
+            _fit();
+          },
+          onMapEvent: _moved,
+        ),
+        children: [
+          if (tiles != null && _placed)
+            TileLayer(
+              urlTemplate: widget.api.tileTemplate(tiles.set),
+              minZoom: tiles.minZoom.toDouble(),
+              maxNativeZoom: tiles.maxZoom,
+              // The browser keeps the tiles as long as the node says; a failed one leaves its place empty.
+              tileProvider:
+                  widget.tileProvider ??
+                  NetworkTileProvider(headers: widget.api.headers, cachingProvider: const DisabledMapCachingProvider()),
+              tileBuilder: _tile,
+              errorTileCallback: _tileFailed,
+              evictErrorTileStrategy: EvictErrorTileStrategy.notVisibleRespectMargin,
+              // Only the tiles in view: a tile service asks that nothing be fetched ahead.
+              panBuffer: 0,
+              reset: _askAgain.stream,
+            ),
+          if (answer != null && answer.lines.isNotEmpty)
+            PolylineLayer(
+              polylines: [
+                for (final l in answer.lines)
+                  Polyline(
+                    points: [LatLng(l.fromLat, l.fromLon), LatLng(l.toLat, l.toLon)],
+                    strokeWidth: 1.5 + 6 * l.bytes / most,
+                    color: theme.colorScheme.tertiary.withValues(alpha: 0.8),
+                  ),
+              ],
+            ),
+          if (answer != null)
+            MarkerLayer(
+              markers: [
+                for (final c in answer.clusters)
+                  Marker(
+                    point: LatLng(c.lat, c.lon),
+                    width: _badge(c.count),
+                    height: _badge(c.count),
+                    child: GestureDetector(
+                      key: ValueKey('cluster:${c.x}:${c.y}'),
+                      onTap: () => _tapCluster(c),
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(color: theme.colorScheme.primary, shape: BoxShape.circle),
+                        child: Center(
+                          child: Text('${c.count}', style: TextStyle(color: theme.colorScheme.onPrimary)),
+                        ),
                       ),
                     ),
                   ),
-                ),
-            ],
-          ),
-        if (tiles?.attribution case final String credit when credit.isNotEmpty)
-          Align(
-            alignment: AlignmentDirectional.bottomEnd,
-            child: _Credit(credit: credit, copyright: tiles?.copyright),
-          ),
-        if (_noTiles || (tiles != null && _failed > 0 && !_anyShown))
-          Align(
-            alignment: Alignment.topCenter,
-            child: _Line(text: _noTiles ? strings.mapNoTiles : strings.mapTilesFailed),
-          ),
-        if (answer == null) Center(child: Text(strings.loading)),
-      ],
+              ],
+            ),
+          if (tiles?.attribution case final String credit when credit.isNotEmpty)
+            Align(
+              alignment: AlignmentDirectional.bottomEnd,
+              child: _Credit(credit: credit, copyright: tiles?.copyright),
+            ),
+          if (_noTiles || (tiles != null && _failed > 0 && !_anyShown))
+            Align(
+              alignment: Alignment.topCenter,
+              child: _Line(text: _noTiles ? strings.mapNoTiles : strings.mapTilesFailed),
+            ),
+          if (answer == null) Center(child: Text(strings.loading)),
+        ],
+      ),
     );
   }
 

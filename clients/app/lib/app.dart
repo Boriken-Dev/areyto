@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:caney/shell.dart' show SelectableTextArea;
 import 'package:caney/window_files.dart' show openLink;
 import 'package:caney/windows.dart' show pageRouteInformationProvider;
 import 'package:flutter/foundation.dart';
@@ -261,7 +262,12 @@ class _AreytoAppState extends State<AreytoApp> {
       color: seed,
       child: Navigator(
         key: const ValueKey('door'),
-        pages: [MaterialPage<void>(key: const ValueKey('door'), child: door)],
+        pages: [
+          MaterialPage<void>(
+            key: const ValueKey('door'),
+            child: SelectableTextArea(child: door),
+          ),
+        ],
         onDidRemovePage: (_) {},
       ),
     );
@@ -434,7 +440,7 @@ class _CatalogHomeState extends State<CatalogHome> {
       context: shown,
       builder: (dialog) => AlertDialog(
         title: Text(strings.signOutEverywhere),
-        content: Text(strings.signOutEverywhereAsk),
+        content: SelectableTextArea(child: Text(strings.signOutEverywhereAsk)),
         actions: [
           TextButton(onPressed: () => Navigator.of(dialog).pop(false), child: Text(strings.cancel)),
           FilledButton(
@@ -546,6 +552,7 @@ class _CatalogHomeState extends State<CatalogHome> {
       section == SectionRoute.everything ||
       _libraries.any((l) => SectionRoute.libraryId(l.id) == section);
 
+  /// The page of [entry]. Its text can be selected and copied, but over a film, a picture or a book ([player]).
   Page<void> _pageOf(PageEntry entry) => switch (entry.route) {
     final SectionRoute s when !_listed && !_known(s.section) => const MaterialPage(
       key: ValueKey('shell'),
@@ -553,9 +560,12 @@ class _CatalogHomeState extends State<CatalogHome> {
     ),
     final SectionRoute s when !_known(s.section) => MaterialPage(
       key: const ValueKey('shell'),
-      child: NotHere(onHome: _home),
+      child: SelectableTextArea(child: NotHere(onHome: _home)),
     ),
-    final SectionRoute s => MaterialPage(key: const ValueKey('shell'), child: _shellOf(s)),
+    final SectionRoute s => MaterialPage(
+      key: const ValueKey('shell'),
+      child: SelectableTextArea(child: _shellOf(s)),
+    ),
     ItemRoute(play: false, :final ref) => MaterialPage(
       key: entry.key,
       child: _ItemAt(
@@ -564,14 +574,16 @@ class _CatalogHomeState extends State<CatalogHome> {
         api: widget.api,
         pages: _pages,
         onHome: _home,
-        builder: (item) => ItemPage(
-          item: item,
-          api: widget.api,
-          registry: widget.registry,
-          catalog: _catalog,
-          onSearch: _search,
-          onOpen: _open,
-          onPlay: _play,
+        builder: (item) => SelectableTextArea(
+          child: ItemPage(
+            item: item,
+            api: widget.api,
+            registry: widget.registry,
+            catalog: _catalog,
+            onSearch: _search,
+            onOpen: _open,
+            onPlay: _play,
+          ),
         ),
       ),
     ),
@@ -600,21 +612,25 @@ class _CatalogHomeState extends State<CatalogHome> {
     ),
     SearchRoute(:final text) => MaterialPage(
       key: entry.key,
-      child: SearchPage(
-        api: widget.api,
-        types: _types,
-        onOpen: _open,
-        text: text,
-        onText: (t) => _pages.replaceTop(SearchRoute(t)),
+      child: SelectableTextArea(
+        child: SearchPage(
+          api: widget.api,
+          types: _types,
+          onOpen: _open,
+          text: text,
+          onText: (t) => _pages.replaceTop(SearchRoute(t)),
+        ),
       ),
     ),
     DevicesRoute() => MaterialPage(
       key: entry.key,
-      child: DevicesPage(api: widget.api, onSignOut: widget.onSignOut),
+      child: SelectableTextArea(
+        child: DevicesPage(api: widget.api, onSignOut: widget.onSignOut),
+      ),
     ),
     UnknownRoute() => MaterialPage(
       key: entry.key,
-      child: NotHere(onHome: _home),
+      child: SelectableTextArea(child: NotHere(onHome: _home)),
     ),
   };
 

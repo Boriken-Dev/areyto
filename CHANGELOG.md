@@ -132,6 +132,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `TilesInfo::copyright`, a page spelling the credit out; `error::off`/`is_off`, a provider turned off by its settings.
 - `areyto-kit` `web`: `Client::ask`, a `GET` answered whatever its status, with its headers and extra headers of the
   request's own; `Reply::fresh_s`, how long an answer stays fresh by `Cache-Control` and `Expires`.
+- The app's words can be selected and copied on every page and in its questions and filters: by a mouse's drag and
+  Ctrl+C, or a held finger. Not in the player or on the map, where a drag moves what is shown.
 - The app's map: the tile set's credit on a plate readable over any tile, linking its copyright page; the tiles
   dimmed for the dark theme with the places drawn over them untouched; a failed tile asked again at the next move;
   a line over the map when there is no tile set or none of its tiles answers.
@@ -454,6 +456,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   circle turns until something is there. The file is drawn at up to 4096 pixels a side.
 
 ### Changed
+
+- A node follows its machine for the servers it asks: it trusts the certificate authorities the machine trusts, not a
+  list built into areyto, and goes through the machine's proxy (`HTTPS_PROXY` and the like, else the system's setting).
+  `areyto worker` can now work for a server whose certificate a private authority issued, once that authority is added to
+  the worker's machine. What may change: a machine with no authorities at all (a container without `ca-certificates`)
+  can no longer send requests; a request that went straight may now go through the proxy the system names, so list the
+  services of your own network in `NO_PROXY`; addresses on the same machine never go through it. See "What the node asks
+  of other servers" in `docs/proxy.md`.
+- **Breaking:** `areyto_server::worker::Worker::new` answers a `Result`: `WorkerError::Unprepared` when the system's trust
+  cannot be read. `areyto-kit` has a feature `http`, its `http::agent` the `ureq` agent `fetch`, `web` and the worker share.
 
 - **Breaking:** the job queue is claimed through coqui-db's claims, by lane. A job keeps what it needs as its `lane`
   (`Needs::lane`, one text; `Needs::from_lane` reads it back) and its claim's end and wait as instants on the

@@ -4,12 +4,12 @@ Header-file-style reference for the `areyto-kit` crate: every public item with i
 the crate can be used without reading its source. It ships inside the package and is self-contained. Development
 documentation lives with the source at <https://github.com/Boriken-Dev/areyto>.
 
-Feature `fetch` (off by default): the `fetch` module, adding `ureq` 3.6 (rustls) and `sha2` 0.10. Feature `capture`
+Feature `http` (off by default): the `http` module, adding `ureq` 3.6 (no TLS feature), `rustls` 0.23 (ring) and
+`coqui-syshttp` (pinned by commit). Feature `fetch` (off by default): the `fetch` module, adding `http` and `sha2` 0.10. Feature `capture`
 (off by default): the `capture` module, adding `pcap-parser` 0.17. Features `pictures` and `thumbnail` (which turns on
 `pictures`; both off by default): the `picture` and `thumbnail` modules, adding `image` 0.25 (JPEG, PNG, WebP, GIF and BMP; pure
-Rust). Feature `web` (off by default): the `web` module, adding `httpdate` 1, `ureq` 3.6 (rustls, the platform's verifier), `rustls` 0.23
-(ring) and `sha2` 0.10. MSRV: Rust 1.100. Without them, depends on `areyto-api` only. Modules: `capture`, `chapters`, `cue`,
-`dates`, `fetch`, `picture`, `score`, `thumbnail`, `web`; the root holds the readers. No `unsafe`: `#![forbid(unsafe_code)]`.
+Rust). Feature `web` (off by default): the `web` module, adding `http`, `httpdate` 1 and `sha2` 0.10. MSRV: Rust 1.100. Without them, depends on `areyto-api` only. Modules: `capture`, `chapters`, `cue`,
+`dates`, `fetch`, `http`, `picture`, `score`, `thumbnail`, `web`; the root holds the readers. No `unsafe`: `#![forbid(unsafe_code)]`.
 
 ## `Reader`
 
@@ -151,6 +151,23 @@ pub enum Stop { NotCapture, TooLarge, Malformed(String), Read }
   there, `Ok` with what was counted so far, that frame included.
 - `Malformed` names what was malformed, never the bytes.
 
+## `http` (feature `http`)
+
+```rust
+pub fn agent(config: ureq::config::Config) -> io::Result<ureq::Agent>;   // the system's trust and proxy
+pub fn agent_with(config: ureq::config::Config, trust: coqui_syshttp::tls::Trust,
+                  resolver: coqui_syshttp::Resolver) -> io::Result<ureq::Agent>;
+```
+
+- `config`'s limits and redirects hold; its proxy and TLS settings are unused. An error when the trust cannot be read
+  or holds no authority (a Linux system without CA certificates), for an agent asked only for `http://` too.
+- The trust is read when the agent is made: an authority added to the system later is seen by the next agent (on Linux).
+- The way is chosen for each request: loopback straight (unless `NO_PROXY` holds `<-loopback>`), else the proxy
+  variables, else the system's setting. A proxy is asked for a `CONNECT` tunnel for `http://` too; a route that does not
+  connect gives way to the next, and a proxy that refuses the tunnel (`407`, `403`) ends the request.
+- Connecting takes at most 30 s where `config` sets no time limit. Resolving a name is bounded by the system alone.
+- No client certificate is sent. A redirect to any address goes without `Authorization` (`ureq`'s default).
+
 ## `fetch` (feature `fetch`)
 
 ```rust
@@ -166,7 +183,9 @@ pub fn open(url: &str, bearer: Option<&str>) -> io::Result<impl Read + Send + 's
 
 - `open`: the body as it arrives, with no size limit: for a stream its reader bounds (a play target's ticketed
   input); `bearer` is sent as `Authorization: Bearer <key>`. A failed request or an answer that is not a success is
-  an `Other` error naming the URL without its query (a ticket), never the key; so does `fetch`'s.
+  an `Other` error naming the URL without its query (a ticket), never the key; so does `fetch`'s. Every request of the
+  module is sent by one `http::agent`, made at the first and kept for the process (for each library that links this
+  crate); making it can fail, and is tried again by the next request.
 
 - `fetch`: `Kept` when `dest` already has the pinned size and digest (no request is made). Otherwise creates `dest`'s
   folders, downloads into `<dest>.part` reading at most `size + 1` bytes, and renames it to `dest` when size and
@@ -224,11 +243,11 @@ impl Reply { pub fn header(&self, name: &str) -> Option<&str>;   // the first, a
 pub fn query_value(value: &str) -> String;   // percent-encoded for a query or a path segment
 ```
 
-- `Client::new`: `base` is `http://` or `https://` (else refused), no slash after it. `System`: the platform's
-  verifier, names and dates checked. `Authorities`: the PEM file's certificates in place of the system's (refused
+- `Client::new`: `base` is `http://` or `https://` (else refused), no slash after it. `System`: `http::agent`,
+  names and dates checked. `Authorities`: the same way out, the PEM file's certificates in place of the system's (refused
   when it holds none). `Pinned`: exactly the certificate whose DER bytes have that SHA-256, as the server's end
   certificate; its name, dates and issuer are not asked, and the handshake still proves the server holds its key.
-  There is no trust that accepts anything.
+  Such a service is reached straight, never through a proxy. There is no trust that accepts anything.
 - `get`: `GET {base}{path}` with every header; no redirect followed (a `3xx` is `Other`) unless
   `following` names where: then at most `REDIRECTS`, the headers sent to `base` alone; 60 s at most whole; the
   body read up to `limit`. `429` and `503` are `Wait(Retry-After seconds, else WAIT_UNSAID)`, `404` `NotFound`, any

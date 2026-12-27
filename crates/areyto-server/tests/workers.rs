@@ -155,6 +155,7 @@ fn worker(lab: &Lab, key: &str, id: &str, devices: &[&str], direct: bool) -> Wor
         profile,
         Arc::new(providers),
     )
+    .expect("a worker")
 }
 
 fn jobs(lab: &Lab, task: &str) -> Vec<Job> {

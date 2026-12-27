@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:caney/shell.dart' show SelectableTextArea;
 import 'package:material_ui/material_ui.dart';
 
 import '../api/api.dart';
@@ -298,7 +299,7 @@ class _LibrarySectionState extends State<LibrarySection> with ShownAgain {
       builder: (context, scroll) => StatefulBuilder(
         builder: (context, again) => PrimaryScrollController(
           controller: scroll,
-          child: _panel(catalog, _page!, onChanged: () => again(() {})),
+          child: SelectableTextArea(child: _panel(catalog, _page!, onChanged: () => again(() {}))),
         ),
       ),
     ),
