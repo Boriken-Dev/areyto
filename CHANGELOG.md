@@ -684,6 +684,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The player's menu names each sound by its language and its name. It showed the name in place of the language, and
+  tracks all named `Surround 5.1` could not be told apart. An item's details name languages in words too.
 - The app shows pictures and plays films from whichever address its page was opened at. It read them from the node's
   `public_url`, which a browser refuses to a page opened at another name or by an IP address. A session's page also comes
   with its pixels where the node is served under a prefix.

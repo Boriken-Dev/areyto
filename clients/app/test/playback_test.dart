@@ -184,7 +184,7 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('player-options')));
     await tester.pumpAndSettle();
-    expect(find.text('es · Z · 5.1'), findsOneWidget);
+    expect(find.text('Spanish · Z · 5.1'), findsOneWidget);
     expect(find.text('Remarks · Z · Stereo'), findsOneWidget);
     expect(find.text('1080p'), findsNothing, reason: 'only what is smaller than it is');
     await pick2(tester);
