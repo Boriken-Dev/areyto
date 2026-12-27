@@ -403,7 +403,7 @@ fn the_picture_is_handed_on_and_its_sound_converted() {
     let lab = Lab::with(&[("Film (2001).mkv", &made(&sample))]);
     let choice = lab.choice("Film (2001).mkv", PLAYED);
     let path = choice["path"].as_str().expect("a path");
-    assert!(path.contains("/v0copy-a0aac-c2/"), "{choice}");
+    assert!(path.contains("/v0copy-a0aac-c2.one."), "{choice}");
     let lengths = lab.lengths(&choice);
     let ends: u64 = lengths.iter().sum();
     assert!((23_900..=24_200).contains(&ends), "{ends} ms");
