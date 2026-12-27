@@ -344,6 +344,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   in a bounded cache. `[convert]` in `areyto.cfg` turns it off and sets how many run at once, the device and the
   cache's size. `areyto_core::playback::plan` takes the node's `Ways`; `chosen_tracks` answers the tracks a client's
   choice comes to.
+- A film converted as it is watched begins sooner and is converted faster: its first piece leaves the engine as soon as
+  it is made, and the encoder is told that the item is all there, so that it may look ahead.
 - The app plays what the browser cannot play as it is through those choices, says what is converted, and has the sound
   tracks and the quality in the player's menu.
 - Playback choices: `areyto_api::playback` (what a client takes, its limits, its preference and tracks; a choice's
