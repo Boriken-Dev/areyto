@@ -11,7 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - The video and audio providers describe their items and supply HLS offers through the shared
   `areyto-content-streams` library. Install `cibucan-hls-plugin` beside the engine. Set the device
-  and film sizes on the output provider. On-demand playlists use the content route.
+  and film sizes on the output provider: `[[convert.sizes]]` and `convert.device` in `areyto.cfg`
+  are ignored with a notice. On-demand playlists use the content route.
 
 - The repository: README, changelog, ignore rules and line-ending rules.
 - `tools/sdk.lock`, the only source for the toolchain (Rust 1.100.0 with clippy and rustfmt) and the docs tooling
@@ -352,17 +353,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Films and sound converted as they are watched: with a cibucan converter engine among its plugins (`cibucan_converter`),
   a node offers after the original what it can make of an item for the client asking, cheapest first (the container
   changed, the sound alone converted, the picture encoded, a lower quality when asked), each an HLS playlist of the
-  whole item (`GET /api/v1/items/{ref}/hls/{ticket}/{way}/index.m3u8`) whose segments are made when asked for and kept
-  in a bounded cache. `[convert]` in `areyto.cfg` turns it off and sets how many run at once, the device and the
-  cache's size. `areyto_core::playback::plan` takes the node's `Ways`; `chosen_tracks` answers the tracks a client's
-  choice comes to.
-- Several sizes in one playlist: with `[[convert.sizes]]` in `areyto.cfg` (a name, a height, a rate), a converted
-  choice's address lists the item's own size and each smaller one (`…/{way}/sizes.m3u8`), its `sizes` say them
+  whole item whose segments are made when asked for and kept in a bounded cache. `[convert]` in `areyto.cfg` turns it
+  off and sets how many run at once and the cache's size. `areyto_core::playback::plan` answers the choices of bytes and
+  units alone; what is made is the outputs' to offer.
+- Several sizes in one playlist: with `sizes` in the video output's settings (a name, a height, a rate), a converted
+  choice's address lists the item's own size and each smaller one, its `sizes` say them
   (`areyto_api::playback::Size`), and a client that asks for less is given one size. A viewer moving between sizes has
   one conversion: the size left finishes what was asked of it, and a segment no longer waited for begins nothing.
-- The app's player moves between those sizes by itself, names the one playing under "Automatic", and holds one picked
-  without starting again. It moves up only with ten seconds in hand, and a size's late start is not counted against the
-  link. `hls.js` is asked before the browser's own word on playlists.
 - A film converted as it is watched begins sooner and is converted faster: its first piece leaves the engine as soon as
   it is made, and the encoder is told that the item is all there, so that it may look ahead.
 - The app plays what the browser cannot play as it is through those choices, says what is converted, and has the sound

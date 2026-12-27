@@ -6,7 +6,8 @@ Development documentation lives with the source at <https://github.com/Boriken-D
 
 No Cargo features. MSRV: Rust 1.100. Depends on `areyto-api`, `areyto-kit`, `hunch` 2.1 (without its command line),
 `matroska-demuxer` 0.8 and `mp4-atom` 0.17. No `unsafe`. `plugin/` beside it is the `cdylib` areyto loads:
-`areyto_api::guatiao::providers!(areyto_content_video::Video)`.
+`areyto_api::guatiao::providers!(areyto_content_video::Video,
+areyto_content_video::StreamOutput)`. It also depends on `areyto-content-streams`, which plans and makes pieces.
 
 ## Constants
 
@@ -156,4 +157,16 @@ pub struct Streams { pub tracks: Vec<Track>, pub duration_ms: Option<u64>, pub s
   `Probe::siblings`.
 - No embedded metadata provider yet: Matroska tags and MP4 `udta` titles are not read as records.
 
-The plugin also exports areyto_output_video for on-demand pieces. Its settings and the shared planner are in the stream library.
+## The output (`StreamOutput`)
+
+```rust
+#[derive(Debug, Default, Provider)]   // Guatiao provider id `areyto_output_video`, kind Output, config = Settings
+pub struct StreamOutput(/* areyto_content_streams::Settings */);
+impl TryFrom<areyto_content_streams::Settings> for StreamOutput { type Error = ProviderError; }
+```
+
+- "Video in pieces": takes `video/*` items of this type, gives MPEG transport stream pieces through the outlet
+  `cibucan_hls`. It implements `describe`, `offers`, `listing` and `make`, never `open`, by
+  `areyto-content-streams`, whose header says what is offered and what the settings are.
+- `Video::page` of the content type lay out the file, its tracks and its badges.
+

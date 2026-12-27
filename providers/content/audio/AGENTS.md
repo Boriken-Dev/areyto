@@ -6,7 +6,8 @@ Development documentation lives with the source at <https://github.com/Boriken-D
 
 No Cargo features. MSRV: Rust 1.100. Depends on `areyto-api`, `areyto-kit` (its `thumbnail`) and `lofty` 0.26 (no default features:
 ID3v2 frames compressed with zlib are not read). No `unsafe`. `plugin/` beside it is the `cdylib` areyto loads:
-`areyto_api::guatiao::providers!(areyto_content_audio::Audio)`.
+`areyto_api::guatiao::providers!(areyto_content_audio::Audio,
+areyto_content_audio::StreamOutput)`. It also depends on `areyto-content-streams`, which plans and makes pieces.
 
 ## The type (`Audio`)
 
@@ -91,4 +92,16 @@ none without one.
   with `track` parts all the same.
 - A cue sheet both inside the file and beside it gives one set of tracks, the type's: the core keeps a slice once.
 
-The plugin also exports areyto_output_audio for on-demand pieces. Its settings and the shared planner are in the stream library.
+## The output (`StreamOutput`)
+
+```rust
+#[derive(Debug, Default, Provider)]   // Guatiao provider id `areyto_output_audio`, kind Output, config = Settings
+pub struct StreamOutput(/* areyto_content_streams::Settings */);
+impl TryFrom<areyto_content_streams::Settings> for StreamOutput { type Error = ProviderError; }
+```
+
+- "Audio in pieces": takes `audio/*` items of this type, gives MPEG transport stream pieces through the outlet
+  `cibucan_hls`. It implements `describe`, `offers`, `listing` and `make`, never `open`, by
+  `areyto-content-streams`, whose header says what is offered and what the settings are.
+- `Audio::page` of the content type lay out the file, its tracks and its badges.
+

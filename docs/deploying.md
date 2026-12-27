@@ -141,40 +141,48 @@ build:
 
 ## Films and sound converted as they are watched
 
-A browser plays few of the formats films are kept in. With a converter engine among its plugins, a node offers what it
-can make of such an item beside the original, and makes it while it is watched: a playlist (HLS) of the whole item,
-whose two-second segments, or a little longer, are made when a player asks for them, from any place.
+A browser plays few of the formats films are kept in. The video and audio libraries offer what a node can make of such
+an item beside the original, and make it while it is watched: a playlist (HLS) of the whole item, whose two-second
+segments, or a little longer, are made when a player asks for them, from any place.
 
 What costs least is offered first. A picture the browser plays is handed on as it is and only its sound converted, at a
 small part of what encoding a picture takes; a picture is encoded again only when the client plays none like it, or
 asked for less (a height, a rate). An item nobody has probed yet is offered as it is only.
 
-The engine is a plugin, `cibucan_ffmpeg` with the FFmpeg libraries it needs beside it, put in a folder of `[plugins]
-path`; without one, items are answered as they are. `GET /api/v1/conversions` says what the engines here do: they are
+A node needs, in a folder of `[plugins] path`:
+
+- the video or audio provider library, which plans and cuts the pieces;
+- a converter engine, such as `cibucan_ffmpeg` with the FFmpeg libraries it needs beside it;
+- `cibucan-hls-plugin`, which writes the playlists.
+
+Without one of them, items are answered as they are. `GET /api/v1/conversions` says what the engines here do: they are
 asked in the background when the server starts, which takes seconds for one that proves its devices.
+
+What concerns the node is in `areyto.cfg`:
 
 ```toml
 [convert]
 enabled = true          # false: nothing is converted
-at_once = 2             # conversions at once; default a quarter of the processors, at least 1
-device = "software"     # where pictures are encoded; default the engine's choice
+at_once = 2             # conversions at once; default a quarter of the processors, at least 2
 cache_mb = 2048         # the most the segments made take on disk
-
-[[convert.sizes]]       # smaller sizes a film is offered in, beside its own
-name = "720p"
-height = 720            # lines
-rate_kbps = 3000        # the most picture and sound take together
-
-[[convert.sizes]]
-name = "480p"
-height = 480
-rate_kbps = 1200
 ```
+
+What concerns films and sound is in the settings of the outputs, set through the API with the right `manage`: `PUT
+/api/v1/providers/areyto_output_video/settings` and `PUT /api/v1/providers/areyto_output_audio/settings`.
+
+```json
+{"device": "software",
+ "sizes": [{"name": "720p", "height": 720, "rate_kbps": 3000},
+           {"name": "480p", "height": 480, "rate_kbps": 1200}]}
+```
+
+`device` is where pictures are encoded, and the engine's choice when absent. A `[[convert.sizes]]` table or a
+`convert.device` left in `areyto.cfg` is ignored, and the server says so as it starts.
 
 With `sizes`, the one playlist of a film lists its own size and each of these smaller than it, and the player moves
 between them as its link allows. A size as tall as the film is offered when it takes at most three quarters of what the
 film does. None is larger than the film, and with nothing to list beside its own size, or no `sizes`, the playlist holds
-that one alone. Names are unique and the numbers above zero, or the server does not start. A client that asks for a
+that one alone. Names are unique and the numbers above zero, or the settings are refused. A client that asks for a
 height or a rate is given one size within it. A player that moves to another size has one conversion still: the size it
 left finishes only the segments already asked of it.
 
@@ -186,11 +194,11 @@ says. So does a size whose sound is handed on as it is and takes more than that 
   them, and ends 30 seconds after the last segment was asked for.
 - When `at_once` conversions run, one that nobody asked for 10 seconds makes room; else the answer is 503 with
   `Retry-After`, and players ask again.
-- The segments are kept in `segments` in the state directory, those unused longest going first. A file that changed is
-  converted anew. Each web process has its own conversions and its own cache: behind a balancer, send one viewer to one
-  process, or each of them converts.
-- The proxy must pass `/api/v1/items/…/hls/…` like any other route. Its addresses hold a ticket, as a stream's do: keep
-  them out of the logs you share.
+- The segments are kept in `output-pieces` in the state directory, those unused longest going first. A file that changed
+  is converted anew. Each web process has its own conversions and its own cache: behind a balancer, send one viewer to
+  one process, or each of them converts.
+- The proxy must pass `/api/v1/items/…/content/…` like any other route. Its addresses hold a ticket, as a stream's do:
+  keep them out of the logs you share.
 
 ## Health checks
 

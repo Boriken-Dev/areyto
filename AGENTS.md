@@ -12,6 +12,7 @@ and how to call it); this file says how the repository fits together and how to 
 | `crates/areyto-core/` | the catalog: store, query, scanning, pairing, parts, jobs, the play broker; no content type named |
 | `crates/areyto-server/` | the `areyto` binary: `areyto.cfg`, the plugin host, people and rights, the HTTP API |
 | `providers/<group>/<name>/` | one extension: a library, its loadable `plugin/` (a cdylib, one `providers!` line), and any program it ships (`helper/`, `extcap/`) |
+| `providers/content/streams/` | a library, not an extension: what the video and audio outputs plan and make |
 | `clients/app/` | the Flutter app, a project of its own outside the workspace: one node's client, on caney; its `README.md` |
 | `testing/loom/` | a made-up medium (weaving drafts), a library and its `plugin/` in the workspace, loaded only by the server's test of what a new medium gets from a library alone |
 | `testing/ffmpeg/` | the server converting with FFmpeg's engine, a package outside the workspace since it needs FFmpeg's development files |
@@ -26,7 +27,8 @@ and how to call it); this file says how the repository fits together and how to 
   `crates/areyto-server/tests/no_medium_named.rs` counts what each part still names, in `HELD`, which only goes down.
   Removing a name fails the test until the count is lowered.
 - The core depends on `areyto-api` only and never quotes a content type's name (the same test fails if it does). A
-  provider depends on `areyto-api`, `areyto-kit` and at most a format crate; never on another provider.
+  provider depends on `areyto-api`, `areyto-kit`, at most a format crate and a library providers share
+  (`providers/content/streams`); never on another provider.
 - A provider is built by `Default` when loaded, unless it declares a settings type (`config =`); then the server builds
   it from its settings record. Environment variables are a fallback, not the way to configure one.
 - The server's tests load every provider library: it dev-depends on each `plugin` crate so Cargo builds them, and
