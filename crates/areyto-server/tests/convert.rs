@@ -753,7 +753,7 @@ fn a_node_serves_the_original_without_video_and_converts_after_it_returns() {
     // Without its library the film is still in the catalog, offered only as it is.
     let lab = Lab::with_video_library("convert-unloaded", false, Some(lab), link);
     lab.scan();
-    assert_eq!(lab.ids("kind:video"), [id.clone()]);
+    assert_eq!(lab.ids("kind:video"), core::slice::from_ref(&id));
     let item = format!("/api/v1/items/{}", support::item_ref(&id));
     let outputs = lab.get(&format!("{item}/outputs")).json();
     assert_eq!(outputs["offers"], json!([]), "{outputs}");
@@ -761,7 +761,7 @@ fn a_node_serves_the_original_without_video_and_converts_after_it_returns() {
 
     let lab = Lab::with_video_library("convert-restored", true, Some(lab), link);
     lab.scan();
-    assert_eq!(lab.ids("kind:video"), [id.clone()]);
+    assert_eq!(lab.ids("kind:video"), core::slice::from_ref(&id));
     let choice = choice(&lab, &id);
     assert_eq!(choice["how"], "converted");
     Watched::of(&lab, &choice).segment(0);
