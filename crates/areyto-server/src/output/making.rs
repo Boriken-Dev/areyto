@@ -1,6 +1,6 @@
 //! Starts and joins makings, and keeps provider calls off the request and scheduling threads.
 //!
-//! The rules are those films are converted by ([`crate::convert`]): a making runs a bounded way ahead of who watches
+//! A making runs a bounded way ahead of who watches
 //! it, ends when nobody asks and makes room after a quiet spell. Who goes elsewhere in a rendition leaves its making
 //! at once, and who goes to another rendition leaves it after [`GONE_ON`] asks.
 
@@ -10,7 +10,7 @@ use core::sync::atomic::{AtomicU64, Ordering};
 use core::time::Duration;
 use std::collections::HashMap;
 use std::panic::catch_unwind;
-use std::sync::{Condvar, Mutex, OnceLock, PoisonError};
+use std::sync::{Condvar, Mutex, OnceLock, PoisonError, RwLock};
 use std::thread::JoinHandle;
 use std::time::Instant;
 
@@ -23,15 +23,28 @@ use cibucan::outlet::Piece;
 
 use super::{digest, lock};
 use crate::convert::cache::Cache;
-use crate::convert::{GONE_ON, IDLE_S, REACH, ROOM_S, WAIT, run::AHEAD_MS};
+use crate::signins::{Clock, system_clock};
+
 use crate::error::ApiError;
 
 /// The most bytes of one piece, or of a rendition's start.
 const MAX_BYTES: usize = 32 * 1024 * 1024;
 /// The most pieces made past the furthest asked for, whatever their lengths say.
 const AHEAD_PIECES: usize = 256;
-const IDLE: Duration = Duration::from_secs(IDLE_S as u64);
-const ROOM: Duration = Duration::from_secs(ROOM_S as u64);
+/// How far ahead of the last piece asked for a making runs, in milliseconds of the item.
+const AHEAD_MS: u64 = 30_000;
+/// How long after its last request a making ends.
+const IDLE_S: u64 = 30;
+/// How long a making without a request gets to keep its place.
+const ROOM_S: u64 = 10;
+/// Consecutive requests of another rendition before the viewer has gone on.
+const GONE_ON: usize = 3;
+/// Pieces a making can be behind before seeking begins another.
+const REACH: usize = 3;
+/// How long a request waits for a piece.
+const WAIT: Duration = Duration::from_secs(60);
+const IDLE: Duration = Duration::from_secs(IDLE_S);
+const ROOM: Duration = Duration::from_secs(ROOM_S);
 
 pub(crate) struct Job {
     /// What the rendition's pieces are kept under.
@@ -87,6 +100,7 @@ pub(crate) struct Makings {
     limit: usize,
     timeout: Duration,
     running: Mutex<Running>,
+    clock: Arc<RwLock<Clock>>,
 }
 
 impl core::fmt::Debug for Makings {
@@ -126,6 +140,7 @@ struct Shared {
     changed: Condvar,
     wake: AtomicU64,
     worker: OnceLock<std::thread::Thread>,
+    clock: Arc<RwLock<Clock>>,
 }
 
 /// How a making ended.
@@ -143,31 +158,44 @@ struct Progress {
     next: usize,
     /// The furthest place asked for.
     wanted: usize,
-    asked: Instant,
+    asked: i64,
     waiters: usize,
     /// Whether the start was made.
     start: bool,
     /// Whether a call of the provider's has not answered.
     calling: bool,
+    /// All viewers have gone on to a different rendition.
+    away: bool,
     end: Option<End>,
 }
 
 impl Shared {
-    fn new(first: usize) -> Self {
+    fn new(first: usize, clock: Arc<RwLock<Clock>>) -> Self {
+        let asked = clock.read().unwrap_or_else(PoisonError::into_inner)();
         Self {
             state: Mutex::new(Progress {
                 next: first,
                 wanted: first,
-                asked: Instant::now(),
+                asked,
                 waiters: 0,
                 start: false,
                 calling: false,
+                away: false,
                 end: None,
             }),
             changed: Condvar::new(),
             wake: AtomicU64::new(0),
             worker: OnceLock::new(),
+            clock,
         }
+    }
+
+    fn now(&self) -> i64 {
+        self.clock.read().unwrap_or_else(PoisonError::into_inner)()
+    }
+
+    fn since(&self, asked: i64) -> Duration {
+        Duration::from_secs(u64::try_from(self.now().saturating_sub(asked)).unwrap_or_default())
     }
 
     fn poke(&self) {
@@ -211,7 +239,18 @@ impl Makings {
             limit: capacity(limit, processors),
             timeout: WAIT,
             running: Mutex::default(),
+            clock: Arc::new(RwLock::new(system_clock())),
         }
+    }
+
+    pub(crate) fn set_clock(&self, clock: Clock) {
+        *self.clock.write().unwrap_or_else(PoisonError::into_inner) = clock;
+    }
+
+    pub(crate) fn running(&self) -> usize {
+        let mut running = lock(&self.running);
+        running.reap();
+        running.active()
     }
 
     /// `owner` begins `item`: what they watched of any other is left at once.
@@ -248,7 +287,8 @@ impl Makings {
         let first_key = cache_key(&job.cache_key, wanted, job.varies);
         // A rendition's start is asked beside its pieces: it moves nobody.
         let moves = matches!(request, PieceRequest::Piece(_));
-        let (shared, key, first) = {
+        let deadline = Instant::now() + self.timeout;
+        let (shared, key, first) = loop {
             let mut running = lock(&self.running);
             running.reap();
             if let Some(at) = running.reaching(&self.cache, &job, request, viewer) {
@@ -266,11 +306,11 @@ impl Makings {
                 }
                 // A failure is told for a while and then tried again, however often it is asked.
                 if matches!(state.end, None | Some(End::Done)) {
-                    state.asked = Instant::now();
+                    state.asked = live.shared.now();
                 }
                 live.shared.changed.notify_all();
                 live.shared.poke();
-                (Arc::clone(&live.shared), key, live.first)
+                break (Arc::clone(&live.shared), key, live.first);
             } else if let Some(bytes) = self.cache.get(&first_key, slot) {
                 return Ok(bytes);
             } else {
@@ -283,10 +323,26 @@ impl Makings {
                 if running.active() >= self.limit {
                     running.reclaim();
                 }
-                if running.active() >= self.limit || running.blocked(&job.provider, self.limit) {
-                    return Err(ApiError::Busy(1));
+                if running.active() >= self.limit
+                    && let Some(owing) = running.owing(viewer)
+                {
+                    drop(running);
+                    let left = deadline.saturating_duration_since(Instant::now());
+                    let (_, timed) = owing
+                        .changed
+                        .wait_timeout_while(lock(&owing.state), left, |state| {
+                            state.end.is_none() && state.waiters > 0
+                        })
+                        .unwrap_or_else(PoisonError::into_inner);
+                    if timed.timed_out() {
+                        return Err(ApiError::Busy(1));
+                    }
+                    continue;
                 }
-                let shared = Arc::new(Shared::new(wanted));
+                if running.active() >= self.limit || running.blocked(&job.provider, self.limit) {
+                    return Err(ApiError::Busy(running.retry_after()));
+                }
+                let shared = Arc::new(Shared::new(wanted, Arc::clone(&self.clock)));
                 lock(&shared.state).waiters = 1;
                 let mut live = Live {
                     item: viewer.item.clone(),
@@ -310,7 +366,7 @@ impl Makings {
                     })?;
                 running.workers.push((Arc::clone(&shared), thread));
                 running.live.push(live);
-                (shared, first_key, wanted)
+                break (shared, first_key, wanted);
             }
         };
         self.wait(&shared, &key, request, first)
@@ -368,6 +424,8 @@ impl Makings {
         state.waiters -= 1;
         shared.changed.notify_all();
         shared.poke();
+        shared.changed.notify_all();
+        shared.poke();
         answer
     }
 }
@@ -382,6 +440,35 @@ impl Running {
             .iter()
             .filter(|live| lock(&live.shared.state).end.is_none())
             .count()
+    }
+
+    fn owing(&self, viewer: &Viewer) -> Option<Arc<Shared>> {
+        self.live.iter().find_map(|live| {
+            let state = lock(&live.shared.state);
+            (live.item == viewer.item
+                && state.end.is_none()
+                && state.waiters > 0
+                && live
+                    .viewers
+                    .get(&viewer.who)
+                    .is_some_and(|watch| watch.away > 0))
+            .then(|| Arc::clone(&live.shared))
+        })
+    }
+
+    fn retry_after(&self) -> u64 {
+        self.live
+            .iter()
+            .filter_map(|live| {
+                let state = lock(&live.shared.state);
+                state.end.is_none().then(|| {
+                    ROOM.saturating_sub(live.shared.since(state.asked))
+                        .as_secs()
+                })
+            })
+            .min()
+            .unwrap_or(1)
+            .max(1)
     }
 
     /// Whether as many of `provider`'s calls as makings may run have not answered though their makings ended.
@@ -413,7 +500,8 @@ impl Running {
                 return false;
             }
             let state = lock(&live.shared.state);
-            let failed = matches!(state.end, Some(End::Failed(_))) && state.asked.elapsed() < ROOM;
+            let failed =
+                matches!(state.end, Some(End::Failed(_))) && live.shared.since(state.asked) < ROOM;
             let running = state.end.is_none();
             let has = || cache.has(&cache_key(&live.key, live.first, job.varies), slot);
             match request {
@@ -450,8 +538,10 @@ impl Running {
                 continue;
             };
             watch.away += 1;
-            if live.key == job.cache_key || watch.away >= GONE_ON {
+            if live.key == job.cache_key {
                 live.leave(&viewer.who);
+            } else {
+                live.check_away();
             }
         }
     }
@@ -470,7 +560,9 @@ impl Running {
         let quiet = self.live.iter().filter_map(|live| {
             let state = lock(&live.shared.state);
             let away = live.viewers.values().all(|watch| watch.away > 0);
-            (state.end.is_none() && state.waiters == 0 && (away || state.asked.elapsed() >= ROOM))
+            (state.end.is_none()
+                && state.waiters == 0
+                && (away || live.shared.since(state.asked) >= ROOM))
                 .then_some((!away, state.asked, &live.shared))
         });
         if let Some((_, _, shared)) = quiet.min_by_key(|(stays, asked, _)| (*stays, *asked)) {
@@ -486,7 +578,11 @@ impl Running {
                 Some(End::Done) => IDLE,
                 _ => ROOM,
             };
-            state.end.is_none() || state.calling || state.asked.elapsed() < kept
+            let elapsed = live.shared.since(state.asked);
+            if state.end.is_none() && state.waiters == 0 && (elapsed >= IDLE || state.away) {
+                live.shared.poke();
+            }
+            state.end.is_none() || state.calling || elapsed < kept
         });
         let (over, active): (Vec<_>, Vec<_>) = core::mem::take(&mut self.workers)
             .into_iter()
@@ -505,11 +601,26 @@ impl Live {
             away: 0,
         };
         self.viewers.insert(viewer.who.clone(), watch);
+        self.check_away();
+    }
+
+    fn check_away(&self) {
+        let away = self.viewers.values().all(|watch| watch.away > 0);
+        let gone = self.viewers.values().all(|watch| watch.away >= GONE_ON);
+        let mut state = lock(&self.shared.state);
+        state.away = away;
+        if away && gone && state.waiters == 0 && state.end.is_none() {
+            state.end = Some(End::Dropped);
+            self.shared.changed.notify_all();
+        }
+        self.shared.poke();
     }
 
     fn leave(&mut self, who: &str) {
         if self.viewers.remove(who).is_some() && self.viewers.is_empty() {
             self.shared.finish(End::Dropped);
+        } else {
+            self.check_away();
         }
     }
 }
@@ -587,6 +698,9 @@ fn drive(
         let mut state = lock(&shared.state);
         // A later listing of a growing item may be longer than the one this making began with.
         let ahead = |state: &Progress| {
+            if state.away {
+                return state.next > state.wanted;
+            }
             let wanted = starts.get(state.wanted).or(starts.last());
             starts
                 .get(state.next)
@@ -600,7 +714,8 @@ fn drive(
         while state.end.is_none()
             && (ahead(&state) || waiting == Some(shared.wake.load(Ordering::Acquire)))
         {
-            let idle = IDLE.saturating_sub(state.asked.elapsed());
+            let keep = if state.away { ROOM } else { IDLE };
+            let idle = keep.saturating_sub(shared.since(state.asked));
             if idle.is_zero() && state.waiters == 0 {
                 return Ok(End::Dropped);
             }

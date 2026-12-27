@@ -155,3 +155,5 @@ pub struct Streams { pub tracks: Vec<Track>, pub duration_ms: Option<u64>, pub s
 - The core does not yet pass siblings to `recognise`, so parts are found only where a caller fills
   `Probe::siblings`.
 - No embedded metadata provider yet: Matroska tags and MP4 `udta` titles are not read as records.
+
+The plugin also exports areyto_output_video for on-demand pieces. Its settings and the shared planner are in the stream library.

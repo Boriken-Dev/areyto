@@ -55,7 +55,6 @@ mod account;
 mod artwork;
 mod certificates;
 mod cookie;
-mod hls;
 mod matches;
 mod media;
 mod nodes;
@@ -157,7 +156,6 @@ pub fn router_with_site(node: Shared, site: Option<std::path::PathBuf>) -> Route
         .route_layer(axum::middleware::from_fn(crate::negotiate::acceptable))
         .route("/api/v1/items/{id}/stream", get(stream))
         .merge(units::routes())
-        .merge(hls::routes())
         .merge(outputs::byte_routes())
         .route("/api/v1/tiles/{set}/{z}/{x}/{y}", get(tile))
         .route("/api/v1/items/{id}/artwork/{role}", get(artwork::artwork))

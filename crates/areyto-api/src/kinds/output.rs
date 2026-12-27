@@ -317,6 +317,8 @@ pub struct Offers {
 /// The item as it is, judged against an ask.
 #[derive(Debug, Clone, Default, PartialEq, ToValue, FromValue, Schema)]
 pub struct Original {
+    /// Its format, with details the output knows, when it can say more than its catalogued format.
+    pub format: Option<String>,
     /// Whether what the asker takes plays it, within its limits.
     pub played: bool,
     /// Why it does not, in words.

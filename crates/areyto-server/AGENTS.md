@@ -80,11 +80,7 @@ pub enum Catalog { File(PathBuf), Location(String) }
 impl Catalog { pub fn location(&self) -> String; pub fn shown(&self) -> String /* password hidden */; }
 impl Config { pub fn check(&self) -> Result<(), String>; }   // parse runs it
 pub struct Plugins { pub path: Vec<String> }
-pub struct Convert { pub enabled: bool /* true */, pub at_once: Option<u32>, pub device: Option<String>,
-                     pub cache_mb: u64 /* 2048 */, pub sizes: Vec<Size> /* highest first once read */ }   // `[convert]`
-pub struct Size { pub name: String, pub height: u32, pub rate_kbps: u64 }   // `[[convert.sizes]]`
-impl Convert { pub fn at_once(&self) -> usize /* default: processors / 4, at least 1 */;
-               pub fn in_order(self) -> Result<Convert, String> /* the sizes checked and sorted; parse runs it */; }
+pub struct Convert { pub enabled: bool, pub at_once: Option<u32>, pub cache_mb: u64 }
 pub struct Node { pub id: String /* default_node_id() */, pub devices: Vec<DeviceLimit>, pub interfaces: Vec<Interface>,
                   pub networks: Vec<String>, pub converters: Vec<String>, pub lease_s: u64 /* 60 */,
                   pub sources: Vec<NodeSource> }   // a worker's own; a server's are its catalog's
@@ -194,44 +190,12 @@ pub struct BuiltEngine { pub id: String, pub settings: Option<Value>, pub step: 
 - `outputs` and `outlets` are built with the rest; each is asked to describe itself once, then. Outputs are lent the
   engines' steps (`cibucan_step`) and the outlets' descriptions.
 
-## Conversions (`convert`)
+## Bytes for provider outputs
 
-```rust
-pub const IDLE_S: i64 = 30;  pub const ROOM_S: i64 = 10;  pub const REACH: usize = 3;
-pub const GONE_ON: usize = 3;  pub const WAIT: Duration; // 60 s
-pub struct Conversions;
-impl Conversions {
-    pub fn new(settings: Convert, folder: &Path) -> io::Result<Arc<Conversions>>;   // `folder` is its cache's alone
-    pub fn set_engines(&self, built: &[BuiltEngine]);              // asked in the background; the node calls it
-    pub fn wait_for_engines(&self, most: Duration) -> bool;        // for tests
-    pub fn set_clock(&self, clock: Clock);
-    pub fn abilities(&self) -> Vec<cibucan_media::Abilities>;
-    pub fn ways(&self, subject: Subject, chosen: Chosen, ask: &PlaybackAsk) -> areyto_core::playback::Ways;
-    pub fn offer(&self, subject: Subject, way: &str) -> Result<Offer, NoSegment>;   // `Offer::playlist() -> String`
-    pub fn sizes(&self, subject: Subject, way: &str, most: Option<u32>) -> Result<Sizes, NoSegment>;   // `Sizes::playlist()`
-    pub fn segment(&self, subject: Subject, offer: &Offer, number: usize, viewer: &Viewer) -> Result<Vec<u8>, NoSegment>;
-    pub fn running(&self) -> usize;
-}
-pub struct Subject<'a> { pub item: &'a Item, pub providers: &'a Providers }
-pub enum NoSegment { NotFound(String), Busy(u64 /* seconds */), Failed(String) }
-```
+The node lends opened streams, seeks and reopens sources through the read-ahead reader, and
+keeps provider data and pieces in bounded caches. Providers decide what they offer and how
+to make their pieces using the loaded engines and outlets.
 
-- `serve` with the `web` role gives the node one (`Node::set_conversions`, the first call wins; `Node::conversions()`),
-  its cache in `segments` in the state directory. A node without one offers items as they are.
-- A way's name says the tracks, codecs and limits (`convert::ways::Recipe`); it is parsed strictly and made again from
-  the item's plan, and one the plan does not offer is `NotFound`. Nothing in it reaches a command line.
-- A choice of several sizes is addressed by the way of its own size and `sizes.m3u8` (`sizes-720.m3u8`: only sizes of
-  at most 720 lines beside it, for a client that does not play the larger). Fewer than two sizes: `NotFound`.
-- A viewer asking another size leaves the one before: its conversion finishes what it owes, makes nothing more, and
-  ends after `GONE_ON` asks elsewhere or `ROOM_S`. An ask still waiting on a conversion that ended so is `Busy(1)`,
-  and begins none.
-- Pictures handed on are cut at the file's key frames (`cibucan_kit::slice::places`), encoded ones and sound alone on
-  the two-second grid, so a segment is the same whichever conversion made it.
-- `segment` blocks up to `WAIT`: from the cache, else from the conversion that reaches it within `REACH` segments, else
-  from one begun there, the one the same viewer left behind ending. Each conversion has one thread of its own; it waits
-  while it is 30 s ahead, ends `IDLE_S` after the last ask and when the `Conversions` is dropped.
-- The cache is keyed by the item's stamp, holds whole segments only, and drops those unused longest. A file's stamp once
-  asked stands for 5 s.
 
 ## Who asks, and how they may sign in (`tls`, `caller`, `gate`, `directory`)
 
@@ -617,9 +581,6 @@ is a `Refusal` `{"error", "code"}` in the negotiated format; every answer has `X
 | `GET /api/v1/items/{ref}/content` [play.stream, or `?ticket=` of the item's] | the original by default (no `format`, or one it matches best: `*/*` too), with `ETag` and byte ranges. `format=` wins over `Accept`, whose weights hold and whose `q=0` excludes. `output=` names a provider, or `provider:key` for one offer exactly; `unit=` counts from 0; `limit.<name>=`, `track.<name>=` and an output's options narrow the choice. `format`, `output`, `unit` and `ticket` are the node's own names, never an option's. A name nobody declares is 400; nothing that fits is 406 with the list of `/outputs` and `error`, `code: not_acceptable`. An offer in pieces is a 303 to its outlet's entry. `Vary: Accept`; `Content-Security-Policy` sandboxes what is opened by itself |
 | `GET /api/v1/items/{ref}/content/{ticket}/{provider}/{key}/{*name}` [that address's ticket] | what the outlet resolves the name to: a list, or a rendition's start or piece, waited for while it is made (up to 60 s). Only the outlet reads the name. 400 for an address or name of a shape none has; 404 for a name the outlet does not know; 401 when the ticket, its session or the right ended; 502 when the provider failed; 503 with `Retry-After` and code `busy` when no making has a place, or one is slow |
 | `POST /api/v1/items/{ref}/playback` [play.stream] | `{item: {format, structure, tracks, units, duration_ms}, choices: [{how, format, takes, changes, limits, seek, url, path}], why}`. Takes an `areyto_api::kinds::output::OutputAsk`, including the established playback request fields. Provider offers follow the existing choices, and each path carries a ticket. Where an output offers the item unit by unit, its offers take the place of the node's choice of units. |
-| `GET /api/v1/items/{ref}/hls/{ticket}/{way}/index.m3u8` [ticket] | a converted choice's playlist (`application/vnd.apple.mpegurl`): VOD, every segment with its length, begins no conversion |
-| `GET /api/v1/items/{ref}/hls/{ticket}/{way}/sizes.m3u8`, `…/sizes-{lines}.m3u8` [ticket] | a choice of several sizes: an `#EXT-X-STREAM-INF` for each, the smallest first, with its own `../{way}/index.m3u8`; 404 where the item has one size |
-| `GET /api/v1/items/{ref}/hls/{ticket}/{way}/{n}.ts` [ticket] | segment `n`, from 0 (`video/mp2t`), whole or refused: 401 when the ticket, its session or its account ended; 404 for a way or number the item does not offer; 502 when the source or converter failed; 503 with `Retry-After` when `[convert] at_once` conversions run |
 | `GET /api/v1/conversions` [play] | `{conversions: [{from, to, limits, devices, node}]}`: what the node's converters and converter engines say they make |
 | `GET /api/v1/items/{ref}/targets` [play] | `{targets: [Offer]}` |
 | `POST /api/v1/items/{ref}/play` [play and the target's right] | 201 `{session}`; body `{target, destination, options}` |
@@ -661,8 +622,7 @@ entry, under the provider, the stamp of the item's bytes and the name. `output-p
 the same stamp, provider, offer key and rendition, within `[convert] cache_mb`; they survive a restart. Each drops the
 longest unused first.
 
-**Makings.** At most `[convert] at_once` run, a quarter of the processors and at least 2 when unset (conversions of
-`/hls/` are counted apart). A making runs 30 s ahead of the furthest piece asked, serves every viewer of the same
+**Makings.** At most `[convert] at_once` run, a quarter of the processors and at least 2 when unset. A making runs 30 s ahead of the furthest piece asked, serves every viewer of the same
 rendition, ends 30 s after the last ask, and is left at once by a viewer who jumps or begins another item, after three
 asks by one who moves to another rendition not played with it. A viewer is a sign-in's session, else a ticket; who
 begins another item is a session, else an account. With no place free the answer is 503, code `busy`, with

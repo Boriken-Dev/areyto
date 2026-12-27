@@ -13,6 +13,10 @@
 pub mod flac;
 pub mod mp4;
 
+mod output;
+
+pub use output::StreamOutput;
+
 use std::io::{BufReader, Read, Seek, SeekFrom};
 
 use areyto_api::facets::{FacetDef, Selector};
@@ -263,6 +267,13 @@ fn kind_of(
 pub struct Audio;
 
 impl ContentType for Audio {
+    fn page(
+        &self,
+        item: areyto_api::kinds::content_type::PageItem,
+    ) -> Result<areyto_api::kinds::content_type::Page, ProviderError> {
+        Ok(areyto_content_streams::page(item))
+    }
+
     fn describe(&self) -> Result<ContentTypeInfo, ProviderError> {
         let square = names::card::SQUARE;
         Ok(ContentTypeInfo {

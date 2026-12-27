@@ -52,40 +52,22 @@ pub struct Config {
     pub node: Node,
     /// For `areyto worker`: the server it works for.
     pub worker: Worker,
-    /// Films and sound converted as they are watched.
+    /// The node's bounds on what providers make.
     pub convert: Convert,
     /// Who may do what.
     pub access: Access,
 }
 
-/// `[convert]`: films and sound a client cannot play as they are, converted as they are watched, by the converter
-/// engines among the plugins.
+/// `[convert]`: bounds on what providers make on demand.
 #[derive(Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema)]
 #[map(crate = ::areyto_api::guatiao, deny_unknown_fields, default)]
 pub struct Convert {
     /// Whether anything is converted. Default true.
     pub enabled: bool,
-    /// How many conversions run at once. Default: a quarter of the processors, at least 1.
+    /// How many makings run at once. Default: a quarter of the processors, at least 2.
     pub at_once: Option<u32>,
-    /// Where pictures are encoded: `software`, or a device as the engine names it. Default: the engine's choice.
-    pub device: Option<String>,
     /// The most the segments made are kept in, in mebibytes, those unused longest going first. Default 2048.
     pub cache_mb: u64,
-    /// The smaller sizes a film is offered in beside its own (`[[convert.sizes]]`), which a player moves between as
-    /// its link allows. Default none: a film converted is given in one size.
-    pub sizes: Vec<Size>,
-}
-
-/// `[[convert.sizes]]`: a size films are offered in, when they are larger.
-#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
-#[map(crate = ::areyto_api::guatiao, deny_unknown_fields)]
-pub struct Size {
-    /// What a person is shown it as, unique among the sizes.
-    pub name: String,
-    /// The most lines of its picture.
-    pub height: u32,
-    /// The most it takes, picture and sound together, in kilobits a second.
-    pub rate_kbps: u64,
 }
 
 impl Default for Convert {
@@ -93,9 +75,7 @@ impl Default for Convert {
         Convert {
             enabled: true,
             at_once: None,
-            device: None,
             cache_mb: 2048,
-            sizes: Vec::new(),
         }
     }
 }
@@ -107,42 +87,6 @@ impl Convert {
         self.at_once
             .map_or(processors / 4, |most| most as usize)
             .max(1)
-    }
-
-    /// Puts [`Convert::sizes`] highest first, as [`crate::convert`] takes them.
-    ///
-    /// # Errors
-    ///
-    /// A size with no name, one that cannot be written in a manifest or is another's, or with nothing for its height
-    /// or its rate; naming it.
-    pub fn in_order(mut self) -> Result<Convert, String> {
-        for (at, size) in self.sizes.iter().enumerate() {
-            let name = &size.name;
-            if name.trim().is_empty() {
-                return Err("`[[convert.sizes]]`: every size has a `name`".to_string());
-            }
-            if name.chars().any(char::is_control) {
-                return Err(format!(
-                    "`[[convert.sizes]]` {name:?}: a name is one line of text"
-                ));
-            }
-            if self.sizes[..at].iter().any(|other| other.name == *name) {
-                return Err(format!("`[[convert.sizes]]`: two sizes are named {name:?}"));
-            }
-            for (key, is_none) in [
-                ("height", size.height == 0),
-                ("rate_kbps", size.rate_kbps == 0),
-            ] {
-                if is_none {
-                    return Err(format!(
-                        "`[[convert.sizes]]` {name:?}: `{key}` is above zero"
-                    ));
-                }
-            }
-        }
-        self.sizes
-            .sort_by_key(|size| core::cmp::Reverse((size.height, size.rate_kbps)));
-        Ok(self)
     }
 }
 
@@ -615,9 +559,24 @@ pub fn parse(path: &Path, text: &str) -> Result<Config, ConfigError> {
         .map_err(|e| at(e.clone()))?
         .from_str(text, Options::new().name(&name))
         .map_err(|e| at(e.to_string()))?;
-    let mut config = Config::from_value(&value).map_err(|e| at(e.to_string()))?;
+    let mut value = Map::try_from(value).map_err(|e| at(e.to_string()))?;
+    if let Some(convert) = value.get("convert")
+        && let Ok(mut convert) = Map::try_from(convert.clone())
+    {
+        if convert.remove("sizes").is_some() {
+            eprintln!(
+                "areyto: convert.sizes moved to the areyto_output_video provider's settings and is ignored here"
+            );
+        }
+        if convert.remove("device").is_some() {
+            eprintln!(
+                "areyto: convert.device moved to the areyto_output_video and areyto_output_audio providers' settings and is ignored here"
+            );
+        }
+        value.set("convert", Value::from(convert));
+    }
+    let config = Config::from_value(&Value::from(value)).map_err(|e| at(e.to_string()))?;
     config.check().map_err(at)?;
-    config.convert = config.convert.in_order().map_err(at)?;
     Ok(config)
 }
 

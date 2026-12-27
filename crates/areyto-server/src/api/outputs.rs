@@ -82,6 +82,14 @@ impl Offered {
             .as_ref()
             .map_or(&self.offer.format, |outlet| &outlet.format)
     }
+
+    /// An outlet supplies the listing's format while the offer supplies its parameters.
+    fn playback_format(&self) -> String {
+        match (&self.outlet, self.offer.format.split_once(';')) {
+            (Some(outlet), Some((_, parameters))) => format!("{};{parameters}", outlet.format),
+            _ => self.format().to_string(),
+        }
+    }
 }
 
 #[derive(ToValue)]
@@ -230,6 +238,11 @@ fn available(
         error: None,
         code: None,
     };
+    if !available.outputs.is_empty() && state.is_some_and(|state| !state.enabled) {
+        available
+            .why
+            .push("this node is set to convert nothing".to_string());
+    }
     for (info, provider) in &built.assembled.outputs {
         if !takes_item(info, item) || !ask_fits(info, ask) || only.is_some_and(|id| id != info.id) {
             continue;
@@ -942,21 +955,29 @@ fn available_for_refusal(
     Ok(available)
 }
 
+#[derive(Default)]
+pub(super) struct PlaybackOutputs {
+    pub choices: Vec<areyto_api::playback::Choice>,
+    pub has_units: bool,
+    pub original: Option<Original>,
+    pub why: Vec<String>,
+}
+
 pub(super) fn playback_choices(
     node: &Node,
     built: &Arc<Built>,
     item: &Item,
     ask: &OutputAsk,
     person: &Person,
-) -> Result<(Vec<areyto_api::playback::Choice>, bool), ApiError> {
-    use areyto_api::playback::Choice;
+) -> Result<PlaybackOutputs, ApiError> {
+    use areyto_api::playback::{Choice, Limits, Size};
     if !built
         .assembled
         .outputs
         .iter()
         .any(|(info, _)| takes_item(info, item))
     {
-        return Ok((Vec::new(), false));
+        return Ok(PlaybackOutputs::default());
     }
     let input = input(node, built, item)?;
     let offers = available(node, built, item, &input, ask, None)?;
@@ -964,6 +985,7 @@ pub(super) fn playback_choices(
         .offers
         .iter()
         .any(|offer| offer.offer.given == given::UNITS);
+    let limits = |measures: Map| Limits::from_value(&Value::from(measures)).unwrap_or_default();
     let base = node.public_base();
     let mut choices = Vec::new();
     let mut ticket = None;
@@ -998,17 +1020,39 @@ pub(super) fn playback_choices(
             path
         };
         choices.push(Choice {
-            format: offered.format().to_string(),
+            format: offered.playback_format(),
             how: offered.offer.how,
             takes: offered.offer.played,
             changes: offered.offer.differs,
             seek: offered.offer.seek.unwrap_or_default(),
+            limits: limits(offered.offer.measures),
+            sizes: offered
+                .offer
+                .variants
+                .into_iter()
+                .map(|variant| Size {
+                    name: variant.name,
+                    limits: limits(variant.measures),
+                })
+                .collect(),
             url: format!("{base}{path}"),
             path,
             ..Choice::default()
         });
     }
-    Ok((choices, has_units))
+    let original = offers.original.and_then(|as_is| {
+        as_is
+            .judgements
+            .into_iter()
+            .map(|judgement| judgement.original)
+            .max_by_key(|original| (original.format.is_some(), original.played))
+    });
+    Ok(PlaybackOutputs {
+        choices,
+        has_units,
+        original,
+        why: offers.why,
+    })
 }
 
 type NamedPath = Result<Path<(String, String, String, String, String)>, PathRejection>;

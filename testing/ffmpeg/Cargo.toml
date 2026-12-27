@@ -21,6 +21,7 @@ areyto-source-fs = { path = "../../providers/sources/fs" }
 cibucan-ffmpeg = { git = "https://github.com/Boriken-Dev/cibucan", rev = "47331b78801427fb7aee533fc48dc4054f687c57" }
 # So Cargo builds the engine's library beside the tests that load it.
 cibucan-ffmpeg-plugin = { git = "https://github.com/Boriken-Dev/cibucan", rev = "47331b78801427fb7aee533fc48dc4054f687c57" }
+cibucan-hls-plugin = { git = "https://github.com/Boriken-Dev/cibucan", rev = "47331b78801427fb7aee533fc48dc4054f687c57" }
 serde_json = { version = "1", default-features = false, features = ["std"] }
 # The processor time a conversion takes.
 sysinfo = { version = "=0.38.4", default-features = false, features = ["system"] }

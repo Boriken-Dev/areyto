@@ -7,7 +7,6 @@ use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-pub mod films;
 pub mod ldap;
 
 /// The start of the name of every folder these tests make; the process's number follows.
@@ -273,7 +272,6 @@ use areyto_kit::capture::{Frame, write};
 use areyto_server::access::Access;
 use areyto_server::api::Running;
 use areyto_server::config::Convert;
-use areyto_server::convert::Conversions;
 use areyto_server::node::Node;
 use areyto_server::plugins::PluginHost;
 use etherparse::PacketBuilder;
@@ -418,15 +416,76 @@ impl Lab {
 
     /// As [`Lab::linking`], converting as `convert` says once the converters have said what they do.
     pub fn converting(name: &str, convert: Convert, link: fn(&mut PluginHost)) -> Lab {
-        let lab = Lab::linking(name, link);
-        let conversions =
-            Conversions::new(convert, &lab.state.0.join("segments")).expect("a folder");
-        lab.node.set_conversions(Arc::clone(&conversions));
-        assert!(
-            conversions.wait_for_engines(Duration::from_secs(60)),
-            "the converters said nothing"
+        let libraries = plugins(&format!("{name}-plugins"));
+        copy_library(&libraries.0, "cibucan_hls_plugin");
+        let lab = Lab::loaded_with_settings(
+            libraries,
+            Folder::new(&format!("{name}-media")),
+            Folder::new(&format!("{name}-state")),
+            DbStore::in_memory(Settings::default()).expect("a catalog"),
+            Access::in_memory(),
+            link,
+            &convert,
         );
+        lab.wait_for_engines();
         lab
+    }
+
+    pub fn with_video_library(
+        name: &str,
+        enabled: bool,
+        previous: Option<Lab>,
+        link: fn(&mut PluginHost),
+    ) -> Lab {
+        let (media, state) = if let Some(lab) = previous {
+            let Lab {
+                media,
+                state,
+                server,
+                node,
+                ..
+            } = lab;
+            drop(server);
+            drop(node);
+            (media, state)
+        } else {
+            (
+                Folder::new(&format!("{name}-media")),
+                Folder::new(&format!("{name}-state")),
+            )
+        };
+        let libraries = plugins(&format!("{name}-plugins"));
+        copy_library(&libraries.0, "cibucan_hls_plugin");
+        if !enabled {
+            for file in walk(&libraries.0, 0).into_iter().filter(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.contains("areyto_content_video_plugin"))
+            }) {
+                std::fs::remove_file(file).expect("leave the video library out");
+            }
+        }
+        let lab = Lab::loaded(
+            libraries,
+            media,
+            state,
+            DbStore::in_memory(Settings::default()).expect("the catalog"),
+            Access::in_memory(),
+            link,
+        );
+        lab.wait_for_engines();
+        lab
+    }
+
+    pub fn wait_for_engines(&self) {
+        let start = std::time::Instant::now();
+        while !self.node.engines_ready() {
+            assert!(
+                start.elapsed() < Duration::from_secs(60),
+                "the converters said nothing"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     /// As [`Lab::linking`], its catalog a file whose scans have a connection of their own, as `areyto serve` gives them.
@@ -560,6 +619,26 @@ impl Lab {
         access: Access,
         link: fn(&mut PluginHost),
     ) -> Lab {
+        Lab::loaded_with_settings(
+            plugins,
+            media,
+            state,
+            store,
+            access,
+            link,
+            &Convert::default(),
+        )
+    }
+
+    fn loaded_with_settings(
+        plugins: Folder,
+        media: Folder,
+        state: Folder,
+        store: DbStore,
+        access: Access,
+        link: fn(&mut PluginHost),
+        convert: &Convert,
+    ) -> Lab {
         let mut host = PluginHost::scan(core::slice::from_ref(&plugins.0));
         link(&mut host);
         // A second node over the same people holds the first one's admin, its key given anew.
@@ -572,7 +651,7 @@ impl Lab {
         };
         let node = Node::new(store, host, access);
         node.set_artwork_dir(&state.0.join("artwork"));
-        node.set_output_dir(&state.0, &Convert::default())
+        node.set_output_dir(&state.0, convert)
             .expect("output storage");
         let node = Arc::new(node);
         let server = Running::start(Arc::clone(&node), "127.0.0.1:0").expect("a server");

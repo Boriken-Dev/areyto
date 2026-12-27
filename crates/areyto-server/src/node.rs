@@ -24,7 +24,6 @@ use areyto_core::{DbStore, Store};
 use tokio::sync::broadcast;
 
 use crate::access::{Access, Who, rights};
-use crate::convert::Conversions;
 use crate::drawing::Drawing;
 use crate::error::ApiError;
 use crate::events::Feed;
@@ -335,7 +334,6 @@ pub struct Node {
     feed: OnceLock<Feed>,
     gate: RwLock<Arc<Gate>>,
     artwork: OnceLock<PathBuf>,
-    conversions: OnceLock<Arc<Conversions>>,
     pub(crate) outputs: OnceLock<crate::output::State>,
     drawing: Drawing,
 }
@@ -385,7 +383,6 @@ impl Node {
             feed: OnceLock::new(),
             gate: RwLock::new(Arc::new(Gate::default())),
             artwork: OnceLock::new(),
-            conversions: OnceLock::new(),
             outputs: OnceLock::new(),
         };
         // A catalog whose records cannot be read builds nothing; every route then says why.
@@ -404,20 +401,6 @@ impl Node {
         self.artwork.get().cloned()
     }
 
-    /// Converts items as they are watched by `conversions`, with the converters among this node's plugins; the first
-    /// call wins. A node without one answers items as they are.
-    pub fn set_conversions(&self, conversions: Arc<Conversions>) {
-        // Between builds, so the engines given are those of the last one.
-        let _one = unpoisoned(self.rebuilding.lock());
-        conversions.set_engines(&self.built().assembled.engines);
-        let _ = self.conversions.set(conversions);
-    }
-
-    /// The conversions of what is watched, when set.
-    pub fn conversions(&self) -> Option<Arc<Conversions>> {
-        self.conversions.get().cloned()
-    }
-
     /// Keeps provider working data and pieces below `state`, using the configured making and cache bounds.
     ///
     /// # Errors
@@ -429,11 +412,23 @@ impl Node {
         settings: &crate::config::Convert,
     ) -> std::io::Result<()> {
         if self.outputs.get().is_none() {
-            let _ = self
-                .outputs
-                .set(crate::output::State::new(state, settings)?);
+            let output = crate::output::State::new(state, settings)?;
+            output.makings.set_clock(self.sign_ins.clock());
+            let _ = self.outputs.set(output);
         }
         Ok(())
+    }
+
+    /// How many pieces' makings are currently active.
+    pub fn running_makings(&self) -> usize {
+        self.outputs
+            .get()
+            .map_or(0, |output| output.makings.running())
+    }
+
+    /// Whether the loaded engines have described their edges.
+    pub fn engines_ready(&self) -> bool {
+        self.built().output_engines.ready()
     }
 
     /// The catalog, for one caller at a time.
@@ -518,15 +513,10 @@ impl Node {
         let declared =
             areyto_core::records::register(&mut *self.store(), &built.assembled.providers)?;
         built.notices.extend(declared.into_iter().map(|n| n.text));
-        if let Some(conversions) = self.conversions.get() {
-            conversions.set_engines(&built.assembled.engines);
-        }
-        if !built.assembled.outputs.is_empty() {
-            let before = self.built();
-            built
-                .output_engines
-                .ask(&built.assembled.engines, &before.output_engines);
-        }
+        let before = self.built();
+        built
+            .output_engines
+            .ask(&built.assembled.engines, &before.output_engines);
         *unpoisoned(self.built.write()) = Arc::new(built);
         Ok(true)
     }
@@ -794,8 +784,8 @@ impl Node {
     /// Judges sign-ins, tickets and who still watches a conversion by `clock` from now on: a test's, which it moves itself.
     pub fn set_clock(&self, clock: Clock) {
         self.tickets.set_clock(Arc::clone(&clock));
-        if let Some(conversions) = self.conversions.get() {
-            conversions.set_clock(Arc::clone(&clock));
+        if let Some(output) = self.outputs.get() {
+            output.makings.set_clock(Arc::clone(&clock));
         }
         self.sign_ins.set_clock(clock);
     }

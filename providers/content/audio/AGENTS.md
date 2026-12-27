@@ -90,3 +90,5 @@ none without one.
 - The kind is decided from the first 64 KiB: a FLAC whose cue sheet comes after a large picture block is a `track`
   with `track` parts all the same.
 - A cue sheet both inside the file and beside it gives one set of tracks, the type's: the core keeps a slice once.
+
+The plugin also exports areyto_output_audio for on-demand pieces. Its settings and the shared planner are in the stream library.

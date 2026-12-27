@@ -459,46 +459,18 @@ fn a_sign_in_lasts_the_seconds_given_and_never_none() {
 }
 
 #[test]
-fn the_sizes_films_are_offered_in_are_read_highest_first_and_a_wrong_one_is_refused_by_name() {
-    let size = |name: &str, height: &str, rate: &str| {
-        format!("[[convert.sizes]]\nname = \"{name}\"\nheight = {height}\nrate_kbps = {rate}\n")
-    };
-    let read = |text: &str| {
-        config::parse(Path::new("areyto.cfg"), text).map(|config| config.convert.sizes)
-    };
-    let sizes = read(
-        &[
-            size("small", "480", "1200"),
-            size("full", "1080", "8000"),
-            size("half", "720", "2000"),
-            size("half, better", "720", "3000"),
-        ]
-        .concat(),
-    )
-    .expect("read");
-    let names: Vec<&str> = sizes.iter().map(|size| size.name.as_str()).collect();
-    assert_eq!(names, ["full", "half, better", "half", "small"]);
-    assert_eq!((sizes[1].height, sizes[1].rate_kbps), (720, 3_000));
-    assert!(read("").expect("read").is_empty(), "none unless set");
-
-    let whole = size("half", "720", "3000");
-    for (text, named) in [
-        (
-            [whole.as_str(), &size("half", "480", "1200")].concat(),
-            "half",
-        ),
-        (size("half", "0", "3000"), "height"),
-        (size("half", "720", "0"), "rate_kbps"),
-        (size("half", "-1", "3000"), "height"),
-        (size(" ", "720", "3000"), "name"),
-        (size("a\\nb", "720", "3000"), "name"),
-        (
-            "[[convert.sizes]]\nname = \"half\"\nheight = 720\n".to_string(),
-            "rate_kbps",
-        ),
-        (format!("{whole}width = 1280\n"), "width"),
-    ] {
-        let words = read(&text).expect_err(&text).to_string();
-        assert!(words.contains(named), "{words}");
-    }
+fn old_conversion_settings_are_accepted_and_ignored() {
+    let text = r#"
+[convert]
+at_once = 3
+device = "software"
+[[convert.sizes]]
+name = "old"
+height = 720
+rate_kbps = 3000
+"#;
+    let config =
+        config::parse(Path::new("areyto.cfg"), text).expect("the old settings are accepted");
+    assert_eq!(config.convert.at_once, Some(3));
+    assert!(config.convert.enabled);
 }

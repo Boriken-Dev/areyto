@@ -61,6 +61,10 @@ Planned layout:
 | `providers/<group>/<name>/` | one extension each, as an ordinary library, its loadable `plugin/`, and a program it ships (`helper/`, `extcap/`) |
 | `clients/app/` | the Flutter app |
 
+For films or sound in HLS pieces, load the content provider library, a conversion engine and
+the `cibucan-hls-plugin` library on the node. Set the device and available sizes through the
+output provider's settings, as shown in the example configuration.
+
 ## Development
 
 The toolchain and the docs tooling are pinned in `tools/sdk.lock`; `tools/build.py` installs them without touching

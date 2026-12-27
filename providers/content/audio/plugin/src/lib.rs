@@ -1,4 +1,6 @@
-//! `areyto-content-audio` as a library areyto loads: the Guatiao entry point for its provider,
-//! and nothing else.
+//! The audio content type and stream output as a library the node loads.
 
-areyto_api::guatiao::providers!(areyto_content_audio::Audio);
+areyto_api::guatiao::providers!(
+    areyto_content_audio::Audio,
+    areyto_content_audio::StreamOutput
+);

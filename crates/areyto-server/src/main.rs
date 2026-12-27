@@ -13,7 +13,6 @@ use areyto_core::{DbStore, Settings, Store as _, lease};
 use areyto_server::access::Access;
 use areyto_server::api::Running;
 use areyto_server::config::{self, Loaded};
-use areyto_server::convert::Conversions;
 use areyto_server::gate::Gate;
 use areyto_server::node::Node;
 use areyto_server::plugins::PluginHost;
@@ -248,10 +247,6 @@ fn serve(loaded: &Loaded) -> Result<(), String> {
     if roles::has(served, roles::WEB) {
         node.set_output_dir(&state, &loaded.config.convert)
             .map_err(|e| format!("{}: {e}", state.display()))?;
-        let segments = state.join("segments");
-        let conversions = Conversions::new(loaded.config.convert.clone(), &segments)
-            .map_err(|e| format!("{}: {e}", segments.display()))?;
-        node.set_conversions(conversions);
     }
     let node = Arc::new(node);
     let web = roles::has(served, roles::WEB);

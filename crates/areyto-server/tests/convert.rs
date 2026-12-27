@@ -1,5 +1,5 @@
 //! Films and sound converted as they are watched: the choices `POST /api/v1/items/{id}/playback` offers for them, and
-//! the playlist and segments under `/api/v1/items/{id}/hls/{ticket}/{way}/`. The engine is the tests' own, which hands
+//! the playlist and segments under `/api/v1/items/{id}/content/{ticket}/{output}/{key}/`. The engine is the tests' own, which hands
 //! on what each block of a film holds, so these run where there is no real one.
 
 extern crate alloc;
@@ -17,10 +17,10 @@ use areyto_api::guatiao::library::{Object, ProviderError};
 use areyto_api::kinds::source::{Entry, EntryPage, SourceInfo};
 use areyto_api::testing::mocks::{MemorySource, MockStream};
 use areyto_api::{ByteStream, Source};
-use areyto_server::config::{Convert, Size};
+use areyto_content_streams::testing::{Film, Films, begun};
+use areyto_server::config::Convert;
 use areyto_server::plugins::PluginHost;
 use serde_json::{Value as Json, json};
-use support::films::{Film, Films, begun};
 use support::{Answer, Lab};
 
 /// The film `halting` serves, and the byte its reading fails at.
@@ -194,24 +194,26 @@ fn lab(name: &str, at_once: u32, films: &[(&str, &Film)]) -> Lab {
 }
 
 /// Sizes of `(name, height, rate)`.
-fn sizes(of: &[(&str, u32, u64)]) -> Vec<Size> {
-    of.iter()
-        .map(|&(name, height, rate_kbps)| Size {
-            name: name.to_string(),
-            height,
-            rate_kbps,
-        })
-        .collect()
+fn set_sizes(lab: &Lab, of: &[(&str, u32, u64)]) {
+    let sizes: Vec<_> = of.iter().map(|(name, height, rate_kbps)| {
+        json!({ "name": name, "height": height, "rate_kbps": rate_kbps })
+    }).collect();
+    let answer = lab.put(
+        "/api/v1/providers/areyto_output_video/settings",
+        &json!({ "sizes": sizes }),
+    );
+    assert_eq!(answer.status, 204, "{}", answer.text());
+    lab.wait_for_engines();
 }
 
 /// As [`lab`], its films offered in the sizes `of` too.
 fn lab_of_sizes(name: &str, at_once: u32, films: &[(&str, &Film)], of: &[(&str, u32, u64)]) -> Lab {
     let settings = Convert {
         at_once: Some(at_once),
-        sizes: sizes(of),
         ..Convert::default()
     };
     let lab = Lab::converting(name, settings, link);
+    set_sizes(&lab, of);
     let made: Vec<(&str, Vec<u8>)> = films.iter().map(|(n, f)| (*n, f.matroska())).collect();
     let files: Vec<(&str, &[u8])> = made.iter().map(|(n, b)| (*n, b.as_slice())).collect();
     lab.library(&files);
@@ -281,8 +283,9 @@ impl<'a> Watched<'a> {
         assert!(text.contains("#EXT-X-PLAYLIST-TYPE:VOD\n"), "{text}");
         assert!(text.ends_with("#EXT-X-ENDLIST\n"), "{text}");
         let named: Vec<&str> = text.lines().filter(|l| !l.starts_with('#')).collect();
-        let numbered: Vec<String> = (0..named.len()).map(|n| format!("{n}.ts")).collect();
-        assert_eq!(named, numbered);
+        for (number, name) in named.iter().enumerate() {
+            assert!(name.ends_with(&format!("seg-{number}.ts")), "{name}");
+        }
         text.lines()
             .filter_map(|l| l.strip_prefix("#EXTINF:")?.strip_suffix(','))
             .map(|s| (s.parse::<f64>().expect("seconds") * 1_000.0).round() as u64)
@@ -290,21 +293,32 @@ impl<'a> Watched<'a> {
     }
 
     fn ask(&self, number: usize) -> Answer {
-        let path = self.index.replace("index.m3u8", &format!("{number}.ts"));
+        let (folder, _) = self.index.rsplit_once('/').expect("a playlist address");
+        let last = folder.rsplit('/').next().expect("a key or rendition");
+        let segment = format!("seg-{number}.ts");
+        let path = match last.split_once(".one.") {
+            Some((recipe, _)) => format!("{folder}/{recipe}/{segment}"),
+            None => format!("{folder}/{segment}"),
+        };
         self.lab.get_as(&path, None, &[])
     }
 
     fn segment(&self, number: usize) -> Vec<u8> {
         let answer = self.ask(number);
         assert_eq!(answer.status, 200, "segment {number}: {}", answer.text());
-        assert_eq!(answer.header("content-type"), Some("video/mp2t"));
+        assert_eq!(
+            answer
+                .header("content-type")
+                .and_then(|mime| mime.split(';').next()),
+            Some("video/mp2t")
+        );
         assert_eq!(answer.body[0], 0x47, "whole packets");
         answer.body
     }
 }
 
 fn running(lab: &Lab) -> usize {
-    lab.node.conversions().expect("conversions").running()
+    lab.node.running_makings()
 }
 
 /// Waits until `count` conversions run: those told to end are over within a moment.
@@ -346,7 +360,7 @@ fn sound_a_browser_lacks_is_converted_and_the_picture_handed_on() {
     );
     assert_eq!(sound["limits"]["max_height"], 1080);
     assert_eq!(sound["limits"]["max_channels"], 2);
-    assert!(path_of(sound).contains("/v0copy-a0aac-c2/"), "{sound}");
+    assert!(path_of(sound).contains("/v0copy-a0aac-c2.one."), "{sound}");
 
     // The playlist is of the whole film, from its places, and begins nothing.
     let watched = Watched::of(&lab, sound);
@@ -424,7 +438,7 @@ fn sound_alone_is_converted_too() {
         &id,
         &json!({ "takes": [{ "format": "application/vnd.apple.mpegurl; codecs=\"mp4a.40.2\"" }] }),
     ));
-    assert!(path_of(&first).contains("/a0aac/"), "{first}");
+    assert!(path_of(&first).contains("/a0aac.one."), "{first}");
     let watched = Watched::of(&lab, &first);
     assert_eq!(
         watched.lengths(),
@@ -437,16 +451,29 @@ fn sound_alone_is_converted_too() {
 #[test]
 fn an_end_with_no_picture_is_an_empty_segment_wherever_a_conversion_begins() {
     let mut film = Film::on_the_grid(Some("V_MPEG2"), "A_MPEG/L2", 20_000);
-    film.past_ms = 5;
+    film.past_ms = 500;
     let lab = lab("convert-tail", 1, &[("film.mkv", &film)]);
     let id = lab.ids("kind:video").remove(0);
     let watched = Watched::of(&lab, &choice(&lab, &id));
     let lengths = watched.lengths();
-    assert_eq!((lengths.len(), lengths[10]), (11, 5));
+    assert_eq!((lengths.len(), lengths[10]), (11, 500));
     // Begun there, as by who goes to the very end.
     let last = watched.segment(10);
     assert_eq!(begun(&last, true), Vec::<u64>::new());
     let whole: Vec<u8> = (0..11).flat_map(|n| watched.segment(n)).collect();
+    assert_eq!(begun(&whole, true), film.times());
+}
+
+#[test]
+fn an_end_too_short_for_a_picture_is_no_segment_of_its_own() {
+    let mut film = Film::on_the_grid(Some("V_MPEG2"), "A_MPEG/L2", 20_000);
+    film.past_ms = 5;
+    let lab = lab("convert-sliver", 1, &[("film.mkv", &film)]);
+    let id = lab.ids("kind:video").remove(0);
+    let watched = Watched::of(&lab, &choice(&lab, &id));
+    let lengths = watched.lengths();
+    assert_eq!((lengths.len(), lengths[9]), (10, 2_005));
+    let whole: Vec<u8> = (0..10).flat_map(|n| watched.segment(n)).collect();
     assert_eq!(begun(&whole, true), film.times());
 }
 
@@ -501,7 +528,7 @@ fn a_conversion_runs_a_little_ahead_and_ends_when_nobody_asks() {
     let watched = Watched::of(&lab, &choice(&lab, &id));
     watched.segment(0);
     let kept = || {
-        std::fs::read_dir(lab.state.0.join("segments"))
+        std::fs::read_dir(lab.state.0.join("output-pieces"))
             .expect("the cache")
             .count()
     };
@@ -632,6 +659,9 @@ fn a_way_or_a_segment_the_item_has_not_is_not_found() {
     let watched = Watched::of(&lab, &first);
     let count = watched.lengths().len();
     assert_eq!(watched.ask(count).status, 404);
+    let (folder, _) = watched.index.rsplit_once('/').expect("entry");
+    let key = folder.rsplit('/').next().expect("key");
+    let content = format!("/api/v1/items/{}/content", support::item_ref(&id));
     for way in [
         "v0copy-a1aac-c2",
         "v1copy-a0aac-c2",
@@ -644,14 +674,56 @@ fn a_way_or_a_segment_the_item_has_not_is_not_found() {
         "%2e%2e",
         "v0copy-a0aac-c2%20-vf",
     ] {
-        let path = path_of(&first).replace("v0copy-a0aac-c2", way);
-        assert_eq!(lab.get_as(&path, None, &[]).status, 404, "{way}");
+        let forged = key.replace("v0copy-a0aac-c2", way);
+        let path = format!("{content}?output=areyto_output_video:{forged}");
+        assert_eq!(lab.get(&path).status, 406, "{way}");
     }
     for file in ["index.m3u", "0.mp4", "00.ts", "-1.ts"] {
         let path = path_of(&first).replace("index.m3u8", file);
         assert_eq!(lab.get_as(&path, None, &[]).status, 404, "{file}");
     }
     assert_eq!(running(&lab), 0);
+}
+
+#[test]
+fn another_items_key_and_a_full_length_forgery_make_nothing() {
+    let film = Film::common(20_000);
+    let lab = lab(
+        "convert-foreign-key",
+        1,
+        &[("a.mkv", &film), ("b.mkv", &film)],
+    );
+    let ids = lab.ids("kind:video");
+    let path = path_of(&choice(&lab, &ids[0]));
+    let key = path.rsplit('/').nth(1).expect("offer key");
+    let content = format!("/api/v1/items/{}/content", support::item_ref(&ids[1]));
+    for key in [key.to_string(), "x".repeat(128)] {
+        let path = format!("{content}?output=areyto_output_video:{key}");
+        assert_eq!(lab.get(&path).status, 406, "{path}");
+    }
+    assert_eq!(running(&lab), 0);
+}
+
+#[test]
+fn a_node_serves_the_original_without_video_and_converts_after_it_returns() {
+    let film = Film::common(20_000).matroska();
+    let lab = Lab::with_video_library("convert-unloaded", false, None, link);
+    lab.library(&[("film.mkv", &film)]);
+    lab.scan();
+    assert!(lab.ids("kind:video").is_empty());
+    let file = lab.ids("kind:file").remove(0);
+    let item = format!("/api/v1/items/{}", support::item_ref(&file));
+    let outputs = lab.get(&format!("{item}/outputs")).json();
+    assert_eq!(outputs["offers"], json!([]), "{outputs}");
+    assert_eq!(lab.get(&format!("{item}/content")).body, film);
+
+    let lab = Lab::with_video_library("convert-restored", true, Some(lab), link);
+    lab.library(&[("film.mkv", &film)]);
+    lab.scan();
+    let id = lab.ids("kind:video").remove(0);
+    let choice = choice(&lab, &id);
+    assert_eq!(choice["how"], "converted");
+    Watched::of(&lab, &choice).segment(0);
 }
 
 #[test]
@@ -703,10 +775,7 @@ fn what_cannot_be_converted_says_why() {
         enabled: false,
         ..Convert::default()
     };
-    let lab = Lab::linking("convert-off", link);
-    let conversions = areyto_server::convert::Conversions::new(off, &lab.state.0.join("segments"))
-        .expect("a folder");
-    lab.node.set_conversions(conversions);
+    let lab = Lab::converting("convert-off", off, link);
     let broken = [0x1a, 0x45, 0xdf, 0xa3, 0xff, 0xff];
     lab.library(&[
         ("film.mkv", &Film::common(10_000).matroska()),
@@ -751,14 +820,13 @@ fn listed(lab: &Lab, path: &str) -> Vec<(String, String)> {
     let text = answer.text();
     assert!(text.starts_with("#EXTM3U\n"), "{text}");
     let folder = path.rsplit_once('/').expect("a file").0;
-    let ways = folder.rsplit_once('/').expect("a way").0;
     let lines: Vec<&str> = text.lines().collect();
     lines
         .windows(2)
         .filter_map(|pair| {
             let said = pair[0].strip_prefix("#EXT-X-STREAM-INF:")?;
-            let beside = pair[1].strip_prefix("../").expect("a relative address");
-            Some((said.to_string(), format!("{ways}/{beside}")))
+            assert!(!pair[1].starts_with(['/', '.']), "a relative address");
+            Some((said.to_string(), format!("{folder}/{}", pair[1])))
         })
         .collect()
 }
@@ -791,7 +859,7 @@ fn a_film_is_listed_in_its_own_size_and_each_smaller_one() {
     let id = lab.ids("kind:video").remove(0);
     let first = choice(&lab, &id);
     let path = path_of(&first);
-    assert!(path.ends_with("/v0copy-a0aac-c2/sizes.m3u8"), "{path}");
+    assert!(path.contains("/v0copy-a0aac-c2.sizes."), "{path}");
     let own = first["limits"]["max_rate_kbps"].as_u64().expect("a rate");
     assert!((240..=300).contains(&own), "{own}");
 
@@ -823,7 +891,10 @@ fn a_film_is_listed_in_its_own_size_and_each_smaller_one() {
     for ((said, address), (wanted, way)) in found.iter().zip(&expected) {
         // How often this film's pictures come is known from their lasting half a second.
         let said = said.trim_end_matches(",FRAME-RATE=2.000");
-        assert_eq!(said, wanted);
+        assert_eq!(
+            said.split(',').collect::<std::collections::BTreeSet<_>>(),
+            wanted.split(',').collect::<std::collections::BTreeSet<_>>()
+        );
         assert!(
             address.ends_with(&format!("/{way}/index.m3u8")),
             "{address}"
@@ -871,7 +942,7 @@ fn a_picture_encoded_in_its_own_size_is_held_to_a_rate_among_others() {
     let id = lab.ids("kind:video").remove(0);
     let first = choice(&lab, &id);
     let path = path_of(&first);
-    assert!(path.ends_with("/v0h264-a0aac/sizes.m3u8"), "{first}");
+    assert!(path.contains("/v0h264-a0aac.sizes."), "{first}");
     let own = first["limits"]["max_rate_kbps"].as_u64().expect("a rate");
     assert_eq!(
         ways_listed(&lab, &path),
@@ -908,14 +979,14 @@ fn a_client_is_given_no_more_than_it_asked_for() {
     ] {
         let one = asked(limits.clone(), browser());
         assert!(
-            path_of(&one).ends_with(&format!("/{way}/index.m3u8")),
+            path_of(&one).contains(&format!("/{way}.one.")),
             "{limits}: {one}"
         );
         assert_eq!(one["sizes"], json!([]), "{limits}");
     }
     // A bound the film is within asks for nothing less.
     let all = asked(json!({ "max_height": 1080 }), browser());
-    assert!(path_of(&all).ends_with("/v0copy-a0aac-c2/sizes.m3u8"));
+    assert!(path_of(&all).contains("/v0copy-a0aac-c2.sizes."));
 
     // A client whose H.264 ends at level 3.1 plays no 1080 lines, handed on or not.
     let little = json!([{
@@ -924,21 +995,32 @@ fn a_client_is_given_no_more_than_it_asked_for() {
     }]);
     let less = asked(json!({}), little);
     assert!(
-        path_of(&less).contains("/v0h264-a0aac-h720-r150-c2/index.m3u8"),
+        path_of(&less).contains("/v0h264-a0aac-h720-r150-c2.one."),
         "{less}"
     );
 }
 
 #[test]
 fn a_list_may_be_of_the_sizes_converted_to_so_many_lines() {
-    let film = Film::common(20_000);
+    let mut film = Film::common(20_000);
+    film.avc_profile = 0x4d;
     let of = [("as large", 1080, 120), SMALLER[0], SMALLER[1]];
     let lab = lab_of_sizes("sizes-played", 1, &[("film.mkv", &film)], &of);
     let id = lab.ids("kind:video").remove(0);
-    let all = choice(&lab, &id);
+    let plays = |codecs: &str| {
+        taken(&ask(
+            &lab,
+            &id,
+            &json!({ "takes": [
+            { "format": format!("application/vnd.apple.mpegurl; codecs=\"{codecs},mp4a.40.2\"") }
+        ] }),
+        ))
+    };
+    let all = plays("avc1.4d0028,avc1.640028");
     assert_eq!(ways_listed(&lab, &path_of(&all)).len(), 4);
-    // The film's own size stays: what is left out is what would be encoded to more lines.
-    let index = path_of(&all).replace("sizes.m3u8", "sizes-1079.m3u8");
+    // Main profile at level 4 still plays the original. The encoded sizes need High profile.
+    let index = path_of(&plays("avc1.4d0028,avc1.64001f"));
+    assert!(index.contains(".sizes-1079."), "{index}");
     assert_eq!(
         ways_listed(&lab, &index),
         [
@@ -948,8 +1030,9 @@ fn a_list_may_be_of_the_sizes_converted_to_so_many_lines() {
         ]
     );
     // Fewer than two sizes is no list.
-    let none = path_of(&all).replace("sizes.m3u8", "sizes-479.m3u8");
-    assert_eq!(lab.get_as(&none, None, &[]).status, 404);
+    let only = plays("avc1.4d0028");
+    assert_eq!(only["sizes"], json!([]));
+    assert!(!Watched::of(&lab, &only).lengths().is_empty());
 }
 
 #[test]
@@ -966,7 +1049,7 @@ fn with_one_size_the_answer_is_the_playlist_itself() {
     for lab in [&none, &larger] {
         let first = choice(lab, &id_of(lab));
         let path = path_of(&first);
-        assert!(path.ends_with("/v0copy-a0aac-c2/index.m3u8"), "{path}");
+        assert!(path.contains("/v0copy-a0aac-c2.one."), "{path}");
         assert_eq!(first["sizes"], json!([]));
         let sizes = path.replace("index.m3u8", "sizes.m3u8");
         assert_eq!(lab.get_as(&sizes, None, &[]).status, 404);
@@ -979,7 +1062,7 @@ fn with_one_size_the_answer_is_the_playlist_itself() {
         &id_of(&lab),
         &json!({ "takes": [{ "format": "application/vnd.apple.mpegurl; codecs=\"mp4a.40.2\"" }] }),
     ));
-    assert!(path_of(&first).ends_with("/a0aac/index.m3u8"), "{first}");
+    assert!(path_of(&first).contains("/a0aac.one."), "{first}");
 }
 
 #[test]
@@ -988,6 +1071,8 @@ fn sizes_of_a_way_the_item_has_not_are_not_found() {
     let lab = lab_of_sizes("sizes-ways", 1, &[("film.mkv", &film)], &SMALLER);
     let id = lab.ids("kind:video").remove(0);
     let path = path_of(&choice(&lab, &id));
+    let key = path.rsplit('/').nth(1).expect("key");
+    let content = format!("/api/v1/items/{}/content", support::item_ref(&id));
     for way in [
         "v0copy-a1aac-c2",
         "v1copy-a0aac-c2",
@@ -996,13 +1081,20 @@ fn sizes_of_a_way_the_item_has_not_are_not_found() {
         "a0aac-c2",
         "sizes",
     ] {
-        let path = path.replace("v0copy-a0aac-c2", way);
-        assert_eq!(lab.get_as(&path, None, &[]).status, 404, "{way}");
+        let forged = key.replace("v0copy-a0aac-c2", way);
+        let query = format!("{content}?output=areyto_output_video:{forged}");
+        assert_eq!(lab.get(&query).status, 406, "{way}");
+    }
+    for cutoff in ["sizes-", "sizes-0720", "Sizes", "sizes-479", "sizes-1111"] {
+        let forged = key.replace(".sizes.", &format!(".{cutoff}."));
+        let query = format!("{content}?output=areyto_output_video:{forged}");
+        assert_eq!(lab.get(&query).status, 406, "{cutoff}");
     }
     for file in ["sizes.mpd", "sizes-.m3u8", "sizes-0720.m3u8", "Sizes.m3u8"] {
-        let path = path.replace("sizes.m3u8", file);
+        let path = path.replace("index.m3u8", file);
         assert_eq!(lab.get_as(&path, None, &[]).status, 404, "{file}");
     }
+    assert_eq!(running(&lab), 0);
 }
 
 /// Every size of the first choice for `id`, the smallest first, as somebody of their own watches it.
@@ -1075,10 +1167,10 @@ fn held_lab(name: &str, at_once: u32) -> (Lab, String) {
     *HELD.lock().expect("the film") = Film::common(300_000).matroska();
     let settings = Convert {
         at_once: Some(at_once),
-        sizes: sizes(&SMALLER),
         ..Convert::default()
     };
     let lab = Lab::converting(name, settings, link);
+    set_sizes(&lab, &SMALLER);
     let put = lab.put(
         "/api/v1/sources/held",
         &json!({ "provider": "test_held", "settings": {} }),

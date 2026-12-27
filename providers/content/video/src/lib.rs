@@ -14,6 +14,10 @@ pub mod codecs;
 mod container;
 mod names;
 
+mod output;
+
+pub use output::StreamOutput;
+
 use std::io::{Read, Seek, SeekFrom};
 
 use areyto_api::facets::{Selector, id};
@@ -271,6 +275,13 @@ fn read<R: Read + Seek>(mut reader: R) -> Result<(Container, Streams), ProviderE
 pub struct Video;
 
 impl ContentType for Video {
+    fn page(
+        &self,
+        item: areyto_api::kinds::content_type::PageItem,
+    ) -> Result<areyto_api::kinds::content_type::Page, ProviderError> {
+        Ok(areyto_content_streams::page(item))
+    }
+
     fn describe(&self) -> Result<ContentTypeInfo, ProviderError> {
         let container = || Shape::new(shape::temporality::STATIC, shape::structure::CONTAINER);
         let stream = || stream_shape(Streams::default());

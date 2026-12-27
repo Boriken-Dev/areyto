@@ -1,0 +1,67 @@
+//! The item's output in pieces.
+
+use areyto_api::cibucan::{Signal, outlet::Listing};
+use areyto_api::guatiao::Provider;
+use areyto_api::guatiao::library::{Object, ProviderError};
+use areyto_api::kinds::output::{Lent, Making, Offers, Output, OutputAsk, OutputInfo, OutputItem};
+use areyto_content_streams::Settings;
+
+/// The stream output of the Audio provider.
+#[derive(Debug, Default)]
+#[provider(Output, crate = ::areyto_api::guatiao, id = "areyto_output_audio", name = "Audio in pieces", config = Settings)]
+pub struct StreamOutput(Settings);
+
+impl TryFrom<Settings> for StreamOutput {
+    type Error = ProviderError;
+
+    fn try_from(settings: Settings) -> Result<Self, Self::Error> {
+        Ok(Self(settings.in_order()?))
+    }
+}
+
+impl Output for StreamOutput {
+    fn describe(&self) -> Result<OutputInfo, ProviderError> {
+        Ok(areyto_content_streams::describe(
+            "areyto_output_audio",
+            "Audio in pieces",
+            "audio/*",
+        ))
+    }
+
+    fn offers(
+        &self,
+        item: OutputItem,
+        ask: OutputAsk,
+        lent: Object<dyn Lent>,
+    ) -> Result<Offers, ProviderError> {
+        areyto_content_streams::offers(super::ID, &self.0, item, ask, lent)
+    }
+
+    fn listing(
+        &self,
+        item: OutputItem,
+        key: String,
+        lent: Object<dyn Lent>,
+    ) -> Result<Object<dyn Listing>, ProviderError> {
+        areyto_content_streams::listing(super::ID, &self.0, item, &key, lent)
+    }
+
+    fn make(
+        &self,
+        item: OutputItem,
+        key: String,
+        rendition: String,
+        first: u64,
+        lent: Object<dyn Lent>,
+        wake: Object<dyn Signal>,
+    ) -> Result<Object<dyn Making>, ProviderError> {
+        areyto_content_streams::make(
+            super::ID,
+            &self.0,
+            item,
+            (&key, &rendition, first),
+            lent,
+            wake,
+        )
+    }
+}

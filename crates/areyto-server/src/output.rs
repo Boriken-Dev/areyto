@@ -44,6 +44,19 @@ pub(crate) fn digest(parts: &[&str]) -> String {
 pub(crate) struct Engines(Vec<(BuiltEngine, Arc<OnceLock<Edges>>)>);
 
 impl Engines {
+    pub(crate) fn ready(&self) -> bool {
+        self.0.iter().all(|(_, edges)| edges.get().is_some())
+    }
+
+    pub(crate) fn known(&self) -> impl Iterator<Item = Engine> + '_ {
+        self.0.iter().filter_map(|(engine, edges)| {
+            Some(Engine {
+                id: engine.id.clone(),
+                edges: edges.get()?.clone(),
+            })
+        })
+    }
+
     /// Takes up `engines`, asking each what it can do on a thread of its own, since one that proves its devices takes
     /// seconds. One built from the same settings as `before`'s is kept as it was, answer and all.
     pub(crate) fn ask(&mut self, engines: &[BuiltEngine], before: &Engines) {
@@ -66,7 +79,8 @@ impl Engines {
                         let _ = known.set(edges);
                     }
                     Err(why) => {
-                        eprintln!("areyto: {} could not describe its edges: {why}", engine.id)
+                        eprintln!("areyto: {} could not describe its edges: {why}", engine.id);
+                        let _ = known.set(Edges::default());
                     }
                 });
         }
@@ -277,18 +291,7 @@ impl Lent for Lending {
         if !self.enabled {
             return Ok(Vec::new());
         }
-        Ok(self
-            .built
-            .output_engines
-            .0
-            .iter()
-            .filter_map(|(engine, edges)| {
-                Some(Engine {
-                    id: engine.id.clone(),
-                    edges: edges.get()?.clone(),
-                })
-            })
-            .collect())
+        Ok(self.built.output_engines.known().collect())
     }
 
     fn run(

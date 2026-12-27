@@ -765,49 +765,12 @@ pub fn export(store: &mut dyn Store, providers: &Providers, item: &Item, person:
 - `export`: `Invalid` without the `export` right; writes `bytes` into a new `create` of `key` in `source`, audited
   (target `EXPORT_TO_SOURCE`, destination `<source>:<key>`); a failed copy aborts the sink.
 
-## Playback choices (`playback`)
+## Playback
 
-```rust
-pub const SECTION_FORMAT: &str = "application/xhtml+xml";
-pub const PICTURE_WRITES: [&str; 3];                  // image/jpeg, image/png, image/webp
-pub enum Serve { Bytes, Units { edge: Option<u32>, format: Option<String> }, Way(String) }   // Way: a `Way::id`
-pub struct Way { pub id: String, pub how: String, pub format: String, pub changes: Vec<String>, pub limits: Limits,
-                 pub sizes: Vec<Size> /* the choice's */, pub last: bool }                    // Default
-pub struct Ways { pub ways: Vec<Way> /* cheapest first */, pub why: Option<String>, pub rate_kbps: Option<u64> }
-pub struct Chosen { pub picture: Option<u32>, pub sound: Option<u32> }   // places among the tracks of the kind
-pub fn chosen_tracks(item: &Item, asked: &TrackChoice) -> Result<Chosen>;
-pub struct Planned { pub choice: Choice, pub serve: Serve }
-pub struct Plan { pub item: PlaybackItem, pub choices: Vec<Planned>, pub why: Option<String> }
-pub fn plan(item: &Item, ask: &PlaybackAsk, unit_formats: &[String], ways: &Ways) -> Result<Plan>;
-pub fn format_takes(take: &str, format: &str) -> bool;
-pub fn codec_takes(take: &str, codec: &str) -> bool;
-pub fn exceeds(is: &Limits, limits: &Limits) -> Option<String>;
-```
+The playback planner gives the original and a type's existing unit choices. It compares
+the client's requested formats and returns each choice with its serving method. Output
+providers choose stream tracks and describe what they can make.
 
-- Pure: no store, no provider. `unit_formats` are the item's type's (`ContentTypeInfo::unit_formats`); the caller
-  fills each choice's `url` and `path` from its `serve`. No content type, container or program is named.
-- The original is always a choice (`how: original`, `seek: range`, `limits` what it is: the chosen picture track's
-  width, height, longer side and frame rate, the chosen sound track's channels). Its format carries the chosen
-  tracks' `codecs` when each has one. A track is the asked one of its kind, else the one marked `default`, else the
-  first; asking one the item lacks is `Invalid`, as is a `prefer` other than `original` or `automatic`.
-- Units, when the item's format is one of `unit_formats`: a reflowable sequence (or one of sections) gives its
-  sections (`container`, `application/xhtml+xml`, taken by a client naming it or `text/html`); a fixed sequence its
-  pages, and a single item its picture, in the first of `PICTURE_WRITES` a take names (JPEG when none): fitted when a
-  limit asks a size (`max_edge`, else the smaller of `max_width` and `max_height`) and then `converted`; else a
-  sequence's pages are `container` (each as it is when drawn) and a single picture is offered only when its original
-  is not taken.
-- `ways` are what the caller's converters make of the item with the tracks `chosen_tracks` answers, in its own words;
-  `Ways::default()` for none. Each is a choice with `seek: time`; when the ask names what it takes, a way it does not
-  take is left out, and a way marked `last` (the same kind of content encoded again) is offered only when nothing before
-  it is taken. `rate_kbps` is the original's rate, compared with `max_rate_kbps`. `why` ends the plan's `why`.
-- `format_takes`: the type matches (patterns allowed); when the take names codecs, the format must name its own and
-  each must be one a take codec plays. `codec_takes`: equal (any case); a bare name (`avc1`, `opus`) for any detail of
-  it; AVC of the same profile and constraints at a level no higher. `exceeds` says, in words, the first limit
-  exceeded; an unknown value exceeds nothing.
-- Order: with `automatic`, taken first, then (when a size was asked) those whose size is known, then the original
-  before the rest, unless another track than the default was asked: then what has that track goes before it; with
-  `original`, the original first. `why` says why nothing is taken, only when something was
-  asked and nothing is.
 
 ## Playlists and personal state (`playlists`, `state`)
 

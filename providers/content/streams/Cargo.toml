@@ -1,0 +1,24 @@
+[package]
+name = "areyto-content-streams"
+description = "Shared playback planning and segment making for areyto's video and sound providers"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+readme = "README.md"
+exclude = [".*", "*.local.*"]
+
+[features]
+testing = ["cibucan-media/testing"]
+
+[dependencies]
+areyto-api = { workspace = true }
+areyto-kit = { workspace = true }
+cibucan = { workspace = true }
+cibucan-kit = { workspace = true }
+cibucan-media = { workspace = true }
+sha2 = { workspace = true }
+
+[lints]
+workspace = true

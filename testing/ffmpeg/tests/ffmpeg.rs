@@ -12,8 +12,7 @@ use std::time::Instant;
 use areyto_core::{DbStore, Settings, Store as _};
 use areyto_server::access::Access;
 use areyto_server::api::{Running, item_ref};
-use areyto_server::config::{Convert, Size};
-use areyto_server::convert::Conversions;
+use areyto_server::config::Convert;
 use areyto_server::node::Node;
 use areyto_server::plugins::PluginHost;
 use cibucan_ffmpeg::steps::Library;
@@ -26,7 +25,11 @@ mod browser;
 areyto_api::guatiao::local_providers!(
     id = "areyto-ffmpeg-tests",
     version = "0.0.0",
-    providers = [areyto_content_video::Video, areyto_source_fs::Fs]
+    providers = [
+        areyto_content_video::Video,
+        areyto_content_video::StreamOutput,
+        areyto_source_fs::Fs
+    ]
 );
 
 /// How the tests' folders are named, before the process and a number.
@@ -78,19 +81,19 @@ impl Drop for Folder {
 }
 
 /// The engine's library in `from`, or in a folder at most `depth` below it.
-fn engine(from: &Path, depth: u32) -> Option<PathBuf> {
+fn plugin(from: &Path, stem: &str, depth: u32) -> Option<PathBuf> {
     let mut found: Vec<PathBuf> = Vec::new();
     for entry in std::fs::read_dir(from).ok()?.flatten() {
         let path = entry.path();
         if depth > 0 && path.is_dir() {
-            found.extend(engine(&path, depth - 1));
+            found.extend(plugin(&path, stem, depth - 1));
             continue;
         }
         let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
         let library = [".so", ".dll", ".dylib"]
             .iter()
             .any(|end| name.ends_with(end));
-        if library && name.contains("cibucan_ffmpeg_plugin") {
+        if library && name.contains(stem) {
             found.push(path);
         }
     }
@@ -124,33 +127,34 @@ impl Lab {
         }
         let exe = std::env::current_exe().expect("this program");
         // Beside this program, or in the package's own folder under `build`, as Cargo lays them out.
-        let library = exe
-            .ancestors()
-            .skip(1)
-            .take(5)
-            .find_map(|dir| {
-                engine(dir, 0).or_else(|| engine(&dir.join("build/cibucan-ffmpeg-plugin"), 2))
-            })
-            .expect("the engine's library beside the tests");
-        let extension = library.extension().and_then(|e| e.to_str()).unwrap_or("so");
-        std::fs::copy(
-            &library,
-            plugins.join(format!("cibucan_ffmpeg_plugin.{extension}")),
-        )
-        .expect("a copied library");
+        for stem in ["cibucan_ffmpeg_plugin", "cibucan_hls_plugin"] {
+            let library = exe
+                .ancestors()
+                .skip(1)
+                .take(5)
+                .find_map(|dir| {
+                    plugin(dir, stem, 0).or_else(|| plugin(&dir.join("build"), stem, 2))
+                })
+                .unwrap_or_else(|| panic!("{stem}'s library beside the tests"));
+            let extension = library.extension().and_then(|e| e.to_str()).unwrap_or("so");
+            std::fs::copy(&library, plugins.join(format!("{stem}.{extension}")))
+                .expect("a copied library");
+        }
         for (name, bytes) in films {
             std::fs::write(media.join(name), bytes).expect("a film");
         }
 
         let mut host = PluginHost::scan(core::slice::from_ref(&plugins));
         let summary = host.summary();
-        assert_eq!(summary.loaded.len(), 1, "{summary:#?}");
+        assert_eq!(summary.loaded.len(), 2, "{summary:#?}");
         host.register_local("ffmpeg-tests", self::library)
             .expect("linked");
         let access = Access::in_memory();
         let key = access.add_key("admin", &["admin"]).expect("a key");
         let store = DbStore::in_memory(Settings::default()).expect("a catalog");
         let node = Arc::new(Node::new(store, host, access));
+        node.set_output_dir(&folder.0, &Convert::default())
+            .expect("output storage");
         let server = Running::start(Arc::clone(&node), "127.0.0.1:0").expect("a server");
         let agent = ureq::Agent::config_builder()
             .http_status_as_error(false)
@@ -168,26 +172,29 @@ impl Lab {
         // On the processor alone, so every machine makes the same.
         let settings = json!({ "hardware": "off", "mode": "library" });
         lab.put("/api/v1/providers/cibucan_ffmpeg/settings", &settings);
-        let named = sizes.iter().map(|(height, rate_kbps)| Size {
-            name: format!("{height} lines"),
-            height: *height,
-            rate_kbps: *rate_kbps,
-        });
-        let settings = Convert {
-            sizes: named.collect(),
-            ..Convert::default()
-        };
-        let settings = settings.in_order().expect("sizes");
-        let conversions =
-            Conversions::new(settings, &lab._folder.0.join("segments")).expect("a folder");
-        lab.node.set_conversions(Arc::clone(&conversions));
+        let named: Vec<_> = sizes
+            .iter()
+            .map(|(height, rate_kbps)| {
+                json!({
+                    "name": format!("{height} lines"), "height": height, "rate_kbps": rate_kbps,
+                })
+            })
+            .collect();
+        lab.put(
+            "/api/v1/providers/areyto_output_video/settings",
+            &json!({ "sizes": named }),
+        );
         let held = Arc::clone(&lab.clock);
         lab.node
             .set_clock(Arc::new(move || held.load(Ordering::SeqCst)));
-        assert!(
-            conversions.wait_for_engines(Duration::from_secs(60)),
-            "the engine said nothing"
-        );
+        let started = Instant::now();
+        while !lab.node.engines_ready() {
+            assert!(
+                started.elapsed() < Duration::from_secs(60),
+                "the engine said nothing"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
         let source = json!({
             "provider": "areyto_source_fs",
             "settings": { "root": media.to_string_lossy() },
@@ -273,7 +280,13 @@ impl Lab {
 
     fn segment(&self, choice: &Json, number: usize) -> Vec<u8> {
         let index = choice["path"].as_str().expect("a path");
-        let path = index.replace("index.m3u8", &format!("{number}.ts"));
+        let (folder, _) = index.rsplit_once('/').expect("a playlist address");
+        let last = folder.rsplit('/').next().expect("a key or rendition");
+        let segment = format!("seg-{number}.ts");
+        let path = match last.split_once(".one.") {
+            Some((recipe, _)) => format!("{folder}/{recipe}/{segment}"),
+            None => format!("{folder}/{segment}"),
+        };
         let (status, body) = self.get(&path);
         assert_eq!(status, 200, "{number}: {}", String::from_utf8_lossy(&body));
         body
@@ -297,22 +310,21 @@ impl Lab {
         let (status, body) = self.get(path);
         let list = String::from_utf8(body).expect("text");
         assert_eq!(status, 200, "{path}: {list}");
-        let (folder, _) = path.split_once("/sizes").expect("a list of sizes");
-        let (tickets, _) = folder.rsplit_once('/').expect("a way");
+        let (folder, _) = path.rsplit_once('/').expect("a playlist");
         let lines: Vec<&str> = list.lines().collect();
         lines
             .windows(2)
             .filter_map(|pair| {
                 let said = pair[0].strip_prefix("#EXT-X-STREAM-INF:BANDWIDTH=")?;
                 let bits = said.split(',').next()?.parse().ok()?;
-                let way = pair[1].strip_prefix("../").expect("beside this one");
-                Some((bits, json!({ "path": format!("{tickets}/{way}") })))
+                assert!(!pair[1].starts_with(['/', '.']), "a relative address");
+                Some((bits, json!({ "path": format!("{folder}/{}", pair[1]) })))
             })
             .collect()
     }
 
     fn running(&self) -> usize {
-        self.node.conversions().expect("conversions").running()
+        self.node.running_makings()
     }
 }
 
@@ -339,9 +351,6 @@ fn track(segments: &[Vec<u8>], medium: &str) -> Option<Probed> {
         .find(|track| track.medium == medium)
 }
 
-/// Shorter than a picture at the films' 25 a second: a listed end that may hold nothing.
-const NO_PICTURE_MS: u64 = 40;
-
 /// Every segment of `choice` asked in `order`, and what they are together: every one of `pictures` once, and the sound
 /// of each segment beginning where the one before ended.
 fn whole(lab: &Lab, choice: &Json, order: &[usize], pictures: usize) -> Vec<Vec<u8>> {
@@ -354,12 +363,11 @@ fn whole(lab: &Lab, choice: &Json, order: &[usize], pictures: usize) -> Vec<Vec<
         assert_eq!(picture.codec, "h264");
         assert_eq!(picture.count, pictures, "every picture once");
     }
-    let held = held(&lab.lengths(choice));
-    let sounds: Vec<Probed> = made[..held]
+    let sounds: Vec<Probed> = made
         .iter()
         .filter_map(|segment| track(core::slice::from_ref(segment), "sound"))
         .collect();
-    assert_eq!(sounds.len(), held, "sound in each");
+    assert_eq!(sounds.len(), made.len(), "sound in each");
     for (at, pair) in sounds.windows(2).enumerate() {
         let apart = pair[1].first - pair[0].end;
         assert!(
@@ -369,11 +377,6 @@ fn whole(lab: &Lab, choice: &Json, order: &[usize], pictures: usize) -> Vec<Vec<
         );
     }
     made
-}
-
-/// How many of the segments of `lengths` hold something: all but an end too short for a picture.
-fn held(lengths: &[u64]) -> usize {
-    lengths.len() - usize::from(lengths.last().is_some_and(|l| *l < NO_PICTURE_MS))
 }
 
 /// The last, the first, a middle one, then the others backwards.
@@ -503,7 +506,7 @@ fn sound_alone_is_converted() {
 /// When the picture of each segment begins and ends, in seconds, and what the playlist says it does.
 fn times(lab: &Lab, size: &Json) -> (Vec<(f64, f64)>, Vec<f64>) {
     let lengths = lab.lengths(size);
-    let shown = (0..held(&lengths))
+    let shown = (0..lengths.len())
         .map(|n| {
             let picture = track(&[lab.segment(size, n)], "picture").expect("a picture");
             (picture.first, picture.end)

@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- The video and audio providers describe their items and supply HLS offers through the shared
+  `areyto-content-streams` library. Install `cibucan-hls-plugin` beside the engine. Set the device
+  and film sizes on the output provider. On-demand playlists use the content route.
+
 - The repository: README, changelog, ignore rules and line-ending rules.
 - `tools/sdk.lock`, the only source for the toolchain (Rust 1.100.0 with clippy and rustfmt) and the docs tooling
   (Python 3.14.7, MkDocs 1.6.1, Material 9.7.7, pymdown-extensions 12.3); `tools/build.py` installs them under a prefix

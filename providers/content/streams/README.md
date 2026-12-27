@@ -1,0 +1,12 @@
+# areyto-content-streams
+
+[![Version](https://img.shields.io/badge/version-planned-lightgrey.svg)](https://github.com/Boriken-Dev/areyto/blob/main/CHANGELOG.md#unreleased)
+[![Rust version](https://img.shields.io/badge/rust-1.100%2B-blue.svg)](https://github.com/Boriken-Dev/areyto/blob/main/Cargo.toml)
+[![License: MPL-2.0](https://img.shields.io/badge/license-MPL--2.0-blue.svg)](https://github.com/Boriken-Dev/areyto/blob/main/LICENSE)
+[![Docs](https://img.shields.io/badge/docs-site-blue.svg)](https://boriken-dev.github.io/areyto/rust/areyto_content_streams/)
+[![CI](https://img.shields.io/github/actions/workflow/status/Boriken-Dev/areyto/test.yml)](https://github.com/Boriken-Dev/areyto/actions/workflows/test.yml)
+
+Playback planning for areyto's video and audio providers. It compares selected tracks and
+client limits with loaded engines, lists multiplexed MPEG transport stream renditions,
+and makes their pieces as the node asks for them. Install the `cibucan-hls-plugin` library
+alongside the conversion engine to get HLS playback.

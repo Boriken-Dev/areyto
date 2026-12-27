@@ -517,9 +517,7 @@ fn a_finished_making_of_a_varying_offer_is_found_while_it_is_watched() {
     }
     // Longer unasked than a making that was stopped is remembered for.
     for live in &lock(&makings.running).live {
-        lock(&live.shared.state).asked = Instant::now()
-            .checked_sub(ROOM + Duration::from_secs(1))
-            .expect("a clock that has run that long");
+        lock(&live.shared.state).asked = live.shared.now() - ROOM_S as i64 - 1;
     }
     assert_eq!(piece(&makings, job(), 1, &who).unwrap(), [1]);
     assert_eq!(*lock(&provider.begins), [0]);

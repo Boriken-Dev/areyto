@@ -15,7 +15,7 @@ const PICTURE: u16 = 0x100;
 const SOUND: u16 = 0x101;
 
 /// A film to make.
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct Film {
     /// The picture's Matroska codec; none for sound alone.
     pub picture: Option<&'static str>,
@@ -23,11 +23,14 @@ pub struct Film {
     pub sounds: Vec<(&'static str, u64)>,
     /// Where it can be begun, the first at 0.
     pub keys_ms: Vec<u64>,
+    /// How long the generated samples run.
     pub duration_ms: u64,
     /// How much longer than that the file says it runs: an end with no picture.
     pub past_ms: u64,
     /// What its filling is of: two films that differ in this differ in their bytes alone.
     pub mark: u8,
+    /// The AVC profile byte in the file's codec private data.
+    pub avc_profile: u8,
 }
 
 impl Film {
@@ -49,6 +52,7 @@ impl Film {
             duration_ms,
             past_ms: 0,
             mark: 7,
+            avc_profile: 0x64,
         }
     }
 
@@ -65,6 +69,7 @@ impl Film {
             duration_ms,
             past_ms: 0,
             mark: 7,
+            avc_profile: 0x64,
         }
     }
 
@@ -139,10 +144,22 @@ impl Film {
                 &[uint(&[0xb0], 1920), uint(&[0xba], 1080)].concat(),
             );
             if codec == "V_MPEG4/ISO/AVC" {
-                // High profile at level 4, no parameter sets.
+                // At level 4, no parameter sets.
                 rest.extend(el(
                     &[0x63, 0xa2],
-                    &[1, 0x64, 0, 0x28, 0xff, 0xe0, 0, 0xfd, 0xf8, 0xf8, 0],
+                    &[
+                        1,
+                        self.avc_profile,
+                        0,
+                        0x28,
+                        0xff,
+                        0xe0,
+                        0,
+                        0xfd,
+                        0xf8,
+                        0xf8,
+                        0,
+                    ],
                 ));
             }
             entries.extend(track(number, 1, codec, &rest));
@@ -459,6 +476,7 @@ impl ByteConverter for Unwraps {
 /// The engine as a plugin's provider.
 #[derive(Debug, Clone, Default, Provider)]
 #[provider(Step, crate = ::areyto_api::guatiao, id = "test_films", name = "Test films")]
+#[derive(Debug)]
 pub struct Films;
 
 impl Step for Films {

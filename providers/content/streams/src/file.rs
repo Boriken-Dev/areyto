@@ -1,0 +1,143 @@
+//! The lent file's index, read once for the same bytes.
+
+use std::io::{self, Read, Seek, SeekFrom};
+
+use areyto_api::ByteStream;
+use areyto_api::error;
+use areyto_api::guatiao::library::{Object, ProviderError};
+use areyto_api::kinds::output::Lent;
+use cibucan_kit::slice::{self, Places, SliceError};
+
+use crate::ways::Facts;
+
+/// Owns the loan while a slice of it is being read by a making.
+pub(crate) struct File {
+    stream: Object<dyn ByteStream>,
+    at: u64,
+}
+
+impl File {
+    pub(crate) fn open(lent: &mut dyn Lent) -> Result<Self, ProviderError> {
+        Ok(Self {
+            stream: lent.open(0)?,
+            at: 0,
+        })
+    }
+
+    fn size(&mut self) -> Result<u64, ProviderError> {
+        u64::try_from(self.stream.size()?)
+            .map_err(|_| error::unsupported("the source does not say how large it is"))
+    }
+}
+
+impl Read for File {
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        let mut reader = areyto_kit::Reader::at(&mut *self.stream, self.at);
+        let read = reader.read(bytes)?;
+        self.at = reader.position();
+        Ok(read)
+    }
+}
+
+impl Seek for File {
+    fn seek(&mut self, position: SeekFrom) -> io::Result<u64> {
+        let mut reader = areyto_kit::Reader::at(&mut *self.stream, self.at);
+        self.at = reader.seek(position)?;
+        Ok(self.at)
+    }
+}
+
+const INDEX: &str = "stream-index-1";
+const MATROSKA: &str = "video/x-matroska";
+const MP4: &str = "video/mp4";
+
+fn decode(bytes: &[u8]) -> Option<Facts> {
+    let (kind, numbers) = bytes.split_first()?;
+    let container = match kind {
+        0 => MATROSKA,
+        1 => MP4,
+        _ => return None,
+    };
+    let mut values = numbers.chunks_exact(8);
+    if !values.remainder().is_empty() {
+        return None;
+    }
+    let mut numbers = values
+        .by_ref()
+        .map(|n| u64::from_le_bytes(n.try_into().expect("eight bytes")));
+    let size = numbers.next()?;
+    let duration_ms = match numbers.next()? {
+        0 => None,
+        n => Some(n),
+    };
+    let begins_ms: Vec<_> = numbers.collect();
+    if begins_ms.windows(2).any(|times| times[0] >= times[1]) {
+        return None;
+    }
+    Some(Facts {
+        container,
+        size,
+        places: Places {
+            begins_ms,
+            duration_ms,
+        },
+    })
+}
+
+pub(crate) fn facts(lent: &mut dyn Lent) -> Result<Facts, ProviderError> {
+    if let Some(kept) = lent.recall(INDEX)?
+        && let Some(facts) = decode(kept.as_ref())
+    {
+        return Ok(facts);
+    }
+    let mut file = File::open(lent)?;
+    let size = file.size()?;
+    let failed = |why: io::Error| error::internal(&format!("its file could not be read: {why}"));
+    let mut head = [0; 4];
+    file.read_exact(&mut head).map_err(failed)?;
+    file.rewind().map_err(failed)?;
+    // An EBML header; whatever else a slice is made of is an MP4.
+    let is_matroska = head == [0x1a, 0x45, 0xdf, 0xa3];
+    let container = if is_matroska { MATROSKA } else { MP4 };
+    let places = slice::places(file).map_err(|why| match why {
+        SliceError::Io(why) => failed(why),
+        _ => error::unsupported(
+            "its file cannot be begun part of the way through, so nothing is converted from it",
+        ),
+    })?;
+    let mut bytes = vec![u8::from(!is_matroska)];
+    for n in [size, places.duration_ms.unwrap_or_default()]
+        .iter()
+        .chain(&places.begins_ms)
+    {
+        bytes.extend_from_slice(&n.to_le_bytes());
+    }
+    // A node may forget the index or decline to keep a large one.
+    let _ = lent.remember(INDEX, &bytes);
+    Ok(Facts {
+        container,
+        places,
+        size,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_saved_index_must_read_in_order_and_have_every_field() {
+        let index = |values: &[u64]| {
+            let mut bytes = vec![0];
+            bytes.extend(values.iter().flat_map(|n| n.to_le_bytes()));
+            bytes
+        };
+        let facts = decode(&index(&[5_000, 10_000, 0, 4_000])).expect("a complete index");
+        assert_eq!(facts.size, 5_000);
+        assert_eq!(facts.places.duration_ms, Some(10_000));
+        assert_eq!(facts.places.begins_ms, [0, 4_000]);
+        assert!(decode(&index(&[5_000, 10_000, 4_000, 0])).is_none());
+        assert!(decode(&index(&[5_000])).is_none());
+        assert!(decode(&[0, 1, 2]).is_none());
+    }
+}

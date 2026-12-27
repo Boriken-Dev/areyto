@@ -2,12 +2,10 @@
 //! against what a client says it takes.
 
 use areyto_api::guatiao::Map;
-use areyto_api::playback::{Limits, PlaybackAsk, Take, TrackChoice, how, prefer, seek};
+use areyto_api::playback::{Limits, PlaybackAsk, Take, how, prefer, seek};
 use areyto_api::shape::{self, SequenceShape, Shape, StreamShape, Track, detail};
 use areyto_core::Item;
-use areyto_core::playback::{
-    Chosen, Serve, Way, Ways, chosen_tracks, codec_takes, format_takes, plan,
-};
+use areyto_core::playback::{Serve, plan};
 
 fn track(kind: &str, codecs: &str, more: &[(&str, u64)]) -> Track {
     let mut map = Map::new();
@@ -156,7 +154,7 @@ fn takes(formats: &[&str]) -> PlaybackAsk {
 
 /// The choices as `(how, format, takes)`, in order.
 fn choices(item: &Item, ask: &PlaybackAsk) -> Vec<(String, String, bool)> {
-    plan(item, ask, &units(), &Ways::default())
+    plan(item, ask, &units())
         .expect("a plan")
         .choices
         .into_iter()
@@ -168,53 +166,15 @@ fn c(how: &str, format: &str, takes: bool) -> (String, String, bool) {
     (how.to_string(), format.to_string(), takes)
 }
 
-const MKV: &str = "video/x-matroska; codecs=\"avc1.640028,ac-3\"";
+const MKV: &str = "video/x-matroska";
 const BROWSER: [&str; 6] = [
-    "video/mp4; codecs=\"avc1.640033,mp4a.40.2,opus\"",
-    "video/webm; codecs=\"vp9,opus\"",
+    "video/mp4",
+    "video/webm",
     "audio/flac",
     "image/*",
     "text/html",
     "audio/mpeg",
 ];
-
-#[test]
-fn codecs_and_formats_are_matched_by_table() {
-    for (take, codec, plays) in [
-        ("avc1.640028", "avc1.640028", true),
-        ("avc1.640033", "avc1.640028", true),
-        ("avc1.64001f", "avc1.640028", false),
-        ("avc1.4d4028", "avc1.640028", false),
-        ("avc1", "avc1.640028", true),
-        ("AVC1.640028", "avc1.640028", true),
-        ("hvc1.1.6.L93.B0", "hev1.1.6.L93.B0", false),
-        ("mp4a.40.2", "mp4a.40.2", true),
-        ("mp4a.40.2", "mp4a.40.5", false),
-        ("mp4a", "mp4a.40.2", true),
-        ("opus", "opus", true),
-        ("ac-3", "ec-3", false),
-    ] {
-        assert_eq!(codec_takes(take, codec), plays, "{take} plays {codec}");
-    }
-    for (take, format, plays) in [
-        ("video/x-matroska", MKV, true),
-        ("video/x-matroska; codecs=\"avc1.640028,ac-3\"", MKV, true),
-        (
-            "video/x-matroska; codecs=\"avc1.640028,mp4a.40.2\"",
-            MKV,
-            false,
-        ),
-        ("video/mp4; codecs=\"avc1.640028,ac-3\"", MKV, false),
-        ("video/*", MKV, true),
-        ("video/mp4; codecs=\"avc1\"", "video/mp4", false),
-        ("image/*", "image/jpeg", true),
-        ("IMAGE/JPEG", "image/jpeg", true),
-        ("*", "application/vnd.tcpdump.pcap", true),
-        ("audio/flac", "audio/flac; codecs=\"flac\"", true),
-    ] {
-        assert_eq!(format_takes(take, format), plays, "{take} plays {format}");
-    }
-}
 
 /// A row of the table: what it is, the item, what is asked, and the choices expected as (how, format, taken).
 type Row = (&'static str, Item, PlaybackAsk, Vec<(String, String, bool)>);
@@ -233,17 +193,13 @@ fn the_original_is_always_a_choice_and_what_fits_comes_first() {
             "an MP4 film a browser plays",
             mp4(),
             browser.clone(),
-            vec![c(
-                how::ORIGINAL,
-                "video/mp4; codecs=\"avc1.64001f,mp4a.40.2\"",
-                true,
-            )],
+            vec![c(how::ORIGINAL, "video/mp4", true)],
         ),
         (
             "a FLAC song",
             song(),
             browser.clone(),
-            vec![c(how::ORIGINAL, "audio/flac; codecs=\"flac\"", true)],
+            vec![c(how::ORIGINAL, "audio/flac", true)],
         ),
         (
             "a JPEG picture a browser draws: no other choice",
@@ -319,7 +275,7 @@ fn a_type_that_answers_no_units_of_a_format_is_offered_none() {
 fn a_limit_fits_a_picture_and_a_page_and_says_why_an_original_is_not_taken() {
     let mut ask = takes(&["image/webp", "image/jpeg"]);
     ask.limits.max_edge = Some(800);
-    let planned = plan(&picture(), &ask, &units(), &Ways::default()).expect("a plan");
+    let planned = plan(&picture(), &ask, &units()).expect("a plan");
     let first = &planned.choices[0];
     assert_eq!(first.choice.how, how::CONVERTED);
     assert_eq!(first.choice.format, "image/webp");
@@ -339,18 +295,6 @@ fn a_limit_fits_a_picture_and_a_page_and_says_why_an_original_is_not_taken() {
         "a picture of unknown size is taken, after one known to fit"
     );
 
-    let mut film_ask = takes(&["video/x-matroska"]);
-    film_ask.limits.max_width = Some(1280);
-    let planned = plan(&film(), &film_ask, &units(), &Ways::default()).expect("a plan");
-    assert!(!planned.choices[0].choice.takes);
-    let why = planned.why.expect("why");
-    assert!(
-        why.contains("1920 pixels wide, over max_width 1280"),
-        "{why}"
-    );
-    assert_eq!(planned.choices[0].choice.limits.max_width, Some(1920));
-    assert_eq!(planned.choices[0].choice.seek, seek::RANGE);
-
     let per_take = PlaybackAsk {
         takes: vec![Take {
             format: "image/png".to_string(),
@@ -361,7 +305,7 @@ fn a_limit_fits_a_picture_and_a_page_and_says_why_an_original_is_not_taken() {
         }],
         ..PlaybackAsk::default()
     };
-    let planned = plan(&comic(), &per_take, &units(), &Ways::default()).expect("a plan");
+    let planned = plan(&comic(), &per_take, &units()).expect("a plan");
     assert_eq!(planned.choices[0].choice.how, how::CONVERTED);
     assert_eq!(
         planned.choices[0].serve,
@@ -374,19 +318,18 @@ fn a_limit_fits_a_picture_and_a_page_and_says_why_an_original_is_not_taken() {
 
 #[test]
 fn why_nothing_fits_is_said_in_words_and_only_when_something_was_asked() {
-    let planned = plan(&film(), &takes(&BROWSER), &units(), &Ways::default()).expect("a plan");
+    let planned = plan(&film(), &takes(&BROWSER), &units()).expect("a plan");
     let why = planned.why.expect("why");
     assert!(why.contains(MKV), "{why}");
     assert!(why.contains("none of the formats taken"), "{why}");
-    assert!(why.contains("no other format"), "{why}");
     assert_eq!(
-        plan(&film(), &PlaybackAsk::default(), &units(), &Ways::default())
+        plan(&film(), &PlaybackAsk::default(), &units())
             .expect("a plan")
             .why,
         None
     );
     assert_eq!(
-        plan(&mp4(), &takes(&BROWSER), &units(), &Ways::default())
+        plan(&mp4(), &takes(&BROWSER), &units())
             .expect("a plan")
             .why,
         None
@@ -394,177 +337,26 @@ fn why_nothing_fits_is_said_in_words_and_only_when_something_was_asked() {
 }
 
 #[test]
-fn tracks_and_preference_change_what_is_matched_and_in_what_order() {
-    let mut ask = takes(&["video/x-matroska; codecs=\"avc1.640028,mp4a.40.2\""]);
-    assert!(!choices(&film(), &ask)[0].2, "the default sound is AC-3");
-    ask.tracks = TrackChoice {
-        sound: Some(1),
-        ..TrackChoice::default()
-    };
-    let chosen = plan(&film(), &ask, &units(), &Ways::default()).expect("a plan");
-    assert_eq!(
-        chosen.item.format.as_deref(),
-        Some("video/x-matroska; codecs=\"avc1.640028,mp4a.40.2\"")
-    );
-    assert!(chosen.choices[0].choice.takes);
-    assert_eq!(chosen.choices[0].choice.limits.max_channels, Some(2));
-    ask.tracks.sound = Some(2);
-    let refused = plan(&film(), &ask, &units(), &Ways::default()).expect_err("two sound tracks");
-    assert!(
-        refused.to_string().contains("no sound track 2"),
-        "{refused}"
-    );
-    ask.tracks = TrackChoice {
-        text: Some(1),
-        ..TrackChoice::default()
-    };
-    assert!(
-        plan(&film(), &ask, &units(), &Ways::default()).is_err(),
-        "one text track"
-    );
-
+fn preference_changes_the_order_of_choices() {
     let mut original = takes(&BROWSER);
     original.prefer = Some(prefer::ORIGINAL.to_string());
     assert_eq!(choices(&comic(), &original)[0].0, how::ORIGINAL);
     original.prefer = Some("fastest".to_string());
-    assert!(plan(&comic(), &original, &units(), &Ways::default()).is_err());
+    assert!(plan(&comic(), &original, &units()).is_err());
 }
 
 #[test]
 fn the_item_is_described_as_the_client_sees_it() {
-    let planned =
-        plan(&film(), &PlaybackAsk::default(), &units(), &Ways::default()).expect("a plan");
+    let planned = plan(&film(), &PlaybackAsk::default(), &units()).expect("a plan");
     assert_eq!(planned.item.format.as_deref(), Some(MKV));
     assert_eq!(planned.item.structure, "stream");
     assert_eq!(planned.item.tracks.len(), 4);
     assert_eq!(planned.item.duration_ms, Some(60_000));
     assert_eq!(
-        plan(&book(), &PlaybackAsk::default(), &units(), &Ways::default())
+        plan(&book(), &PlaybackAsk::default(), &units())
             .expect("a plan")
             .item
             .units,
         Some(12)
     );
-}
-
-/// Ways a node might say it has for [`film`]: the format is one a client takes or not, whatever it is called.
-fn ways() -> Ways {
-    let way = |id: &str, how: &str, codecs: &str, channels: u32| Way {
-        id: id.to_string(),
-        how: how.to_string(),
-        format: format!("application/x-parts; codecs=\"{codecs}\""),
-        changes: vec![format!("made as {id}")],
-        limits: Limits {
-            max_width: Some(1920),
-            max_height: Some(1080),
-            max_edge: Some(1920),
-            max_channels: Some(channels),
-            ..Limits::default()
-        },
-        sizes: Vec::new(),
-        last: false,
-    };
-    Ways {
-        ways: vec![
-            way("same", how::CONTAINER, "avc1.640028,ac-3", 6),
-            way("sound", how::CONVERTED, "avc1.640028,mp4a.40.2", 2),
-            Way {
-                last: true,
-                ..way("both", how::CONVERTED, "avc1.64002a,mp4a.40.2", 2)
-            },
-        ],
-        why: None,
-        rate_kbps: Some(9_000),
-    }
-}
-
-fn made(item: &Item, ask: &PlaybackAsk, ways: &Ways) -> Vec<String> {
-    plan(item, ask, &units(), ways)
-        .expect("a plan")
-        .choices
-        .into_iter()
-        .map(|planned| match planned.serve {
-            Serve::Way(id) => {
-                assert_eq!(planned.choice.seek, seek::TIME);
-                id
-            }
-            _ => planned.choice.how,
-        })
-        .collect()
-}
-
-#[test]
-fn what_the_node_can_make_is_offered_cheapest_first_when_it_is_taken() {
-    let browser = takes(&["application/x-parts; codecs=\"avc1.640028,mp4a.40.2\""]);
-    assert_eq!(made(&film(), &browser, &ways()), ["sound", "original"]);
-    let set = takes(&["application/x-parts; codecs=\"avc1.640028,mp4a.40.2,ac-3\""]);
-    assert_eq!(made(&film(), &set, &ways()), ["same", "sound", "original"]);
-    // Nothing said: every way but the last resort, unmarked, after the original.
-    assert_eq!(
-        made(&film(), &PlaybackAsk::default(), &ways()),
-        ["original", "same", "sound"]
-    );
-    // What is taken as it is comes first.
-    let anything = takes(&["video/*", "application/x-parts"]);
-    assert_eq!(made(&film(), &anything, &ways())[0], "original");
-    let newer = takes(&["application/x-parts; codecs=\"avc1.64002a,mp4a.40.2\""]);
-    let mut finer = ways();
-    finer.ways[1].format = "application/x-parts; codecs=\"avc1.640033,mp4a.40.2\"".to_string();
-    assert_eq!(
-        made(&film(), &newer, &finer),
-        ["both", "original"],
-        "the last resort when nothing before it is taken"
-    );
-}
-
-#[test]
-fn a_limit_a_way_does_not_meet_leaves_it_out() {
-    let mut ask = takes(&["video/*", "application/x-parts"]);
-    ask.limits.max_channels = Some(2);
-    assert_eq!(made(&film(), &ask, &ways()), ["sound", "original"]);
-    let mut ask = takes(&["video/*", "application/x-parts"]);
-    ask.limits.max_rate_kbps = Some(5_000);
-    let planned = plan(&film(), &ask, &units(), &ways()).expect("a plan");
-    let original = planned
-        .choices
-        .iter()
-        .find(|c| c.serve == Serve::Bytes)
-        .expect("the original");
-    assert!(!original.choice.takes, "9,000 kilobits a second");
-}
-
-#[test]
-fn why_a_node_makes_nothing_is_said_after_why_the_original_is_not_taken() {
-    let none = Ways {
-        why: Some("nothing is known of its tracks".to_string()),
-        ..Ways::default()
-    };
-    let why = plan(&film(), &takes(&BROWSER), &units(), &none)
-        .expect("a plan")
-        .why
-        .expect("why");
-    assert!(why.ends_with("; nothing is known of its tracks"), "{why}");
-}
-
-#[test]
-fn a_track_asked_for_by_number_prefers_what_has_it() {
-    let mut ask = takes(&["video/*", "application/x-parts"]);
-    assert_eq!(
-        chosen_tracks(&film(), &ask.tracks).expect("tracks"),
-        Chosen {
-            picture: Some(0),
-            sound: Some(0)
-        }
-    );
-    ask.tracks.sound = Some(1);
-    assert_eq!(
-        chosen_tracks(&film(), &ask.tracks).expect("tracks").sound,
-        Some(1)
-    );
-    // The original taken would be played with its default sound.
-    assert_eq!(made(&film(), &ask, &ways()), ["same", "sound", "original"]);
-    ask.prefer = Some(prefer::ORIGINAL.to_string());
-    assert_eq!(made(&film(), &ask, &ways())[0], "original");
-    ask.tracks.sound = Some(7);
-    assert!(chosen_tracks(&film(), &ask.tracks).is_err());
 }

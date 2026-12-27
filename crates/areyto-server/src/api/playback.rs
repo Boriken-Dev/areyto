@@ -4,14 +4,13 @@
 
 use areyto_api::guatiao::{FromValue, Map, Schema, ToValue, Value};
 use areyto_api::kinds::output::{OutputAsk, OutputInfo};
-use areyto_api::playback::{Conversion, Conversions, Limits, Playback, PlaybackAsk};
-use areyto_core::playback::{self, Serve, Ways};
+use areyto_api::playback::{Conversion, Conversions, Limits, Playback, PlaybackAsk, how, prefer};
+use areyto_core::playback::{self, Serve};
 
 use super::{
     Answer, ApiError, Path, Person, Shared, State, blocking, item_id, item_ref, known, rights,
     stream_path,
 };
-use crate::convert::Subject;
 use crate::negotiate::{Model, answer};
 
 /// The routes, merged into the API's.
@@ -26,7 +25,6 @@ pub(super) fn routes() -> axum::Router<Shared> {
 fn path_of(id: &str, ticket: &str, serve: &Serve) -> String {
     match serve {
         Serve::Bytes => stream_path(id, ticket),
-        Serve::Way(way) => super::hls::playlist_path(id, ticket, way),
         Serve::Units { edge, format } => {
             let mut path = format!("/api/v1/items/{}/units/0?ticket={ticket}", item_ref(id));
             if let Some(edge) = edge {
@@ -55,29 +53,40 @@ async fn playback(
         let item = known(&node, &id)?;
         let built = node.built();
         let ask = legacy_ask(&requested, &built)?;
-        let (extra, has_units) =
-            super::outputs::playback_choices(&node, &built, &item, &requested, &person)?;
+        let extra = super::outputs::playback_choices(&node, &built, &item, &requested, &person)?;
         let unit_formats = built
             .providers()
             .content_type(&item.content_type)
             .map(|t| t.info.unit_formats.clone())
             .unwrap_or_default();
-        let chosen = playback::chosen_tracks(&item, &ask.tracks)?;
-        let ways = node
-            .conversions()
-            .map_or_else(Ways::default, |conversions| {
-                let subject = Subject {
-                    item: &item,
-                    providers: built.providers(),
-                };
-                conversions.ways(subject, chosen, &ask)
-            });
-        let plan = playback::plan(
+        let mut plan = playback::plan(
             &item,
             &ask,
-            if has_units { &[] } else { &unit_formats },
-            &ways,
+            if extra.has_units { &[] } else { &unit_formats },
         )?;
+        if let Some(original) = extra.original {
+            let choice = &mut plan
+                .choices
+                .iter_mut()
+                .find(|planned| planned.serve == Serve::Bytes)
+                .expect("the original is always a choice")
+                .choice;
+            choice.takes = original.played;
+            choice.limits = Limits::from_value(&Value::from(original.measures)).unwrap_or_default();
+            if let Some(format) = original.format {
+                plan.item.format = Some(format.clone());
+                choice.format = format;
+            }
+            if !choice.takes && !ask.takes.is_empty() {
+                plan.why = Some(match original.differs.first() {
+                    Some(why) => format!("the original, {}, is taken but {why}", choice.format),
+                    None => format!(
+                        "the original, {}, is in none of the formats taken",
+                        choice.format
+                    ),
+                });
+            }
+        }
         let (ticket, _) = node.issue_ticket(
             &id,
             &person.who.person,
@@ -96,11 +105,30 @@ async fn playback(
                 choice
             })
             .collect();
-        // Why today's choices fall short is not so when an output gives one that does not.
+        if !extra.choices.is_empty() {
+            choices.extend(extra.choices);
+            let original_first = ask.prefer.as_deref() == Some(prefer::ORIGINAL);
+            let another_track = !requested.tracks.is_empty();
+            choices.sort_by_key(|choice| {
+                let original = choice.how == how::ORIGINAL;
+                if original_first {
+                    (!original, !choice.takes, false)
+                } else {
+                    (false, !choice.takes, original == another_track)
+                }
+            });
+        }
         let why = plan
             .why
-            .filter(|_| !extra.iter().any(|choice| choice.takes));
-        choices.extend(extra);
+            .filter(|_| !choices.iter().any(|choice| choice.takes))
+            .map(|why| {
+                let rest = if extra.why.is_empty() {
+                    "this node makes no other format that is taken".to_string()
+                } else {
+                    extra.why.join("; ")
+                };
+                format!("{why}; {rest}")
+            });
         Ok(answer(Playback {
             item: plan.item,
             choices,
@@ -182,15 +210,47 @@ async fn conversions(State(node): State<Shared>, person: Person) -> Answer {
                 node: here.clone(),
             })
             .collect();
-        let engines = node.conversions().map(|c| c.abilities());
-        for ability in engines.iter().flatten().flat_map(|e| &e.abilities) {
-            conversions.push(Conversion {
-                from: ability.from.clone(),
-                to: ability.to.clone(),
-                limits: Limits::default(),
-                devices: Vec::new(),
-                node: here.clone(),
-            });
+        for engine in built.output_engines.known() {
+            for edge in &engine.edges.edges {
+                for input in &edge.takes {
+                    let starts: Vec<String> = input
+                        .accepts
+                        .iter()
+                        .filter_map(|limit| {
+                            if limit.property == cibucan::model::bytes::TYPE {
+                                Vec::<String>::from_value(&limit.value).ok()
+                            } else if limit.property == "top" {
+                                String::from_value(&limit.value)
+                                    .ok()
+                                    .map(|top| vec![format!("{top}/*")])
+                            } else {
+                                None
+                            }
+                        })
+                        .flatten()
+                        .collect();
+                    for from in if starts.is_empty() {
+                        &input.forms
+                    } else {
+                        &starts
+                    } {
+                        conversions.extend(edge.gives.iter().map(|output| {
+                            Conversion {
+                                from: from.clone(),
+                                to: output
+                                    .sets
+                                    .get("format")
+                                    .or_else(|| output.sets.get(cibucan::model::bytes::TYPE))
+                                    .and_then(|value| String::from_value(value).ok())
+                                    .unwrap_or_else(|| output.form.clone()),
+                                limits: Limits::default(),
+                                devices: Vec::new(),
+                                node: here.clone(),
+                            }
+                        }));
+                    }
+                }
+            }
         }
         Ok(answer(Conversions { conversions }))
     })

@@ -1,16 +1,16 @@
-//! What the engines at hand can make of an item, as the plain [`Way`]s the core compares with what a client takes.
+//! What the engines at hand can make of an item, compared with what a client takes.
 //!
 //! Every way is a stream in segments a playlist lists: the picture handed on as it is or encoded, the sound likewise.
 //! [`cibucan_media::plan::plan`] says whether an engine makes it and what changes. A way is named by a short text
 //! ([`Recipe`]) that is read back and planned again when a segment is asked for, so nothing a request holds is taken
 //! for more than a choice among what the item's own plan offers.
 
+use crate::playback::{Chosen, Way, Ways, exceeds, format_takes};
 use areyto_api::codecs;
 use areyto_api::guatiao::FromValue;
+use areyto_api::kinds::output::OutputItem;
 use areyto_api::playback::{self, PlaybackAsk, how};
 use areyto_api::shape::{self, Track, detail};
-use areyto_core::Item;
-use areyto_core::playback::{Chosen, Way, Ways, exceeds, format_takes};
 use cibucan_kit::segment;
 use cibucan_kit::slice::Places;
 use cibucan_media::formats::{codec, family_of, tag_of};
@@ -18,21 +18,20 @@ use cibucan_media::limits::{self, Limits, property};
 use cibucan_media::plan::{self, Accept, Request, change};
 use cibucan_media::{Abilities, Media, Spec, StreamSpec};
 
-use crate::config::Size;
+use crate::Size;
 
 /// The format of a playlist.
-pub const PLAYLIST: &str = "application/vnd.apple.mpegurl";
+pub(crate) const PLAYLIST: &str = "application/vnd.apple.mpegurl";
 /// The format of a segment.
-pub const SEGMENT: &str = "video/mp2t";
+pub(crate) const SEGMENT: &str = "video/mp2t";
 
-/// The name of a way's playlist, beside its segments.
-pub const INDEX: &str = "index.m3u8";
-/// What the name of a playlist of several sizes begins and ends with: `sizes.m3u8` lists every size there is, and
-/// `sizes-720.m3u8` those converted to at most 720 lines, for a client that plays none larger.
-const SIZES: (&str, &str) = ("sizes", ".m3u8");
+/// The suffix of an offer in one size.
+pub(crate) const INDEX: &str = "one";
+/// How a key says it lists every size, or only those converted to at most a given number of lines.
+const SIZES: (&str, &str) = ("sizes", "");
 
 /// The name of the playlist of the sizes converted to at most `most` lines.
-pub fn sizes_file(most: Option<u32>) -> String {
+pub(crate) fn sizes_key(most: Option<u32>) -> String {
     let (name, ending) = SIZES;
     most.map_or_else(
         || format!("{name}{ending}"),
@@ -40,15 +39,15 @@ pub fn sizes_file(most: Option<u32>) -> String {
     )
 }
 
-/// The most lines a playlist named `file` lists sizes of, when it is named as [`sizes_file`] does.
-pub fn sizes_of(file: &str) -> Option<Option<u32>> {
+/// The most lines a playlist named `file` lists sizes of, when it is named as [`sizes_key`] does.
+pub(crate) fn sizes_of(file: &str) -> Option<Option<u32>> {
     let (name, ending) = SIZES;
     let rest = file.strip_prefix(name)?.strip_suffix(ending)?;
     let most = match rest {
         "" => None,
         lines => Some(lines.strip_prefix('-')?.parse().ok()?),
     };
-    (sizes_file(most) == file).then_some(most)
+    (sizes_key(most) == file).then_some(most)
 }
 
 /// The picture codecs a segment carries as they are.
@@ -68,7 +67,7 @@ const LIMITS: [(char, &str); 6] = [
 
 /// What is known of an item's file beyond what the catalog holds, read from its index alone.
 #[derive(Debug, Clone, Default)]
-pub struct Facts {
+pub(crate) struct Facts {
     /// The container it is, as an engine is told it.
     pub container: &'static str,
     /// Where it can be begun.
@@ -79,7 +78,7 @@ pub struct Facts {
 
 /// What is done with one track.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Taken {
+pub(crate) struct Taken {
     /// Its place among the item's tracks of its kind.
     pub track: u32,
     /// Whether it is encoded again.
@@ -89,7 +88,7 @@ pub struct Taken {
 /// A way in a short text: `v0copy-a1aac-c2` is the first picture as it is and the second sound as AAC in at most two
 /// channels; `v0h264-a0copy-h720-r3000` the picture encoded to at most 720 lines at 3,000 kilobits a second.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct Recipe {
+pub(crate) struct Recipe {
     /// The picture; none for sound alone.
     pub picture: Option<Taken>,
     /// The sound.
@@ -121,7 +120,7 @@ impl core::fmt::Display for Recipe {
 
 impl Recipe {
     /// Reads one back; `None` for text no recipe is written as.
-    pub fn parse(text: &str) -> Option<Recipe> {
+    pub(crate) fn parse(text: &str) -> Option<Recipe> {
         if text.len() > LONGEST {
             return None;
         }
@@ -154,7 +153,7 @@ impl Recipe {
 
 /// A way with what makes it.
 #[derive(Debug, Clone)]
-pub struct Made {
+pub(crate) struct Made {
     /// The way, as the core is told it.
     pub way: Way,
     /// What the engine is opened with, but for where it begins.
@@ -208,7 +207,7 @@ fn shown(name: &str) -> String {
     }
 }
 
-fn of_kind<'a>(item: &'a Item, kind: &str, at: Option<u32>) -> Option<&'a Track> {
+pub(crate) fn of_kind<'a>(item: &'a OutputItem, kind: &str, at: Option<u32>) -> Option<&'a Track> {
     let stream = item.shape.stream.as_ref()?;
     stream
         .tracks
@@ -218,7 +217,7 @@ fn of_kind<'a>(item: &'a Item, kind: &str, at: Option<u32>) -> Option<&'a Track>
 }
 
 /// How long `item` runs, in milliseconds.
-fn duration(item: &Item, facts: &Facts) -> Option<u64> {
+pub(crate) fn duration(item: &OutputItem, facts: &Facts) -> Option<u64> {
     item.shape
         .stream
         .as_ref()
@@ -228,7 +227,7 @@ fn duration(item: &Item, facts: &Facts) -> Option<u64> {
 }
 
 /// The rate of the whole file, in kilobits a second.
-fn rate_kbps(item: &Item, facts: &Facts) -> Option<u64> {
+pub(crate) fn rate_kbps(item: &OutputItem, facts: &Facts) -> Option<u64> {
     // Bits over milliseconds are kilobits over seconds.
     facts
         .size
@@ -269,7 +268,12 @@ const LEAST: u64 = 16;
 
 /// Plans `recipe` over `item` with `engines`. `None` when it is not a way the item has: a track it lacks, a codec a
 /// segment does not carry, a file that cannot be begun part of the way through, an engine that makes no such thing.
-pub fn make(item: &Item, facts: &Facts, engines: &[Abilities], recipe: &Recipe) -> Option<Made> {
+pub(crate) fn make(
+    item: &OutputItem,
+    facts: &Facts,
+    engines: &[Abilities],
+    recipe: &Recipe,
+) -> Option<Made> {
     let picture = of_kind(item, shape::track::VIDEO, recipe.picture.map(|p| p.track));
     let sound = of_kind(item, shape::track::AUDIO, recipe.sound.map(|s| s.track));
     if picture.is_some() != recipe.picture.is_some()
@@ -292,7 +296,11 @@ pub fn make(item: &Item, facts: &Facts, engines: &[Abilities], recipe: &Recipe) 
         };
         recipe.limits.get(name).is_some_and(|most| most < least)
     });
-    if mixed || too_small {
+    let too_many = recipe
+        .limits
+        .get(limits::MAX_CHANNELS)
+        .is_some_and(|most| most > 2);
+    if mixed || too_small || too_many {
         return None;
     }
     let duration_ms = duration(item, facts)?;
@@ -445,15 +453,30 @@ pub fn make(item: &Item, facts: &Facts, engines: &[Abilities], recipe: &Recipe) 
         ability: found.ability? as usize,
         segments: match handed_on {
             true => segment::segments_at(&facts.places.begins_ms, duration_ms),
-            false => segment::segments_of(duration_ms),
+            false => on_the_grid(duration_ms),
         },
         handed_on,
     })
 }
 
+/// Shorter than a picture at any usual rate, in milliseconds.
+const NO_PICTURE_MS: u64 = 40;
+
+/// An end too short to hold a picture is counted in the one before. Listed alone it could be empty.
+fn on_the_grid(duration_ms: u64) -> Vec<(u64, u64)> {
+    let mut segments = segment::segments_of(duration_ms);
+    if let [.., before, last] = &mut segments[..]
+        && last.1 < NO_PICTURE_MS
+    {
+        before.1 += last.1;
+        segments.pop();
+    }
+    segments
+}
+
 /// One size of a way that has several.
 #[derive(Debug, Clone)]
-pub struct Sized {
+pub(crate) struct Sized {
     /// What the settings call it; none for the item's own.
     pub name: Option<String>,
     /// The way it is.
@@ -462,7 +485,7 @@ pub struct Sized {
 
 impl Sized {
     /// The most it takes, in kilobits a second.
-    pub fn rate_kbps(&self) -> u64 {
+    pub(crate) fn rate_kbps(&self) -> u64 {
         self.made.way.limits.max_rate_kbps.unwrap_or(0)
     }
 }
@@ -471,8 +494,8 @@ impl Sized {
 /// begins with the first listed. The item's own is as `recipe` says; each of `sizes` that is smaller is encoded, its
 /// sound as the item's own size has it, so a player that moves between them hears no join. Only the own size, for a
 /// recipe already held to less than the item; none, for one that is not a way of it.
-pub fn sizes(
-    item: &Item,
+pub(crate) fn sizes(
+    item: &OutputItem,
     facts: &Facts,
     engines: &[Abilities],
     recipe: &Recipe,
@@ -547,7 +570,7 @@ pub fn sizes(
 }
 
 /// Whether `size` is among those converted to at most `most` lines; the item's own always is.
-pub fn within(size: &Sized, most: Option<u32>) -> bool {
+pub(crate) fn within(size: &Sized, most: Option<u32>) -> bool {
     let lines = size.made.way.limits.max_height;
     size.name.is_none() || most.is_none_or(|most| lines.is_some_and(|lines| lines <= most))
 }
@@ -646,7 +669,7 @@ fn asked_limits(ask: &PlaybackAsk) -> playback::Limits {
 
 /// Whether `item` is one films and sound are converted from: it has a picture or a sound track, or nothing is known
 /// of its tracks and its format says it should have one.
-pub fn concerns(item: &Item) -> bool {
+pub(crate) fn concerns(item: &OutputItem) -> bool {
     let Some(stream) = &item.shape.stream else {
         return false;
     };
@@ -659,7 +682,7 @@ pub fn concerns(item: &Item) -> bool {
 }
 
 /// Why nothing is made of `item` before its file is looked at; `None` when it may be.
-pub fn unknown(item: &Item, chosen: Chosen) -> Option<String> {
+pub(crate) fn unknown(item: &OutputItem, chosen: Chosen) -> Option<String> {
     let known = item
         .shape
         .stream
@@ -691,8 +714,8 @@ pub fn unknown(item: &Item, chosen: Chosen) -> Option<String> {
 /// Every way `engines` can give `item`, of its `chosen` tracks, to a client that asks `ask`: its container changed,
 /// its sound alone converted, its picture converted, each held to what is asked only where it is encoded. One not held
 /// to less than the item is a list of it and of the smaller `sizes` the client plays, when there is any.
-pub fn offered(
-    item: &Item,
+pub(crate) fn offered(
+    item: &OutputItem,
     facts: &Facts,
     engines: &[Abilities],
     chosen: Chosen,
@@ -741,7 +764,7 @@ pub fn offered(
         let recipe = &made.way.id;
         let way = match several.last() {
             Some(largest) if several.len() > 1 => Way {
-                id: format!("{recipe}/{}", sizes_file(most)),
+                id: format!("{recipe}.{}", sizes_key(most)),
                 limits: largest.made.way.limits.clone(),
                 sizes: several
                     .iter()
@@ -754,7 +777,7 @@ pub fn offered(
                 ..made.way
             },
             _ => Way {
-                id: format!("{recipe}/{INDEX}"),
+                id: format!("{recipe}.{INDEX}"),
                 last,
                 ..made.way
             },
