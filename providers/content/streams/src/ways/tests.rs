@@ -51,6 +51,27 @@ fn an_encoded_picture_says_the_level_its_size_and_rate_need() {
 }
 
 #[test]
+fn an_end_too_short_for_a_picture_is_counted_in_the_segment_before() {
+    for (duration_ms, count, last_ms) in [
+        (20_000, 10, 2_000),
+        (20_005, 10, 2_005),
+        (20_039, 10, 2_039),
+        (20_040, 11, 40),
+        // Nothing comes before it, so it is listed as it is.
+        (5, 1, 5),
+    ] {
+        let segments = on_the_grid(duration_ms);
+        assert_eq!(segments.len(), count, "{duration_ms} ms");
+        assert_eq!(
+            segments.last().map(|s| s.1),
+            Some(last_ms),
+            "{duration_ms} ms"
+        );
+        assert_eq!(segments.iter().map(|s| s.1).sum::<u64>(), duration_ms);
+    }
+}
+
+#[test]
 fn a_playlist_of_sizes_is_named_one_way() {
     for (file, most) in [("sizes", None), ("sizes-720", Some(720))] {
         assert_eq!(sizes_of(file), Some(most));

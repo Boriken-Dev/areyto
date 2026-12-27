@@ -119,7 +119,8 @@ pub trait Lent: Send {
     /// The bytes of a file that belongs to the item, by a name of [`OutputItem::beside`]. Not found for any other.
     fn beside(&mut self, name: &str) -> Result<Object<dyn ByteStream>, ProviderError>;
 
-    /// The engines' steps the node has loaded, with what each can do. None when the node lends none.
+    /// The engines' steps the node has loaded, with what each can do. None when the node lends none; busy while it is
+    /// still asking them.
     fn engines(&mut self) -> Result<Vec<Engine>, ProviderError>;
 
     /// A run of `open` by the step `engine` ([`Engine::id`]), which calls `wake` when it may move again.
@@ -321,7 +322,7 @@ pub struct Original {
     pub format: Option<String>,
     /// Whether what the asker takes plays it, within its limits.
     pub played: bool,
-    /// Why it does not, in words.
+    /// How it differs from what was asked, in words.
     #[map(default)]
     pub differs: Vec<String>,
     /// What is known of it, by the output's measures.

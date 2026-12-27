@@ -1384,7 +1384,7 @@
           "answer": {
             "type": "value"
           },
-          "doc": "Every way it can give `item` to who asks, best first. The item as it is is not among them: what the output\njudges of it is [`Offers::original`].\n\nAn item it can give in no way is answered with no offer, and why in [`Offers::why`]. Bad value, naming it, for\na track the item lacks or an option that is not one of its own."
+          "doc": "Every way it can give `item` to who asks, best first. The item as it is is not among them: what the output\njudges of it is [`Offers::original`].\n\nAn item it can give in no way is answered with no offer, and why in [`Offers::why`]. Bad value, naming it, for\na track the item lacks or an option that is not one of its own.\nWhen [`OutputAsk::key`] is set, ignore the rest of the ask and return only that offer if valid for this item."
         },
         {
           "name": "open",
@@ -1533,7 +1533,7 @@
           "answer": {
             "type": "value"
           },
-          "doc": "The engines' steps the node has loaded, with what each can do. None when the node lends none."
+          "doc": "The engines' steps the node has loaded, with what each can do. None when the node lends none; busy while it is\nstill asking them."
         },
         {
           "name": "run",

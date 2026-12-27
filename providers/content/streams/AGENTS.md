@@ -48,7 +48,7 @@ pub fn page(item: PageItem) -> Page;
   `max_channels`; tracks `picture`, `sound`, `text`; no options.
 - `offers`: nothing for another content type, or an item that is not a stream with a picture or a sound track. The
   item as it is is judged in `original` (its chosen tracks' codecs, what it measures, whether a take plays it within
-  the limits, and in `differs` why not). A track the item lacks and a `prefer` that is not one are `bad_value`.
+  the limits, and in `differs` why not). A track the item lacks is `bad_value`. `prefer` changes nothing here.
 - What is offered, in order: nothing converted (another container), the sound converted to AAC, the picture to H.264,
   both; each held to what is asked only where it is encoded. With takes, only what one plays. The same content encoded
   again, for a client that plays its kind but not as the item has it, only when nothing before it is taken. With no

@@ -25,7 +25,7 @@ impl File {
     }
 
     fn size(&mut self) -> Result<u64, ProviderError> {
-        u64::try_from(self.stream.size()?)
+        u64::try_from(ByteStream::size(&mut *self.stream)?)
             .map_err(|_| error::unsupported("the source does not say how large it is"))
     }
 }
@@ -50,6 +50,14 @@ impl Seek for File {
 const INDEX: &str = "stream-index-1";
 const MATROSKA: &str = "video/x-matroska";
 const MP4: &str = "video/mp4";
+/// Kept in place of an index, for a file that has none to read.
+const CANNOT: &[u8] = &[2];
+
+fn cannot() -> ProviderError {
+    error::unsupported(
+        "its file cannot be begun part of the way through, so nothing is converted from it",
+    )
+}
 
 fn decode(bytes: &[u8]) -> Option<Facts> {
     let (kind, numbers) = bytes.split_first()?;
@@ -58,13 +66,11 @@ fn decode(bytes: &[u8]) -> Option<Facts> {
         1 => MP4,
         _ => return None,
     };
-    let mut values = numbers.chunks_exact(8);
-    if !values.remainder().is_empty() {
+    let (values, rest) = numbers.as_chunks::<8>();
+    if !rest.is_empty() {
         return None;
     }
-    let mut numbers = values
-        .by_ref()
-        .map(|n| u64::from_le_bytes(n.try_into().expect("eight bytes")));
+    let mut numbers = values.iter().map(|n| u64::from_le_bytes(*n));
     let size = numbers.next()?;
     let duration_ms = match numbers.next()? {
         0 => None,
@@ -85,10 +91,13 @@ fn decode(bytes: &[u8]) -> Option<Facts> {
 }
 
 pub(crate) fn facts(lent: &mut dyn Lent) -> Result<Facts, ProviderError> {
-    if let Some(kept) = lent.recall(INDEX)?
-        && let Some(facts) = decode(kept.as_ref())
-    {
-        return Ok(facts);
+    if let Some(kept) = lent.recall(INDEX)? {
+        if kept.as_ref() == CANNOT {
+            return Err(cannot());
+        }
+        if let Some(facts) = decode(kept.as_ref()) {
+            return Ok(facts);
+        }
     }
     let mut file = File::open(lent)?;
     let size = file.size()?;
@@ -99,12 +108,15 @@ pub(crate) fn facts(lent: &mut dyn Lent) -> Result<Facts, ProviderError> {
     // An EBML header; whatever else a slice is made of is an MP4.
     let is_matroska = head == [0x1a, 0x45, 0xdf, 0xa3];
     let container = if is_matroska { MATROSKA } else { MP4 };
-    let places = slice::places(file).map_err(|why| match why {
-        SliceError::Io(why) => failed(why),
-        _ => error::unsupported(
-            "its file cannot be begun part of the way through, so nothing is converted from it",
-        ),
-    })?;
+    let places = match slice::places(file) {
+        Ok(places) => places,
+        // A source that cannot be read now may be in a moment.
+        Err(SliceError::Io(why)) => return Err(failed(why)),
+        Err(_) => {
+            let _ = lent.remember(INDEX, CANNOT);
+            return Err(cannot());
+        }
+    };
     let mut bytes = vec![u8::from(!is_matroska)];
     for n in [size, places.duration_ms.unwrap_or_default()]
         .iter()

@@ -163,18 +163,70 @@ pub fn page(item: PageItem) -> Page {
             });
         }
     }
-    for filename in item.beside {
-        if let Some((_, extension)) = filename.rsplit_once('.')
+    for filename in &item.beside {
+        if let Some((stem, extension)) = filename.rsplit_once('.')
             && let Some(codec) = codecs::subtitle_file(extension)
         {
+            let mut lines = vec![
+                line("File", filename),
+                line("Codec", codecs::shown(codec).unwrap_or(codec)),
+            ];
+            // What follows the name's first part, so a film called `Up` is not read as a language.
+            let tags = stem.split_once('.').map_or("", |(_, tags)| tags);
+            for tag in tags.rsplit('.') {
+                let tag = tag.to_ascii_lowercase();
+                match tag.as_str() {
+                    "forced" => lines.push(line("Forced", "Yes")),
+                    "default" => lines.push(line("Default", "Yes")),
+                    "sdh" | "cc" => {}
+                    lang if (2..=3).contains(&lang.len())
+                        && lang.bytes().all(|b| b.is_ascii_alphabetic())
+                        && !lines.iter().any(|line| line.label == "Language") =>
+                    {
+                        lines.push(line("Language", lang));
+                    }
+                    _ => break,
+                }
+            }
             page.sections.push(PageSection {
                 title: "External subtitles".to_string(),
-                lines: vec![
-                    line("File", &filename),
-                    line("Codec", codecs::shown(codec).unwrap_or(codec)),
-                ],
+                lines,
             });
         }
     }
     page
+}
+
+#[cfg(test)]
+mod tests {
+    use areyto_api::models::ItemRecord;
+
+    use super::*;
+
+    #[test]
+    fn a_subtitle_file_says_its_language_and_marks_after_the_name() {
+        let said = |name: &str| {
+            let found = page(PageItem {
+                item: ItemRecord::default(),
+                own: Vec::new(),
+                beside: vec![name.to_string()],
+                size: None,
+            });
+            let section = found
+                .sections
+                .into_iter()
+                .find(|section| section.title == "External subtitles")
+                .expect(name);
+            section
+                .lines
+                .into_iter()
+                .skip(2)
+                .map(|line| format!("{}: {}", line.label, line.text))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(said("Film.en.forced.srt"), ["Forced: Yes", "Language: en"]);
+        assert_eq!(said("Film.2010.spa.sdh.srt"), ["Language: spa"]);
+        assert!(said("Up.srt").is_empty());
+        assert!(said("Film.srt").is_empty());
+    }
 }

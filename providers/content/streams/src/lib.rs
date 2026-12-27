@@ -235,14 +235,23 @@ fn offer(
     }
 }
 
-fn own(item: &OutputItem, chosen: Chosen, ask: &PlaybackAsk, rate: Option<u64>) -> Original {
+fn own(
+    item: &OutputItem,
+    chosen: Chosen,
+    usual: Chosen,
+    ask: &PlaybackAsk,
+    rate: Option<u64>,
+) -> Original {
     let picture = ways::of_kind(item, shape::track::VIDEO, chosen.picture);
     let sound = ways::of_kind(item, shape::track::AUDIO, chosen.sound);
     let (format, mut limits) = original(item, picture, sound);
     limits.max_rate_kbps = rate;
     let heard = taken(&ask.takes, &ask.limits, &format, &limits);
     let played = heard.is_ok();
-    let differs = heard.err().flatten().into_iter().collect();
+    let mut differs: Vec<_> = heard.err().flatten().into_iter().collect();
+    if played && chosen != usual {
+        differs.push("the original begins on its default tracks".to_string());
+    }
     Original {
         format: Some(format),
         played,
@@ -282,14 +291,24 @@ pub fn offers(
     let chosen = chosen_tracks(&item, &ask.tracks)?;
     let usual = chosen_tracks(&item, &TrackChoice::default())?;
     let mut answer = Offers {
-        original: Some(own(&item, chosen, &ask, None)),
+        original: Some(own(&item, chosen, usual, &ask, None)),
         ..Offers::default()
     };
     if let Some(why) = ways::unknown(&item, chosen) {
         answer.why.push(why);
         return Ok(answer);
     }
-    let (_, abilities) = engines(&mut *lent)?;
+    let abilities = match engines(&mut *lent) {
+        Ok((_, abilities)) => abilities,
+        Err(why) if error::is_busy(&why) => {
+            answer.why.push(
+                "what this node converts is still being found out; ask again in a moment"
+                    .to_string(),
+            );
+            return Ok(answer);
+        }
+        Err(why) => return Err(why),
+    };
     if abilities.iter().all(|engine| engine.abilities.is_empty()) {
         answer.why.push("this node has no converter".to_string());
         return Ok(answer);
@@ -324,7 +343,7 @@ pub fn offers(
             }
         }
         let ways = ways::offered(&item, &facts, &abilities, chosen, &ask, &settings.sizes);
-        let original = own(&item, chosen, &ask, ways.rate_kbps);
+        let original = own(&item, chosen, usual, &ask, ways.rate_kbps);
         let mut any = original.played && chosen == usual;
         answer.original = Some(original);
         answer.why.extend(ways.why);
@@ -371,6 +390,9 @@ fn resolve(
         .find(|outlet| key(item, outlet, settings, plan) == wanted)
         .ok_or_else(none)?;
     let (engines, abilities) = engines(lent)?;
+    if abilities.iter().all(|engine| engine.abilities.is_empty()) {
+        return Err(none());
+    }
     let facts = file::facts(lent)?;
     let made = ways::make(item, &facts, &abilities, &recipe)
         .filter(|made| made.way.id == recipe.to_string())

@@ -266,7 +266,7 @@ pub trait Output: Send + Sync {
 pub trait Lent: Send {          // object kind; the node's. A slot it will not serve answers refused or unsupported
     fn open(&mut self, offset: u64) -> Result<Object<dyn ByteStream>, ProviderError>;         // the item's bytes
     fn beside(&mut self, name: &str) -> Result<Object<dyn ByteStream>, ProviderError>;        // a file that is its
-    fn engines(&mut self) -> Result<Vec<Engine>, ProviderError>;                              // Engine { id, edges }
+    fn engines(&mut self) -> Result<Vec<Engine>, ProviderError>;         // Engine { id, edges }; busy while asked
     fn run(&mut self, engine: &str, open: cibucan::Open, wake: Object<dyn cibucan::Signal>)
     -> Result<Object<dyn cibucan::Run>, ProviderError>;
     fn outlets(&mut self) -> Result<Vec<cibucan::outlet::OutletInfo>, ProviderError>;

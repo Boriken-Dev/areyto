@@ -291,6 +291,13 @@ impl Lent for Lending {
         if !self.enabled {
             return Ok(Vec::new());
         }
+        // All or none: an offer made from the engines that answered first would not be made again later.
+        if !self.built.output_engines.ready() {
+            return Err(error::busy_for(
+                1,
+                "the converters are still being asked what they do",
+            ));
+        }
         Ok(self.built.output_engines.known().collect())
     }
 
