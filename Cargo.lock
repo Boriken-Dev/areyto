@@ -1003,7 +1003,7 @@ dependencies = [
 [[package]]
 name = "cibucan"
 version = "0.0.0"
-source = "git+https://github.com/Boriken-Dev/cibucan?rev=98fb2e75b19165eb316ed2244145cb34736d01bf#98fb2e75b19165eb316ed2244145cb34736d01bf"
+source = "git+https://github.com/Boriken-Dev/cibucan?rev=ec0a7d0fb49634bc330cf18bfb40329abb0ab8d4#ec0a7d0fb49634bc330cf18bfb40329abb0ab8d4"
 dependencies = [
  "guatiao",
 ]
@@ -1011,7 +1011,7 @@ dependencies = [
 [[package]]
 name = "cibucan-kit"
 version = "0.0.0"
-source = "git+https://github.com/Boriken-Dev/cibucan?rev=98fb2e75b19165eb316ed2244145cb34736d01bf#98fb2e75b19165eb316ed2244145cb34736d01bf"
+source = "git+https://github.com/Boriken-Dev/cibucan?rev=ec0a7d0fb49634bc330cf18bfb40329abb0ab8d4#ec0a7d0fb49634bc330cf18bfb40329abb0ab8d4"
 dependencies = [
  "cibucan",
  "cibucan-media",
@@ -1021,7 +1021,7 @@ dependencies = [
 [[package]]
 name = "cibucan-media"
 version = "0.0.0"
-source = "git+https://github.com/Boriken-Dev/cibucan?rev=98fb2e75b19165eb316ed2244145cb34736d01bf#98fb2e75b19165eb316ed2244145cb34736d01bf"
+source = "git+https://github.com/Boriken-Dev/cibucan?rev=ec0a7d0fb49634bc330cf18bfb40329abb0ab8d4#ec0a7d0fb49634bc330cf18bfb40329abb0ab8d4"
 dependencies = [
  "cibucan",
  "guatiao",
