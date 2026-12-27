@@ -160,7 +160,7 @@ fn the_library_taken_out_the_node_still_runs() {
 // ---- What a library cannot bring yet. ----
 
 #[test]
-#[ignore = "phase 2: no kind lets a provider say what it gives an item in; phase 3: no address lists it"]
+#[ignore = "no address lists what an item's outputs give it in"]
 fn what_it_can_be_given_in_is_listed() {
     let lab = lab("loom-outputs");
     let listed = lab.get(&format!("{}/outputs", item(&lab)));
@@ -172,7 +172,7 @@ fn what_it_can_be_given_in_is_listed() {
 }
 
 #[test]
-#[ignore = "phase 3: an item has no address that takes its format in the query"]
+#[ignore = "an item has no address that takes its format in the query"]
 fn each_format_is_served_by_query() {
     let lab = lab("loom-query");
     let item = item(&lab);
@@ -191,7 +191,7 @@ fn each_format_is_served_by_query() {
 }
 
 #[test]
-#[ignore = "phase 3: an item has no address that chooses its format by the Accept header"]
+#[ignore = "an item has no address that chooses its format by the Accept header"]
 fn each_format_is_served_by_accept() {
     let lab = lab("loom-accept");
     let item = item(&lab);
@@ -206,7 +206,7 @@ fn each_format_is_served_by_accept() {
 }
 
 #[test]
-#[ignore = "phase 3: a converter a library brings is listed and never run: an ask offers none of what it makes"]
+#[ignore = "a converter a library brings is listed and never run: an ask offers none of what it makes"]
 fn an_ask_is_offered_what_its_converter_makes() {
     let lab = lab("loom-chart");
     let asked = ask(&lab, &[CHART]);
@@ -215,7 +215,7 @@ fn an_ask_is_offered_what_its_converter_makes() {
 }
 
 #[test]
-#[ignore = "phase 4: the core takes every fixed unit for a picture and offers pages as JPEG the library never writes"]
+#[ignore = "the core takes every fixed unit for a picture and offers pages as JPEG the library never writes"]
 fn an_ask_offers_only_what_its_library_gives() {
     let lab = lab("loom-pictures");
     let asked = ask(&lab, &["image/png"]);
@@ -229,7 +229,7 @@ fn an_ask_offers_only_what_its_library_gives() {
 }
 
 #[test]
-#[ignore = "phase 2: no kind says a piece made on demand; phase 3: no address serves one a library names"]
+#[ignore = "no address hands out the pieces a library's output makes"]
 fn pieces_are_made_on_demand() {
     let lab = lab("loom-pieces");
     let listed = lab.get(&format!("{}/outputs", item(&lab)));
@@ -238,7 +238,7 @@ fn pieces_are_made_on_demand() {
 }
 
 #[test]
-#[ignore = "phase 2: no kind declares the options of what an item is given in; phase 3: no address takes them"]
+#[ignore = "no address takes the options of what an item is given in"]
 fn an_output_takes_its_options() {
     let lab = lab("loom-options");
     let answer = lab.get(&format!(
@@ -251,7 +251,7 @@ fn an_output_takes_its_options() {
 }
 
 #[test]
-#[ignore = "phase 2: a type cannot say its page's details as sections of titled lines"]
+#[ignore = "the node does not ask a type for its page"]
 fn its_page_shows_the_types_own_sections() {
     let lab = lab("loom-sections");
     let page = page(&lab);
