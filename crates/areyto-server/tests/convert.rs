@@ -846,6 +846,8 @@ fn what_cannot_be_converted_says_why() {
     };
     let said = why(&lab, "film.mkv");
     assert!(said.contains("set to convert nothing"), "{said}");
+    let listed = lab.get("/api/v1/conversions").json();
+    assert_eq!(listed, json!({ "conversions": [] }));
 
     let on = Lab::converting("convert-unknown", Convert::default(), link);
     on.library(&[("broken.mkv", &broken)]);

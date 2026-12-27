@@ -203,6 +203,21 @@ fn legacy_ask(asked: &OutputAsk, built: &crate::node::Built) -> Result<PlaybackA
     PlaybackAsk::from_value(&Value::from(raw)).map_err(|e| ApiError::BadRequest(e.to_string()))
 }
 
+/// The media types an engine's input is for. One that names none takes a form the node knows nothing of.
+fn taken(accepts: &[cibucan::Limit]) -> Vec<String> {
+    accepts
+        .iter()
+        .filter_map(|limit| match limit.property.as_str() {
+            cibucan::model::bytes::TYPE => Vec::<String>::from_value(&limit.value).ok(),
+            "top" => String::from_value(&limit.value)
+                .ok()
+                .map(|top| vec![format!("{top}/*")]),
+            _ => None,
+        })
+        .flatten()
+        .collect()
+}
+
 /// `GET /api/v1/conversions`: every edge of every converter this node has. Needs `play`.
 async fn conversions(State(node): State<Shared>, person: Person) -> Answer {
     person.needs(rights::PLAY)?;
@@ -222,43 +237,23 @@ async fn conversions(State(node): State<Shared>, person: Person) -> Answer {
                 node: here.clone(),
             })
             .collect();
-        for engine in built.output_engines.known() {
-            for edge in &engine.edges.edges {
-                for input in &edge.takes {
-                    let starts: Vec<String> = input
-                        .accepts
-                        .iter()
-                        .filter_map(|limit| {
-                            if limit.property == cibucan::model::bytes::TYPE {
-                                Vec::<String>::from_value(&limit.value).ok()
-                            } else if limit.property == "top" {
-                                String::from_value(&limit.value)
-                                    .ok()
-                                    .map(|top| vec![format!("{top}/*")])
-                            } else {
-                                None
-                            }
-                        })
-                        .flatten()
-                        .collect();
-                    for from in if starts.is_empty() {
-                        &input.forms
-                    } else {
-                        &starts
-                    } {
-                        conversions.extend(edge.gives.iter().map(|output| {
-                            Conversion {
+        // A node set to make nothing has its engines' steps loaded all the same.
+        if node.outputs.get().is_some_and(|outputs| outputs.enabled) {
+            for engine in built.output_engines.known() {
+                for edge in &engine.edges.edges {
+                    for from in edge.takes.iter().flat_map(|input| taken(&input.accepts)) {
+                        conversions.extend(edge.gives.iter().filter_map(|output| {
+                            let to = output
+                                .sets
+                                .get("format")
+                                .or_else(|| output.sets.get(cibucan::model::bytes::TYPE))?;
+                            Some(Conversion {
                                 from: from.clone(),
-                                to: output
-                                    .sets
-                                    .get("format")
-                                    .or_else(|| output.sets.get(cibucan::model::bytes::TYPE))
-                                    .and_then(|value| String::from_value(value).ok())
-                                    .unwrap_or_else(|| output.form.clone()),
+                                to: String::from_value(to).ok()?,
                                 limits: Limits::default(),
                                 devices: Vec::new(),
                                 node: here.clone(),
-                            }
+                            })
                         }));
                     }
                 }
