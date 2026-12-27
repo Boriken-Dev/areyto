@@ -189,3 +189,6 @@ may. Either kind works with either catalog.
 server = "https://media.example.org"
 key_file = "worker.key"
 ```
+
+It trusts the certificate authorities its host trusts and goes through the proxy its host names
+([what the node asks of other servers](proxy.md#what-the-node-asks-of-other-servers)).

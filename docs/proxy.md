@@ -26,8 +26,29 @@ tls = { certificate = "tls/fullchain.pem", key = "tls/key.pem" }
 
 Without `tls` the listener is plain HTTP: keep it on this machine, or on a network where nobody else listens.
 
-`areyto worker` trusts the public certificate authorities alone: give a server it works for a certificate from one, or
-reach it through a proxy that has one.
+`areyto worker` trusts the authorities its own machine trusts. A server whose certificate a private authority issued is
+trusted once that authority is added to the worker's machine (Windows: Trusted Root Certification Authorities; Debian:
+`/usr/local/share/ca-certificates` and `update-ca-certificates`), and the worker started again.
+
+## What the node asks of other servers
+
+Downloads, map tiles, the services metadata comes from and a worker's requests to its server follow the machine they are
+sent from:
+
+- **Certificates** are checked against the authorities the machine trusts; areyto has no list of its own. A machine
+  with none (a container without the `ca-certificates` package) sends no request at all, plain HTTP included, and the
+  error says so. A provider that takes a `ca_file` or a `fingerprint` trusts that in their place.
+- **The proxy** is the one `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY` and `NO_PROXY` name; with none of them set, the one
+  the system names (Windows' and macOS' settings; the desktop's or NetworkManager's on Linux). A system service sees
+  only the variables its unit sets.
+- An address on this machine is always reached straight, unless `NO_PROXY` holds `<-loopback>`. A service on the local
+  network goes to the proxy too unless `NO_PROXY` names it, and one trusted by its `fingerprint` never does.
+- The proxy is asked for a tunnel (`CONNECT`) for plain HTTP as well, so it must allow one to that port. Over HTTPS it
+  sees the server's name and nothing else; over plain HTTP it can read what passes, a key included, as anyone on the
+  way can.
+- A proxy that asks for a login takes the name and password in its address (`http://name:password@proxy:3128`). Where
+  the proxy is chosen by a script (PAC), it is followed on Windows; elsewhere requests fail: name the proxy in the
+  variables instead.
 
 ## Behind a proxy
 
