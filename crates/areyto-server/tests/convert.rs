@@ -211,7 +211,7 @@ fn link_counted(host: &mut PluginHost) {
 fn piece_outputs_with_no_outlet_are_named_and_report_their_settings() {
     let lab = Lab::linking("convert-outlet-notice", link);
     let assert_notice = || {
-        let plugins = lab.get("/api/v1/providers").json();
+        let plugins = lab.get("/api/v1/plugins").json();
         for id in ["areyto_output_video", "areyto_output_audio"] {
             let provider = plugins["providers"]
                 .as_array()
