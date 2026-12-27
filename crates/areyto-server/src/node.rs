@@ -246,10 +246,8 @@ pub struct Kept {
     pub session: Object<dyn PlaySession>,
 }
 
-type Records = Vec<(String, Value)>;
-
-/// The provider, source and library settings last read from the catalog.
-type Settings = (Records, Records, Records);
+/// The provider and source settings records the providers were built from.
+type Settings = (Vec<(String, Value)>, Vec<(String, Value)>);
 
 /// The finished tasks a node remembers, beside those running.
 pub const TASKS_KEPT: usize = 256;
@@ -481,7 +479,6 @@ impl Node {
             (
                 store.settings(family::PROVIDER)?,
                 store.settings(family::SOURCE)?,
-                store.settings(family::LIBRARY)?,
             )
         };
         let mut from = unpoisoned(self.built_from.lock());
@@ -490,7 +487,7 @@ impl Node {
         }
         *from = Some(read.clone());
         drop(from);
-        let (provider_settings, sources, _) = read;
+        let (provider_settings, sources) = read;
         let mut settings: BTreeMap<String, Value> = provider_settings.into_iter().collect();
         self.output_defaults(&mut settings);
         let mut built = Built {

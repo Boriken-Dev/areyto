@@ -477,8 +477,9 @@ impl Access {
   has ended. `Tickets::derived(store, domain) -> Result<[u8; 32], String>` is a key of the domain's own under the
   catalog's.
 - `set_output_dir(state: &Path, &config::Convert) -> io::Result<()>`: where what outputs make and remember is kept,
-  and how many makings run at once; the first call wins. A node without it offers nothing in pieces and keeps nothing
-  an output remembers. `serve` calls it with the `web` role.
+  and how many makings run at once; the first call wins, and builds the providers again so that the outputs have
+  `[convert] device` and the engines are asked. A node without it offers nothing in pieces and keeps nothing an output
+  remembers. `serve` calls it with the `web` role.
 - `set_artwork_dir(&Path)`/`artwork_dir() -> Option<PathBuf>`: where items' pictures are kept (the first set wins;
   `serve` sets `<state>/artwork`).
 - `set_gate(Gate) -> Result<(), String>`/`gate()`: how requests are judged; `set_gate` keys the gate (`Gate::over`). `set_served(url)`: a TLS listener's URL. `public_origin()`:
@@ -626,7 +627,8 @@ entry, under the provider, the stamp of the item's bytes and the name. `output-p
 the same stamp, provider, offer key and rendition, within `[convert] cache_mb` (at least 256 MiB). Interchangeable pieces (`varies: false`)
 are found by any viewer, after a restart too, even if a new making would produce different bytes. Each cache drops the
 longest unused first. The named route keeps item input facts and resolved listings for five seconds, with at most 128
-of each. It checks the ticket and rights on every request.
+of each, and drops them at once when the item changes, the providers are rebuilt or this process changes a library;
+what another process changes is seen within the five seconds. It checks the ticket and rights on every request.
 
 **Makings.** At most `[convert] at_once` run, a quarter of the processors and at least 2 when unset. A making runs 30 s ahead of the furthest piece asked, serves every viewer of the same
 rendition, ends 30 s after the last ask, and is left at once by a viewer who jumps or opens another item's playlist, after three
