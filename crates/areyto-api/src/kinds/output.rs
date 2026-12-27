@@ -57,6 +57,7 @@ pub trait Output: Send + Sync {
     ///
     /// An item it can give in no way is answered with no offer, and why in [`Offers::why`]. Bad value, naming it, for
     /// a track the item lacks or an option that is not one of its own.
+    /// When [`OutputAsk::key`] is set, ignore the rest of the ask and return only that offer if valid for this item.
     fn offers(
         &self,
         item: OutputItem,
@@ -245,6 +246,8 @@ pub struct OutputTake {
 #[derive(Debug, Clone, Default, PartialEq, ToValue, FromValue, Schema)]
 #[map(default, deny_unknown_fields)]
 pub struct OutputAsk {
+    /// An offer's key alone. It must identify an offer the output would give this item, without the original ask.
+    pub key: Option<String>,
     /// Formats it takes, best liked first.
     pub takes: Vec<OutputTake>,
     /// Bounds for all of them, by the names outputs declare ([`OutputInfo::limits`]).
@@ -274,6 +277,9 @@ impl OutputAsk {
     ///
     /// Bad value, naming the first such limit or track.
     pub fn check(&self, outputs: &[OutputInfo]) -> Result<(), ProviderError> {
+        if self.key.is_some() {
+            return Ok(());
+        }
         let limits = self
             .takes
             .iter()

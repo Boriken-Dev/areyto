@@ -253,6 +253,13 @@ impl Output for MockOutput {
         ask: OutputAsk,
         mut lent: Object<dyn Lent>,
     ) -> Result<Offers, ProviderError> {
+        let ask = match ask.key {
+            Some(key) => OutputAsk {
+                key: Some(key),
+                ..OutputAsk::default()
+            },
+            None => ask,
+        };
         let format = item.format.as_deref().unwrap_or_default();
         if !formats::matches(formats::MOCK, format) {
             return Ok(Offers {
@@ -326,6 +333,9 @@ impl Output for MockOutput {
                     played(formats::MOCK),
                 )
             });
+        }
+        if let Some(key) = &ask.key {
+            offers.retain(|offer| &offer.key == key);
         }
         let original = Original {
             played: played(formats::MOCK),

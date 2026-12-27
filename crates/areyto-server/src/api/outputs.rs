@@ -126,6 +126,9 @@ fn declares(properties: &Map, name: &str) -> bool {
 }
 
 fn ask_fits(info: &OutputInfo, ask: &OutputAsk) -> bool {
+    if ask.key.is_some() {
+        return true;
+    }
     let options = properties(info.options.as_ref());
     ask.options.keys().all(|name| declares(&options, name))
         && ask
@@ -180,8 +183,8 @@ fn push_fields(path: &mut String, prefix: &str, fields: &Map) {
     }
 }
 
-/// An offer's address. It carries the ask's limits and tracks: an offer's key may follow from them.
-fn content_path(id: &str, offered: &Offered, ask: &OutputAsk) -> String {
+/// An offer's address, using its key to carry the plan.
+fn content_path(id: &str, offered: &Offered) -> String {
     let selected = format!("{}:{}", offered.provider, offered.offer.key);
     let mut path = format!(
         "{}?format={}&output={}",
@@ -192,8 +195,6 @@ fn content_path(id: &str, offered: &Offered, ask: &OutputAsk) -> String {
     if offered.offer.given == given::UNITS {
         path.push_str("&unit=0");
     }
-    push_fields(&mut path, "limit.", &ask.limits);
-    push_fields(&mut path, "track.", &ask.tracks);
     path
 }
 
@@ -233,7 +234,13 @@ fn available(
         if !takes_item(info, item) || !ask_fits(info, ask) || only.is_some_and(|id| id != info.id) {
             continue;
         }
-        let mut asked = ask.clone();
+        let mut asked = match &ask.key {
+            Some(key) => OutputAsk {
+                key: Some(key.clone()),
+                ..OutputAsk::default()
+            },
+            None => ask.clone(),
+        };
         for take in &mut asked.takes {
             take.format = pattern(&take.format);
         }
@@ -275,6 +282,9 @@ fn available(
             });
         }
         for offer in offered.offers {
+            if ask.key.as_ref().is_some_and(|key| *key != offer.key) {
+                continue;
+            }
             if !is_key(&offer.key) || !given::ALL.contains(&offer.given.as_str()) {
                 available
                     .why
@@ -303,7 +313,7 @@ fn available(
                 outlet,
                 path: String::new(),
             };
-            offered.path = content_path(&item.id, &offered, ask);
+            offered.path = content_path(&item.id, &offered);
             available.offers.push(offered);
         }
     }
@@ -504,6 +514,10 @@ fn query_ask(query: &Query, takes: &[Take], infos: &[OutputInfo]) -> Result<Outp
     let mut wanted: Vec<_> = takes.iter().filter(|take| take.weight > 0).collect();
     wanted.sort_by_key(|take| Reverse(take.weight));
     let mut ask = OutputAsk {
+        key: query
+            .output
+            .as_deref()
+            .and_then(|selected| selected.split_once(':').map(|(_, key)| key.to_string())),
         takes: wanted
             .into_iter()
             .map(|take| OutputTake {
@@ -791,22 +805,16 @@ async fn content(
                     .output
                     .as_deref()
                     .and_then(|selected| selected.split(':').next());
-                let mut found = choose(
-                    &available(&node, &built, &item, &input, &ask, only)?,
-                    &query,
-                    &takes,
-                    constrained,
-                );
-                // A key may follow from what was taken when it was listed, which its address does not carry.
-                let keyed = query.output.as_ref().is_some_and(|o| o.contains(':'));
-                if keyed && matches!(found, Chosen::Missing) {
-                    let unsaid = OutputAsk {
-                        takes: Vec::new(),
-                        ..ask.clone()
-                    };
-                    let listed = available(&node, &built, &item, &input, &unsaid, only)?;
-                    found = choose(&listed, &query, &takes, constrained);
-                }
+                let found = if ask.key.as_deref().is_some_and(|key| !is_key(key)) {
+                    Chosen::Missing
+                } else {
+                    choose(
+                        &available(&node, &built, &item, &input, &ask, only)?,
+                        &query,
+                        &takes,
+                        constrained,
+                    )
+                };
                 match found {
                     Chosen::Missing => {
                         let available = available_for_refusal(&node, &built, &item, &input)?;

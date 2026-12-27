@@ -467,13 +467,22 @@ impl Output for Cloth {
         ask: OutputAsk,
         mut lent: Object<dyn Lent>,
     ) -> Result<Offers, ProviderError> {
+        let ask = match ask.key {
+            Some(key) => OutputAsk {
+                key: Some(key),
+                ..OutputAsk::default()
+            },
+            None => ask,
+        };
         if item.format.as_deref() != Some(FORMAT) {
             return Ok(Offers {
                 why: vec![format!("only a draft ({FORMAT}) is woven")],
                 ..Offers::default()
             });
         }
-        ChartOptions::lifted(ask.options.clone())?;
+        if ask.key.is_none() {
+            ChartOptions::lifted(ask.options.clone())?;
+        }
         let draft = lent_draft(&mut lent)?;
         let ends = i64::from(count(draft.threading.len()));
         // Whether a take matches `format` with room for the draft's ends.
@@ -518,6 +527,9 @@ impl Output for Cloth {
                 ..offer(key::PICKS, ROW, given::PIECES)
             }),
             None => why.push("no outlet hands its picks out".to_string()),
+        }
+        if let Some(key) = &ask.key {
+            offers.retain(|offer| &offer.key == key);
         }
         Ok(Offers {
             offers,

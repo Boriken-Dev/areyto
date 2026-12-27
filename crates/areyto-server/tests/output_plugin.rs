@@ -49,7 +49,12 @@ impl Output for Ticks {
         _: Object<dyn Lent>,
     ) -> Result<Offers, ProviderError> {
         // The key follows from whether anything was said to be taken, as a plan for codecs would.
-        let key = if ask.takes.is_empty() {
+        let key = if let Some(key) = ask.key.as_deref() {
+            if !matches!(key, "ticks" | "ticks-asked") {
+                return Ok(Offers::default());
+            }
+            key
+        } else if ask.takes.is_empty() {
             "ticks"
         } else {
             "ticks-asked"

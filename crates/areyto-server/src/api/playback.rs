@@ -159,6 +159,7 @@ fn legacy_ask(asked: &OutputAsk, built: &crate::node::Built) -> Result<PlaybackA
     )
     .map_err(|e| ApiError::BadRequest(e.to_string()))?;
     raw.remove("options");
+    raw.remove("key");
     PlaybackAsk::from_value(&Value::from(raw)).map_err(|e| ApiError::BadRequest(e.to_string()))
 }
 

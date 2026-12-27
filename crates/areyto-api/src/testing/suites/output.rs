@@ -59,6 +59,26 @@ pub fn output(provider: &dyn Output, probes: &[OutputProbe]) -> Report {
         );
         refused_offers(&mut r, provider, probe);
         for offer in &offers.offers {
+            let keyed = provider.offers(
+                probe.item.clone(),
+                OutputAsk {
+                    key: Some(offer.key.clone()),
+                    ..OutputAsk::default()
+                },
+                probe.lent.lend(),
+            );
+            if let Some(found) = r.answer("offer by key", keyed) {
+                let mut expected = offer.clone();
+                if let [actual] = found.offers.as_slice() {
+                    // Whether the client plays it depends on the takes, which the key lookup does not carry.
+                    expected.played = actual.played;
+                }
+                r.check(
+                    found.offers == [expected],
+                    "an offer is found by its key alone",
+                    || format!("{}: {:?}", offer.key, found.offers),
+                );
+            }
             match offer.given.as_str() {
                 given::WHOLE => whole(&mut r, provider, probe, offer),
                 given::UNITS => units(&mut r, provider, probe, offer),
