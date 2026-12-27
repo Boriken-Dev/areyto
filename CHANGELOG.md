@@ -7,9 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-- Stream outputs reuse interchangeable pieces across makings and restarts, honor the legacy device default, and
-  restore independent-segment signaling where the source or encoder supplies whole starts. The server gives requests
-  one making deadline, checks range validators, and preserves provider measures in playback answers.
+### Changed
+
+- A piece of a film or song is made once and served to anyone, after a pause, a seek back or a restart; a piece may be
+  up to 256 MiB. A request has 60 seconds in all, and the old `segments` cache is removed at start.
+- `[convert] device` is the default of the video and audio outputs' `device`.
+- `areyto-api`: `Choice::limits` and `Size::limits` are maps by measure name, so a measure of any medium reaches the
+  client; `OutputInfo::pieces` says an output needs an outlet; `Offer::varies`, for pieces, says whether one made
+  again can stand in for the first.
 
 ### Added
 
