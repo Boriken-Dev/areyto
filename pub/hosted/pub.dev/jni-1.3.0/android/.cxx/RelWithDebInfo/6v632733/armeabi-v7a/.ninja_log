@@ -1,0 +1,5 @@
+# ninja log v5
+109	776	8200842866424912	CMakeFiles/jni.dir/include/dart_api_dl.c.o	f6139cdb4c331e67
+2	1129	8200842870166662	CMakeFiles/jni.dir/dartjni.c.o	2b8ed91227cdf329
+18	5383	8200842912243491	CMakeFiles/jni.dir/third_party/global_jni_env.c.o	d687fdfaaf1552a8
+5383	7681	8200842934192039	C:/Users/jose/devel/caney/.agents/scratch/android_awake/app/build/jni/intermediates/cxx/RelWithDebInfo/6v632733/obj/armeabi-v7a/libdartjni.so	d8938edd0d47b8da

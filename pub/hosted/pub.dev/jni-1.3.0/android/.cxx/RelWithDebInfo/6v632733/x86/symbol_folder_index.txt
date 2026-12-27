@@ -1,0 +1,1 @@
+C:\Users\jose\devel\caney\.agents\scratch\android_awake\app\build\jni\intermediates\cxx\RelWithDebInfo\6v632733\obj\x86
