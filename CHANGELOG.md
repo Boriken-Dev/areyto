@@ -419,6 +419,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - App: in a browser the media keys play, pause and move in what plays, and the system shows its title and, where the
   browser is signed in by its cookie, its picture; what has no length has no keys to move in it. The screen stays on
   while a moving picture plays, and may go off when it is paused, over sound alone and after the player.
+- App: a photo opens as the node's own picture of it at the screen's size, and its file is read once a person zooms in,
+  where the screen shows more than that picture has, where the node has none, and for the formats that may move. A
+  circle turns until something is there. The file is drawn at up to 4096 pixels a side.
 
 ### Changed
 
