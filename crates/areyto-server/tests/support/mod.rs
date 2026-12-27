@@ -12,6 +12,14 @@ pub mod ldap;
 /// The start of the name of every folder these tests make; the process's number follows.
 const FOLDERS: &str = "areyto-server-";
 
+/// Where the folders of plugin libraries are made: Cargo's folder for what tests write. The system's temporary folder
+/// may be held in memory, and every test that loads plugins has a copy of its own, mapped until the process ends.
+const LIBRARIES: &str = env!("CARGO_TARGET_TMPDIR");
+
+fn places() -> [PathBuf; 2] {
+    [std::env::temp_dir(), PathBuf::from(LIBRARIES)]
+}
+
 /// How old a folder of a process that left no lock is before it is taken for a leftover.
 const LEFT: Duration = Duration::from_secs(60 * 60);
 
@@ -27,7 +35,10 @@ fn sweep() {
         let own = std::process::id().to_string();
         let held = File::create(lock_of(&own)).ok()?;
         held.lock().ok()?;
-        let entries = std::fs::read_dir(std::env::temp_dir()).ok()?;
+        let entries = places()
+            .into_iter()
+            .filter_map(|place| std::fs::read_dir(place).ok())
+            .flatten();
         for entry in entries.flatten() {
             let name = entry.file_name();
             let Some(rest) = name.to_str().and_then(|n| n.strip_prefix(FOLDERS)) else {
@@ -60,21 +71,27 @@ fn sweep() {
 /// Whether a folder of `process` is still there.
 fn leaves_folders(process: &str) -> bool {
     let start = format!("{FOLDERS}{process}-");
-    std::fs::read_dir(std::env::temp_dir()).is_ok_and(|entries| {
-        entries
-            .flatten()
-            .any(|e| e.file_name().to_string_lossy().starts_with(&start))
-    })
+    places()
+        .into_iter()
+        .filter_map(|place| std::fs::read_dir(place).ok())
+        .flatten()
+        .flatten()
+        .any(|e| e.file_name().to_string_lossy().starts_with(&start))
 }
 
-/// A fresh folder under the system's temporary folder, removed when dropped, or by the next run of the tests.
+/// A fresh folder, removed when dropped, or by the next run of the tests: under the system's temporary folder, or
+/// [`LIBRARIES`] when it holds the plugin libraries.
 #[derive(Debug)]
 pub struct Folder(pub PathBuf);
 
 impl Folder {
     pub fn new(name: &str) -> Folder {
+        Folder::within(&std::env::temp_dir(), name)
+    }
+
+    fn within(place: &Path, name: &str) -> Folder {
         sweep();
-        let path = std::env::temp_dir().join(format!("{FOLDERS}{}-{name}", std::process::id()));
+        let path = place.join(format!("{FOLDERS}{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&path);
         std::fs::create_dir_all(&path).expect("a temporary folder");
         Folder(path)
@@ -221,7 +238,7 @@ fn is_made_up(lib: &Path) -> bool {
 
 /// Every plugin library this test run built, the made-up medium's with them.
 fn every_library(name: &str) -> Folder {
-    let folder = Folder::new(name);
+    let folder = Folder::within(Path::new(LIBRARIES), name);
     let exe_dir = std::env::current_exe().expect("the test binary");
     let mut found: Vec<PathBuf> = exe_dir
         .parent()
