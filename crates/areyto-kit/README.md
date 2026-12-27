@@ -29,6 +29,8 @@ What areyto's providers share, so each format crate reads a source's bytes the w
   reads a URL's body as it arrives.
 - **Thumbnails** (feature `thumbnail`): `thumbnail::fit` makes a picture no larger than an edge, as JPEG, or PNG when it
   has transparency, for a content type's thumbnails and the server's artwork; `fit_stream` reads a stream whole first.
+- **Requests as the system has them** (feature `http`): `http::agent` is a `ureq` agent that trusts the authorities the
+  system trusts and goes through the proxy it names; loopback addresses are reached straight.
 - **A service's client** (feature `web`): `web::Client` asks a provider's service with the system's trust, a CA file,
   or one certificate pinned by its SHA-256; it follows no redirect, reads `Retry-After`, and never shows the key its
   headers carry; `web::read_private` reads a key file only its owner may read.
@@ -40,9 +42,9 @@ What areyto's providers share, so each format crate reads a source's bytes the w
 areyto-kit = { git = "https://github.com/Boriken-Dev/areyto" }
 ```
 
-Feature `fetch` (off by default) adds the `fetch` module, with `ureq` over rustls and `sha2`. Feature `web` (off by default)
-adds the `web` module, with `ureq`, `rustls` and `sha2`. Feature `capture` (off
-by default) adds the `capture` module, with `pcap-parser`. Feature `thumbnail` (off by default) adds the `thumbnail`
+Feature `http` (off by default) adds the `http` module, with `ureq`, `rustls` and `coqui-syshttp`. Features `fetch` and
+`web` (off by default) turn it on and add the `fetch` module, with `sha2`, and the `web` module, with `sha2` and
+`httpdate`. Feature `capture` (off by default) adds the `capture` module, with `pcap-parser`. Feature `thumbnail` (off by default) adds the `thumbnail`
 module, with `image` (JPEG, PNG, WebP, GIF and BMP).
 
 ## Quick start
@@ -74,6 +76,7 @@ assert_eq!(tail, "789");
 | `cue::parse`, `cue::tracks_of`, `cue::parts` | a cue sheet's tracks, those of one file, and each as a timed part |
 | `dates::parse`, `dates::date`, `dates::Span`, `dates::day` | a written date as the span it names: start, end, precision; a time as its day |
 | `fetch::fetch`, `Pinned`, `Fetched`, `fetch_latest`, `Latest`, `sha256`, `verify`, `open` | (feature `fetch`) a file from a pinned address, checked before it is kept; a URL's body |
+| `http::agent`, `agent_with` | (feature `http`) a `ureq` agent with the system's trust and proxy, or others given |
 | `thumbnail::fit`, `fit_stream`, `read_capped` | (feature `thumbnail`) a picture no larger than an edge; bytes read up to a limit |
 
 The full surface is in `AGENTS.md` beside this file.

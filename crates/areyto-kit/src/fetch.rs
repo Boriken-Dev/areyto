@@ -1,11 +1,39 @@
 //! Data a provider needs but areyto does not ship (a model, a database, a runtime), fetched once
-//! from a pinned address: the file is kept only when its SHA-256 and size are the ones pinned.
+//! from a pinned address: the file is kept only when its SHA-256 and size are the ones pinned. Requests go out as
+//! [`crate::http`] says: the system's trust, the system's proxy.
 
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use sha2::{Digest, Sha256};
+use ureq::config::Config;
+
+use crate::http::{self, plain};
+
+/// What every request here is sent with, made at the first one: reading the system's authorities is slow, and what is
+/// remembered of a proxy that failed serves the next request.
+static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+
+/// [`AGENT`]; a failure to make it is not kept, so the next request tries again.
+fn agent() -> io::Result<&'static ureq::Agent> {
+    if let Some(agent) = AGENT.get() {
+        return Ok(agent);
+    }
+    let made = http::agent(Config::default())?;
+    Ok(AGENT.get_or_init(|| made))
+}
+
+/// A `GET` of `url` answered with a success, `bearer` its key when given; an error names `url` without its query.
+fn get(url: &str, bearer: Option<&str>) -> io::Result<ureq::http::Response<ureq::Body>> {
+    let failed = |why: String| io::Error::other(format!("{}: {why}", shown(url)));
+    let mut request = agent().map_err(|e| failed(e.to_string()))?.get(url);
+    if let Some(key) = bearer {
+        request = request.header("Authorization", &format!("Bearer {key}"));
+    }
+    request.call().map_err(|e| failed(plain(&e)))
+}
 
 /// A file at a fixed address, with the digest and size it must have.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,7 +102,7 @@ pub fn fetch(pin: &Pinned<'_>, dest: &Path) -> io::Result<Fetched> {
                 io::ErrorKind::InvalidData,
                 format!(
                     "{}: expected {} bytes with SHA-256 {}, got {}{size} bytes with SHA-256 {digest}",
-                    pin.url,
+                    shown(pin.url),
                     pin.size,
                     pin.sha256,
                     if size > pin.size { "more than " } else { "" }
@@ -106,7 +134,7 @@ pub fn fetch_latest(file: &Latest<'_>, dest: &Path) -> io::Result<(String, u64)>
         if size > file.max_size {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
-                format!("{}: more than {} bytes", file.url, file.max_size),
+                format!("{}: more than {} bytes", shown(file.url), file.max_size),
             ));
         }
         found = (digest, size);
@@ -130,7 +158,6 @@ fn into_place(dest: &Path, write: impl FnOnce(&Path) -> io::Result<()>) -> io::R
     }
 }
 
-/// Downloads `url` into `part`, reading at most `limit` bytes, and answers its digest and size.
 /// The body of a `GET` of `url`, sent with `bearer` as its `Authorization` when given, read as it
 /// arrives with no limit on its size: for a stream the caller bounds itself (a play target reading
 /// its ticketed input).
@@ -139,14 +166,7 @@ fn into_place(dest: &Path, write: impl FnOnce(&Path) -> io::Result<()>) -> io::R
 ///
 /// When the request fails or the answer is not a success, naming the URL without its query, and never the key.
 pub fn open(url: &str, bearer: Option<&str>) -> io::Result<impl Read + Send + 'static + use<>> {
-    let mut request = ureq::get(url);
-    if let Some(key) = bearer {
-        request = request.header("Authorization", &format!("Bearer {key}"));
-    }
-    let response = request
-        .call()
-        .map_err(|e| io::Error::other(format!("{}: {e}", shown(url))))?;
-    Ok(response
+    Ok(get(url, bearer)?
         .into_body()
         .into_with_config()
         .limit(u64::MAX)
@@ -158,10 +178,9 @@ fn shown(url: &str) -> &str {
     url.split_once('?').map_or(url, |(path, _)| path)
 }
 
+/// Downloads `url` into `part`, reading at most `limit` bytes, and answers its digest and size.
 fn download(url: &str, part: &Path, limit: u64) -> io::Result<(String, u64)> {
-    let mut response = ureq::get(url)
-        .call()
-        .map_err(|e| io::Error::other(format!("{}: {e}", shown(url))))?;
+    let mut response = get(url, None)?;
     let mut body = response.body_mut().with_config().limit(limit).reader();
     let mut out = File::create(part)?;
     let mut hasher = Sha256::new();

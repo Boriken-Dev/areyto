@@ -58,9 +58,12 @@ tls-parser = { version = "0.12", default-features = false }
 httparse = { version = "1.10", default-features = false, features = ["std"] }
 # DNS messages, for names asked and answered.
 simple-dns = { version = "0.13", default-features = false, features = ["std"] }
-# HTTP for pinned data files and the services metadata is read from, over rustls; the system's trust through its
-# platform verifier.
-ureq = { version = "3.6", default-features = false, features = ["rustls", "platform-verifier"] }
+# HTTP for pinned data files, the services metadata is read from and a worker's server. No TLS feature: its `rustls`
+# brings a built-in list of authorities, and coqui-syshttp speaks TLS with the system's.
+ureq = { version = "3.6", default-features = false }
+# HTTP as the system has it: the authorities it trusts and the proxy it names, for a ureq agent. Not published, so
+# pinned by commit.
+coqui-syshttp = { git = "https://github.com/Boriken-Dev/coqui-syshttp", rev = "339418ed04bb6eb3dc40ec787cdef173a077bb9d", features = ["ureq"] }
 # TLS with a verifier of our own: a service's one certificate accepted by its fingerprint.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 # HTTP dates (`Expires`, `Date`), for how long a service's answer stays fresh.

@@ -427,6 +427,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- A node follows its machine for the servers it asks: it trusts the certificate authorities the machine trusts, not a
+  list built into areyto, and goes through the machine's proxy (`HTTPS_PROXY` and the like, else the system's setting).
+  `areyto worker` can now work for a server whose certificate a private authority issued, once that authority is added to
+  the worker's machine. What may change: a machine with no authorities at all (a container without `ca-certificates`)
+  can no longer send requests; a request that went straight may now go through the proxy the system names, so list the
+  services of your own network in `NO_PROXY`; addresses on the same machine never go through it. See "What the node asks
+  of other servers" in `docs/proxy.md`.
+- **Breaking:** `areyto_server::worker::Worker::new` answers a `Result`: `WorkerError::Unprepared` when the system's trust
+  cannot be read. `areyto-kit` has a feature `http`, its `http::agent` the `ureq` agent `fetch`, `web` and the worker share.
+
 - **Breaking:** the job queue is claimed through coqui-db's claims, by lane. A job keeps what it needs as its `lane`
   (`Needs::lane`, one text; `Needs::from_lane` reads it back) and its claim's end and wait as instants on the
   database's clock; records version 14 copies every job, and the queue is indexed by `(state, lane, priority, id)`

@@ -12,19 +12,22 @@ exclude = [".*", "*.local.*"]
 [features]
 # `capture`: a walk over pcap and pcapng captures, frame by frame.
 capture = ["dep:pcap-parser"]
+# `http`: an HTTP client that trusts the system's authorities and goes through its proxy.
+http = ["dep:ureq", "dep:coqui-syshttp", "dep:rustls"]
 # `fetch`: pinned data files downloaded and checked (an HTTP client and SHA-256).
-fetch = ["dep:ureq", "dep:sha2"]
+fetch = ["http", "dep:sha2"]
 # `thumbnail`: a picture decoded, fitted to an edge and encoded as JPEG or PNG.
 thumbnail = ["pictures"]
 # `pictures`: pictures fitted to a size and written as JPEG, PNG or WebP.
 pictures = ["dep:image"]
 # `web`: HTTP to a service a provider reads from, its certificate checked by the system, a CA file or a pinned
 # fingerprint; a key read from a private file.
-web = ["dep:ureq", "dep:sha2", "dep:rustls", "dep:httpdate"]
+web = ["http", "dep:sha2", "dep:httpdate"]
 
 [dependencies]
 areyto-api = { workspace = true }
 ureq = { workspace = true, optional = true }
+coqui-syshttp = { workspace = true, optional = true }
 rustls = { workspace = true, optional = true }
 httpdate = { workspace = true, optional = true }
 pcap-parser = { workspace = true, optional = true }
@@ -33,7 +36,7 @@ image = { workspace = true, optional = true }
 
 [dev-dependencies]
 areyto-api = { workspace = true, features = ["testing"] }
-# Certificates for the web client's tests, made when they run.
+# Certificates for the clients' tests, made when they run.
 coqui-peer-tls = { workspace = true, features = ["generate"] }
 
 [lints]

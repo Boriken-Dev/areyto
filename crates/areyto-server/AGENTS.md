@@ -5,7 +5,7 @@ signature, contract and gotchas, and every HTTP route, so the server can be used
 inside the package and is self-contained. Development documentation lives with the source at
 <https://github.com/Boriken-Dev/areyto>.
 
-No features: the catalog's database is the one its location names. MSRV: Rust 1.100. Depends on `areyto-api`, `areyto-core`, `areyto-kit` (its `thumbnail`), Guatiao (with its loader),
+No features: the catalog's database is the one its location names. MSRV: Rust 1.100. Depends on `areyto-api`, `areyto-core`, `areyto-kit` (its `http` and `thumbnail`), Guatiao (with its loader),
 `guatiao-serde`, `guatiao-intake`, coqui-access (`coqui-access`, `-acl`, `-claims`, `-key`, `-kit`,
 `-ldap`, `-mtls`, `-password`, `-signin`), coqui-peer-tls and tokio-rustls (the listener), anycfg, axum 0.8,
 tokio, clap, serde (query strings), serde_json (JSON through guatiao-serde's bridge, the worker's client) and
@@ -669,13 +669,14 @@ pub fn providers(host: &PluginHost, sources: &[NodeSource]) -> (Providers, Vec<S
 pub struct Worker;
 impl Worker {
     pub fn new(server: &str, key: String, node: areyto_core::nodes::Node, lease: Duration,
-               profile: ComputeProfile, providers: Arc<Providers>) -> Worker;   // node's devices: the profile's if none
+               profile: ComputeProfile, providers: Arc<Providers>) -> Result<Worker, WorkerError>;
+               // node's devices: the profile's if none; Unprepared: the system trusts no authority
     pub fn node(&self) -> &areyto_core::nodes::Node;
     pub fn check_in(&self) -> Result<(), WorkerError>;
     pub fn work_once(&self) -> Result<usize, WorkerError>;          // jobs claimed; 0 when none it can run is left
     pub fn run_until(&self, stop: &AtomicBool, idle: Duration) -> Result<(), WorkerError>;   // checks in first
 }
-pub enum WorkerError { Unreachable(String), Refused { status: u16, error: String } }   // never holds the key
+pub enum WorkerError { Unprepared(String), Unreachable(String), Refused { status: u16, error: String } }   // never holds the key
 ```
 
 - A batch is at most the node's total concurrency; each device's jobs run on as many threads as its concurrency;
@@ -700,4 +701,5 @@ pub enum WorkerError { Unreachable(String), Refused { status: u16, error: String
 - The rules hold a 192.168.0.0/16 client to certificates unless `[[access.sign_in_rules]]` name its network, and a node
   with no trusted proxy offers it nothing. An account made in a directory again under the same distinguished name keeps
   the pins of the first.
-- A worker trusts the public authorities alone, so not a server whose certificate a private one issued.
+- A worker trusts the authorities its machine trusts and goes through the proxy it names (`areyto_kit::http`); a
+  loopback server is reached straight. A private authority is added to that machine, and the worker restarted.
