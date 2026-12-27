@@ -1,6 +1,7 @@
 //! The kinds: a step any engine implements, the run it hands back, and the signal a run wakes its caller with.
 //!
-//! The kinds' names are here and nowhere else: renaming the family is these attributes and [`crate::PREFIX`]. Every
+//! The kinds' names are here and in [`outlet`](crate::outlet), and nowhere else: renaming the family is these
+//! attributes and [`crate::PREFIX`]. Every
 //! slot is synchronous and none waits: a run is asked, answers what holds now, and calls its [`Signal`] when
 //! something changed, so its caller sleeps on its own primitive and never on a timer.
 

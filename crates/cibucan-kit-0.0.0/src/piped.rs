@@ -144,10 +144,13 @@ impl Session for PipedSession {
         match self.input.write(src) {
             Taken::Some(taken) => Ok(taken as i64),
             Taken::None => Ok(0),
-            Taken::Gone => Err(error::gone(&format!(
-                "{} stopped reading its input",
-                self.name
-            ))),
+            // Work that failed says why; only work that ended well simply takes no more.
+            Taken::Gone => self.judge().and_then(|()| {
+                Err(error::gone(&format!(
+                    "{} stopped reading its input",
+                    self.name
+                )))
+            }),
         }
     }
 
@@ -238,6 +241,22 @@ mod tests {
         );
         // Said once; after that the session has simply ended.
         assert_eq!(session.poll(0, 0).expect("answers"), readiness::ENDED);
+    }
+
+    #[test]
+    fn a_write_to_work_that_failed_says_why_it_failed() {
+        let work = |_input: PipeReader, _output: PipeWriter| Err("no decoder for it".to_string());
+        let mut session =
+            PipedSession::spawn("converting", SessionInfo::default(), work).expect("starts");
+        let started = Instant::now();
+        let failed = loop {
+            match session.write(&[0; 1024]) {
+                Ok(_) => assert!(started.elapsed() < Duration::from_secs(5), "it took it all"),
+                Err(why) => break why,
+            }
+            std::thread::yield_now();
+        };
+        assert_eq!(failed.message(), "converting failed: no decoder for it");
     }
 
     #[test]

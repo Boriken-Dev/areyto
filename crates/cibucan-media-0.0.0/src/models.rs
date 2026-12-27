@@ -149,6 +149,10 @@ pub struct StreamSpec {
     /// ([`readiness::AGAIN`](crate::readiness::AGAIN)), so a device that fails part of the way is replaced and the
     /// output goes on. Not said, such a failure ends the session.
     pub input_again: Option<bool>,
+    /// `Some(true)`: the input is all there, not still being made, so an engine may hold pictures back to look ahead at
+    /// those that follow, which is faster and codes them better. Not said, each is coded as it comes, as a live input
+    /// needs.
+    pub whole: Option<bool>,
 }
 
 /// What is known of a stream beyond its format. `None` is unknown, never absent.

@@ -269,7 +269,7 @@ pub fn converter(engine: &dyn ByteConverter, case: &Case) -> Report {
                         Err(failed) => {
                             report.fail(
                                 "a session nobody reads goes on taking input until it is full",
-                                { format!("{failed:?}") },
+                                format!("{failed:?}"),
                             );
                             break;
                         }

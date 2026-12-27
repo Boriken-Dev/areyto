@@ -951,10 +951,11 @@ pub(super) fn open<R: Read + Seek>(
         sequence: 0,
         until_ms: 0,
     };
-    for at in 0..fragments.tracks.len() {
+    // One entry a track, in the tracks' order.
+    for (at, text_begins) in text_from.into_iter().enumerate() {
         fragments.next[at] =
             fragments.walks[at].next(&fragments.tracks[at], &fragments.moov, length)?;
-        if let Some(begins) = text_from[at] {
+        if let Some(begins) = text_begins {
             fragments.begin_text(at, begins)?;
         }
     }

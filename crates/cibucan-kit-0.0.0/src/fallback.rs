@@ -34,6 +34,7 @@ use crate::segment::EARLY_MS;
 use crate::told::Told;
 use crate::track::{Tracked, Tracker};
 use alloc::sync::Arc;
+use core::sync::atomic::{AtomicBool, Ordering};
 use core::time::Duration;
 use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::Instant;
@@ -92,6 +93,10 @@ pub struct Fallback {
     resume_ms: Option<u64>,
     /// The signal its caller gave, handed on to each session it runs on; `None` while none was given.
     told: Option<Arc<Told>>,
+    /// Whether the session it runs on took nothing of what it was last offered, and whether it has told of anything
+    /// since: it may take input again then.
+    full: bool,
+    stirred: Arc<AtomicBool>,
     /// How long the conversion may stop answering; since when it refused input offered to it, or since its input
     /// ended, with nothing taken or given since; and what wakes the caller when that time passes.
     quiet: Duration,
@@ -206,6 +211,8 @@ impl Fallback {
                         handed_on: false,
                         resume_ms: None,
                         told: None,
+                        full: false,
+                        stirred: Arc::default(),
                         quiet: QUIET,
                         refused_since: None,
                         alarm: None,
@@ -227,9 +234,12 @@ impl Fallback {
         let (Some(told), Some(inner)) = (&self.told, self.inner.as_mut()) else {
             return false;
         };
-        let told = Arc::clone(told);
+        let (told, stirred) = (Arc::clone(told), Arc::clone(&self.stirred));
         inner
-            .signal(cibucan::flow::signal(move || told.tell()))
+            .signal(cibucan::flow::signal(move || {
+                stirred.store(true, Ordering::SeqCst);
+                told.tell();
+            }))
             .unwrap_or(false)
     }
 
@@ -277,6 +287,7 @@ impl Fallback {
     fn failing(&mut self, why: String) -> Result<(), ProviderError> {
         (self.failed)(&self.current, &why);
         self.inner = None;
+        self.full = false;
         self.not_waiting();
         let next_and_replay = !self.handed_on && self.replay.is_some();
         if next_and_replay {
@@ -410,11 +421,11 @@ impl Fallback {
         self.ready.extend(bytes);
     }
 
-    /// Reads what the conversion has, once, and answers whether it has ended. `writable`: the caller asks whether it
-    /// may write, so a conversion that is not writable now refuses input offered to it.
-    fn pull(&mut self, timeout_ms: u32, writable: bool) -> Result<bool, ProviderError> {
+    /// Reads what the conversion has, once. `writable`: the caller asks whether it may write, so a conversion that is
+    /// not writable now refuses input offered to it.
+    fn pull(&mut self, timeout_ms: u32, writable: bool) -> Result<Pulled, ProviderError> {
         let Some(inner) = self.inner.as_mut() else {
-            return Ok(false);
+            return Ok(Pulled::Nothing);
         };
         let interest = readiness::READABLE | if writable { readiness::WRITABLE } else { 0 };
         let polled = inner.poll(interest, timeout_ms);
@@ -422,11 +433,12 @@ impl Fallback {
             Ok(ready) => ready,
             Err(why) => {
                 self.failing(why.message().to_string())?;
-                return Ok(false);
+                return Ok(Pulled::Something);
             }
         };
         if writable && ready & readiness::ENDED == 0 {
-            if ready & readiness::WRITABLE == 0 {
+            self.full = ready & readiness::WRITABLE == 0;
+            if self.full {
                 self.refused();
             } else {
                 // It takes input again: what it refused before was taken.
@@ -435,35 +447,46 @@ impl Fallback {
         }
         if ready & readiness::READABLE != 0 {
             let Some(inner) = self.inner.as_mut() else {
-                return Ok(false);
+                return Ok(Pulled::Nothing);
             };
             let mut buffer = alloc::vec![0u8; READ_BYTES];
             match inner.read(&mut buffer) {
                 Ok(got) => {
                     let got = usize::try_from(got).unwrap_or(0);
-                    if got > 0 {
-                        self.answered();
+                    if got == 0 {
+                        return Ok(Pulled::Nothing);
                     }
+                    self.answered();
                     self.take(&buffer[..got]);
                 }
                 Err(why) => self.failing(why.message().to_string())?,
             }
-            return Ok(false);
+            return Ok(Pulled::Something);
         }
         if ready & readiness::ENDED != 0 {
             if !self.input_ended {
                 self.failing("it ended before its input did".to_string())?;
-                return Ok(false);
+                return Ok(Pulled::Something);
             }
             // The last piece is whole: the output is.
             let held = core::mem::take(&mut self.held);
             if self.resume_ms.is_none() {
                 self.hand_on_raw(&held);
             }
-            return Ok(true);
+            return Ok(Pulled::End);
         }
-        Ok(false)
+        Ok(Pulled::Nothing)
     }
+}
+
+/// What came of asking the conversion once.
+enum Pulled {
+    /// It has nothing now, and tells when it has.
+    Nothing,
+    /// Output, or another conversion in its place: there may be more to be had at once, of which nothing more is told.
+    Something,
+    /// Its end.
+    End,
 }
 
 impl Session for Fallback {
@@ -505,13 +528,19 @@ impl Session for Fallback {
                     )
                 })?;
             }
-            if !self.caught_up() {
-                self.push_replay()?;
-            }
-            let writable =
-                interest & readiness::WRITABLE != 0 && !self.input_ended && self.caught_up();
-            if self.pull(timeout_ms, writable)? {
-                self.state = State::Over;
+            // Until there is a piece to read or nothing more to be had: what came before is not told of again.
+            let mut wait = timeout_ms;
+            while self.state == State::Running && self.ready.is_empty() {
+                if !self.caught_up() {
+                    self.push_replay()?;
+                }
+                let writable =
+                    interest & readiness::WRITABLE != 0 && !self.input_ended && self.caught_up();
+                match self.pull(wait, writable)? {
+                    Pulled::Nothing => break,
+                    Pulled::Something => wait = 0,
+                    Pulled::End => self.state = State::Over,
+                }
             }
         }
         let mut answer = 0;
@@ -522,7 +551,10 @@ impl Session for Fallback {
             State::Again(_) => return Ok(readiness::AGAIN),
             State::Over => answer |= readiness::ENDED,
             State::Running => {
-                if !self.input_ended && self.caught_up() {
+                if self.stirred.swap(false, Ordering::SeqCst) {
+                    self.full = false;
+                }
+                if !self.input_ended && self.caught_up() && !self.full {
                     answer |= readiness::WRITABLE;
                 }
             }
@@ -545,9 +577,11 @@ impl Session for Fallback {
         let Some(inner) = self.inner.as_mut() else {
             return Ok(0);
         };
+        self.stirred.store(false, Ordering::SeqCst);
         match inner.write(src) {
             Ok(took) => {
                 let took_bytes = usize::try_from(took).unwrap_or(0);
+                self.full = took_bytes == 0 && !src.is_empty();
                 if took_bytes > 0 {
                     self.answered();
                 } else if !src.is_empty() {
@@ -622,6 +656,7 @@ impl Session for Fallback {
                 Ok(inner) => {
                     self.current = candidate;
                     self.inner = Some(inner);
+                    self.full = false;
                     self.hand_signal();
                     self.tracker = Tracker::for_format(&self.format);
                     self.resume_ms = Some(from);

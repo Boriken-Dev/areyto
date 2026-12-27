@@ -155,6 +155,8 @@ fn pump<R: Read>(
     told: &Arc<Told>,
 ) {
     let _ending = TellOnDrop(Arc::clone(told));
+    // Dropped before the end is told, so who is woken by it finds the end.
+    let sender = sender;
     loop {
         let mut chunk = vec![0u8; READ_BYTES];
         let message = match reader.read(&mut chunk) {
@@ -253,6 +255,26 @@ impl Session for ReaderSession {
 mod tests {
     use super::*;
     use std::io::Cursor;
+
+    #[test]
+    fn who_is_told_of_the_end_finds_it() {
+        let (reads, writes) = std::io::pipe().expect("a pipe");
+        let mut session =
+            ReaderSession::spawn("ends", reads, SessionInfo::default()).expect("a session");
+        let (told, tellings) = std::sync::mpsc::channel();
+        // Whoever is woken looks before the thread that wakes them goes on.
+        let signal = cibucan::flow::signal(move || {
+            let _ = told.send(());
+            std::thread::sleep(Duration::from_millis(200));
+        });
+        assert!(session.signal(signal).expect("taken"));
+        drop(writes);
+        tellings
+            .recv_timeout(Duration::from_secs(20))
+            .expect("the end is told");
+        let found = session.poll(readiness::READABLE, 0).expect("polls");
+        assert_eq!(found, readiness::ENDED);
+    }
 
     /// Everything a session delivers before it ends.
     fn read_all(session: &mut ReaderSession) -> Result<Vec<u8>, ProviderError> {

@@ -1,0 +1,1 @@
+C:\Users\jose\devel\caney-wt\widget_picture\.agents\scratch\widget_picture\app\build\jni\intermediates\cxx\RelWithDebInfo\1k375lcc\obj\x86_64

@@ -51,7 +51,7 @@ before it is refused at load.
 - `DeviceFailure { device, tried, reason }`, `Cost { cpu, ratio = 1.0, latency_ms }`.
 - `Spec { from, to, limits, range: Option<Range>, device, options, stream: Option<StreamSpec> }`.
 - `StreamSpec { input: StreamInfo, keep_clock, starts_at_ms, fragment_ms, deinterlace, picture, picture_track,
-  sound_track, every_sound, downmix, input_again }`; `StreamInfo { width, height, rate_kbps, frame_rate, interlaced,
+  sound_track, every_sound, downmix, input_again, whole }`; `StreamInfo { width, height, rate_kbps, frame_rate, interlaced,
   has_picture }`.
 - `Media { format, properties: Limits }`, `SessionInfo { output: Media, device, again: Option<Range> }`,
   `Notice { component, version, license, text }`.
@@ -154,6 +154,28 @@ writes its next picture into that surface.
 
 Every unit is given back by its drop, from any thread, also by a receiver that does not know the kind's name; the
 core's mock device proves that, and showing, from other threads.
+
+## Facts of an outlet's renditions (`facts`)
+
+Names in `Rendition::facts` and `Track::facts`, numbers unsigned: `WIDTH`, `HEIGHT`, `FRAME_RATE` (thousandths),
+`CHANNELS`, `SAMPLE_RATE` (the limits' properties), `BIT_RATE` (the average, bits a second), `PEAK_BIT_RATE`,
+`LANGUAGE` (BCP 47), `TITLE`, `DEFAULT` (a yes), `WHOLE_START` (`"whole_start"`, a yes, of a rendition or its track
+of pictures: every piece can be read whole from its own beginning, with no picture dropped). `Track::kind` is `kind::{PICTURE, SOUND, TEXT}`. Readers:
+`number(&Map, name)`, `text` (none when empty), `yes`. A rendition's format says its codecs (`codecs=`).
+
+## What outlets share (`outlets`)
+
+- `essence(format)`, `codecs(format)`, `holds(&Rendition, kind)`, `number_of` / `text_of` / `yes_of` (the rendition,
+  else its first track of the kind), `rates(&Rendition) -> Rates { average, peak }` (several tracks are not summed).
+- `whole_start(&Rendition)`: whether a list may claim each piece is read whole from its beginning (pictures: only
+  with `WHOLE_START`; anything else: yes).
+- `offered(&Item, takes) -> Vec<Offered { rendition, sound, text }>`: those listed by themselves with what `beside`
+  names; `renditions(&offered)`: each once. `Cuts`: pieces by rendition id.
+- Names: `folder(id)` (letters, digits, `-`; every other byte `_xx`), `File::{Start, Piece(n), Part(n, k)}`,
+  `file_name`, `read_file` (only what is written), `split(name)`, `read_number`, `extension(essence)`, `has_start`.
+- Text: `query(item, own)` (`?a&b`, percent-encoded), `seconds(ms)` (`1.500`), `moment(unix_ms)` (ISO 8601, UTC).
+- Pieces: `since_jump`, `making_jumped`, `cut_alike(a, b)` (piece starts match within `SAME_MS` over the time both
+  list).
 
 ## Edges from abilities
 

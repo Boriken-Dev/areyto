@@ -74,6 +74,49 @@ a timer. `testing::suite` checks every rule below on any step in one call.
 - **A device of the application's**: a `Target` may also name the device a run makes its surfaces on. A step that takes
   none, or none of that kind, answers unsupported.
 
+## Outlets (`outlet`)
+
+An item handed out in pieces that are each asked for by name. An outlet translates names; the host lists, makes and sends
+the pieces.
+
+```rust
+#[guatiao::kind(name = "cibucan_outlet")]
+pub trait Outlet: Send + Sync {
+    fn describe(&self) -> Result<OutletInfo, ProviderError>;
+    fn answer(&self, listing: Object<dyn Listing>, asked: Asked) -> Result<Answer, ProviderError>;
+}
+
+#[guatiao::kind(object, name = "cibucan_listing")]      // the host's, lent for one answer
+pub trait Listing: Send {
+    fn item(&mut self) -> Result<Item, ProviderError>;
+    fn pieces(&mut self, rendition: &str) -> Result<Pieces, ProviderError>;
+}
+
+pub enum Answer {                                       // as a map: tag `answer`
+    Text { format, body, keep_ms },                     // a list the outlet wrote; keep_ms 0: ask each time
+    Start { rendition },                                // what every piece of the rendition needs first
+    Piece { rendition, piece, part: Option<u32> },      // the host sends it, making it first if it must
+    Later { rendition, piece, part: Option<u32> },      // ask the same again once that is made or can no longer be
+    Missing,
+}
+```
+
+- An outlet keeps nothing between two calls: any copy of it, on any machine, answers the same for the same listing.
+- Busy, refused and failed are the host's to say. An item the outlet cannot hand out is unsupported.
+- `OutletInfo { id, title, format, also, entry, takes, live, whole, options }`; `Asked { name, query, options }`.
+- `Item { renditions, live, length_ms, query, now_unix_ms, clock }`; `Rendition { id, format, facts: Map, tracks:
+  Vec<Track>, beside, query }`; `Track { kind, facts: Map }`. The names of facts and kinds of tracks belong to whoever
+  defines the format; a host passes them on unread. A host should always list a rendition's `tracks`: with none, an
+  outlet goes by the format's type alone and takes it for one kind, with no error.
+- `Pieces { pieces, making: Option<Making>, ended, even_ms, part_ms, zero_unix_ms, jumps: Option<u64>,
+  longest_ms }` (`jumps`: how many pieces that began the clock again are listed no more; `longest_ms`: the longest a piece
+  has been or will be); `Piece { number, start_ms, length_ms, jumped,
+  parts }`; `Making { number, start_ms, parts, full }`; `Part { length_ms, begins }`.
+- An item that is whole lists every piece, made or not. Renditions need not be cut at the same places.
+- A client can read a piece with nothing before it but the rendition's start, unless its first part says it does not
+  begin. It still begins where a client that starts there cannot read a few units shown before its first whole one,
+  and drops them.
+
 ## Models (setup only, never per unit)
 
 - `Described { form, description: Map }`, `new(form)`, `with(property, value)`, `property(name)`.
@@ -196,7 +239,8 @@ alone, asking `MARK`; `TURN` changes while it runs), `HoldStep` (holds until its
 - A request from a run is said by a bit and read with `asking`, never by a call into the host: a run never calls out
   but through its `Signal`.
 - Regenerate `include/cibucan.kinds.json` with `CIBUCAN_WRITE_KINDS=1 cargo test -p cibucan --features testing --test
-  flows`; the kinds' hashes are pinned in the same test.
+  flows`; the kinds' hashes are pinned in the same test. So is each model whole, in `tests/models.json`, since a changed
+  optional field reaches a built step unseen: `CIBUCAN_WRITE_MODELS=1` writes it anew for a change that is meant.
 - `src/raw.rs` is checked under Miri: `cargo +nightly miri test -p cibucan --lib --features testing` (and
   `-p cibucan-text --lib`, which runs a chain through the kind's table on the runner's threads). A block of memory a
   unit points into is held as a raw pointer from `Box::into_raw`, never as a `Box`: moving a `Box` would invalidate

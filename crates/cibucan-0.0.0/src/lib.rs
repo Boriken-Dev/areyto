@@ -12,6 +12,7 @@ pub mod error;
 pub mod flow;
 pub mod kinds;
 pub mod model;
+pub mod outlet;
 pub mod plan;
 #[allow(unsafe_code)]
 mod raw;
@@ -27,12 +28,14 @@ pub use kinds::{Run, Signal, Step, Target, moved, readiness};
 pub use model::{
     Ask, Described, Edge, Edges, Input, Limit, Need, Notice, Obeys, Open, Output, Progress,
 };
+pub use outlet::{Listing, Outlet};
 pub use plan::{NoWay, Plan, Request, Source, Stage, Want, plan};
 pub use run::{Chain, Drain, Drops, Ended, Feed, Options, Running, Taker, Waker};
 pub use unit::{Batch, Pool, Slots, Unit};
 
 /// The prefix of every kind here, and of every crate of the family: a host scanning a directory keeps the libraries
-/// that declare a kind beginning with it. The kinds' own names are in their attributes, in [`kinds`].
+/// that declare a kind beginning with it. The kinds' own names are in their attributes, in [`kinds`] and
+/// [`outlet`].
 pub const PREFIX: &str = "cibucan";
 
 /// The form of a file's own bytes: units of memory or ranges of a file, in order, on the `byte` axis. Its
@@ -46,4 +49,6 @@ pub const KINDS: &[guatiao::library::kind::Describe] = &[
     <dyn Run as guatiao::library::Kind>::describe,
     <dyn Signal as guatiao::library::Kind>::describe,
     <dyn Target as guatiao::library::Kind>::describe,
+    <dyn Outlet as guatiao::library::Kind>::describe,
+    <dyn Listing as guatiao::library::Kind>::describe,
 ];

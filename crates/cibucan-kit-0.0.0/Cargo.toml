@@ -1,4 +1,4 @@
-# cibucan/crates/cibucan-kit at 8a66e2efbb7a3f5dd8067764c8868c508a647b6a, with what it inherits written out.
+# cibucan/crates/cibucan-kit at 47331b78801427fb7aee533fc48dc4054f687c57, with what it inherits written out.
 [package]
 name = "cibucan-kit"
 description = "What a converter engine and its host share: a child process or a worker as a session, a conversion that falls back to the next device, MPEG-TS and fragmented MP4 followed and cut on the two-second clock, and a Matroska file read as a stream from a time"

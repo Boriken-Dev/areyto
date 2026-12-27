@@ -1,4 +1,4 @@
-# cibucan/crates/cibucan-media at 8a66e2efbb7a3f5dd8067764c8868c508a647b6a, with what it inherits written out.
+# cibucan/crates/cibucan-media at 47331b78801427fb7aee533fc48dc4054f687c57, with what it inherits written out.
 test = [{ name = "suite", required-features = ["testing"] }]
 [package]
 name = "cibucan-media"

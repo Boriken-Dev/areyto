@@ -28,6 +28,9 @@ the engines say what they can do, and the planner answers every way the client c
   and encodes and how many conversions it runs at once.
 - **A device that fails part of the way** can be replaced without ending the output: a session asks for its input
   again from a time (`readiness::AGAIN`), for a host that can give it.
+- **For outlets**: the names of a rendition's facts (`facts`), and what a list of media is written with (`outlets`).
+  A list says of pictures that each piece can be read whole from its beginning only where the host states it
+  (`whole_start`).
 - `testing` (feature): the contract suite any engine runs, a mock engine of streams and one of pictures.
 
 ## Installation
@@ -75,6 +78,8 @@ assert!(!ways[0].accepted);
 | `limits` | `Limits`, `Range`, the well-known limit names and the properties they measure |
 | `plan` | `plan(&Request) -> Vec<Way>`, `chain(&Request)` through several engines |
 | `error` | the refusals an engine answers with |
+| `facts` | the names of `Rendition::facts`, `Track::kind` and `Track::facts`, and how to read them |
+| `outlets` | path-safe ids, strict piece names, queries, times, which renditions go together and are cut alike |
 | `testing` | `suite::converter`, `mocks::{MockStreams, MockPictures}`, `drive` |
 
 The shipped `AGENTS.md` beside this file is the full reference.

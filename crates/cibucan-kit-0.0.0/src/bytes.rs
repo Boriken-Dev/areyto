@@ -197,6 +197,9 @@ impl SessionFlow {
 fn pump(mut session: Object<dyn Session>, shared: &Shared, pool: &Pool) {
     let mut writing: Option<(Unit, usize)> = None;
     let mut ended_input = false;
+    // A unit nothing was read into. It is kept: given back to the pool it would wake this thread, which would take it
+    // again and never rest.
+    let mut spare: Option<Unit> = None;
     let told = Arc::clone(&shared.events);
     let signalled = session
         .signal(cibucan::flow::signal(move || told.wake()))
@@ -256,7 +259,7 @@ fn pump(mut session: Object<dyn Session>, shared: &Shared, pool: &Pool) {
             .len()
             < ROOM;
         let mut could_read = false;
-        if room && let Some(mut unit) = pool.take() {
+        if room && let Some(mut unit) = spare.take().or_else(|| pool.take()) {
             could_read = true;
             let read = match unit.bytes_mut(0) {
                 Some(bytes) => session.read(bytes),
@@ -271,7 +274,7 @@ fn pump(mut session: Object<dyn Session>, shared: &Shared, pool: &Pool) {
                     shared.signal.wake();
                     moved_any = true;
                 }
-                Ok(_) => drop(unit),
+                Ok(_) => spare = Some(unit),
                 Err(error) => return fail(error),
             }
         }
@@ -433,9 +436,12 @@ impl Drop for SessionFlow {
 
 #[cfg(test)]
 mod tests {
+    use alloc::string::{String, ToString};
     use alloc::sync::Arc;
     use alloc::vec::Vec;
     use core::sync::atomic::{AtomicU32, Ordering};
+    use core::time::Duration;
+    use std::io::{Read, Write};
     use std::sync::Mutex;
 
     use cibucan::guatiao::library::{Object, ProviderError};
@@ -445,17 +451,19 @@ mod tests {
     use cibucan_media::{Session, SessionInfo};
 
     use super::SessionFlow;
-    use crate::PipedSession;
+    use crate::{Fallback, PipedSession};
 
-    /// A session that says the longest it was asked to wait.
-    struct Timed {
-        inner: PipedSession,
+    /// A session that says the longest it was asked to wait, and how often it was asked.
+    struct Timed<S> {
+        inner: S,
         longest: Arc<AtomicU32>,
+        polls: Arc<AtomicU32>,
     }
 
-    impl Session for Timed {
+    impl<S: Session> Session for Timed<S> {
         fn poll(&mut self, interest: u32, timeout_ms: u32) -> Result<u32, ProviderError> {
             self.longest.fetch_max(timeout_ms, Ordering::SeqCst);
+            self.polls.fetch_add(1, Ordering::SeqCst);
             self.inner.poll(interest, timeout_ms)
         }
         fn read(&mut self, dst: &mut [u8]) -> Result<i64, ProviderError> {
@@ -507,56 +515,129 @@ mod tests {
         }
     }
 
+    /// Runs `input` through `session`: what came of it, the longest it was asked to wait, and how often it was asked.
+    fn through(session: impl Session + 'static, input: &[u8]) -> (Vec<u8>, u32, u32) {
+        let (longest, polls) = (Arc::new(AtomicU32::new(0)), Arc::new(AtomicU32::new(0)));
+        let session = Timed {
+            inner: session,
+            longest: Arc::clone(&longest),
+            polls: Arc::clone(&polls),
+        };
+        let waker = Waker::new();
+        let flow = SessionFlow::start(
+            session.into_object(),
+            waker.signal(),
+            cibucan::guatiao::Map::new(),
+        )
+        .expect("a run");
+        let mut chain = Chain::new(Options::default());
+        let units = input
+            .chunks(100_000)
+            .rev()
+            .map(|chunk| unit_of_vec(chunk.to_vec()))
+            .collect();
+        let fed = chain.feed(Box::new(Fed(units)));
+        let stage = chain.stage(
+            into_run(flow),
+            alloc::vec![Source {
+                stage: None,
+                at: fed
+            }],
+            waker,
+        );
+        let kept = Arc::new(Mutex::new(Vec::new()));
+        chain.drain(
+            Source {
+                stage: Some(stage),
+                at: 0,
+            },
+            Box::new(Kept(Arc::clone(&kept))),
+            0,
+        );
+        let ended = chain.start().expect("started").wait();
+        assert!(matches!(ended, Ended::Finished), "{ended:?}");
+        let kept = core::mem::take(&mut *kept.lock().unwrap());
+        (
+            kept,
+            longest.load(Ordering::SeqCst),
+            polls.load(Ordering::SeqCst),
+        )
+    }
+
+    /// Work that gives back what it is given: it begins after a while, and answers a while after it read everything.
+    fn slow(
+        mut from: std::io::PipeReader,
+        mut to: std::io::PipeWriter,
+        pause: Duration,
+    ) -> Result<(), String> {
+        std::thread::sleep(pause);
+        let mut all = Vec::new();
+        from.read_to_end(&mut all).map_err(|why| why.to_string())?;
+        std::thread::sleep(pause);
+        to.write_all(&all).map_err(|why| why.to_string())
+    }
+
+    fn piped(pause: Duration) -> PipedSession {
+        PipedSession::spawn("slow", SessionInfo::default(), move |from, to| {
+            slow(from, to, pause)
+        })
+        .expect("a session")
+    }
+
+    fn falling_back(format: &str, pause: Duration) -> Fallback {
+        Fallback::open(
+            alloc::vec!["software".to_string()],
+            format,
+            false,
+            Box::new(move |_, _| Ok(piped(pause).into_object())),
+            Box::new(|_, _| {}),
+        )
+        .expect("a session")
+    }
+
     #[test]
     fn a_session_that_signals_is_never_waited_on_with_a_timeout() {
         cibucan::testing::within(120, || {
             let input: Vec<u8> = (0..4_000_000u32).map(|at| (at * 7 % 251) as u8).collect();
-            let copy = |mut from: std::io::PipeReader, mut to: std::io::PipeWriter| {
-                std::io::copy(&mut from, &mut to)
-                    .map(|_| ())
-                    .map_err(|why| why.to_string())
-            };
-            let longest = Arc::new(AtomicU32::new(0));
-            let session = Timed {
-                inner: PipedSession::spawn("copy", SessionInfo::default(), copy)
-                    .expect("a session"),
-                longest: Arc::clone(&longest),
-            };
-            let waker = Waker::new();
-            let flow = SessionFlow::start(
-                session.into_object(),
-                waker.signal(),
-                cibucan::guatiao::Map::new(),
-            )
-            .expect("a run");
-            let mut chain = Chain::new(Options::default());
-            let units = input
-                .chunks(100_000)
-                .rev()
-                .map(|chunk| unit_of_vec(chunk.to_vec()))
-                .collect();
-            let fed = chain.feed(Box::new(Fed(units)));
-            let stage = chain.stage(
-                into_run(flow),
-                alloc::vec![Source {
-                    stage: None,
-                    at: fed
-                }],
-                waker,
-            );
-            let kept = Arc::new(Mutex::new(Vec::new()));
-            chain.drain(
-                Source {
-                    stage: Some(stage),
-                    at: 0,
-                },
-                Box::new(Kept(Arc::clone(&kept))),
-                0,
-            );
-            let ended = chain.start().expect("started").wait();
-            assert!(matches!(ended, Ended::Finished), "{ended:?}");
-            assert_eq!(*kept.lock().unwrap(), input);
-            assert_eq!(longest.load(Ordering::SeqCst), 0);
+            let (kept, longest, _) = through(piped(Duration::ZERO), &input);
+            assert_eq!(kept, input);
+            assert_eq!(longest, 0);
+        });
+    }
+
+    #[test]
+    fn a_session_with_nothing_to_do_is_left_alone_until_it_tells() {
+        cibucan::testing::within(120, || {
+            // More than is queued for it, so its input is full while it has not begun.
+            let input: Vec<u8> = (0..12_000_000u32).map(|at| (at * 7 % 251) as u8).collect();
+            let pause = Duration::from_millis(500);
+            let (kept, _, polls) = through(piped(pause), &input);
+            assert!(kept == input);
+            assert!(polls < 5_000, "asked {polls} times");
+            let (kept, _, polls) = through(falling_back("application/x", pause), &input);
+            assert!(kept == input);
+            assert!(polls < 5_000, "asked {polls} times");
+        });
+    }
+
+    #[test]
+    fn output_that_is_held_back_is_read_on_without_being_told_again() {
+        cibucan::testing::within(120, || {
+            // Packets of a transport stream with no place to cut it: all of it is held until the end.
+            let mut packet = alloc::vec![0xFF; 188];
+            packet[..4].copy_from_slice(&[0x47, 0x1F, 0xFF, 0x10]);
+            let input = packet.repeat(20_000);
+            let (kept, _, _) = through(falling_back("video/mp2t", Duration::ZERO), &input);
+            assert!(kept == input, "{} of {}", kept.len(), input.len());
+        });
+    }
+
+    #[test]
+    fn the_end_is_seen_every_time() {
+        cibucan::testing::within(120, || {
+            for _ in 0..500 {
+                assert_eq!(through(piped(Duration::ZERO), b"short").0, b"short");
+            }
         });
     }
 }

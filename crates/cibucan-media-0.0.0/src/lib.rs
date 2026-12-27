@@ -9,11 +9,13 @@ pub use cibucan::error;
 pub use cibucan::guatiao;
 
 pub mod edges;
+pub mod facts;
 pub mod formats;
 pub mod forms;
 pub mod kinds;
 pub mod limits;
 pub mod models;
+pub mod outlets;
 pub mod plan;
 pub mod surface;
 

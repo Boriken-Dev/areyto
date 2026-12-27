@@ -307,6 +307,79 @@
           "doc": "The system's own handle of it, as the kind says (a pointer, a number)."
         }
       ]
+    },
+    {
+      "name": "cibucan_outlet",
+      "floor_hash": 3837283314,
+      "object": false,
+      "doc": "A way to hand out an item in pieces.",
+      "slots": [
+        {
+          "name": "describe",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "What it takes, what it gives, and its options."
+        },
+        {
+          "name": "answer",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "listing",
+              "type": "object",
+              "kind": "cibucan_listing",
+              "pass": "taken"
+            },
+            {
+              "name": "asked",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "What `asked` names, of the item `listing` lists. A name that is none of its own is [`Answer::Missing`].\n\nUnsupported for an item it cannot hand out, such as one in a format it does not take; bad value for an option\n(by its name)."
+        }
+      ]
+    },
+    {
+      "name": "cibucan_listing",
+      "floor_hash": 2561230587,
+      "object": true,
+      "doc": "An item as the host has it now, lent to an outlet for one answer.",
+      "slots": [
+        {
+          "name": "item",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "The item and its renditions."
+        },
+        {
+          "name": "pieces",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "rendition",
+              "type": "str"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "The pieces of `rendition`: every one of an item that is whole, made or not, and of a live one those the host\nstill has."
+        }
+      ]
     }
   ]
 }
