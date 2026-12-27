@@ -1,6 +1,7 @@
 //! The lent file's index, read once for the same bytes.
 
 use std::io::{self, Read, Seek, SeekFrom};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use areyto_api::ByteStream;
 use areyto_api::error;
@@ -51,7 +52,25 @@ const INDEX: &str = "stream-index-1";
 const MATROSKA: &str = "video/x-matroska";
 const MP4: &str = "video/mp4";
 /// Kept in place of an index, for a file that has none to read.
-const CANNOT: &[u8] = &[2];
+const CANNOT: u8 = 2;
+const DAY_S: u64 = 86_400;
+
+fn unix_s() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+fn negative_is_fresh(bytes: &[u8], now: u64) -> bool {
+    match bytes.split_first() {
+        Some((&CANNOT, time)) => <[u8; 8]>::try_from(time).is_ok_and(|time| {
+            now.checked_sub(u64::from_le_bytes(time))
+                .is_some_and(|age| age < DAY_S)
+        }),
+        _ => false,
+    }
+}
 
 fn cannot() -> ProviderError {
     error::unsupported(
@@ -92,7 +111,7 @@ fn decode(bytes: &[u8]) -> Option<Facts> {
 
 pub(crate) fn facts(lent: &mut dyn Lent) -> Result<Facts, ProviderError> {
     if let Some(kept) = lent.recall(INDEX)? {
-        if kept.as_ref() == CANNOT {
+        if negative_is_fresh(kept.as_ref(), unix_s()) {
             return Err(cannot());
         }
         if let Some(facts) = decode(kept.as_ref()) {
@@ -113,7 +132,9 @@ pub(crate) fn facts(lent: &mut dyn Lent) -> Result<Facts, ProviderError> {
         // A source that cannot be read now may be in a moment.
         Err(SliceError::Io(why)) => return Err(failed(why)),
         Err(_) => {
-            let _ = lent.remember(INDEX, CANNOT);
+            let mut mark = [CANNOT; 9];
+            mark[1..].copy_from_slice(&unix_s().to_le_bytes());
+            let _ = lent.remember(INDEX, &mark);
             return Err(cannot());
         }
     };
@@ -136,6 +157,15 @@ pub(crate) fn facts(lent: &mut dyn Lent) -> Result<Facts, ProviderError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_negative_index_last_seen_a_day_ago_is_forgotten() {
+        let mut kept = [CANNOT; 9];
+        kept[1..].copy_from_slice(&123_u64.to_le_bytes());
+        assert!(negative_is_fresh(&kept, 123 + DAY_S - 1));
+        assert!(!negative_is_fresh(&kept, 123 + DAY_S));
+        assert!(!negative_is_fresh(&[CANNOT], 123));
+    }
 
     #[test]
     fn a_saved_index_must_read_in_order_and_have_every_field() {

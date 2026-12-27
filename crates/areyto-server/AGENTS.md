@@ -80,7 +80,7 @@ pub enum Catalog { File(PathBuf), Location(String) }
 impl Catalog { pub fn location(&self) -> String; pub fn shown(&self) -> String /* password hidden */; }
 impl Config { pub fn check(&self) -> Result<(), String>; }   // parse runs it
 pub struct Plugins { pub path: Vec<String> }
-pub struct Convert { pub enabled: bool, pub at_once: Option<u32>, pub cache_mb: u64 }
+pub struct Convert { pub enabled: bool, pub at_once: Option<u32>, pub cache_mb: u64, pub device: Option<String> }
 pub struct Node { pub id: String /* default_node_id() */, pub devices: Vec<DeviceLimit>, pub interfaces: Vec<Interface>,
                   pub networks: Vec<String>, pub converters: Vec<String>, pub lease_s: u64 /* 60 */,
                   pub sources: Vec<NodeSource> }   // a worker's own; a server's are its catalog's
@@ -188,7 +188,8 @@ pub struct BuiltEngine { pub id: String, pub settings: Option<Value>, pub step: 
   app draws the first, so a file someone set up comes before a service that works with no settings.
 - `engines` are the `cibucan_converter` providers, built and not yet asked what they do (that may take seconds).
 - `outputs` and `outlets` are built with the rest; each is asked to describe itself once, then. Outputs are lent the
-  engines' steps (`cibucan_step`) and the outlets' descriptions.
+  engines' steps (`cibucan_step`) and the outlets' descriptions. The node logs each output that needs an outlet
+  when none is loaded. Engines are probed only when the making service is enabled on a web node.
 
 ## Bytes for provider outputs
 
@@ -578,7 +579,7 @@ is a `Refusal` `{"error", "code"}` in the negotiated format; every answer has `X
 | `GET /api/v1/items/{ref}/units/{n}?edge=&format=&ticket=` [ticket, or play.stream] | unit `n` of a sequence in its own `Content-Type`: a page as it is, or fitted to `edge` pixels (`format`, else `Accept`'s picture types, says which it may be); a reflowable book's section is 303 to its member's path (the ticket in the path when given). `ETag` and `Cache-Control: private, max-age=3600`, `If-None-Match` → 304; 400 for an edge of 0 or past the most; 404 past the last |
 | `GET /api/v1/items/{ref}/files/{path}`, `GET /api/v1/items/{ref}/tickets/{ticket}/files/{path}` [play.stream, or that ticket] | a member of a reflowable book, its manifest's alone, in its own type, under `api::units::POLICY` (a sandbox: no script runs); a path with `..`, an empty or absolute part or past `api::units::MAX_PATH` is 400; a script's type is refused. Relative links from a section keep the path's ticket |
 | `GET /api/v1/items/{ref}/outputs` [play.stream] | `{original: {format, path, judgements: [{provider, played, differs, measures}]}, offers: [{provider, ...the Offer, outlet, path}], outputs: [OutputInfo], why}`. `original` is null for an item with no bytes; `outlet` is the description of the outlet that hands out an offer in pieces; an output that fails is named in `why` and the rest answer |
-| `GET /api/v1/items/{ref}/content` [play.stream, or `?ticket=` of the item's] | the original by default (no `format`, or one it matches best: `*/*` too), with `ETag` and byte ranges. `format=` wins over `Accept`, whose weights hold and whose `q=0` excludes. `output=` names a provider, or `provider:key` for one offer exactly; `unit=` counts from 0; `limit.<name>=`, `track.<name>=` and an output's options narrow the choice. `format`, `output`, `unit` and `ticket` are the node's own names, never an option's. A name nobody declares is 400; nothing that fits is 406 with the list of `/outputs` and `error`, `code: not_acceptable`. An offer in pieces is a 303 to its outlet's entry. `Vary: Accept`; `Content-Security-Policy` sandboxes what is opened by itself |
+| `GET /api/v1/items/{ref}/content` [play.stream, or `?ticket=` of the item's] | the original by default (no `format`, or one it matches best: `*/*` too), with `ETag` and byte ranges. A range with `If-Range` is honored when its validator is the matching strong tag. `format=` wins over `Accept`, whose weights hold and whose `q=0` excludes. `output=` names a provider, or `provider:key` for one offer exactly; `unit=` counts from 0; `limit.<name>=`, `track.<name>=` and an output's options narrow the choice. `format`, `output`, `unit` and `ticket` are the node's own names, never an option's. A name nobody declares is 400; nothing that fits is 406 with the list of `/outputs` and `error`, `code: not_acceptable`. An offer in pieces is a 303 to its outlet's entry. `Vary: Accept`; `Content-Security-Policy` sandboxes what is opened by itself |
 | `GET /api/v1/items/{ref}/content/{ticket}/{provider}/{key}/{*name}` [that address's ticket] | what the outlet resolves the name to: a list, or a rendition's start or piece, waited for while it is made (up to 60 s). Only the outlet reads the name. 400 for an address or name of a shape none has; 404 for a name the outlet does not know; 401 when the ticket, its session or the right ended; 502 when the provider failed; 503 with `Retry-After` and code `busy` when no making has a place, or one is slow |
 | `POST /api/v1/items/{ref}/playback` [play.stream] | `{item: {format, structure, tracks, units, duration_ms}, choices: [{how, format, takes, changes, limits, seek, url, path}], why}`. Takes an `areyto_api::kinds::output::OutputAsk`, including the established playback request fields. Provider offers follow the existing choices, and each path carries a ticket. Where an output offers the item unit by unit, its offers take the place of the node's choice of units. |
 | `GET /api/v1/conversions` [play] | `{conversions: [{from, to, limits, devices, node}]}`: what the node's converters and converter engines say they make |
@@ -619,15 +620,18 @@ from its content type. If the type gives no sections, the node shows the kind's 
 
 **What outputs keep.** `output-data` in the state directory holds what providers remember: 64 MiB in all, 4 MiB an
 entry, under the provider, the stamp of the item's bytes and the name. `output-pieces` holds the pieces made, under
-the same stamp, provider, offer key and rendition, within `[convert] cache_mb`; they survive a restart. Each drops the
-longest unused first.
+the same stamp, provider, offer key and rendition, within `[convert] cache_mb` (at least 256 MiB). Interchangeable pieces (`varies: false`)
+are found by any viewer, after a restart too, even if a new making would produce different bytes. Each cache drops the
+longest unused first. The named route keeps item input facts and resolved listings for five seconds, with at most 128
+of each. It checks the ticket and rights on every request.
 
 **Makings.** At most `[convert] at_once` run, a quarter of the processors and at least 2 when unset. A making runs 30 s ahead of the furthest piece asked, serves every viewer of the same
-rendition, ends 30 s after the last ask, and is left at once by a viewer who jumps or begins another item, after three
+rendition, ends 30 s after the last ask, and is left at once by a viewer who jumps or opens another item's playlist, after three
 asks by one who moves to another rendition not played with it. A viewer is a sign-in's session, else a ticket; who
 begins another item is a session, else an account. With no place free the answer is 503, code `busy`, with
-`Retry-After`. A provider that panics, errs, answers nothing for 60 s, gives more than 32 MiB at once or pieces out of
-order ends that making alone. `[convert] enabled = false` offers nothing in pieces.
+`Retry-After`. A request has 60 s in all to wait for a place and its piece. A slow or silent making gives 503 with
+`Retry-After`. A provider that panics, errs, gives more than 256 MiB at once or gives pieces out of order ends that
+making with a 502. `[convert] enabled = false` offers nothing in pieces.
 
 **An item's pictures.** Each item answered (a page's, `GET /api/v1/items/{ref}`'s, a part list's) carries `art`, the
 roles it has pictures in, so a client asks for no other: `Item::art` (the roles its metadata layers name, set when it is

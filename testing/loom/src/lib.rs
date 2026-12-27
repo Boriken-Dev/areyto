@@ -435,6 +435,9 @@ fn measured(draft: &Draft) -> Map {
     measures.set(facet::ENDS, i64::from(count(draft.threading.len())));
     measures.set(facet::PICKS, i64::from(count(draft.treadling.len())));
     measures.set(facet::SHAFTS, i64::from(draft.shafts()));
+    if let Some(sett) = draft.sett {
+        measures.set(facet::SETT, sett);
+    }
     measures
 }
 
@@ -450,10 +453,12 @@ impl Output for Cloth {
             title: "Weaving cloth".to_string(),
             takes: vec![FORMAT.to_string()],
             gives: vec![CHART.to_string(), ROW.to_string()],
+            pieces: true,
             measures: vec![
                 measure(facet::ENDS, "Ends"),
                 measure(facet::PICKS, "Picks"),
                 measure(facet::SHAFTS, "Shafts"),
+                measure(facet::SETT, "Sett"),
             ],
             limits: vec!["max_ends".to_string()],
             options: Some(ChartOptions::described()?),

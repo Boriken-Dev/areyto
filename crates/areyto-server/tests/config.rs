@@ -459,7 +459,7 @@ fn a_sign_in_lasts_the_seconds_given_and_never_none() {
 }
 
 #[test]
-fn old_conversion_settings_are_accepted_and_ignored() {
+fn the_legacy_device_is_retained_and_sizes_are_ignored() {
     let text = r#"
 [convert]
 at_once = 3
@@ -472,5 +472,6 @@ rate_kbps = 3000
     let config =
         config::parse(Path::new("areyto.cfg"), text).expect("the old settings are accepted");
     assert_eq!(config.convert.at_once, Some(3));
+    assert_eq!(config.convert.device.as_deref(), Some("software"));
     assert!(config.convert.enabled);
 }

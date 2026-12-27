@@ -28,7 +28,7 @@ use crate::signins::{Clock, system_clock};
 use crate::error::ApiError;
 
 /// The most bytes of one piece, or of a rendition's start.
-const MAX_BYTES: usize = 32 * 1024 * 1024;
+pub(super) const MAX_BYTES: usize = 256 * 1024 * 1024;
 /// The most pieces made past the furthest asked for, whatever their lengths say.
 const AHEAD_PIECES: usize = 256;
 /// How far ahead of the last piece asked for a making runs, in milliseconds of the item.
@@ -46,6 +46,9 @@ const WAIT: Duration = Duration::from_secs(60);
 const IDLE: Duration = Duration::from_secs(IDLE_S);
 const ROOM: Duration = Duration::from_secs(ROOM_S);
 
+pub(crate) type Loan = Arc<dyn Fn() -> Object<dyn Lent> + Send + Sync>;
+
+#[derive(Clone)]
 pub(crate) struct Job {
     /// What the rendition's pieces are kept under.
     pub(crate) cache_key: String,
@@ -58,7 +61,7 @@ pub(crate) struct Job {
     pub(crate) item: OutputItem,
     pub(crate) key: String,
     pub(crate) rendition: String,
-    pub(crate) lent: Object<dyn Lent>,
+    pub(crate) lent: Loan,
     pub(crate) pieces: Vec<Piece>,
     pub(crate) varies: bool,
 }
@@ -151,6 +154,8 @@ enum End {
     Failed(String),
     /// The node ended it: nobody wanted it, or its place was wanted.
     Dropped,
+    /// The request's entire wait elapsed without the provider answering.
+    TimedOut,
 }
 
 struct Progress {
@@ -281,95 +286,112 @@ impl Makings {
         job: Job,
         request: PieceRequest,
         viewer: &Viewer,
+        started: Instant,
     ) -> Result<Vec<u8>, ApiError> {
         let wanted = request.first();
         let slot = request.slot();
         let first_key = cache_key(&job.cache_key, wanted, job.varies);
         // A rendition's start is asked beside its pieces: it moves nobody.
         let moves = matches!(request, PieceRequest::Piece(_));
-        let deadline = Instant::now() + self.timeout;
-        let (shared, key, first) = loop {
-            let mut running = lock(&self.running);
-            running.reap();
-            if let Some(at) = running.reaching(&self.cache, &job, request, viewer) {
-                // Only a making that runs draws its viewer from others: what is merely kept moves nobody.
-                if moves && lock(&running.live[at].shared.state).end.is_none() {
-                    running.relocate(viewer, &job, Some(at));
-                }
-                let live = &mut running.live[at];
-                live.watch(viewer);
-                let key = cache_key(&live.key, live.first, job.varies);
-                let mut state = lock(&live.shared.state);
-                state.waiters += 1;
-                if moves && state.end.is_none() {
-                    state.wanted = state.wanted.max(wanted);
-                }
-                // A failure is told for a while and then tried again, however often it is asked.
-                if matches!(state.end, None | Some(End::Done)) {
-                    state.asked = live.shared.now();
-                }
-                live.shared.changed.notify_all();
-                live.shared.poke();
-                break (Arc::clone(&live.shared), key, live.first);
-            } else if let Some(bytes) = self.cache.get(&first_key, slot) {
-                return Ok(bytes);
-            } else {
-                if moves {
-                    running.relocate(viewer, &job, None);
-                }
-                if running.active() >= self.limit {
-                    running.release(viewer);
-                }
-                if running.active() >= self.limit {
-                    running.reclaim();
-                }
-                if running.active() >= self.limit
-                    && let Some(owing) = running.owing(viewer)
-                {
+        let deadline = started + self.timeout;
+        loop {
+            let (shared, key, first) = {
+                let mut running = lock(&self.running);
+                running.reap();
+                if let Some(at) = running.reaching(&self.cache, &job, request, viewer) {
+                    // Only a making that runs draws its viewer from others: what is merely kept moves nobody.
+                    if moves && lock(&running.live[at].shared.state).end.is_none() {
+                        running.relocate(viewer, &job, Some(at));
+                    }
+                    let live = &mut running.live[at];
+                    live.watch(viewer);
+                    let key = cache_key(&live.key, live.first, job.varies);
+                    let mut state = lock(&live.shared.state);
+                    state.waiters += 1;
+                    if moves && state.end.is_none() {
+                        state.wanted = state.wanted.max(wanted);
+                    }
+                    // A failure is told for a while and then tried again, however often it is asked.
+                    if matches!(state.end, None | Some(End::Done)) {
+                        state.asked = live.shared.now();
+                    }
+                    live.shared.changed.notify_all();
+                    live.shared.poke();
+                    (Arc::clone(&live.shared), key, live.first)
+                } else if self.cache.has(&first_key, slot) {
                     drop(running);
-                    let left = deadline.saturating_duration_since(Instant::now());
-                    let (_progress, timed) = owing
-                        .changed
-                        .wait_timeout_while(lock(&owing.state), left, |state| {
-                            state.end.is_none() && state.waiters > 0
-                        })
-                        .unwrap_or_else(PoisonError::into_inner);
-                    if timed.timed_out() {
-                        return Err(ApiError::Busy(1));
+                    if let Some(bytes) = self.cache.get(&first_key, slot) {
+                        return Ok(bytes);
                     }
                     continue;
+                } else {
+                    if Instant::now() >= deadline {
+                        return Err(ApiError::Busy(1));
+                    }
+                    if moves {
+                        running.relocate(viewer, &job, None);
+                    }
+                    if running.active() >= self.limit {
+                        running.release(viewer);
+                    }
+                    if running.active() >= self.limit {
+                        running.reclaim();
+                    }
+                    if running.active() >= self.limit
+                        && let Some(owing) = running.owing(viewer)
+                    {
+                        drop(running);
+                        let left = deadline.saturating_duration_since(Instant::now());
+                        let (_progress, timed) = owing
+                            .changed
+                            .wait_timeout_while(lock(&owing.state), left, |state| {
+                                state.end.is_none() && state.waiters > 0
+                            })
+                            .unwrap_or_else(PoisonError::into_inner);
+                        if timed.timed_out() {
+                            return Err(ApiError::Busy(1));
+                        }
+                        continue;
+                    }
+                    if running.active() >= self.limit || running.blocked(&job.provider, self.limit)
+                    {
+                        return Err(ApiError::Busy(running.retry_after()));
+                    }
+                    let shared = Arc::new(Shared::new(wanted, Arc::clone(&self.clock)));
+                    lock(&shared.state).waiters = 1;
+                    let mut live = Live {
+                        item: viewer.item.clone(),
+                        key: job.cache_key.clone(),
+                        group: job.group.clone(),
+                        rendition: job.rendition.clone(),
+                        provider: job.provider.clone(),
+                        first: wanted,
+                        viewers: HashMap::new(),
+                        shared: Arc::clone(&shared),
+                    };
+                    live.watch(viewer);
+                    let told = Arc::clone(&shared);
+                    let cache = Arc::clone(&self.cache);
+                    let key = first_key.clone();
+                    let started = job.clone();
+                    let thread = std::thread::Builder::new()
+                        .name("areyto-making".to_string())
+                        .spawn(move || work(started, wanted, &told, &cache, &key))
+                        .map_err(|why| {
+                            ApiError::Provider(format!("could not start the making: {why}"))
+                        })?;
+                    running.workers.push((Arc::clone(&shared), thread));
+                    running.live.push(live);
+                    (shared, first_key.clone(), wanted)
                 }
-                if running.active() >= self.limit || running.blocked(&job.provider, self.limit) {
-                    return Err(ApiError::Busy(running.retry_after()));
-                }
-                let shared = Arc::new(Shared::new(wanted, Arc::clone(&self.clock)));
-                lock(&shared.state).waiters = 1;
-                let mut live = Live {
-                    item: viewer.item.clone(),
-                    key: job.cache_key.clone(),
-                    group: job.group.clone(),
-                    rendition: job.rendition.clone(),
-                    provider: job.provider.clone(),
-                    first: wanted,
-                    viewers: HashMap::new(),
-                    shared: Arc::clone(&shared),
-                };
-                live.watch(viewer);
-                let told = Arc::clone(&shared);
-                let cache = Arc::clone(&self.cache);
-                let key = first_key.clone();
-                let thread = std::thread::Builder::new()
-                    .name("areyto-making".to_string())
-                    .spawn(move || work(job, wanted, &told, &cache, &key))
-                    .map_err(|why| {
-                        ApiError::Provider(format!("could not start the making: {why}"))
-                    })?;
-                running.workers.push((Arc::clone(&shared), thread));
-                running.live.push(live);
-                break (shared, first_key, wanted);
+            };
+            if let Some(bytes) = self.wait(&shared, &key, request, first, deadline)? {
+                return Ok(bytes);
             }
-        };
-        self.wait(&shared, &key, request, first)
+            if Instant::now() >= deadline {
+                return Err(ApiError::Busy(1));
+            }
+        }
     }
 
     fn wait(
@@ -378,17 +400,24 @@ impl Makings {
         key: &str,
         request: PieceRequest,
         first: usize,
-    ) -> Result<Vec<u8>, ApiError> {
-        let deadline = Instant::now() + self.timeout;
+        deadline: Instant,
+    ) -> Result<Option<Vec<u8>>, ApiError> {
         let mut state = lock(&shared.state);
         let had = (state.next, state.start);
         let answer = loop {
-            if let Some(bytes) = self.cache.get(key, request.slot()) {
-                break Ok(bytes);
+            if self.cache.has(key, request.slot()) {
+                drop(state);
+                let bytes = self.cache.get(key, request.slot());
+                state = lock(&shared.state);
+                if let Some(bytes) = bytes {
+                    break Ok(Some(bytes));
+                }
+                continue;
             }
             match request {
                 // Made, and gone from the cache since: asked again, it is made again.
-                PieceRequest::Piece(at) if state.next > at => break Err(ApiError::Busy(1)),
+                PieceRequest::Piece(at) if state.next > at => break Ok(None),
+                PieceRequest::Start if state.start => break Ok(None),
                 PieceRequest::Start if !state.start && state.next > first => {
                     break Err(ApiError::NotFound(
                         "a start of this rendition, which has none".to_string(),
@@ -403,18 +432,17 @@ impl Makings {
                         "the making ended without those bytes".to_string(),
                     ));
                 }
-                Some(End::Dropped) => break Err(ApiError::Busy(1)),
+                Some(End::Dropped | End::TimedOut) => break Err(ApiError::Busy(1)),
                 None => {}
             }
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
-                // One that made something meanwhile is slow; one that made nothing does not answer.
+                // Retire a silent making so another request can retry.
                 if (state.next, state.start) != had {
                     break Err(ApiError::Busy(5));
                 }
-                let why = "the provider did not answer in time".to_string();
-                state.end = Some(End::Failed(why.clone()));
-                break Err(ApiError::Provider(why));
+                state.end = Some(End::TimedOut);
+                break Err(ApiError::Busy(1));
             }
             (state, _) = shared
                 .changed
@@ -648,31 +676,57 @@ fn work(job: Job, first: usize, shared: &Arc<Shared>, cache: &Cache, key: &str) 
         }
         let signal = Wake(Arc::clone(shared)).into_object();
         let opened = job.output.make(
-            job.item,
-            job.key,
-            job.rendition,
+            job.item.clone(),
+            job.key.clone(),
+            job.rendition.clone(),
             job.pieces[first].number,
-            job.lent,
+            (job.lent)(),
             signal,
         );
         lock(&shared.state).calling = false;
         let mut making = opened.map_err(|why| provider_failure("starting the making", &why))?;
         let result = drive(&mut *making, &job.pieces, shared, cache, key);
-        shared.finish(match &result {
-            Ok(End::Done) => End::Done,
-            Ok(_) => End::Dropped,
-            Err(why) => End::Failed(why.clone()),
-        });
+        if let Err(why) = &result {
+            failed(&job, shared, why.clone());
+        } else {
+            shared.finish(if matches!(result, Ok(End::Done)) {
+                End::Done
+            } else {
+                End::Dropped
+            });
+        }
         lock(&shared.state).calling = true;
         let _ = making.cancel();
         result
     }));
     lock(&shared.state).calling = false;
-    shared.finish(match result {
+    let end = match result {
         Ok(Ok(end)) => end,
         Ok(Err(why)) => End::Failed(why),
         Err(_) => End::Failed("the making panicked".to_string()),
-    });
+    };
+    match end {
+        End::Failed(why) => failed(&job, shared, why),
+        end => shared.finish(end),
+    }
+}
+
+fn failed(job: &Job, shared: &Shared, why: String) {
+    let mut state = lock(&shared.state);
+    if state.end.is_some() {
+        return;
+    }
+    let number = job
+        .pieces
+        .get(state.next)
+        .map_or_else(|| "end".to_string(), |piece| piece.number.to_string());
+    state.end = Some(End::Failed(why.clone()));
+    shared.changed.notify_all();
+    drop(state);
+    eprintln!(
+        "areyto: item {:?}, way {:?}/{:?}/{:?}, piece {number}: {:?}",
+        job.item.id, job.provider, job.key, job.rendition, why
+    );
 }
 
 fn drive(
@@ -740,7 +794,9 @@ fn drive(
             Next::Ended if state.next == pieces.len() => return Ok(End::Done),
             Next::Ended => return Err("the making ended before its listed pieces".to_string()),
             Next::Start { bytes } if !state.start && state.next == first => {
+                drop(state);
                 keep(cache, key, 0, bytes.as_ref())?;
+                state = lock(&shared.state);
                 state.start = true;
             }
             Next::Start { .. } => {
@@ -753,7 +809,10 @@ fn drive(
                 {
                     return Err(format!("the making gave piece {number} out of order"));
                 }
-                keep(cache, key, state.next + 1, bytes.as_ref())?;
+                let slot = state.next + 1;
+                drop(state);
+                keep(cache, key, slot, bytes.as_ref())?;
+                state = lock(&shared.state);
                 state.next += 1;
             }
         }
@@ -771,7 +830,10 @@ fn provider_failure(operation: &str, why: &ProviderError) -> String {
 
 fn keep(cache: &Cache, key: &str, slot: usize, bytes: &[u8]) -> Result<(), String> {
     if bytes.len() > MAX_BYTES {
-        return Err("a piece exceeds the 32 MiB bound".to_string());
+        return Err(format!(
+            "a piece exceeds the {} MiB bound",
+            MAX_BYTES / (1024 * 1024)
+        ));
     }
     cache
         .put(key, slot, bytes)

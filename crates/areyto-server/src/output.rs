@@ -72,10 +72,17 @@ impl Engines {
             let known = Arc::new(OnceLock::new());
             self.0.push((engine.clone(), Arc::clone(&known)));
             let engine = engine.clone();
-            let _ = std::thread::Builder::new()
+            let id = engine.id.clone();
+            let answer = Arc::clone(&known);
+            let started = std::thread::Builder::new()
                 .name("areyto-output-edges".to_string())
                 .spawn(move || match engine.step.edges() {
                     Ok(edges) => {
+                        if edges.edges.is_empty()
+                            && let Some(why) = &edges.why
+                        {
+                            eprintln!("areyto: {} converts nothing: {why}", engine.id);
+                        }
                         let _ = known.set(edges);
                     }
                     Err(why) => {
@@ -83,6 +90,10 @@ impl Engines {
                         let _ = known.set(Edges::default());
                     }
                 });
+            if let Err(why) = started {
+                eprintln!("areyto: {id} could not be asked what it converts: {why}");
+                let _ = answer.set(Edges::default());
+            }
         }
     }
 }
@@ -95,23 +106,25 @@ pub(crate) struct State {
     memo: Arc<Cache>,
     pub(crate) makings: making::Makings,
     pub(crate) enabled: bool,
+    pub(crate) device: Option<String>,
 }
 
 impl State {
     pub(crate) fn new(path: &Path, settings: &Convert) -> std::io::Result<Self> {
-        let memo = Cache::with_extension(&path.join("output-data"), MEMO_BYTES, "data")?;
-        let pieces = Cache::with_extension(
+        let memo = Cache::open(&path.join("output-data"), MEMO_BYTES, "data")?;
+        let pieces = Cache::open(
             &path.join("output-pieces"),
             settings
                 .cache_mb
                 .saturating_mul(1024 * 1024)
-                .max(crate::convert::cache::LEAST),
+                .max(making::MAX_BYTES as u64),
             "piece",
         )?;
         Ok(Self {
             memo: Arc::new(memo),
             makings: making::Makings::new(Arc::new(pieces), settings.at_once),
             enabled: settings.enabled,
+            device: settings.device.clone(),
         })
     }
 }
@@ -204,6 +217,20 @@ impl Input {
         state: Option<&State>,
         provider: &str,
     ) -> Object<dyn Lent> {
+        self.lending(built, state, provider).into_object()
+    }
+
+    pub(crate) fn lender(
+        &self,
+        built: &Arc<Built>,
+        state: Option<&State>,
+        provider: &str,
+    ) -> making::Loan {
+        let lending = self.lending(built, state, provider);
+        Arc::new(move || lending.clone().into_object())
+    }
+
+    fn lending(&self, built: &Arc<Built>, state: Option<&State>, provider: &str) -> Lending {
         Lending {
             built: Arc::clone(built),
             memo: state.map(|state| Arc::clone(&state.memo)),
@@ -214,7 +241,6 @@ impl Input {
             beside: self.item.beside.clone(),
             enabled: state.is_none_or(|state| state.enabled),
         }
-        .into_object()
     }
 }
 
@@ -237,6 +263,7 @@ pub(crate) fn seek_or_skip(source: &mut dyn ByteStream, offset: u64) -> Result<(
 
 type OpenBytes = dyn Fn(u64) -> Result<Object<dyn ByteStream>, ProviderError> + Send + Sync;
 
+#[derive(Clone)]
 struct Lending {
     built: Arc<Built>,
     memo: Option<Arc<Cache>>,
@@ -373,7 +400,7 @@ mod tests {
     fn remembered_data_uses_the_provider_stamp_and_opaque_name_and_evicts_the_oldest() {
         let folder =
             std::env::temp_dir().join(format!("areyto-output-memory-{}", std::process::id()));
-        let cache = Cache::with_extension(&folder, 8192, "data").expect("a bounded cache");
+        let cache = Cache::open(&folder, 8192, "data").expect("a bounded cache");
         let mut lent = Lending {
             built: Arc::new(Built::default()),
             memo: Some(Arc::new(cache)),

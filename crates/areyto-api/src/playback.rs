@@ -7,7 +7,7 @@
 //! one of them, so a person can ask for it as it is whatever the client said. Nothing here names a content type, a
 //! container or a program: a node's converters (`areyto_converter`) are one more source of choices.
 
-use guatiao::{FromValue, Schema, ToValue};
+use guatiao::{FromValue, Map, Schema, ToValue};
 
 use crate::shape::Track;
 
@@ -162,9 +162,9 @@ pub struct PlaybackItem {
 pub struct Size {
     /// What the node's settings call it; none for the item's own size.
     pub name: Option<String>,
-    /// What it will be.
+    /// What it will be, by measure name.
     #[map(default)]
-    pub limits: Limits,
+    pub limits: Map,
 }
 
 /// One way the node can give the item.
@@ -179,9 +179,9 @@ pub struct Choice {
     /// What differs from the original, in words; empty for the original.
     #[map(default)]
     pub changes: Vec<String>,
-    /// What it will be: its size, rate and channels, as far as they are known.
+    /// What it will be, by measure name. Outputs may supply measures specific to their medium.
     #[map(default)]
-    pub limits: Limits,
+    pub limits: Map,
     /// The sizes it holds, which a player moves between by itself as its link allows, the smallest first; empty for
     /// a choice of one size. Its `limits` are the largest's.
     #[map(default)]

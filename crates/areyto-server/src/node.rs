@@ -246,8 +246,10 @@ pub struct Kept {
     pub session: Object<dyn PlaySession>,
 }
 
-/// The provider and source settings records the providers were built from.
-type Settings = (Vec<(String, Value)>, Vec<(String, Value)>);
+type Records = Vec<(String, Value)>;
+
+/// The provider, source and library settings last read from the catalog.
+type Settings = (Records, Records, Records);
 
 /// The finished tasks a node remembers, beside those running.
 pub const TASKS_KEPT: usize = 256;
@@ -335,6 +337,7 @@ pub struct Node {
     gate: RwLock<Arc<Gate>>,
     artwork: OnceLock<PathBuf>,
     pub(crate) outputs: OnceLock<crate::output::State>,
+    pub(crate) named_outputs: Mutex<crate::api::outputs::NamedCache>,
     drawing: Drawing,
 }
 
@@ -384,6 +387,7 @@ impl Node {
             gate: RwLock::new(Arc::new(Gate::default())),
             artwork: OnceLock::new(),
             outputs: OnceLock::new(),
+            named_outputs: Mutex::default(),
         };
         // A catalog whose records cannot be read builds nothing; every route then says why.
         let _ = node.rebuild();
@@ -414,7 +418,10 @@ impl Node {
         if self.outputs.get().is_none() {
             let output = crate::output::State::new(state, settings)?;
             output.makings.set_clock(self.sign_ins.clock());
-            let _ = self.outputs.set(output);
+            if self.outputs.set(output).is_ok() {
+                self.build(false, false)
+                    .map_err(|why| std::io::Error::other(why.to_string()))?;
+            }
         }
         Ok(())
     }
@@ -453,7 +460,7 @@ impl Node {
     ///
     /// When the records cannot be read; the providers last built stay.
     pub fn rebuild(&self) -> Result<(), ApiError> {
-        self.build(false).map(drop)
+        self.build(false, true).map(drop)
     }
 
     /// Builds the providers again when the settings records differ from those they were last built from: another
@@ -463,16 +470,17 @@ impl Node {
     ///
     /// When the records cannot be read; the providers last built stay.
     pub fn refresh(&self) -> Result<bool, ApiError> {
-        self.build(true)
+        self.build(true, true)
     }
 
-    fn build(&self, only_when_changed: bool) -> Result<bool, ApiError> {
+    fn build(&self, only_when_changed: bool, log_notice: bool) -> Result<bool, ApiError> {
         let _one = unpoisoned(self.rebuilding.lock());
         let read = {
             let store = self.store();
             (
                 store.settings(family::PROVIDER)?,
                 store.settings(family::SOURCE)?,
+                store.settings(family::LIBRARY)?,
             )
         };
         let mut from = unpoisoned(self.built_from.lock());
@@ -481,8 +489,9 @@ impl Node {
         }
         *from = Some(read.clone());
         drop(from);
-        let (provider_settings, sources) = read;
-        let settings: BTreeMap<String, Value> = provider_settings.into_iter().collect();
+        let (provider_settings, sources, _) = read;
+        let mut settings: BTreeMap<String, Value> = provider_settings.into_iter().collect();
+        self.output_defaults(&mut settings);
         let mut built = Built {
             assembled: self.host.assemble(&settings),
             notices: Vec::new(),
@@ -514,11 +523,47 @@ impl Node {
             areyto_core::records::register(&mut *self.store(), &built.assembled.providers)?;
         built.notices.extend(declared.into_iter().map(|n| n.text));
         let before = self.built();
-        built
-            .output_engines
-            .ask(&built.assembled.engines, &before.output_engines);
+        if self.outputs.get().is_some_and(|state| state.enabled)
+            && crate::roles::has(&self.roles(), crate::roles::WEB)
+        {
+            built
+                .output_engines
+                .ask(&built.assembled.engines, &before.output_engines);
+        }
+        if built.assembled.outlets.is_empty() {
+            for (info, _) in &built.assembled.outputs {
+                if info.pieces {
+                    let notice = format!(
+                        "no outlet loaded: {} ({}) cannot be played in pieces",
+                        info.title, info.id
+                    );
+                    if log_notice {
+                        eprintln!("areyto: {notice}");
+                    }
+                    built.notices.push(notice);
+                }
+            }
+        }
         *unpoisoned(self.built.write()) = Arc::new(built);
+        unpoisoned(self.named_outputs.lock()).invalidate(None);
         Ok(true)
+    }
+
+    fn output_defaults(&self, settings: &mut BTreeMap<String, Value>) {
+        let Some(device) = self.outputs.get().and_then(|state| state.device.as_deref()) else {
+            return;
+        };
+        for id in ["areyto_output_video", "areyto_output_audio"] {
+            let entry = settings
+                .entry(id.to_string())
+                .or_insert_with(|| Value::from(Map::new()));
+            if let Ok(mut fields) = Map::try_from(entry.clone())
+                && fields.get("device").is_none()
+            {
+                fields.set("device", device);
+                *entry = Value::from(fields);
+            }
+        }
     }
 
     /// Refuses `settings` for provider `id` when a key is one its schema does not name.
@@ -555,6 +600,7 @@ impl Node {
             .into_iter()
             .collect();
         all.insert(id.to_string(), settings.clone());
+        self.output_defaults(&mut all);
         let prefix = format!("{id}: ");
         match self
             .host
@@ -660,6 +706,11 @@ impl Node {
     /// delivered here, numbered from 1.
     pub fn send(&self, audience: Audience, event: &Happening) {
         if let Some(feed) = self.feed.get() {
+            if let Happening::ItemAdded { item } | Happening::ItemChanged { item } = event
+                && let Ok(id) = crate::api::item_id(item)
+            {
+                unpoisoned(self.named_outputs.lock()).invalidate(Some(&id));
+            }
             if let Err(why) = feed.publish(&audience, event) {
                 eprintln!("areyto: an event was not kept: {why}");
             }
@@ -691,6 +742,9 @@ impl Node {
         let item = item_ref
             .as_deref()
             .and_then(|r| crate::api::item_id(r).ok());
+        if let Some(item) = item.as_deref() {
+            unpoisoned(self.named_outputs.lock()).invalidate(Some(item));
+        }
         let Some(text) = json(seq, &event) else {
             return;
         };

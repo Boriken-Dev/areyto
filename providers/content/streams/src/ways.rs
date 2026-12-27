@@ -166,6 +166,8 @@ pub(crate) struct Made {
     pub segments: Vec<(u64, u64)>,
     /// Whether pictures are handed on, and segments begin where the file has a place to begin at.
     pub handed_on: bool,
+    /// Every listed picture piece begins at a point that can be decoded by itself.
+    pub whole_start: bool,
 }
 
 fn number(track: &Track, key: &str) -> Option<f64> {
@@ -456,6 +458,7 @@ pub(crate) fn make(
             false => on_the_grid(duration_ms),
         },
         handed_on,
+        whole_start: !handed_on || facts.places.begins_ms.first() == Some(&0),
     })
 }
 
@@ -770,7 +773,7 @@ pub(crate) fn offered(
                     .iter()
                     .map(|size| playback::Size {
                         name: size.name.clone(),
-                        limits: size.made.way.limits.clone(),
+                        limits: crate::measures(&size.made.way.limits),
                     })
                     .collect(),
                 last,

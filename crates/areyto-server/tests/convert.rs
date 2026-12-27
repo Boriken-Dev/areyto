@@ -21,6 +21,7 @@ use areyto_api::{ByteStream, Source};
 use areyto_content_streams::testing::{Film, Films, begun};
 use areyto_server::config::Convert;
 use areyto_server::plugins::PluginHost;
+use cibucan::{Edges, Open, Run, Signal, Step};
 use serde_json::{Value as Json, json};
 use support::{Answer, Lab};
 
@@ -170,6 +171,102 @@ areyto_api::guatiao::local_providers!(
 fn link(host: &mut PluginHost) {
     host.register_local("convert-tests", library)
         .expect("linked");
+}
+
+static PROBES: AtomicU64 = AtomicU64::new(0);
+static STARTS: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Default, Provider)]
+#[provider(Step, crate = ::areyto_api::guatiao, id = "counted_films", name = "Counted films")]
+struct CountedFilms;
+
+impl Step for CountedFilms {
+    fn edges(&self) -> Result<Edges, ProviderError> {
+        PROBES.fetch_add(1, Ordering::Relaxed);
+        Films.edges()
+    }
+
+    fn open(&self, open: Open, wake: Object<dyn Signal>) -> Result<Object<dyn Run>, ProviderError> {
+        STARTS.fetch_add(1, Ordering::Relaxed);
+        Films.open(open, wake)
+    }
+}
+
+mod counted {
+    use super::CountedFilms;
+
+    areyto_api::guatiao::local_providers!(
+        id = "areyto-counted-convert-tests",
+        version = "0.0.0",
+        providers = [CountedFilms]
+    );
+}
+
+fn link_counted(host: &mut PluginHost) {
+    host.register_local("counted-convert-tests", counted::library)
+        .expect("linked");
+}
+
+#[test]
+fn piece_outputs_with_no_outlet_are_named_and_report_their_settings() {
+    let lab = Lab::linking("convert-outlet-notice", link);
+    let assert_notice = || {
+        let plugins = lab.get("/api/v1/providers").json();
+        for id in ["areyto_output_video", "areyto_output_audio"] {
+            let provider = plugins["providers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|provider| provider["id"] == id)
+                .expect("loaded output");
+            assert_eq!(provider["configured"], true, "{provider}");
+            assert!(
+                plugins["notices"].as_array().unwrap().iter().any(|notice| {
+                    notice
+                        .as_str()
+                        .is_some_and(|notice| notice.contains(id) && notice.contains("no outlet"))
+                }),
+                "{plugins}"
+            );
+        }
+    };
+    assert_notice();
+    lab.node.rebuild().expect("rebuilt");
+    assert_notice();
+}
+
+#[test]
+fn the_legacy_device_defaults_the_output_and_an_explicit_setting_wins() {
+    let lab = Lab::converting(
+        "convert-legacy-device",
+        Convert {
+            device: Some("software".to_string()),
+            ..Convert::default()
+        },
+        link,
+    );
+    lab.library(&[("film.mkv", &Film::common(12_000).matroska())]);
+    lab.scan();
+    let id = lab.ids("kind:video").remove(0);
+    let key = || {
+        path_of(&choice(&lab, &id))
+            .rsplit('/')
+            .nth(1)
+            .unwrap()
+            .to_string()
+    };
+    let legacy = key();
+    let set = |device| {
+        let answer = lab.put(
+            "/api/v1/providers/areyto_output_video/settings",
+            &json!({"device": device}),
+        );
+        assert_eq!(answer.status, 204, "{}", answer.text());
+    };
+    set("software");
+    assert_eq!(legacy, key());
+    set("other");
+    assert_ne!(legacy, key());
 }
 
 /// A clock the test moves.
@@ -543,7 +640,7 @@ fn one_conversion_serves_who_watches_near_and_a_seek_far_ahead_ends_it() {
     let bea = Watched::of(&lab, &choice(&lab, &id));
     ana.segment(0);
     bea.segment(1);
-    ana.segment(2);
+    let earlier = ana.segment(2);
     assert_eq!(running(&lab), 1, "both watch one conversion");
     // Ana goes far ahead: Bea's goes on.
     ana.segment(60);
@@ -552,9 +649,97 @@ fn one_conversion_serves_who_watches_near_and_a_seek_far_ahead_ends_it() {
     // Bea follows: nobody watches the first.
     bea.segment(61);
     come_to(&lab, 1);
-    // Back at the start, what was made is there still.
-    ana.segment(0);
+    // Back to a later piece of the first making, what was made is there still.
+    assert_eq!(ana.segment(2), earlier);
     assert_eq!(running(&lab), 1, "a kept segment begins nothing");
+}
+
+#[test]
+fn a_later_piece_is_kept_across_a_restart() {
+    let disabled = Lab::converting(
+        "convert-unprobed",
+        Convert {
+            enabled: false,
+            ..Convert::default()
+        },
+        link_counted,
+    );
+    assert_eq!(PROBES.load(Ordering::Relaxed), 0);
+    assert_eq!(
+        disabled.get("/api/v1/conversions").json(),
+        json!({"conversions": []})
+    );
+    drop(disabled);
+
+    let film = Film::common(20_000).matroska();
+    let lab = Lab::with_video_library("convert-before-restart", true, None, link_counted);
+    lab.library(&[("film.mkv", &film)]);
+    lab.scan();
+    let id = lab.ids("kind:video").remove(0);
+    let before = Watched::of(&lab, &choice(&lab, &id));
+    before.segment(0);
+    let kept = before.segment(2);
+    come_to(&lab, 0);
+    assert_eq!(STARTS.load(Ordering::Relaxed), 1);
+    let lab = Lab::with_video_library("convert-after-restart", true, Some(lab), link_counted);
+    let after = Watched::of(&lab, &choice(&lab, &id));
+    let count = std::fs::read_dir(lab.state.0.join("output-pieces"))
+        .unwrap()
+        .count();
+    assert_eq!(after.segment(2), kept);
+    assert_eq!(STARTS.load(Ordering::Relaxed), 1, "no new making");
+    assert_eq!(running(&lab), 0);
+    assert_eq!(
+        std::fs::read_dir(lab.state.0.join("output-pieces"))
+            .unwrap()
+            .count(),
+        count
+    );
+}
+
+#[test]
+fn reading_an_original_keeps_a_making_and_beginning_another_playlist_ends_it() {
+    let film = Film::common(300_000);
+    let lab = lab(
+        "convert-content-visit",
+        1,
+        &[("a.mkv", &film), ("b.mkv", &film)],
+    );
+    let ids = lab.ids("kind:video");
+    let first = Watched::of(&lab, &choice(&lab, &ids[0]));
+    first.segment(0);
+    let second_id = support::item_ref(&ids[1]);
+    let path = format!("/api/v1/items/{second_id}/content");
+    let read = lab.get_as(&path, Some(&lab.admin), &[("Range", "bytes=0-3")]);
+    assert_eq!(read.status, 206);
+    assert_eq!(running(&lab), 1, "reading an original leaves the making");
+    Watched::of(&lab, &choice(&lab, &ids[1])).lengths();
+    assert_eq!(
+        running(&lab),
+        0,
+        "beginning another playlist leaves the first"
+    );
+}
+
+#[test]
+fn independent_segments_are_advertised_when_the_first_picture_starts_whole() {
+    let whole = Film::common(20_000);
+    let mut partial = whole.clone();
+    partial.keys_ms.remove(0);
+    let lab = lab(
+        "convert-independent",
+        1,
+        &[("whole.mkv", &whole), ("partial.mkv", &partial)],
+    );
+    for id in lab.ids("kind:video") {
+        let path = path_of(&choice(&lab, &id));
+        let playlist = lab.get_as(&path, None, &[]);
+        assert_eq!(playlist.status, 200, "{}", playlist.text());
+        assert_eq!(
+            playlist.text().contains("#EXT-X-INDEPENDENT-SEGMENTS"),
+            id.contains("whole.mkv")
+        );
+    }
 }
 
 #[test]

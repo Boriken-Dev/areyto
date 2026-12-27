@@ -221,6 +221,8 @@ impl PluginHost {
             dyn PlayTarget,
             dyn Source,
             dyn Step,
+            dyn Output,
+            dyn Outlet,
             dyn Tiles,
             dyn Vocabulary
         )

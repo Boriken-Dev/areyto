@@ -1,4 +1,4 @@
-//! The segments made, kept in a folder of the node's and bounded in bytes: those unused longest go first.
+//! Bounded disk storage for pieces and provider data, with the oldest unused entries removed first.
 //!
 //! A segment is written beside its name and renamed when whole, so what is found is whole. Its name holds a digest of
 //! the item, its file's stamp and the way: a file that changed finds nothing of what was made of it before.
@@ -8,11 +8,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-/// The least the cache holds: less than this and a conversion's own segments go before they are read.
-pub const LEAST: u64 = 64 * 1024 * 1024;
-
-/// What a segment's name ends with, and one being written.
-const WHOLE: &str = "ts";
+/// What an unfinished cache write ends with.
 const PART: &str = "part";
 
 #[derive(Debug, Default)]
@@ -76,24 +72,12 @@ pub struct Cache {
     most: u64,
     extension: &'static str,
     index: Mutex<Index>,
+    /// Orders publication and removal of cache files. The index can still be read while the disk is busy.
+    publishing: Mutex<()>,
 }
 
 impl Cache {
-    /// The cache in `folder`, made with the first segment kept, holding `most` bytes (at least [`LEAST`]). What an earlier
-    /// process left whole is kept, its files used in the order they were written; what it left unfinished goes.
-    ///
-    /// # Errors
-    ///
-    /// When the folder is there and cannot be read.
-    pub fn open(folder: &Path, most: u64) -> io::Result<Cache> {
-        Self::with_extension(folder, most.max(LEAST), WHOLE)
-    }
-
-    pub(crate) fn with_extension(
-        folder: &Path,
-        most: u64,
-        extension: &'static str,
-    ) -> io::Result<Self> {
+    pub(crate) fn open(folder: &Path, most: u64, extension: &'static str) -> io::Result<Self> {
         let mut found = Vec::new();
         let there = match std::fs::read_dir(folder) {
             Err(why) if why.kind() == io::ErrorKind::NotFound => None,
@@ -109,11 +93,7 @@ impl Cache {
                 && let Ok(meta) = entry.metadata()
                 && let Ok(name) = entry.file_name().into_string()
             {
-                let size = if extension == WHOLE {
-                    meta.len()
-                } else {
-                    meta.len().max(4096)
-                };
+                let size = meta.len().max(4096);
                 found.push((meta.modified().ok(), name, size));
             }
         }
@@ -127,6 +107,7 @@ impl Cache {
             most,
             extension,
             index: Mutex::new(index),
+            publishing: Mutex::new(()),
         };
         cache.trim();
         Ok(cache)
@@ -150,26 +131,32 @@ impl Cache {
     /// Segment `number` of `key`, when it is kept.
     pub fn get(&self, key: &str, number: usize) -> Option<Vec<u8>> {
         let name = self.name(key, number);
-        {
+        let used = {
             let mut index = self.index();
             if !index.files.contains_key(&name) {
                 return None;
             }
             index.used(&name);
-        }
+            index.uses
+        };
         let path = self.folder.join(&name);
         match std::fs::read(&path) {
             Ok(bytes) => {
                 // What a later process finds, it takes the longest unused of by this.
-                if self.extension != WHOLE
-                    && let Ok(file) = std::fs::OpenOptions::new().write(true).open(&path)
-                {
+                if let Ok(file) = std::fs::OpenOptions::new().write(true).open(&path) {
                     let _ = file.set_modified(std::time::SystemTime::now());
                 }
                 Some(bytes)
             }
             Err(_) => {
-                self.index().forget(&name);
+                let mut index = self.index();
+                if index
+                    .files
+                    .get(&name)
+                    .is_some_and(|&(_, touched)| touched == used)
+                {
+                    index.forget(&name);
+                }
                 None
             }
         }
@@ -193,24 +180,85 @@ impl Cache {
             index.uses += 1;
             self.folder.join(format!("{name}.{}.{PART}", index.uses))
         };
-        let written = std::fs::create_dir_all(&self.folder)
-            .and_then(|()| std::fs::write(&part, bytes))
-            .and_then(|()| std::fs::rename(&part, self.folder.join(&name)));
+        let written =
+            std::fs::create_dir_all(&self.folder).and_then(|()| std::fs::write(&part, bytes));
+        let _publishing = self
+            .publishing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let written = written.and_then(|()| std::fs::rename(&part, self.folder.join(&name)));
         if let Err(why) = written {
             let _ = std::fs::remove_file(&part);
             return Err(why);
         }
-        let size = bytes.len() as u64;
-        // A small entry of the others still takes a block of the disk.
-        let size = if self.extension == WHOLE {
-            size
-        } else {
-            size.max(4096)
-        };
+        // A small entry still takes a block of the disk.
+        let size = (bytes.len() as u64).max(4096);
         self.index().add(name, size);
         self.trim();
         Ok(())
     }
+}
+
+/// Removes only files named by the old segment cache. Returns the entries left for the operator.
+///
+/// # Errors
+///
+/// When the old folder cannot be inspected or an empty folder cannot be removed.
+pub fn retire_segments(state: &Path) -> io::Result<Vec<std::ffi::OsString>> {
+    let folder = state.join("segments");
+    let meta = match std::fs::symlink_metadata(&folder) {
+        Ok(meta) => meta,
+        Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(why) => return Err(why),
+    };
+    if !meta.is_dir() {
+        return Ok(vec![folder.into_os_string()]);
+    }
+
+    let mut left = Vec::new();
+    for entry in std::fs::read_dir(&folder)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if entry.file_type()?.is_file() && name.to_str().is_some_and(old_segment_name) {
+            match std::fs::remove_file(entry.path()) {
+                Ok(()) => continue,
+                Err(why) if why.kind() == io::ErrorKind::NotFound => continue,
+                Err(_) => {}
+            }
+        }
+        left.push(name);
+    }
+    if left.is_empty() {
+        std::fs::remove_dir(folder)?;
+    }
+    left.sort_unstable();
+    Ok(left)
+}
+
+fn old_segment_name(name: &str) -> bool {
+    let decimal = |text: &str| {
+        text.parse::<u64>()
+            .is_ok_and(|number| number.to_string() == text)
+    };
+    let Some((key, rest)) = name.split_once('-') else {
+        return false;
+    };
+    if key.len() != 32
+        || !key
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return false;
+    }
+    let Some((number, suffix)) = rest.split_once('.') else {
+        return false;
+    };
+    decimal(number)
+        && (suffix == "ts"
+            || suffix
+                .strip_prefix("ts.")
+                .and_then(|part| part.strip_suffix(".part"))
+                .is_some_and(decimal))
 }
 
 #[cfg(test)]
@@ -245,20 +293,48 @@ mod tests {
     }
 
     #[test]
+    fn retiring_segments_removes_whole_and_partial_files_with_the_old_names() {
+        let folder = Folder::new("obsolete");
+        let segments = folder.0.join("segments");
+        std::fs::create_dir_all(&segments).expect("a folder");
+        let key = "0123456789abcdef0123456789abcdef";
+        let kept = ["notes.txt", "other.ts", "other.part"];
+        for file in kept
+            .into_iter()
+            .map(str::to_string)
+            .chain([format!("{key}-0.ts"), format!("{key}-1.ts.8.part")])
+        {
+            std::fs::write(segments.join(file), b"bytes").expect("written");
+        }
+        let directory = segments.join(format!("{key}-2.ts"));
+        std::fs::create_dir(&directory).expect("a directory whose name looks like a segment");
+        let left = retire_segments(&folder.0).expect("retired");
+        assert_eq!(left.len(), 4, "{left:?}");
+        assert!(directory.is_dir());
+        assert!(!segments.join(format!("{key}-0.ts")).exists());
+        assert!(!segments.join(format!("{key}-1.ts.8.part")).exists());
+        for file in kept {
+            std::fs::remove_file(segments.join(file)).expect("remove kept file");
+        }
+        std::fs::remove_dir(directory).expect("remove kept directory");
+        assert!(retire_segments(&folder.0).expect("retired").is_empty());
+        assert!(!segments.exists());
+    }
+
+    #[test]
     fn what_was_used_longest_ago_goes_first() {
         let folder = Folder::new("oldest");
-        let mut cache = Cache::open(&folder.0, 0).expect("a cache");
+        let cache = Cache::open(&folder.0, 8192, "piece").expect("a cache");
         assert!(
             !folder.0.exists(),
             "nothing is written before there is a segment"
         );
-        cache.most = 25;
         for n in 0..2 {
             cache.put("a", n, &[n as u8; 10]).expect("kept");
         }
         assert_eq!(cache.get("a", 0), Some(vec![0; 10]));
         cache.put("a", 2, &[2; 10]).expect("kept");
-        assert_eq!(folder.names(), ["a-0.ts", "a-2.ts"]);
+        assert_eq!(folder.names(), ["a-0.piece", "a-2.piece"]);
         assert_eq!(cache.get("a", 1), None);
         assert_eq!(cache.get("b", 0), None, "another way's");
         // Kept again, it counts once.
@@ -271,13 +347,13 @@ mod tests {
     fn what_a_process_left_is_kept_when_whole_and_goes_when_not() {
         let folder = Folder::new("left");
         std::fs::create_dir_all(&folder.0).expect("a folder");
-        std::fs::write(folder.0.join("a-0.ts"), b"whole").expect("written");
-        std::fs::write(folder.0.join("a-1.ts.7.part"), b"hal").expect("written");
-        let cache = Cache::open(&folder.0, 0).expect("a cache");
+        std::fs::write(folder.0.join("a-0.piece"), b"whole").expect("written");
+        std::fs::write(folder.0.join("a-1.piece.7.part"), b"hal").expect("written");
+        let cache = Cache::open(&folder.0, 4096, "piece").expect("a cache");
         assert_eq!(cache.get("a", 0).as_deref(), Some(b"whole".as_slice()));
-        assert_eq!(folder.names(), ["a-0.ts"]);
+        assert_eq!(folder.names(), ["a-0.piece"]);
         // A file somebody removed is not there, and is not counted.
-        std::fs::remove_file(folder.0.join("a-0.ts")).expect("removed");
+        std::fs::remove_file(folder.0.join("a-0.piece")).expect("removed");
         assert_eq!(cache.get("a", 0), None);
         assert_eq!(cache.index().bytes, 0);
     }

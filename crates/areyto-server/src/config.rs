@@ -68,6 +68,8 @@ pub struct Convert {
     pub at_once: Option<u32>,
     /// The most the segments made are kept in, in mebibytes, those unused longest going first. Default 2048.
     pub cache_mb: u64,
+    /// The legacy default device for outputs that choose one.
+    pub device: Option<String>,
 }
 
 impl Default for Convert {
@@ -76,6 +78,7 @@ impl Default for Convert {
             enabled: true,
             at_once: None,
             cache_mb: 2048,
+            device: None,
         }
     }
 }
@@ -568,15 +571,15 @@ pub fn parse(path: &Path, text: &str) -> Result<Config, ConfigError> {
                 "areyto: convert.sizes moved to the areyto_output_video provider's settings and is ignored here"
             );
         }
-        if convert.remove("device").is_some() {
-            eprintln!(
-                "areyto: convert.device moved to the areyto_output_video and areyto_output_audio providers' settings and is ignored here"
-            );
-        }
         value.set("convert", Value::from(convert));
     }
     let config = Config::from_value(&Value::from(value)).map_err(|e| at(e.to_string()))?;
     config.check().map_err(at)?;
+    if config.convert.device.is_some() {
+        eprintln!(
+            "areyto: convert.device moved to the device setting of both stream outputs and is used as their default"
+        );
+    }
     Ok(config)
 }
 

@@ -130,6 +130,10 @@ fn an_ask_offers_it_as_it_is_and_the_offer_is_served() {
     assert_eq!(original["how"], "original");
     assert_eq!(original["takes"], true);
     assert_eq!(follow(&lab, original).body, DRAFT);
+    assert_eq!(
+        choice(&asked, CHART).expect("a chart")["limits"],
+        json!({"ends": 8, "picks": 5, "shafts": 4, "sett": 24})
+    );
 }
 
 #[test]
@@ -361,6 +365,26 @@ fn head_and_conditional_reads_report_the_original_without_its_body() {
     let range = lab.get_as(&root, Some(&lab.admin), &[("Range", "bytes=0-3")]);
     assert_eq!(range.status, 206);
     assert_eq!(range.body, b"LOOM");
+    let matching = lab.get_as(
+        &root,
+        Some(&lab.admin),
+        &[("Range", "bytes=0-3"), ("If-Range", tag)],
+    );
+    assert_eq!(matching.status, 206);
+    assert_eq!(matching.body, b"LOOM");
+    for validator in [
+        "\"other\"",
+        &format!("W/{tag}"),
+        "Sun, 06 Nov 1994 08:49:37 GMT",
+    ] {
+        let whole = lab.get_as(
+            &root,
+            Some(&lab.admin),
+            &[("Range", "bytes=0-3"), ("If-Range", validator)],
+        );
+        assert_eq!(whole.status, 200, "{validator}");
+        assert_eq!(whole.body, DRAFT);
+    }
 }
 
 fn outlet_entry(lab: &Lab, key: &str) -> String {

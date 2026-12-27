@@ -280,7 +280,14 @@ fn a_limit_fits_a_picture_and_a_page_and_says_why_an_original_is_not_taken() {
     assert_eq!(first.choice.how, how::CONVERTED);
     assert_eq!(first.choice.format, "image/webp");
     assert!(first.choice.takes);
-    assert_eq!(first.choice.limits.max_edge, Some(800));
+    assert_eq!(
+        first
+            .choice
+            .limits
+            .get("max_edge")
+            .and_then(|value| u32::try_from(value).ok()),
+        Some(800)
+    );
     assert_eq!(first.choice.seek, seek::UNITS);
     assert_eq!(
         first.serve,

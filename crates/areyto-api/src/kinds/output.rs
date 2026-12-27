@@ -186,6 +186,9 @@ pub struct OutputInfo {
     pub takes: Vec<String>,
     /// The formats its offers are in; patterns allowed.
     pub gives: Vec<String>,
+    /// Whether this output offers pieces that need an outlet.
+    #[map(default)]
+    pub pieces: bool,
     /// The measures its offers are told by.
     #[map(default)]
     pub measures: Vec<Measure>,
@@ -334,7 +337,7 @@ pub struct Original {
 #[derive(Debug, Clone, Default, PartialEq, ToValue, FromValue, Schema)]
 pub struct Offer {
     /// The provider's own words for it: the same for the same item and ask, [a key](is_key), and all the node keeps
-    /// its pieces under besides the item's bytes. Whatever changes a byte of a piece is in it.
+    /// its pieces under besides the item's bytes. It distinguishes offers whose pieces cannot be substituted.
     pub key: String,
     /// The media type of what it gives; for units or pieces, of each.
     pub format: String,
@@ -363,7 +366,9 @@ pub struct Offer {
     pub through: Option<String>,
     /// For an offer that is not the item but a file that goes with it: that file's name.
     pub beside: Option<String>,
-    /// Whether a piece made again may differ, as one does whose bytes depend on where its making began.
+    /// For pieces, whether a piece or rendition start from one making may be unusable in place of the same
+    /// one from another making. With `false`, they are interchangeable across beginnings and viewers,
+    /// even when their bytes differ. For whole streams and units, whether repeated opens may give different bytes.
     #[map(default)]
     pub varies: bool,
 }

@@ -46,19 +46,6 @@ fn failed(why: &ProviderError) -> io::Error {
 }
 
 impl Reader {
-    /// The bytes `open` opens.
-    ///
-    /// # Errors
-    ///
-    /// When they cannot be opened, or their size is not known.
-    pub fn new(open: Opener) -> io::Result<Reader> {
-        let mut stream = open(0).map_err(|why| failed(&why))?;
-        let size = ByteStream::size(&mut *stream).map_err(|why| failed(&why))?;
-        let size = u64::try_from(size)
-            .map_err(|_| io::Error::other("its source does not say how large it is"))?;
-        Ok(Self::at(open, stream, size, 0))
-    }
-
     fn at(open: Opener, stream: Object<dyn ByteStream>, size: u64, offset: u64) -> Self {
         Reader {
             open,
@@ -69,11 +56,6 @@ impl Reader {
             held_at: 0,
             ahead: LEAST,
         }
-    }
-
-    /// How large the item is.
-    pub fn size(&self) -> u64 {
-        self.size
     }
 
     /// A stream that stands at [`Reader::at`], reading through what lies between when it is near.
@@ -210,6 +192,12 @@ mod tests {
 
     use super::*;
 
+    fn reader(open: Opener) -> Reader {
+        let mut stream = open(0).expect("opened");
+        let size = ByteStream::size(&mut *stream).expect("size");
+        Reader::at(open, stream, u64::try_from(size).expect("known size"), 0)
+    }
+
     /// Bytes counted from 0 that note each time they are opened; `seeks` when they can be sought, and an end before
     /// their size when `ends` says so.
     struct Counted {
@@ -256,7 +244,7 @@ mod tests {
             }
             .into_object())
         });
-        (Reader::new(open).expect("opened"), opened)
+        (reader(open), opened)
     }
 
     #[test]
@@ -326,7 +314,7 @@ mod tests {
             .into_object())
         });
         let mut all = Vec::new();
-        let mut reader = Reader::new(open).expect("opened");
+        let mut reader = reader(open);
         reader
             .read_to_end(&mut all)
             .expect("asked again, it reads on");

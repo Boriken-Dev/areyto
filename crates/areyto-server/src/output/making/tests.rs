@@ -20,8 +20,7 @@ impl Folder {
     }
 
     fn service(&self, limit: u32) -> Makings {
-        let cache =
-            Arc::new(Cache::with_extension(&self.0, 64 * 1024 * 1024, "piece").expect("cache"));
+        let cache = Arc::new(Cache::open(&self.0, 64 * 1024 * 1024, "piece").expect("cache"));
         let mut makings = Makings::new(cache, Some(limit));
         makings.timeout = Duration::from_secs(1);
         makings
@@ -76,6 +75,7 @@ enum Behavior {
     Blocked(Arc<Mutex<std::sync::mpsc::Receiver<()>>>),
     Backward,
     Forward,
+    Large,
     Oversized,
 }
 
@@ -109,7 +109,7 @@ impl Provider {
             item: OutputItem::default(),
             key: key.to_string(),
             rendition: rendition.to_string(),
-            lent: Empty.into_object(),
+            lent: Arc::new(|| Empty.into_object()),
             pieces: (0..30)
                 .map(|number| Piece {
                     number,
@@ -201,6 +201,11 @@ impl Making for TestMaking {
                 number: at + 1,
                 bytes: vec![0].into(),
             },
+            Behavior::Large if at == 0 => Next::Piece {
+                number: at,
+                bytes: vec![7; 33 * 1024 * 1024].into(),
+            },
+            Behavior::Large => Next::Ended,
             Behavior::Oversized => Next::Piece {
                 number: at,
                 bytes: vec![0; MAX_BYTES + 1].into(),
@@ -232,7 +237,7 @@ fn player(who: &str, owner: &str, item: &str) -> Viewer {
 }
 
 fn piece(makings: &Makings, job: Job, at: usize, viewer: &Viewer) -> Result<Vec<u8>, ApiError> {
-    makings.get(job, PieceRequest::Piece(at), viewer)
+    makings.get(job, PieceRequest::Piece(at), viewer, Instant::now())
 }
 
 fn running(makings: &Makings) -> usize {
@@ -247,7 +252,7 @@ fn default_capacity_allows_two_on_any_machine() {
     assert_eq!(capacity(Some(1), 12), 1);
     assert_eq!(capacity(None, 16), 4);
     let folder = Folder::new();
-    let cache = Arc::new(Cache::with_extension(&folder.0, 0, "piece").expect("cache"));
+    let cache = Arc::new(Cache::open(&folder.0, 0, "piece").expect("cache"));
     assert!(Makings::new(cache, None).limit >= 2);
 }
 
@@ -256,10 +261,9 @@ fn failure_is_bounded_and_another_making_can_answer() {
     for (behavior, reason) in [
         // A provider's panic stops at its own boundary and is told as a failure.
         (Behavior::Panic, "failed while making the next piece"),
-        (Behavior::Silent, "in time"),
         (Behavior::Backward, "piece 0 out of order"),
         (Behavior::Forward, "piece 2 out of order"),
-        (Behavior::Oversized, "bound"),
+        (Behavior::Oversized, "256 MiB bound"),
     ] {
         let folder = Folder::new();
         let makings = folder.service(1);
@@ -274,6 +278,41 @@ fn failure_is_bounded_and_another_making_can_answer() {
             [0]
         );
     }
+}
+
+#[test]
+fn a_piece_over_the_old_bound_is_handed_on() {
+    let folder = Folder::new();
+    let mut makings = folder.service(1);
+    makings.timeout = Duration::from_secs(30);
+    let provider = Provider::new(Behavior::Large);
+    let mut job = provider.job("large");
+    job.pieces.truncate(1);
+    let bytes = piece(&makings, job, 0, &viewer("one", "a")).expect("a large piece");
+    assert_eq!(bytes.len(), 33 * 1024 * 1024);
+    assert!(bytes.iter().all(|byte| *byte == 7));
+}
+
+#[test]
+fn a_piece_removed_after_indexing_is_made_again() {
+    let folder = Folder::new();
+    let makings = folder.service(1);
+    let provider = Provider::new(Behavior::Normal);
+    let who = viewer("one", "a");
+    assert_eq!(piece(&makings, provider.job("a"), 1, &who).unwrap(), [1]);
+    std::fs::remove_file(folder.0.join("a-one-2.piece")).expect("the indexed piece");
+    assert_eq!(piece(&makings, provider.job("a"), 1, &who).unwrap(), [1]);
+    assert_eq!(*lock(&provider.begins), [1, 1]);
+}
+
+#[test]
+fn a_silent_provider_times_out_with_a_retry() {
+    let folder = Folder::new();
+    let makings = folder.service(1);
+    let silent = Provider::new(Behavior::Silent);
+    let result = piece(&makings, silent.job("silent"), 0, &viewer("one", "a"));
+    assert_eq!(result, Err(ApiError::Busy(1)));
+    assert_eq!(running(&makings), 0);
 }
 
 #[test]
@@ -366,7 +405,7 @@ fn a_start_moves_nobody_and_a_rendition_without_one_says_so() {
     assert_eq!(piece(&makings, started.job("a"), 12, &who).unwrap(), [12]);
     assert_eq!(
         makings
-            .get(started.job("a"), PieceRequest::Start, &who)
+            .get(started.job("a"), PieceRequest::Start, &who, Instant::now())
             .unwrap(),
         b"s"
     );
@@ -377,7 +416,7 @@ fn a_start_moves_nobody_and_a_rendition_without_one_says_so() {
     let makings = folder.service(1);
     let without = Provider::new(Behavior::Normal);
     let none = makings
-        .get(without.job("b"), PieceRequest::Start, &who)
+        .get(without.job("b"), PieceRequest::Start, &who, Instant::now())
         .unwrap_err();
     assert_eq!(none.code(), "not_found", "{none}");
 }

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Stream outputs reuse interchangeable pieces across makings and restarts, honor the legacy device default, and
+  restore independent-segment signaling where the source or encoder supplies whole starts. The server gives requests
+  one making deadline, checks range validators, and preserves provider measures in playback answers.
+
 ### Added
 
 - The video and audio providers describe their items and supply HLS offers through the shared

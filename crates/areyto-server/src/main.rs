@@ -211,6 +211,13 @@ fn serve(loaded: &Loaded) -> Result<(), String> {
     } else {
         Some(hold_alone(&opener.catalog, &state)?)
     };
+    match areyto_server::convert::cache::retire_segments(&state) {
+        Ok(left) if !left.is_empty() => {
+            eprintln!("areyto: left entries in the old segments cache: {left:?}")
+        }
+        Err(why) => eprintln!("areyto: could not clear the old segments cache: {why}"),
+        Ok(_) => {}
+    }
     let identity = loaded.config.node.identity();
     let ttl = loaded.config.node.lease();
     store

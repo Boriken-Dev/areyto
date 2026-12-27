@@ -164,7 +164,7 @@ What concerns the node is in `areyto.cfg`:
 [convert]
 enabled = true          # false: nothing is converted
 at_once = 2             # conversions at once; default a quarter of the processors, at least 2
-cache_mb = 2048         # the most the segments made take on disk
+cache_mb = 2048         # disk cache in MiB, at least 256 to hold one maximum-size piece
 ```
 
 What concerns films and sound is in the settings of the outputs, set through the API with the right `manage`: `PUT
@@ -176,8 +176,10 @@ What concerns films and sound is in the settings of the outputs, set through the
            {"name": "480p", "height": 480, "rate_kbps": 1200}]}
 ```
 
-`device` is where pictures are encoded, and the engine's choice when absent. A `[[convert.sizes]]` table or a
-`convert.device` left in `areyto.cfg` is ignored, and the server says so as it starts.
+`device` is where pictures are encoded, and the engine chooses when it is absent. The old `[convert] device` supplies
+the default for both outputs, and either output's own `device` setting takes precedence. The server logs where the
+setting has moved. A `[[convert.sizes]]` table is ignored with a notice.
+Changing the video output settings restarts what viewers are watching when their players ask for playback again.
 
 With `sizes`, the one playlist of a film lists its own size and each of these smaller than it, and the player moves
 between them as its link allows. A size as tall as the film is offered when it takes at most three quarters of what the
@@ -194,9 +196,11 @@ says. So does a size whose sound is handed on as it is and takes more than that 
   them, and ends 30 seconds after the last segment was asked for.
 - When `at_once` conversions run, one that nobody asked for 10 seconds makes room; else the answer is 503 with
   `Retry-After`, and players ask again.
-- The segments are kept in `output-pieces` in the state directory, those unused longest going first. A file that changed
-  is converted anew. Each web process has its own conversions and its own cache: behind a balancer, send one viewer to
-  one process, or each of them converts.
+- The segments are kept in `output-pieces` in the state directory, those unused longest going first. The same numbered
+  piece of a film or song can be served from any making of the same offer, even when produced bytes differ.
+  A file that changed is converted anew. Each web process has its own conversions and its own cache. Behind a balancer,
+  send one viewer to one process, or each of them converts.
+- At startup the server clears its old cache files from `segments`, removes the folder if empty, and logs any entries left there.
 - The proxy must pass `/api/v1/items/…/content/…` like any other route. Its addresses hold a ticket, as a stream's do:
   keep them out of the logs you share.
 

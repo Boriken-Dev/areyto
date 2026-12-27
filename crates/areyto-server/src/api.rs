@@ -58,7 +58,7 @@ mod cookie;
 mod matches;
 mod media;
 mod nodes;
-mod outputs;
+pub(crate) mod outputs;
 mod page;
 mod parts;
 mod personal;
@@ -704,6 +704,7 @@ async fn put_library(
         } else {
             node.store().put_setting(family::LIBRARY, &id, &value)?;
         }
+        crate::output::lock(&node.named_outputs).invalidate(None);
         Ok(StatusCode::NO_CONTENT.into_response())
     })
     .await
@@ -723,6 +724,7 @@ async fn delete_library(
             node.store().remove_setting(family::LIBRARY, &id)?;
             Ok(())
         })?;
+        crate::output::lock(&node.named_outputs).invalidate(None);
         Ok(StatusCode::NO_CONTENT.into_response())
     })
     .await
@@ -1476,21 +1478,9 @@ fn stream_answer(
         let (sender, receiver) = tokio::sync::mpsc::channel::<Result<Vec<u8>, std::io::Error>>(4);
         tokio::task::spawn_blocking(move || {
             let failed = |e: String| std::io::Error::other(e);
-            if start > 0 && ByteStream::seek(&mut *source, start).is_err() {
-                // A stream that cannot seek is read up to the start.
-                let mut skip = start;
-                let mut buf = vec![0_u8; CHUNK];
-                while skip > 0 {
-                    let want = usize::try_from(skip).unwrap_or(CHUNK).min(CHUNK);
-                    match ByteStream::read(&mut *source, &mut buf[..want]) {
-                        Ok(n) if n > 0 => skip -= n.unsigned_abs(),
-                        Ok(_) => return,
-                        Err(e) => {
-                            let _ = sender.blocking_send(Err(failed(e.to_string())));
-                            return;
-                        }
-                    }
-                }
+            if let Err(why) = crate::output::seek_or_skip(&mut *source, start) {
+                let _ = sender.blocking_send(Err(failed(why.to_string())));
+                return;
             }
             let mut left = length;
             let mut buf = vec![0_u8; CHUNK];

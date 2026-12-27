@@ -484,7 +484,7 @@ fn made(
         "the pieces made are numbered as listed",
         || format!("{of}: listed {listed:?}, made {numbers:?}"),
     );
-    // From the middle: a making that begins elsewhere gives the same.
+    // From the middle: check the shared piece numbers and whether a rendition start is needed.
     if let Some(&middle) = listed.get(listed.len() / 2).filter(|m| **m != first) {
         let late = make(provider, probe, key, rendition, middle, &probe.lent);
         if let Some(late) = r.answer("make from a later piece", late) {
@@ -498,9 +498,8 @@ fn made(
                 || format!("{of}: from {middle}"),
             );
             r.check(
-                offer.varies
-                    || (late.start == whole.start && late.pieces.iter().eq(after.iter().copied())),
-                "a piece made from two beginnings is the same bytes",
+                offer.varies || late.start.is_some() == whole.start.is_some(),
+                "interchangeable makings agree on whether the rendition needs a start",
                 || format!("{of}: from {first} and from {middle}"),
             );
         }

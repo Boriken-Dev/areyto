@@ -96,6 +96,7 @@ pub fn describe(id: &str, title: &str, takes: &str) -> OutputInfo {
         title: title.to_string(),
         takes: vec![takes.to_string()],
         gives: vec![SEGMENT.to_string()],
+        pieces: true,
         measures: LIMITS
             .iter()
             .map(|(id, title, unit)| Measure {
@@ -223,14 +224,12 @@ fn offer(
             .into_iter()
             .map(|size| Variant {
                 name: size.name,
-                measures: measures(&size.limits),
+                measures: size.limits,
             })
             .collect(),
         seek: Some(seek::TIME.to_string()),
         given: given::PIECES.to_string(),
         through: Some(outlet.id.clone()),
-        // Encoded pictures and sound depend on where their engine run began.
-        varies: true,
         ..Offer::default()
     }
 }
@@ -431,7 +430,7 @@ fn resolve(
             .iter()
             .map(|size| areyto_api::playback::Size {
                 name: size.name.clone(),
-                limits: size.made.way.limits.clone(),
+                limits: measures(&size.made.way.limits),
             })
             .collect();
         sizes
@@ -477,6 +476,9 @@ impl Listing for Listed {
             let mut tracks = Vec::new();
             if stream.is_some_and(|stream| stream.picture_track.is_some()) {
                 let mut facts = Map::new();
+                if size.made.whole_start {
+                    facts.set(facts::WHOLE_START, true);
+                }
                 if let Some(w) = way.limits.max_width {
                     facts.set(facts::WIDTH, w);
                 }

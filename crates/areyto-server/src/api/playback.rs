@@ -85,7 +85,7 @@ async fn playback(
                 .choice;
             choice.takes = original.played;
             different_original = original.played && !original.differs.is_empty();
-            choice.limits = Limits::from_value(&Value::from(original.measures)).unwrap_or_default();
+            choice.limits = original.measures;
             if let Some(format) = original.format {
                 plan.item.format = Some(format.clone());
                 choice.format = format;

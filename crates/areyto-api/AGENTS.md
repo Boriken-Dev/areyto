@@ -280,7 +280,7 @@ pub trait Making: Send {        // object kind
 pub enum Next { Start { bytes: Bytes }, Piece { number: u64, bytes: Bytes }, Wait, Ended }    // tag "next"
 ```
 
-- `OutputInfo { id, title, takes: Vec<String> (item formats, patterns), gives: Vec<String>, measures: Vec<Measure {
+- `OutputInfo { id, title, takes: Vec<String> (item formats, patterns), gives: Vec<String>, pieces: bool (needs an outlet), measures: Vec<Measure {
   id, title, unit: Option<String> }>, limits: Vec<String>, tracks: Vec<String>, options: Option<Value> (a schema) }`.
 - `OutputItem { id, content_type, item_kind, format: Option<String>, shape: Shape, facets: Map, beside: Vec<String> }`.
 - `OutputAsk { takes: Vec<OutputTake { format, limits: Map }>, limits: Map, prefer: Option<String>
@@ -295,8 +295,8 @@ pub enum Next { Start { bytes: Bytes }, Piece { number: u64, bytes: Bytes }, Wai
   (given::{WHOLE, UNITS, PIECES}), units: Option<u64> (given by unit), through: Option<String> (the outlet's id, in
   pieces), beside: Option<String> (a file given beside the item, not the item), varies: bool }`.
 - A `key` is the same for the same item and ask, and satisfies `is_key` (1..=`KEY_LEN` of `[A-Za-z0-9._-]`, not
-  beginning with `.`). The node keeps pieces under the item's bytes and the key: whatever changes a byte of a piece is
-  in the key. `listing` and `make` take no options, so an offer in pieces that one changes has it in its key, from
+  beginning with `.`). The node keeps pieces under the item's bytes and the key. The key distinguishes offers whose pieces cannot stand in
+  for each other. `listing` and `make` take no options, so an offer in pieces that one changes has it in its key, from
   `ask.options`; `open` is handed them.
 - `open(Wanted { key, unit: Option<u64>, options })` gives a whole offer (no unit) or one unit of an offer given by
   unit; reading blocks until there are bytes, so a provider driving a run waits on its own signal.
@@ -305,7 +305,8 @@ pub enum Next { Start { bytes: Bytes }, Piece { number: u64, bytes: Bytes }, Wai
 - `make` gives the pieces of `rendition` from `first` on: it may begin earlier for itself and gives none before.
   `Start` comes at most once, before any piece, and only for a format that has one. A making that would wait for
   something answers `Wait` and calls `wake` when it has more; a run it opens is given a signal that does. A piece
-  made from two beginnings is the same bytes unless the offer `varies`.
+  and a rendition start can stand in for the corresponding piece or start from any other making of that offer
+  unless it `varies`. Interchangeable pieces can have different bytes.
 
 ## `areyto_geocoder` and `areyto_tiles` (`kinds::geocoder`, `kinds::tiles`)
 
@@ -439,8 +440,8 @@ How a client and a node agree on how an item is played, for every kind of item; 
   place among the item's tracks of that kind, from 0.
 - The node answers `Playback { item: PlaybackItem { format (with the chosen tracks' codecs), structure, tracks, units,
   duration_ms }, choices: Vec<Choice>, why: Option<String> }`. `Choice { how (how::{ORIGINAL, CONTAINER, CONVERTED}),
-  format, takes: bool, changes: Vec<String>, limits (what it will be), sizes: Vec<Size>, seek (seek::{RANGE, TIME,
-  UNITS}), url, path }`, best first. `Size { name: Option<String> (none: the item's own), limits }`: what a player moves
+  format, takes: bool, changes: Vec<String>, limits: Map (what it will be, by measure name), sizes: Vec<Size>, seek (seek::{RANGE, TIME,
+  UNITS}), url, path }`, best first. `Size { name: Option<String> (none: the item's own), limits: Map }`: what a player moves
   between by itself, the smallest first; empty for a choice of one. The original is always one of them. With `seek: units`, `path` names unit 0 (`/units/0`) and unit `n` is
   the same path with `/units/n`.
 - `Conversions { conversions: Vec<Conversion { from, to, limits, devices, node }> }`: what a node converts, from its

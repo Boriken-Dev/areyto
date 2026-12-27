@@ -1,7 +1,8 @@
 //! Playback choices for original bytes and a content type's units.
 
 use areyto_api::formats;
-use areyto_api::playback::{Choice, Limits, PlaybackAsk, PlaybackItem, how, prefer, seek};
+use areyto_api::guatiao::Map;
+use areyto_api::playback::{Choice, Limits, PlaybackAsk, PlaybackItem, how, limit, prefer, seek};
 use areyto_api::shape;
 
 use crate::{Error, Item, Result};
@@ -93,16 +94,17 @@ fn pictures(ask: &PlaybackAsk, page: bool, original_taken: bool) -> Option<Plann
             (how::CONVERTED, Serve::Units { edge, format })
         }
     };
+    let mut measures = Map::new();
+    if let Some(edge) = edge {
+        measures.set(limit::MAX_EDGE, edge);
+    }
     Some(Planned {
         choice: Choice {
             how: how.to_string(),
             format: format.to_string(),
             takes,
             changes,
-            limits: Limits {
-                max_edge: edge,
-                ..Limits::default()
-            },
+            limits: measures,
             seek: seek::UNITS.to_string(),
             ..Choice::default()
         },
@@ -143,7 +145,6 @@ pub fn plan(item: &Item, ask: &PlaybackAsk, unit_formats: &[String]) -> Result<P
             format: format.clone(),
             takes: original_taken,
             changes: Vec::new(),
-            limits: Limits::default(),
             seek: seek::RANGE.to_string(),
             ..Choice::default()
         },
@@ -196,7 +197,7 @@ pub fn plan(item: &Item, ask: &PlaybackAsk, unit_formats: &[String]) -> Result<P
     // Stable: among equals, the original, then units as they are, then converted, the cheapest first.
     choices.sort_by_key(|c| {
         let original = c.choice.how == how::ORIGINAL;
-        let unproven = size_asked && c.choice.limits.max_edge.is_none();
+        let unproven = size_asked && c.choice.limits.get(limit::MAX_EDGE).is_none();
         if prefers_original {
             (!original, !c.choice.takes, unproven)
         } else {

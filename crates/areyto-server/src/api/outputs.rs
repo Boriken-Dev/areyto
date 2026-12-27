@@ -1,8 +1,10 @@
 //! Negotiation for items given by output providers.
 
+use alloc::collections::VecDeque;
 use alloc::sync::Arc;
 use core::cmp::Reverse;
 use std::sync::Mutex;
+use std::time::Instant;
 
 extern crate alloc;
 
@@ -29,7 +31,7 @@ use super::{
 };
 use crate::negotiate::{answer, answer_with};
 use crate::node::{Built, Node};
-use crate::output::{Input, Job, PieceRequest, Viewer, digest};
+use crate::output::{Input, Job, PieceRequest, Viewer, digest, lock};
 use crate::tickets::Ticket;
 
 const RAW: &str = "application/octet-stream";
@@ -723,13 +725,12 @@ fn output_entry(
 }
 
 /// Whether a request for an item's bytes begins it: a look at its headers or a seek within it does not.
-fn begins(method: &Method, headers: &HeaderMap) -> bool {
-    *method != Method::HEAD
-        && headers.get(header::RANGE).is_none_or(|range| {
-            range
-                .to_str()
-                .is_ok_and(|range| range.starts_with("bytes=0-"))
-        })
+// A strong entity-tag is the validator this route supplies for range resumption (RFC 9110 §13.1.5).
+fn range_matches(headers: &HeaderMap, tag: Option<&str>) -> bool {
+    let mut validators = headers.get_all(header::IF_RANGE).iter();
+    validators.next().is_none_or(|validator| {
+        validators.next().is_none() && tag.is_some_and(|tag| validator.as_bytes() == tag.as_bytes())
+    })
 }
 
 /// Whether the item as it is beats whatever could be offered: nothing outranks the best liked of what is taken.
@@ -757,26 +758,20 @@ async fn content(
     let id = item_id(&id)?;
     let query = query(params.as_deref())?;
     let head = method == Method::HEAD;
-    let begins = begins(&method, &headers);
+    let mut headers = headers;
     let mut response = match blocking({
         let headers = headers.clone();
         move || {
-            let (person, sign_in, owner, inherited) = if let Some(token) = &query.ticket {
+            let (person, sign_in, inherited) = if let Some(token) = &query.ticket {
                 if !atom(token, 2048) {
                     return Err(ApiError::Unauthorized);
                 }
                 let granted = grant(&node, token, &id)?;
-                let owner = granted.session.clone().unwrap_or(granted.person.clone());
-                (granted.person.clone(), None, owner, Some(granted))
+                (granted.person.clone(), None, Some(granted))
             } else {
                 let person = super::person_of(&node, &asked?)?;
                 person.needs(rights::STREAM)?;
-                let owner = person
-                    .sign_in
-                    .as_ref()
-                    .and_then(|sign_in| sign_in.session.clone())
-                    .unwrap_or(person.who.person.clone());
-                (person.who.person, person.sign_in, owner, None)
+                (person.who.person, person.sign_in, None)
             };
             let item = known(&node, &id)?;
             let built = node.built();
@@ -839,9 +834,6 @@ async fn content(
                     chosen => chosen,
                 }
             };
-            if begins && let Some(state) = state {
-                state.makings.visit(&owner, &item.id);
-            }
             let (mut source, format, tag) = match chosen {
                 Chosen::Original => {
                     let tag = format!("\"{}\"", input.stamp);
@@ -911,6 +903,9 @@ async fn content(
             format,
             tag,
         } => {
+            if !range_matches(&headers, tag.as_deref()) {
+                headers.remove(header::RANGE);
+            }
             let mut response = stream_answer(source, size, Some(&format), &headers, head)?;
             if let Some(tag) = tag {
                 response
@@ -970,7 +965,7 @@ pub(super) fn playback_choices(
     ask: &OutputAsk,
     person: &Person,
 ) -> Result<PlaybackOutputs, ApiError> {
-    use areyto_api::playback::{Choice, Limits, Size};
+    use areyto_api::playback::{Choice, Size};
     if !built
         .assembled
         .outputs
@@ -985,7 +980,6 @@ pub(super) fn playback_choices(
         .offers
         .iter()
         .any(|offer| offer.offer.given == given::UNITS);
-    let limits = |measures: Map| Limits::from_value(&Value::from(measures)).unwrap_or_default();
     let base = node.public_base();
     let mut choices = Vec::new();
     let mut ticket = None;
@@ -1025,14 +1019,14 @@ pub(super) fn playback_choices(
             takes: offered.offer.played,
             changes: offered.offer.differs,
             seek: offered.offer.seek.unwrap_or_default(),
-            limits: limits(offered.offer.measures),
+            limits: offered.offer.measures,
             sizes: offered
                 .offer
                 .variants
                 .into_iter()
                 .map(|variant| Size {
                     name: variant.name,
-                    limits: limits(variant.measures),
+                    limits: variant.measures,
                 })
                 .collect(),
             url: format!("{base}{path}"),
@@ -1054,9 +1048,137 @@ pub(super) fn playback_choices(
     })
 }
 
+const NAMED_SECONDS: i64 = 5;
+const NAMED_ENTRIES: usize = 128;
+
+struct NamedInput {
+    built: Arc<Built>,
+    item: Item,
+    input: Input,
+    read_at: i64,
+}
+
+struct NamedListing {
+    input: Arc<NamedInput>,
+    provider: String,
+    key: String,
+    listing: RequestListing,
+}
+
+/// The recent inputs and resolved listings for ticketed piece requests. No access decisions are kept here.
+#[derive(Default)]
+pub(crate) struct NamedCache {
+    epoch: u64,
+    inputs: VecDeque<Arc<NamedInput>>,
+    listings: VecDeque<NamedListing>,
+}
+
+impl core::fmt::Debug for NamedCache {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("NamedCache")
+            .field("inputs", &self.inputs.len())
+            .field("listings", &self.listings.len())
+            .finish()
+    }
+}
+
+impl NamedCache {
+    pub(crate) fn invalidate(&mut self, item: Option<&str>) {
+        self.epoch = self.epoch.wrapping_add(1);
+        self.inputs
+            .retain(|kept| item.is_some_and(|id| kept.item.id != id));
+        self.listings
+            .retain(|kept| item.is_some_and(|id| kept.input.item.id != id));
+    }
+
+    fn expire(&mut self, now: i64) {
+        let fresh =
+            |input: &NamedInput| (0..NAMED_SECONDS).contains(&now.saturating_sub(input.read_at));
+        self.inputs.retain(|kept| fresh(kept));
+        self.listings.retain(|kept| fresh(&kept.input));
+    }
+}
+
+fn named_input(node: &Node, built: &Arc<Built>, item: &Item) -> Result<Arc<NamedInput>, ApiError> {
+    let read_at = node.now();
+    let epoch = {
+        let mut recent = lock(&node.named_outputs);
+        recent.expire(read_at);
+        if let Some(kept) = recent
+            .inputs
+            .iter()
+            .find(|kept| Arc::ptr_eq(built, &kept.built) && kept.item == *item)
+        {
+            return Ok(Arc::clone(kept));
+        }
+        if recent.inputs.iter().any(|kept| kept.item.id == item.id) {
+            recent.invalidate(Some(&item.id));
+        }
+        recent.epoch
+    };
+    let found = Arc::new(NamedInput {
+        built: Arc::clone(built),
+        item: item.clone(),
+        input: input(node, built, item)?,
+        read_at,
+    });
+    let mut recent = lock(&node.named_outputs);
+    if recent.epoch == epoch {
+        if let Some(kept) = recent
+            .inputs
+            .iter()
+            .find(|kept| Arc::ptr_eq(built, &kept.built) && kept.item == *item)
+        {
+            return Ok(Arc::clone(kept));
+        }
+        recent.inputs.push_back(Arc::clone(&found));
+        if recent.inputs.len() > NAMED_ENTRIES {
+            recent.inputs.pop_front();
+        }
+    }
+    Ok(found)
+}
+
+fn named_listing(
+    node: &Node,
+    input: &Arc<NamedInput>,
+    provider: &str,
+    key: &str,
+    output: &dyn areyto_api::kinds::output::Output,
+) -> Result<RequestListing, ApiError> {
+    {
+        let recent = lock(&node.named_outputs);
+        if let Some(kept) = recent.listings.iter().find(|kept| {
+            Arc::ptr_eq(input, &kept.input) && kept.provider == provider && kept.key == key
+        }) {
+            return Ok(kept.listing.clone());
+        }
+    }
+    let lent = input.input.lent(&input.built, node.outputs.get(), provider);
+    let listing = RequestListing(Arc::new(Mutex::new(
+        output
+            .listing(input.input.item.clone(), key.to_string(), lent)
+            .map_err(failed)?,
+    )));
+    let mut recent = lock(&node.named_outputs);
+    if recent.inputs.iter().any(|kept| Arc::ptr_eq(input, kept)) {
+        recent.listings.push_back(NamedListing {
+            input: Arc::clone(input),
+            provider: provider.to_string(),
+            key: key.to_string(),
+            listing: listing.clone(),
+        });
+        if recent.listings.len() > NAMED_ENTRIES {
+            recent.listings.pop_front();
+        }
+    }
+    Ok(listing)
+}
+
 type NamedPath = Result<Path<(String, String, String, String, String)>, PathRejection>;
 
 async fn named(State(node): State<Shared>, path: NamedPath, uri: Uri, method: Method) -> Answer {
+    let started = Instant::now();
     let Path((id, token, provider, key, _)) = path?;
     let raw = uri
         .path()
@@ -1118,17 +1240,10 @@ async fn named(State(node): State<Shared>, path: NamedPath, uri: Uri, method: Me
             .iter()
             .find(|(info, _)| info.id == outlet)
             .ok_or_else(|| ApiError::NotFound("outlet".to_string()))?;
-        let input = input(&node, &built, &item)?;
-        // The entry is where an item is begun.
-        if !head && raw == told.entry {
-            state.makings.visit(&viewer.owner, &viewer.item);
-        }
-        let lent = input.lent(&built, Some(state), &provider);
-        let mut listing = RequestListing(Arc::new(Mutex::new(
-            output
-                .listing(input.item.clone(), key.clone(), lent)
-                .map_err(failed)?,
-        )));
+        let held = named_input(&node, &built, &item)?;
+        let input = &held.input;
+        let begins = !head && raw == told.entry;
+        let mut listing = named_listing(&node, &held, &provider, &key, &**output)?;
         let answer = outlet
             .answer(
                 listing.clone().into_object(),
@@ -1140,7 +1255,12 @@ async fn named(State(node): State<Shared>, path: NamedPath, uri: Uri, method: Me
             )
             .map_err(failed)?;
         let mut response = match answer {
-            Named::Text { format, body, .. } => served(&format, body.into_bytes(), head)?,
+            Named::Text { format, body, .. } => {
+                if begins {
+                    state.makings.visit(&viewer.owner, &viewer.item);
+                }
+                served(&format, body.into_bytes(), head)?
+            }
             Named::Missing => return Err(ApiError::NotFound("outlet name".to_string())),
             answer => {
                 let (rendition, part, piece) = match answer {
@@ -1193,7 +1313,7 @@ async fn named(State(node): State<Shared>, path: NamedPath, uri: Uri, method: Me
                         .insert(header::CONTENT_TYPE, as_header(&described.format)?);
                     return Ok(response);
                 }
-                let lent = input.lent(&built, Some(state), &provider);
+                let lent = input.lender(&built, Some(state), &provider);
                 let bytes = state.makings.get(
                     Job {
                         cache_key: digest(&[&input.stamp, &provider, &key, &rendition]),
@@ -1201,7 +1321,7 @@ async fn named(State(node): State<Shared>, path: NamedPath, uri: Uri, method: Me
                         beside: described.beside,
                         provider,
                         output: Arc::clone(output),
-                        item: input.item,
+                        item: input.item.clone(),
                         key,
                         rendition,
                         lent,
@@ -1210,6 +1330,7 @@ async fn named(State(node): State<Shared>, path: NamedPath, uri: Uri, method: Me
                     },
                     request,
                     &viewer,
+                    started,
                 )?;
                 grant(&node, &ticket, &scoped)?;
                 served(&described.format, bytes, false)?
