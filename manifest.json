@@ -14,7 +14,7 @@
         "docs": 8,
         "elf executable": 120,
         "example": 2511,
-        "test": 5886,
+        "test": 5896,
         "unrecognised binary": 55,
         "zip": 2
       },
@@ -756,7 +756,7 @@
         "mode": "checkout",
         "package": "caney",
         "path": ".",
-        "ref": "cca7096d29833d3ddf42ab5d08584e7506d3fe87",
+        "ref": "85906c511934c6aad109bc62a0cfda352a16d222",
         "url": "https://github.com/Boriken-Dev/caney.git"
       },
       {
@@ -944,5 +944,5 @@
     "require": [],
     "systemPackages": []
   },
-  "sourceCommit": "f1b9619504cf24ab47d8ea44f88f80f8d0b08591"
+  "sourceCommit": "540f9b139bc2aec57851ed70f82c5544d5fc8020"
 }
