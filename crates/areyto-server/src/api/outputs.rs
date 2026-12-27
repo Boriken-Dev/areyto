@@ -1132,8 +1132,12 @@ fn named_input(node: &Node, built: &Arc<Built>, item: &Item) -> Result<Arc<Named
             return Ok(Arc::clone(kept));
         }
         recent.inputs.push_back(Arc::clone(&found));
-        if recent.inputs.len() > NAMED_ENTRIES {
-            recent.inputs.pop_front();
+        if recent.inputs.len() > NAMED_ENTRIES
+            && let Some(evicted) = recent.inputs.pop_front()
+        {
+            recent
+                .listings
+                .retain(|kept| !Arc::ptr_eq(&evicted, &kept.input));
         }
     }
     Ok(found)

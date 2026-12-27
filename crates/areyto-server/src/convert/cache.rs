@@ -117,7 +117,7 @@ impl Cache {
         self.index.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn name(&self, key: &str, number: usize) -> String {
+    fn name(&self, key: &str, number: u128) -> String {
         format!("{key}-{number}.{}", self.extension)
     }
 
@@ -129,7 +129,7 @@ impl Cache {
     }
 
     /// Segment `number` of `key`, when it is kept.
-    pub fn get(&self, key: &str, number: usize) -> Option<Vec<u8>> {
+    pub fn get(&self, key: &str, number: u128) -> Option<Vec<u8>> {
         let name = self.name(key, number);
         let used = {
             let mut index = self.index();
@@ -163,7 +163,7 @@ impl Cache {
     }
 
     /// Whether segment `number` of `key` is kept.
-    pub fn has(&self, key: &str, number: usize) -> bool {
+    pub fn has(&self, key: &str, number: u128) -> bool {
         self.index().files.contains_key(&self.name(key, number))
     }
 
@@ -172,7 +172,7 @@ impl Cache {
     /// # Errors
     ///
     /// When it cannot be written.
-    pub fn put(&self, key: &str, number: usize, bytes: &[u8]) -> io::Result<()> {
+    pub fn put(&self, key: &str, number: u128, bytes: &[u8]) -> io::Result<()> {
         let name = self.name(key, number);
         // Two conversions may make the same segment at a time: each writes its own.
         let part = {

@@ -306,6 +306,19 @@ fn a_piece_removed_after_indexing_is_made_again() {
 }
 
 #[test]
+fn a_moving_listing_reuses_a_piece_by_number_after_its_position_changes() {
+    let folder = Folder::new();
+    let makings = folder.service(1);
+    let provider = Provider::new(Behavior::Normal);
+    let who = viewer("one", "a");
+    assert_eq!(piece(&makings, provider.job("a"), 4, &who).unwrap(), [4]);
+    let mut moved = provider.job("a");
+    moved.pieces = moved.pieces.split_off(4);
+    assert_eq!(piece(&makings, moved, 0, &who).unwrap(), [4]);
+    assert_eq!(*lock(&provider.begins), [4]);
+}
+
+#[test]
 fn a_silent_provider_times_out_with_a_retry() {
     let folder = Folder::new();
     let makings = folder.service(1);

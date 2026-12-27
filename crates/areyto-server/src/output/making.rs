@@ -74,10 +74,10 @@ pub(crate) enum PieceRequest {
 }
 
 impl PieceRequest {
-    fn slot(self) -> usize {
+    fn slot(self, pieces: &[Piece]) -> u128 {
         match self {
             Self::Start => 0,
-            Self::Piece(at) => at + 1,
+            Self::Piece(at) => piece_slot(pieces[at].number),
         }
     }
 
@@ -87,6 +87,10 @@ impl PieceRequest {
             Self::Piece(at) => at,
         }
     }
+}
+
+fn piece_slot(number: u64) -> u128 {
+    u128::from(number) + 1
 }
 
 /// Somebody who asks for pieces.
@@ -133,6 +137,8 @@ struct Live {
     group: String,
     rendition: String,
     provider: String,
+    listed_from: u64,
+    listed_len: usize,
     first: usize,
     viewers: HashMap<String, Watch>,
     shared: Arc<Shared>,
@@ -228,7 +234,7 @@ impl Signal for Wake {
     }
 }
 
-fn cache_key(key: &str, first: usize, varies: bool) -> String {
+fn cache_key(key: &str, first: u64, varies: bool) -> String {
     if varies {
         digest(&[key, &first.to_string()])
     } else {
@@ -289,8 +295,8 @@ impl Makings {
         started: Instant,
     ) -> Result<Vec<u8>, ApiError> {
         let wanted = request.first();
-        let slot = request.slot();
-        let first_key = cache_key(&job.cache_key, wanted, job.varies);
+        let slot = request.slot(&job.pieces);
+        let first_key = cache_key(&job.cache_key, job.pieces[wanted].number, job.varies);
         // A rendition's start is asked beside its pieces: it moves nobody.
         let moves = matches!(request, PieceRequest::Piece(_));
         let deadline = started + self.timeout;
@@ -305,7 +311,7 @@ impl Makings {
                     }
                     let live = &mut running.live[at];
                     live.watch(viewer);
-                    let key = cache_key(&live.key, live.first, job.varies);
+                    let key = cache_key(&live.key, job.pieces[live.first].number, job.varies);
                     let mut state = lock(&live.shared.state);
                     state.waiters += 1;
                     if moves && state.end.is_none() {
@@ -322,6 +328,9 @@ impl Makings {
                     drop(running);
                     if let Some(bytes) = self.cache.get(&first_key, slot) {
                         return Ok(bytes);
+                    }
+                    if Instant::now() >= deadline {
+                        return Err(ApiError::Busy(1));
                     }
                     continue;
                 } else {
@@ -365,6 +374,8 @@ impl Makings {
                         group: job.group.clone(),
                         rendition: job.rendition.clone(),
                         provider: job.provider.clone(),
+                        listed_from: job.pieces[0].number,
+                        listed_len: job.pieces.len(),
                         first: wanted,
                         viewers: HashMap::new(),
                         shared: Arc::clone(&shared),
@@ -385,7 +396,7 @@ impl Makings {
                     (shared, first_key.clone(), wanted)
                 }
             };
-            if let Some(bytes) = self.wait(&shared, &key, request, first, deadline)? {
+            if let Some(bytes) = self.wait(&shared, &key, request, slot, first, deadline)? {
                 return Ok(bytes);
             }
             if Instant::now() >= deadline {
@@ -399,20 +410,23 @@ impl Makings {
         shared: &Shared,
         key: &str,
         request: PieceRequest,
+        slot: u128,
         first: usize,
         deadline: Instant,
     ) -> Result<Option<Vec<u8>>, ApiError> {
         let mut state = lock(&shared.state);
         let had = (state.next, state.start);
         let answer = loop {
-            if self.cache.has(key, request.slot()) {
+            if self.cache.has(key, slot) {
                 drop(state);
-                let bytes = self.cache.get(key, request.slot());
+                let bytes = self.cache.get(key, slot);
                 state = lock(&shared.state);
                 if let Some(bytes) = bytes {
                     break Ok(Some(bytes));
                 }
-                continue;
+                if self.cache.has(key, slot) && Instant::now() < deadline {
+                    continue;
+                }
             }
             match request {
                 // Made, and gone from the cache since: asked again, it is made again.
@@ -518,18 +532,31 @@ impl Running {
         request: PieceRequest,
         viewer: &Viewer,
     ) -> Option<usize> {
-        let slot = request.slot();
-        let first_key = cache_key(&job.cache_key, request.first(), job.varies);
+        let slot = request.slot(&job.pieces);
+        let first_key = cache_key(
+            &job.cache_key,
+            job.pieces[request.first()].number,
+            job.varies,
+        );
         let kept = cache.has(&first_key, slot);
         let found = |live: &Live| {
-            if live.key != job.cache_key {
+            if live.key != job.cache_key
+                || live.listed_from != job.pieces[0].number
+                || live.first >= job.pieces.len()
+                || request.first() >= live.listed_len
+            {
                 return false;
             }
             let state = lock(&live.shared.state);
             let failed =
                 matches!(state.end, Some(End::Failed(_))) && live.shared.since(state.asked) < ROOM;
             let running = state.end.is_none();
-            let has = || cache.has(&cache_key(&live.key, live.first, job.varies), slot);
+            let has = || {
+                cache.has(
+                    &cache_key(&live.key, job.pieces[live.first].number, job.varies),
+                    slot,
+                )
+            };
             match request {
                 PieceRequest::Start => {
                     let fresh = !state.start && state.next == live.first;
@@ -809,7 +836,7 @@ fn drive(
                 {
                     return Err(format!("the making gave piece {number} out of order"));
                 }
-                let slot = state.next + 1;
+                let slot = piece_slot(number);
                 drop(state);
                 keep(cache, key, slot, bytes.as_ref())?;
                 state = lock(&shared.state);
@@ -828,7 +855,7 @@ fn provider_failure(operation: &str, why: &ProviderError) -> String {
     }
 }
 
-fn keep(cache: &Cache, key: &str, slot: usize, bytes: &[u8]) -> Result<(), String> {
+fn keep(cache: &Cache, key: &str, slot: u128, bytes: &[u8]) -> Result<(), String> {
     if bytes.len() > MAX_BYTES {
         return Err(format!(
             "a piece exceeds the {} MiB bound",

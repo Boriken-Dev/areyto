@@ -93,7 +93,9 @@ pub trait Output: Send + Sync {
     }
 
     /// Makes the pieces of `rendition` from the one numbered `first` on. It may begin earlier for its own sake, and
-    /// gives none before `first`. `wake` is called when a making that answered [`Next::Wait`] has more.
+    /// gives none before `first`. If [`Offer::varies`] is false, the rendition start and each numbered piece
+    /// can be substituted across makings of the same offer even when their bytes differ.
+    /// `wake` is called when a making that answered [`Next::Wait`] has more.
     fn make(
         &self,
         item: OutputItem,

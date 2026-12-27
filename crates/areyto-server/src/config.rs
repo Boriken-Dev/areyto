@@ -58,6 +58,8 @@ pub struct Config {
     pub access: Access,
 }
 
+pub(crate) const DEVICE_OUTPUTS: [&str; 2] = ["areyto_output_video", "areyto_output_audio"];
+
 /// `[convert]`: bounds on what providers make on demand.
 #[derive(Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema)]
 #[map(crate = ::areyto_api::guatiao, deny_unknown_fields, default)]
@@ -576,8 +578,9 @@ pub fn parse(path: &Path, text: &str) -> Result<Config, ConfigError> {
     let config = Config::from_value(&Value::from(value)).map_err(|e| at(e.to_string()))?;
     config.check().map_err(at)?;
     if config.convert.device.is_some() {
+        let [first, second] = DEVICE_OUTPUTS;
         eprintln!(
-            "areyto: convert.device moved to the device setting of both stream outputs and is used as their default"
+            "areyto: convert.device moved to the device settings of {first} and {second}, and is used as their default"
         );
     }
     Ok(config)

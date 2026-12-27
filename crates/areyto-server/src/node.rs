@@ -553,7 +553,7 @@ impl Node {
         let Some(device) = self.outputs.get().and_then(|state| state.device.as_deref()) else {
             return;
         };
-        for id in ["areyto_output_video", "areyto_output_audio"] {
+        for id in crate::config::DEVICE_OUTPUTS {
             let entry = settings
                 .entry(id.to_string())
                 .or_insert_with(|| Value::from(Map::new()));
