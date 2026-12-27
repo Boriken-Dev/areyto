@@ -368,6 +368,9 @@ fn two_viewers_join_and_a_distant_jump_starts_at_the_requested_piece() {
     // The other still watches what the first left.
     assert_eq!(running(&makings), 2);
     assert_eq!(piece(&makings, provider.job("a"), 2, &two).unwrap(), [2]);
+    // A cached piece from the later making does not move the first one's target forward.
+    assert_eq!(piece(&makings, provider.job("a"), 12, &two).unwrap(), [12]);
+    assert_eq!(running(&makings), 1);
     assert_eq!(*lock(&provider.begins), [0, 12]);
 }
 
@@ -456,7 +459,7 @@ fn a_provider_blocked_inside_next_loses_its_place_at_the_deadline() {
     let other = piece(&makings, good.job("good"), 0, &viewer("two", "b"));
     // The test releases the native call even when one of its assertions is about to fail.
     let _ = release.send(());
-    assert_eq!(failed.unwrap_err().code(), "provider_failed");
+    assert_eq!(failed.unwrap_err(), ApiError::Busy(1));
     assert_eq!(other.unwrap(), [0]);
 }
 

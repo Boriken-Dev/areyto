@@ -566,7 +566,7 @@ impl Running {
                     at >= live.first
                         && ((running && at >= state.next && at - state.next <= REACH)
                             || (failed && state.next == at)
-                            || has())
+                            || ((job.varies || at < state.next) && has()))
                 }
             }
         };
