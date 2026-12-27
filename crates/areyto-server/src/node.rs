@@ -419,8 +419,9 @@ impl Node {
             let output = crate::output::State::new(state, settings)?;
             output.makings.set_clock(self.sign_ins.clock());
             if self.outputs.set(output).is_ok() {
-                self.build(false, false)
-                    .map_err(|why| std::io::Error::other(why.to_string()))?;
+                // Again, now that the outputs' defaults and the engines' answers have a use; records that cannot be
+                // read keep the providers last built, and every route says why.
+                let _ = self.build(false, false);
             }
         }
         Ok(())
