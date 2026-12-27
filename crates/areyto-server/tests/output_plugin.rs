@@ -38,6 +38,7 @@ impl Output for Ticks {
             title: "Stuffing in pieces".to_string(),
             takes: vec!["*".to_string()],
             gives: vec![PACKET.to_string()],
+            pieces: true,
             ..OutputInfo::default()
         })
     }

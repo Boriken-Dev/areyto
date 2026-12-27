@@ -193,6 +193,12 @@ fn answered(r: &mut Report, info: &OutputInfo, probe: &OutputProbe, offers: &Off
             "an offer given by unit, and no other, says how many",
             || format!("{key}: {:?}", offer.units),
         );
+        // A node with no outlet tells its operator which outputs cannot be played by this.
+        r.check(
+            offer.given != given::PIECES || info.pieces,
+            "an output that offers pieces says it does",
+            || key.clone(),
+        );
         let through = offer.through.as_deref();
         r.check(
             (offer.given == given::PIECES) == through.is_some(),

@@ -389,14 +389,17 @@ enum OutputFault {
     UndeclaredMeasure,
     OpensWithNothingLent,
     Misnumbered,
-    MadeByWhereItBegan,
+    StartByWhereItBegan,
+    PiecesUnsaid,
     DeafToCancel,
     PanicsWhenRefused,
 }
 
 impl Output for PlantedOutput {
     fn describe(&self) -> Result<OutputInfo, ProviderError> {
-        mocks::MockOutput.describe()
+        let mut info = mocks::MockOutput.describe()?;
+        info.pieces = self.0 != OutputFault::PiecesUnsaid;
+        Ok(info)
     }
 
     fn offers(
@@ -460,6 +463,7 @@ impl Output for PlantedOutput {
             inner,
             fault: self.0,
             first,
+            started: false,
         }
         .into_object())
     }
@@ -469,23 +473,23 @@ struct Twisted {
     inner: Object<dyn Making>,
     fault: OutputFault,
     first: u64,
+    started: bool,
 }
 
 impl Making for Twisted {
     fn next(&mut self) -> Result<Next, ProviderError> {
+        // A start that only a making begun part of the way through gives.
+        if self.fault == OutputFault::StartByWhereItBegan && self.first > 0 && !self.started {
+            self.started = true;
+            return Ok(Next::Start {
+                bytes: vec![0].into(),
+            });
+        }
         Ok(match self.inner.next()? {
             Next::Piece { number, bytes } if self.fault == OutputFault::Misnumbered => {
                 Next::Piece {
                     number: number + 1,
                     bytes,
-                }
-            }
-            Next::Piece { number, bytes } if self.fault == OutputFault::MadeByWhereItBegan => {
-                let mut bytes = bytes.as_ref().to_vec();
-                bytes.extend(self.first.to_le_bytes());
-                Next::Piece {
-                    number,
-                    bytes: bytes.into(),
                 }
             }
             next => next,
@@ -525,8 +529,12 @@ fn the_output_suite_catches_each_planted_fault() {
             "the pieces made are numbered as listed",
         ),
         (
-            OutputFault::MadeByWhereItBegan,
-            "a piece made from two beginnings is the same bytes",
+            OutputFault::StartByWhereItBegan,
+            "interchangeable makings agree on whether the rendition needs a start",
+        ),
+        (
+            OutputFault::PiecesUnsaid,
+            "an output that offers pieces says it does",
         ),
         (OutputFault::DeafToCancel, "a cancelled making has ended"),
         (

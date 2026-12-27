@@ -243,6 +243,7 @@ impl Output for MockOutput {
                 unit: None,
             }],
             limits: vec!["max_lines".to_string()],
+            pieces: true,
             ..OutputInfo::default()
         })
     }
