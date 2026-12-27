@@ -96,8 +96,9 @@ guatiao-intake = { git = "https://github.com/Boriken-Dev/guatiao", rev = "cf1b1c
 # Reads the LDAP accounts' settings type, at the Guatiao above.
 guatiao-builder = { git = "https://github.com/Boriken-Dev/guatiao", rev = "cf1b1c9d0fdae98c35702299f3cff150fe985478" }
 # The contract engines convert films and sound by, its planner, and what a host needs to serve them in segments; an
-# engine itself is a loaded plugin. This revision pins the Guatiao above. Of areyto-server alone.
-cibucan = { git = "https://github.com/Boriken-Dev/cibucan", rev = "98fb2e75b19165eb316ed2244145cb34736d01bf" }
+# engine itself is a loaded plugin. This revision pins the Guatiao above. areyto-api takes the core alone, for the
+# outlet, listing and run kinds its outputs speak; the rest is areyto-server's.
+cibucan ={ git = "https://github.com/Boriken-Dev/cibucan", rev = "98fb2e75b19165eb316ed2244145cb34736d01bf" }
 cibucan-media = { git = "https://github.com/Boriken-Dev/cibucan", rev = "98fb2e75b19165eb316ed2244145cb34736d01bf" }
 cibucan-kit = { git = "https://github.com/Boriken-Dev/cibucan", rev = "98fb2e75b19165eb316ed2244145cb34736d01bf" }
 # People and rights: keys, password, directory and certificate accounts, and ACLs. This revision pins the Guatiao above.

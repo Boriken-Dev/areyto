@@ -3,6 +3,9 @@
     {
       "name": "areyto_content_type",
       "floor_hash": 4142436114,
+      "generations": [
+        705183261
+      ],
       "object": false,
       "doc": "What an item is.",
       "slots": [
@@ -161,6 +164,23 @@
             "kind": "areyto_byte_stream"
           },
           "doc": "The bytes of the slice `selector` makes of an item of `item_kind`, in the item's format (the part's format is the\nwhole's), for a type that can\ncut its own format (a capture's frames that match a filter)."
+        },
+        {
+          "name": "page",
+          "required": false,
+          "fallible": true,
+          "since": 1,
+          "args": [
+            {
+              "name": "item",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "The details of an item's page, as badges and sections of titled lines. Unsupported when the type lays out\nnone: the node then shows the item kind's [`detail`](ItemKindInfo::detail) facets, with their units, as one\nsection. What the node knows of the item's file (its library, name, size and times) it says itself."
         }
       ]
     },
@@ -1320,6 +1340,516 @@
             "type": "list"
           },
           "doc": "`count` rows from `offset` (output `records`): packets, log lines, samples."
+        }
+      ]
+    },
+    {
+      "name": "areyto_output",
+      "floor_hash": 3320105455,
+      "object": false,
+      "doc": "What a library gives items in.",
+      "slots": [
+        {
+          "name": "describe",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "The formats it takes and gives, the measures, limits and tracks it knows, and its options' schema."
+        },
+        {
+          "name": "offers",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "item",
+              "type": "value",
+              "pass": "borrowed"
+            },
+            {
+              "name": "ask",
+              "type": "value",
+              "pass": "borrowed"
+            },
+            {
+              "name": "lent",
+              "type": "object",
+              "kind": "areyto_lent",
+              "pass": "taken"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Every way it can give `item` to who asks, best first. The item as it is is not among them: what the output\njudges of it is [`Offers::original`].\n\nAn item it can give in no way is answered with no offer, and why in [`Offers::why`]. Bad value, naming it, for\na track the item lacks or an option that is not one of its own."
+        },
+        {
+          "name": "open",
+          "required": false,
+          "fallible": true,
+          "args": [
+            {
+              "name": "item",
+              "type": "value",
+              "pass": "borrowed"
+            },
+            {
+              "name": "wanted",
+              "type": "value",
+              "pass": "borrowed"
+            },
+            {
+              "name": "lent",
+              "type": "object",
+              "kind": "areyto_lent",
+              "pass": "taken"
+            }
+          ],
+          "answer": {
+            "type": "object",
+            "kind": "areyto_byte_stream"
+          },
+          "doc": "The bytes of an offer that is given whole, or of one unit of an offer given by unit. Reading blocks until there\nare bytes.\n\nNot found for a key or a unit that is none of its own; unsupported for an offer given in pieces."
+        },
+        {
+          "name": "listing",
+          "required": false,
+          "fallible": true,
+          "args": [
+            {
+              "name": "item",
+              "type": "value",
+              "pass": "borrowed"
+            },
+            {
+              "name": "key",
+              "type": "value",
+              "pass": "borrowed"
+            },
+            {
+              "name": "lent",
+              "type": "object",
+              "kind": "areyto_lent",
+              "pass": "taken"
+            }
+          ],
+          "answer": {
+            "type": "object",
+            "kind": "cibucan_listing"
+          },
+          "doc": "The renditions and pieces of an offer given in pieces, as the outlet [`Offer::through`] reads them. Every\npiece of an item that is whole is listed, made or not. Neither this nor [`make`](Output::make) takes options:\nan offer in pieces that one changes has it in its key, from [`OutputAsk::options`]."
+        },
+        {
+          "name": "make",
+          "required": false,
+          "fallible": true,
+          "args": [
+            {
+              "name": "item",
+              "type": "value",
+              "pass": "borrowed"
+            },
+            {
+              "name": "key",
+              "type": "value",
+              "pass": "borrowed"
+            },
+            {
+              "name": "rendition",
+              "type": "value",
+              "pass": "borrowed"
+            },
+            {
+              "name": "first",
+              "type": "u64"
+            },
+            {
+              "name": "lent",
+              "type": "object",
+              "kind": "areyto_lent",
+              "pass": "taken"
+            },
+            {
+              "name": "wake",
+              "type": "object",
+              "kind": "cibucan_signal",
+              "pass": "taken"
+            }
+          ],
+          "answer": {
+            "type": "object",
+            "kind": "areyto_making"
+          },
+          "doc": "Makes the pieces of `rendition` from the one numbered `first` on. It may begin earlier for its own sake, and\ngives none before `first`. `wake` is called when a making that answered [`Next::Wait`] has more."
+        }
+      ]
+    },
+    {
+      "name": "areyto_lent",
+      "floor_hash": 647889474,
+      "object": true,
+      "doc": "What the node lends a provider for one call, or for as long as what that call answered is held.\n\nA slot the node will not serve answers `refused` or `unsupported`.",
+      "slots": [
+        {
+          "name": "open",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "offset",
+              "type": "u64"
+            }
+          ],
+          "answer": {
+            "type": "object",
+            "kind": "areyto_byte_stream"
+          },
+          "doc": "The item's bytes from `offset` on. The stream's [`size`](ByteStream::size) is the whole item's."
+        },
+        {
+          "name": "beside",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "name",
+              "type": "str"
+            }
+          ],
+          "answer": {
+            "type": "object",
+            "kind": "areyto_byte_stream"
+          },
+          "doc": "The bytes of a file that belongs to the item, by a name of [`OutputItem::beside`]. Not found for any other."
+        },
+        {
+          "name": "engines",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "The engines' steps the node has loaded, with what each can do. None when the node lends none."
+        },
+        {
+          "name": "run",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "engine",
+              "type": "str"
+            },
+            {
+              "name": "open",
+              "type": "value",
+              "pass": "borrowed"
+            },
+            {
+              "name": "wake",
+              "type": "object",
+              "kind": "cibucan_signal",
+              "pass": "taken"
+            }
+          ],
+          "answer": {
+            "type": "object",
+            "kind": "cibucan_run"
+          },
+          "doc": "A run of `open` by the step `engine` ([`Engine::id`]), which calls `wake` when it may move again."
+        },
+        {
+          "name": "outlets",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "The outlets the node can hand pieces out through."
+        },
+        {
+          "name": "recall",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "name",
+              "type": "str"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "What was [`remember`](Lent::remember)ed as `name` for these very bytes; `None` when nothing is."
+        },
+        {
+          "name": "remember",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "name",
+              "type": "str"
+            },
+            {
+              "name": "bytes",
+              "type": "bytes"
+            }
+          ],
+          "doc": "Keeps `bytes` as `name` until the item's bytes change, or sooner: the node may forget at any time."
+        }
+      ]
+    },
+    {
+      "name": "cibucan_signal",
+      "floor_hash": 285977336,
+      "object": true,
+      "doc": "What a run calls when it may move again. May be called from any thread, as often as it likes; never waits.",
+      "slots": [
+        {
+          "name": "wake",
+          "required": true,
+          "fallible": false,
+          "args": [],
+          "doc": "Something may have changed."
+        }
+      ]
+    },
+    {
+      "name": "cibucan_run",
+      "floor_hash": 2210935257,
+      "object": true,
+      "doc": "A run of a step: pulled for output and offered input, bounded by its reader.\n\nThe caller owns it and drives it from one thread at a time. Dropping it ends the run and gives back every unit\nit holds. A unit slot is the bytes of an array of [`RawUnit`](crate::unit::RawUnit)s, empty slots null: in\n`offer` the run takes units from the front, emptying each slot it takes; in `pull` it fills empty slots, and\nslots lent to it (flag [`LENT`](crate::unit::flags::LENT)). Every filled slot holds a unit whose owner gives it\nback once; that is what each side promises the other.\n\n**A lent slot** holds memory the caller wants written: a part for each part of the units the flow gives, each\nwith its room in `capacity` and, for rows, the bytes from one to the next in `stride`, as the caller chose them.\nA run whose unit fits so (as many parts, each within its room at that stride) may write it there, set each `len`,\nthe place and the flags, and clear `LENT`. Any other run, one that never writes into lent memory too, gives the\nlent unit back and puts its own in the slot: a caller tells by where the parts point, and is never stopped by it.\n\n**Hazard.** `offer` and `pull` are safe to call, yet the bytes they carry are followed as units: a caller that\nwrites bytes it did not get from [`Slots`](crate::unit::Slots) forges units, and the run then frees or reads\nwhat they point at. From Rust, drive a run through [`RunHandle`](crate::flow::RunHandle), which only ever passes\nslots of real units; call these slots yourself only with bytes of an array of\n[`RawUnit`](crate::unit::RawUnit)s whose filled slots you own. The slot is bytes because the plugin interface\ncarries no typed slice of records.",
+      "slots": [
+        {
+          "name": "poll",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "u32"
+          },
+          "doc": "What holds now: [`readiness`]. Never waits."
+        },
+        {
+          "name": "offer",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "input",
+              "type": "u32"
+            },
+            {
+              "name": "units",
+              "type": "bytes_mut"
+            }
+          ],
+          "answer": {
+            "type": "u64"
+          },
+          "doc": "Offers the units in `units` to input `input`: it takes them from the front, as many as it has room for, and\nanswers how many with [`moved`] bits."
+        },
+        {
+          "name": "pull",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "output",
+              "type": "u32"
+            },
+            {
+              "name": "units",
+              "type": "bytes_mut"
+            }
+          ],
+          "answer": {
+            "type": "u64"
+          },
+          "doc": "Fills `units` from output `output`, as many as it has, and answers how many with [`moved`] bits."
+        },
+        {
+          "name": "end",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "input",
+              "type": "u32"
+            }
+          ],
+          "doc": "No more input on `input`."
+        },
+        {
+          "name": "outputs",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "u32"
+          },
+          "doc": "How many outputs there are now; grows while it runs for an edge whose output repeats."
+        },
+        {
+          "name": "describe",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "output",
+              "type": "u32"
+            }
+          ],
+          "answer": {
+            "type": "map"
+          },
+          "doc": "Output `output`'s description now: given once when it opens, and again when it changes."
+        },
+        {
+          "name": "progress",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "How far it is."
+        },
+        {
+          "name": "cancel",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "doc": "Ends it now: what it holds is given back, nothing more moves."
+        },
+        {
+          "name": "described",
+          "required": false,
+          "fallible": true,
+          "args": [
+            {
+              "name": "input",
+              "type": "u32"
+            },
+            {
+              "name": "description",
+              "type": "map",
+              "pass": "borrowed"
+            }
+          ],
+          "doc": "Input `input`'s description is now `description`: it holds for every unit offered after this call and for\nnone offered before. Given when it changes, and before the first unit when the run was opened with less\nthan the flow turned out to say. A run that cannot go on with it answers unsupported, and its runner ends\nthe chain naming it, so a host can plan anew. The default answers unsupported."
+        },
+        {
+          "name": "hold",
+          "required": false,
+          "fallible": true,
+          "args": [
+            {
+              "name": "output",
+              "type": "u32"
+            },
+            {
+              "name": "limit",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "doc": "Holds output `output` to `limit` from now on, while it runs: only a property its edge's output\n[obeys](crate::model::Obeys::changes) as one that may change. Unsupported otherwise, which is the default;\nbad value for a limit it obeys and cannot hold."
+        },
+        {
+          "name": "ask",
+          "required": false,
+          "fallible": true,
+          "args": [
+            {
+              "name": "output",
+              "type": "u32"
+            },
+            {
+              "name": "name",
+              "type": "str"
+            },
+            {
+              "name": "value",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "doc": "A request about output `output`, by an open name its form's owner declares, with what it needs (null when\nnothing). Unsupported for a name it does not know, which is the default: a runner then hands a request that\ncame from a later step on to what feeds this one."
+        },
+        {
+          "name": "asking",
+          "required": false,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "What it asks of what feeds it, each given once: said by [`readiness::ASKS`] and [`moved::ASKS`], and by its\nsignal. Empty by default."
+        }
+      ]
+    },
+    {
+      "name": "cibucan_listing",
+      "floor_hash": 2561230587,
+      "object": true,
+      "doc": "An item as the host has it now, lent to an outlet for one answer.",
+      "slots": [
+        {
+          "name": "item",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "The item and its renditions."
+        },
+        {
+          "name": "pieces",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "rendition",
+              "type": "str"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "The pieces of `rendition`: every one of an item that is whole, made or not, and of a live one those the host\nstill has."
+        }
+      ]
+    },
+    {
+      "name": "areyto_making",
+      "floor_hash": 1791978589,
+      "object": true,
+      "doc": "The pieces of one rendition being made.",
+      "slots": [
+        {
+          "name": "next",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "The next thing made. It may take as long as making it does, and answers [`Next::Wait`] instead of waiting for\nsomething that calls the making's signal. An error ends the making."
+        },
+        {
+          "name": "cancel",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "doc": "Ends it now: every later [`next`](Making::next) answers [`Next::Ended`]."
         }
       ]
     }

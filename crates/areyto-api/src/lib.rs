@@ -4,6 +4,7 @@
 
 extern crate alloc;
 
+pub use cibucan;
 pub use guatiao;
 
 pub mod codecs;
@@ -29,6 +30,7 @@ pub use kinds::converter::Converter;
 pub use kinds::enricher::{EnrichInput, Enricher};
 pub use kinds::geocoder::Geocoder;
 pub use kinds::metadata::Metadata;
+pub use kinds::output::{Lent, Making, Output};
 pub use kinds::play_target::{PlayEvents, PlaySession, PlayTarget};
 pub use kinds::source::{ByteSink, ByteStream, Source, SourceAccess};
 pub use kinds::tiles::Tiles;
@@ -52,4 +54,7 @@ pub const KINDS: &[guatiao::library::kind::Describe] = &[
     <dyn EnrichInput as guatiao::library::Kind>::describe,
     <dyn PlaySession as guatiao::library::Kind>::describe,
     <dyn PlayEvents as guatiao::library::Kind>::describe,
+    <dyn Output as guatiao::library::Kind>::describe,
+    <dyn Lent as guatiao::library::Kind>::describe,
+    <dyn Making as guatiao::library::Kind>::describe,
 ];

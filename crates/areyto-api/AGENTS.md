@@ -6,13 +6,14 @@ documentation lives with the source at <https://github.com/Boriken-Dev/areyto>.
 
 | Flag | Adds | Default |
 | --- | --- | --- |
-| `testing` | `areyto_api::testing`: one contract suite per kind, a mock provider of every kind, a test HTTP server, `read_all` | off |
+| `testing` | `areyto_api::testing`: a contract suite and a mock for each kind a provider implements, what a node lends an output, a test HTTP server, `read_all` | off |
 
-MSRV: Rust 1.100. A default build depends on `guatiao` (feature `provider`) and nothing else.
+MSRV: Rust 1.100. A default build depends on `guatiao` (feature `provider`) and `cibucan` (the flow kinds an output
+speaks: its engines' steps and runs, its outlets and their listings) and nothing else.
 
-Imports: the root re-exports `guatiao` and every kind's trait (`ContentType`, `Metadata`, `Source`, `Vocabulary`,
-`Enricher`, `Converter`, `Geocoder`, `Tiles`, `PlayTarget`, and the object kinds `ByteStream`, `ByteSink`,
-`SourceAccess`, `EnrichInput`, `PlaySession`, `PlayEvents`) and `KINDS`. Public modules: `kinds` (one module per kind,
+Imports: the root re-exports `guatiao`, `cibucan` and every kind's trait (`ContentType`, `Metadata`, `Source`,
+`Vocabulary`, `Enricher`, `Converter`, `Output`, `Geocoder`, `Tiles`, `PlayTarget`, and the object kinds
+`ByteStream`, `ByteSink`, `SourceAccess`, `EnrichInput`, `PlaySession`, `PlayEvents`, `Lent`, `Making`) and `KINDS`. Public modules: `kinds` (one module per kind,
 with its models), `models`, `shape`, `facets`, `time`, `place`, `names`, `formats`, `needs`, `playback`, `error`,
 `testing`. A provider names Guatiao only through this crate: `crate = ::areyto_api::guatiao` in `#[provider(..)]`.
 
@@ -21,8 +22,8 @@ No `unsafe`: `#![forbid(unsafe_code)]`.
 ## How a kind behaves (`areyto_api::kinds`)
 
 - A provider kind is a `Send + Sync` trait of `&self` methods; an object kind (`ByteStream`, `ByteSink`,
-  `SourceAccess`, `EnrichInput`, `PlaySession`, `PlayEvents`) is `Send`, of `&mut self` methods, owned by whoever holds
-  it last. A Rust value becomes an object with `value.into_object()`, a method every object kind's trait has.
+  `SourceAccess`, `EnrichInput`, `PlaySession`, `PlayEvents`, `Lent`, `Making`) is `Send`, of `&mut self` methods,
+  owned by whoever holds it last. A Rust value becomes an object with `value.into_object()`, a method every object kind's trait has.
 - A method with no body is **required**; one with a body is **optional**, and its body is what runs when a provider
   leaves the slot out. Optional slots answer `error::unsupported(..)` unless their entry below says otherwise.
 - Calls are synchronous; the server makes them from blocking threads. Only `Enricher::enrich`, the reads of a stream
@@ -36,7 +37,7 @@ No `unsafe`: `#![forbid(unsafe_code)]`.
 pub const KINDS: &[guatiao::library::kind::Describe];
 ```
 
-The fifteen kinds, provider kinds first. `guatiao::library::kind::kind_document(KINDS)` writes the JSON description
+The eighteen kinds. `guatiao::library::kind::kind_document(KINDS)` writes the JSON description
 committed as `include/areyto_api.kinds.json` (in the package), from which Guatiao's generators write each kind for
 another language.
 
@@ -54,6 +55,7 @@ pub trait ContentType: Send + Sync {
     -> Result<Object<dyn ByteStream>, ProviderError>;                                     // optional
     fn unit(&self, item_kind: String, stream: &mut dyn ByteStream, ask: UnitAsk)
     -> Result<Unit, ProviderError>;                                                       // optional
+    fn page(&self, item: PageItem) -> Result<Page, ProviderError>;                        // optional, since 1
 }
 ```
 
@@ -99,6 +101,11 @@ pub trait ContentType: Send + Sync {
   a backslash or an empty step; `refused` for a script or an edge out of range; `unsupported` for a format whose
   units the type does not draw, saying which. Declare the formats it answers in `unit_formats`: a client is offered
   units only for those.
+- `page(PageItem { item: ItemRecord, own: Vec<OwnRows>, beside: Vec<String>, size: Option<u64> })` lays out an
+  item's details: `Page { badges: Vec<String>, sections: Vec<PageSection { title, lines: Vec<PageLine { label, text }>
+  }> }`. `own` are its rows of the type's tables, `beside` the names of the files that belong to it, `size` its file's
+  bytes. Unsupported (the default) leaves the node to show the item kind's `detail` facets, with their units, as one
+  section. The node says what it knows of the file (library, name, size, times) itself.
 - **Every slot a kind was born with is in its table's hash, defaulted ones too**: changing one refuses every extension
   built before it at load. A kind grows by a slot marked `#[guatiao(since = N)]` with a default body, after the last
   one; extensions built before it keep loading and `has_slot(<Trait>Slot::Name)` says they lack it. A model field is in
@@ -236,6 +243,69 @@ pub trait Converter: Send + Sync {
 Option<String>, cost: Cost { cpu: f32, ratio: f32 (default 1.0), latency_ms: u32 }, lossless, streaming, seek
 (names::seek, default none), removes: Vec<String>, compute, sends_content, options: Option<Value> (a schema) }`. `open`
 is a pull: reading the output pulls the input. An unknown edge is refused.
+
+## `areyto_output` (`kinds::output`): what an item is given in
+
+The provider knows the medium: what can be made of an item, whether who asks plays it and within their limits, what
+its pieces hold. The node knows who asks: rights and tickets, keeping pieces, counting and ending makings, and
+back-pressure, which is only that it stops calling `next`. A provider opens no file or socket and keeps nothing between
+calls: what it needs is lent (`Lent`).
+
+```rust
+pub trait Output: Send + Sync {
+    fn describe(&self) -> Result<OutputInfo, ProviderError>;                                  // required
+    fn offers(&self, item: OutputItem, ask: OutputAsk, lent: Object<dyn Lent>)
+    -> Result<Offers, ProviderError>;                                                         // required
+    fn open(&self, item: OutputItem, wanted: Wanted, lent: Object<dyn Lent>)
+    -> Result<Object<dyn ByteStream>, ProviderError>;                                         // optional
+    fn listing(&self, item: OutputItem, key: String, lent: Object<dyn Lent>)
+    -> Result<Object<dyn cibucan::Listing>, ProviderError>;                                   // optional
+    fn make(&self, item: OutputItem, key: String, rendition: String, first: u64, lent: Object<dyn Lent>,
+            wake: Object<dyn cibucan::Signal>) -> Result<Object<dyn Making>, ProviderError>;  // optional
+}
+pub trait Lent: Send {          // object kind; the node's. A slot it will not serve answers refused or unsupported
+    fn open(&mut self, offset: u64) -> Result<Object<dyn ByteStream>, ProviderError>;         // the item's bytes
+    fn beside(&mut self, name: &str) -> Result<Object<dyn ByteStream>, ProviderError>;        // a file that is its
+    fn engines(&mut self) -> Result<Vec<Engine>, ProviderError>;                              // Engine { id, edges }
+    fn run(&mut self, engine: &str, open: cibucan::Open, wake: Object<dyn cibucan::Signal>)
+    -> Result<Object<dyn cibucan::Run>, ProviderError>;
+    fn outlets(&mut self) -> Result<Vec<cibucan::outlet::OutletInfo>, ProviderError>;
+    fn recall(&mut self, name: &str) -> Result<Option<Bytes>, ProviderError>;                 // kept for these bytes
+    fn remember(&mut self, name: &str, bytes: &[u8]) -> Result<(), ProviderError>;            // may be forgotten
+}
+pub trait Making: Send {        // object kind
+    fn next(&mut self) -> Result<Next, ProviderError>;
+    fn cancel(&mut self) -> Result<(), ProviderError>;                                        // next is then Ended
+}
+pub enum Next { Start { bytes: Bytes }, Piece { number: u64, bytes: Bytes }, Wait, Ended }    // tag "next"
+```
+
+- `OutputInfo { id, title, takes: Vec<String> (item formats, patterns), gives: Vec<String>, measures: Vec<Measure {
+  id, title, unit: Option<String> }>, limits: Vec<String>, tracks: Vec<String>, options: Option<Value> (a schema) }`.
+- `OutputItem { id, content_type, item_kind, format: Option<String>, shape: Shape, facets: Map, beside: Vec<String> }`.
+- `OutputAsk { takes: Vec<OutputTake { format, limits: Map }>, limits: Map, prefer: Option<String>
+  (playback::prefer), tracks: Map, options: Map }`, every field defaulted, unknown keys refused: the JSON of a
+  `PlaybackAsk` reads as one. Limits and tracks are open names the outputs declare. `ask.limits_for(&take)` is the
+  take's limits over the ask's; `ask.check(&[OutputInfo])` is `bad_value` (`unknown limit <name>`, `unknown track
+  <name>`) for one none of them declares.
+- `Offers { offers: Vec<Offer> (best first; the item as it is is not one), original: Option<Original { played,
+  differs, measures }> (what the output judges of the item as it is), why: Vec<String> }`.
+- `Offer { key, format, how (playback::how), played: bool, differs: Vec<String>, measures: Map, variants:
+  Vec<Variant { name: Option<String>, measures }> (smallest first), seek: Option<String> (playback::seek), given
+  (given::{WHOLE, UNITS, PIECES}), units: Option<u64> (given by unit), through: Option<String> (the outlet's id, in
+  pieces), beside: Option<String> (a file given beside the item, not the item), varies: bool }`.
+- A `key` is the same for the same item and ask, and satisfies `is_key` (1..=`KEY_LEN` of `[A-Za-z0-9._-]`, not
+  beginning with `.`). The node keeps pieces under the item's bytes and the key: whatever changes a byte of a piece is
+  in the key. `listing` and `make` take no options, so an offer in pieces that one changes has it in its key, from
+  `ask.options`; `open` is handed them.
+- `open(Wanted { key, unit: Option<u64>, options })` gives a whole offer (no unit) or one unit of an offer given by
+  unit; reading blocks until there are bytes, so a provider driving a run waits on its own signal.
+- `listing` lists every piece of a whole item, made or not; its renditions' formats are ones the outlet `through`
+  takes, so a provider judges codecs against the outlet too. A node with no outlet is offered nothing in pieces.
+- `make` gives the pieces of `rendition` from `first` on: it may begin earlier for itself and gives none before.
+  `Start` comes at most once, before any piece, and only for a format that has one. A making that would wait for
+  something answers `Wait` and calls `wake` when it has more; a run it opens is given a signal that does. A piece
+  made from two beginnings is the same bytes unless the offer `varies`.
 
 ## `areyto_geocoder` and `areyto_tiles` (`kinds::geocoder`, `kinds::tiles`)
 
@@ -427,11 +497,16 @@ How a client and a node agree on how an item is played, for every kind of item; 
 
 - `suites::{content_type(&dyn ContentType, &[Probe]), source(&dyn Source), metadata(&dyn Metadata, &ItemRef, &mut dyn
   SourceAccess), vocabulary(&dyn Vocabulary), enricher(&dyn Enricher, &mut dyn EnrichInput), converter(&dyn Converter,
-  format: &str, sample: &[u8]), geocoder(&dyn Geocoder), tiles(&dyn Tiles), play_target(&dyn PlayTarget, item: &Map)}`,
+  format: &str, sample: &[u8]), geocoder(&dyn Geocoder), tiles(&dyn Tiles), play_target(&dyn PlayTarget, item: &Map),
+  page(&dyn ContentType, &[PageItem]), output(&dyn Output, &[OutputProbe { item: OutputItem, ask: OutputAsk, lent:
+  MockLent }])}`,
   each answering a `Report`: `is_ok()`, `failures() -> &[Failure { check, detail }]`, `assert_ok()` (panics listing
   every failure). A suite never panics on a provider's answer. `suites::source` writes only under the key
   `areyto-suite/`, and only through capabilities the source lists. `suites::EventLog` (Default, Clone sharing one log)
-  is a `PlayEvents` recording `state <s>`, `progress <done>/<of>`, `ended`, `failed <reason>`: `events()`.
+  is a `PlayEvents` recording `state <s>`, `progress <done>/<of>`, `ended`, `failed <reason>`: `events()`. A type that
+  lays out no page passes `page`. `output` opens every offer and unit, makes every listed rendition from its first
+  and from a middle piece, cancels a making, lends each nothing (an error, not a panic) and needs one offer over all
+  its probes.
 - `http::Server::start(Vec<Route>)`: an HTTP/1.1 server on loopback for a test, on a thread of its own: `200` with a
   route's body, `401` when its key is missing or wrong, `404` for any other path; `url()` (no trailing slash),
   `requests()` (the request lines). `Route::new(path_with_query, body)`, `.with_key(key)` (a bearer key).
@@ -441,7 +516,10 @@ How a client and a node agree on how an item is played, for every kind of item; 
   of a mock book and for a mock still, `unit_formats` the mock format; `probes()`, `item(kind) -> Map`);
   `MemorySource::with_files(..)` (pages of two; `write`, `create`, `remove`, `seek`; `access(writable) -> MemoryAccess`,
   `enrich_input(key) -> MemoryInput`); `MockMetadata::{embedded(), sidecar()}` (a `#title` line; a `<key>.meta` file it
-  also writes); `MockVocabulary`; `MockEnricher` (labels from words; `secret` makes it secret); `MockConverter` (edges
+  also writes); `MockLent::new(bytes)` (`with_beside(name, bytes)`, `with_outlet(takes)` under `MOCK_OUTLET`,
+  `with_step(id, Arc<dyn cibucan::Step>)`, `refusing()`, `lend() -> Object<dyn Lent>`, `kept()`; clones share it);
+  `MockOutput` (`item(beside)`; a mock item's lines whole in capitals, by unit, and in pairs through an outlet; its
+  beside files; limit `max_lines`); `MockVocabulary`; `MockEnricher` (labels from words; `secret` makes it secret); `MockConverter` (edges
   `upper` to `text/x-mock-upper`, `redact` removing `secret`); `MockGeocoder`; `MockTiles`; `MockTarget::new(mode)`.
 - `read_all(&mut dyn ByteStream) -> Result<Vec<u8>, ProviderError>`.
 

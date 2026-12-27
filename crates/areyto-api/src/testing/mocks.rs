@@ -1,4 +1,5 @@
-//! A provider of every kind, in memory, for the suites' own tests and for the core's.
+//! A provider of every kind, in memory, for the suites' own tests and for the core's, and what a node lends an
+//! output ([`MockLent`]).
 //!
 //! The mock content type is `mock`, for entries named `*.mock`, in the format [`formats::MOCK`]. Its item kinds cover
 //! every structure: `mockstill` (a single), `mockbook` (a sequence read right to left), `mockclip` (a recorded
@@ -11,10 +12,14 @@ use std::sync::{Mutex, MutexGuard};
 use guatiao::library::{Object, ProviderError};
 use guatiao::{List, Map, ToValue};
 
+mod output;
+pub use output::{MOCK_OUTLET, MockLent, MockOutput};
+
 use super::read_all;
 use crate::facets::{FacetDef, FacetValue, Selector, Sensitivity};
 use crate::kinds::content_type::{
-    ContentTypeInfo, ItemKindInfo, Probe, Probed, Recognition, SelectorDef, Unit, UnitAsk,
+    ContentTypeInfo, ItemKindInfo, Page, PageItem, PageLine, PageSection, Probe, Probed,
+    Recognition, SelectorDef, Unit, UnitAsk,
 };
 use crate::kinds::converter::{ConverterInfo, Cost, Edge};
 use crate::kinds::enricher::{EnricherInfo, Enrichment, FrameList, FrameSpec, Job};
@@ -316,6 +321,25 @@ impl ContentType for MockContentType {
         Ok(Probed {
             facts,
             ..Probed::default()
+        })
+    }
+
+    /// One section of the item's facts, a line each, and its format as a badge.
+    fn page(&self, item: PageItem) -> Result<Page, ProviderError> {
+        let lines: Vec<PageLine> = (&item.item.facts)
+            .into_iter()
+            .map(|fact| PageLine {
+                label: fact.key().to_string(),
+                text: format!("{:?}", fact.value()),
+            })
+            .collect();
+        let sections = (!lines.is_empty()).then(|| PageSection {
+            title: "Facts".to_string(),
+            lines,
+        });
+        Ok(Page {
+            badges: item.item.format.into_iter().collect(),
+            sections: sections.into_iter().collect(),
         })
     }
 }

@@ -17,7 +17,8 @@ use areyto_api::facets::{
 use areyto_api::guatiao::library::Kind;
 use areyto_api::guatiao::{Map, Schema, Value};
 use areyto_api::kinds::content_type::{
-    ContentTypeInfo, ItemKindInfo, Probe, Probed, Recognition, SelectorDef,
+    ContentTypeInfo, ItemKindInfo, Page, PageItem, PageLine, PageSection, Probe, Probed,
+    Recognition, SelectorDef,
 };
 use areyto_api::kinds::converter::{ConverterInfo, Cost, Edge};
 use areyto_api::kinds::enricher::{
@@ -25,6 +26,10 @@ use areyto_api::kinds::enricher::{
 };
 use areyto_api::kinds::geocoder::{GeocoderInfo, PlaceHit};
 use areyto_api::kinds::metadata::{Candidate, MetadataInfo, Written};
+use areyto_api::kinds::output::{
+    Engine, Measure, Offer, Offers, Original, OutputAsk, OutputInfo, OutputItem, OutputTake,
+    Variant, Wanted,
+};
 use areyto_api::kinds::play_target::{
     Accepts, Command, Destination, Fit, Input, PlayRequest, Resume, SessionState, TargetInfo,
 };
@@ -41,8 +46,8 @@ use areyto_api::shape::{
 };
 use areyto_api::time::TimeValue;
 use areyto_api::{
-    ByteSink, ByteStream, ContentType, Converter, EnrichInput, Enricher, Geocoder, Metadata,
-    PlayEvents, PlaySession, PlayTarget, Source, SourceAccess, Tiles, Vocabulary,
+    ByteSink, ByteStream, ContentType, Converter, EnrichInput, Enricher, Geocoder, Lent, Making,
+    Metadata, Output, PlayEvents, PlaySession, PlayTarget, Source, SourceAccess, Tiles, Vocabulary,
 };
 
 fn table<K: ?Sized + Kind>() -> (&'static str, bool, u32) {
@@ -71,6 +76,9 @@ fn every_kind_has_the_table_built_extensions_were_built_against() {
         table::<dyn EnrichInput>(),
         table::<dyn PlaySession>(),
         table::<dyn PlayEvents>(),
+        table::<dyn Output>(),
+        table::<dyn Lent>(),
+        table::<dyn Making>(),
     ];
     assert_eq!(
         tables, PINNED,
@@ -82,13 +90,18 @@ fn every_kind_has_the_table_built_extensions_were_built_against() {
 #[test]
 fn a_kind_that_grew_keeps_the_hash_of_each_generation() {
     assert_eq!(
+        later::<dyn ContentType>(),
+        [CONTENT_TYPE_1],
+        "`page`'s generation changed: every extension offering it is now refused at load."
+    );
+    assert_eq!(
         later::<dyn Tiles>(),
         [TILES_1],
         "`fresh_tile`'s generation changed: every extension offering it is now refused at load."
     );
 }
 
-const PINNED: [(&str, bool, u32); 15] = [
+const PINNED: [(&str, bool, u32); 18] = [
     ("areyto_content_type", false, 4142436114),
     ("areyto_metadata", false, 2567925309),
     ("areyto_source", false, 3956919109),
@@ -104,7 +117,13 @@ const PINNED: [(&str, bool, u32); 15] = [
     ("areyto_enrich_input", true, 1225599749),
     ("areyto_play_session", true, 1154007613),
     ("areyto_play_events", true, 3512574994),
+    ("areyto_output", false, 3320105455),
+    ("areyto_lent", true, 647889474),
+    ("areyto_making", true, 1791978589),
 ];
+
+/// `areyto_content_type`'s generation 1: `page`.
+const CONTENT_TYPE_1: u32 = 705183261;
 
 /// `areyto_tiles`' generation 1: `fresh_tile`.
 const TILES_1: u32 = 965994961;
@@ -193,6 +212,10 @@ fn every_model_requires_the_keys_built_extensions_send() {
         Recognition => ["item_kind", "confidence"],
         Probed => [],
         SelectorDef => ["kind", "title"],
+        PageItem => ["item"],
+        Page => [],
+        PageSection => ["title", "lines"],
+        PageLine => ["label", "text"],
         // metadata
         MetadataInfo => ["id", "title", "location"],
         Candidate => ["key", "title", "confidence"],
@@ -221,6 +244,18 @@ fn every_model_requires_the_keys_built_extensions_send() {
         ConverterInfo => ["id", "title", "edges"],
         Edge => ["id", "from", "to", "cost"],
         Cost => [],
+        // outputs
+        OutputInfo => ["id", "title", "takes", "gives"],
+        Measure => ["id", "title"],
+        OutputItem => ["id", "content_type", "item_kind"],
+        OutputTake => ["format"],
+        OutputAsk => [],
+        Offers => [],
+        Original => ["played"],
+        Offer => ["key", "format", "how", "given"],
+        Variant => [],
+        Wanted => ["key"],
+        Engine => ["id", "edges"],
         // geocoders and tiles
         GeocoderInfo => ["id", "title"],
         PlaceHit => ["name", "point"],

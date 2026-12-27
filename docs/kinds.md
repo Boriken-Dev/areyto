@@ -9,19 +9,21 @@ type of its own. The full reference, with every signature and model, is the
 
 | kind | what it is | required slots |
 | --- | --- | --- |
-| `areyto_content_type` | what an item is: its item kinds and their shape, recognising entries by name, its icon | `describe`, `recognise`, `icon` |
+| `areyto_content_type` | what an item is: its item kinds and their shape, recognising entries by name, its icon; `page` (optional) lays out its details | `describe`, `recognise`, `icon` |
 | `areyto_metadata` | reading and writing what is said about an item, at one location: embedded, a sidecar, extended attributes, another catalog (remote), online | `describe`, `find`, `read` |
 | `areyto_source` | where bytes live: a disk, an object store, a share, another server | `describe`, `list`, `open` |
 | `areyto_vocabulary` | the terms a facet takes, when several types share them or there are too many to describe | `describe`, `terms` |
 | `areyto_enricher` | facets added as a job: labels, faces, text, protocols, places | `describe`, `enrich` |
 | `areyto_converter` | conversion edges between formats, which the core chains | `describe`, `open` |
+| `areyto_output` | what an item is given in: whole, by unit, or in pieces made on demand | `describe`, `offers` |
 | `areyto_geocoder` | coordinates to place names | `describe`, `reverse` |
 | `areyto_tiles` | map tiles for the map view; `fresh_tile` (optional) says how long a copy stays good | `describe`, `tile` |
 | `areyto_play_target` | somewhere an item can be played to: drawn in the app, cast, replayed onto a network, streamed, exported | `describe`, `destinations`, `fit`, `open` |
 
-Six object kinds carry what crosses during a call: `areyto_byte_stream` and `areyto_byte_sink` (bytes),
+Eight object kinds carry what crosses during a call: `areyto_byte_stream` and `areyto_byte_sink` (bytes),
 `areyto_source_access` (an item's source, lent to a metadata provider), `areyto_enrich_input` (an item, lent to an
-enricher), `areyto_play_session` and `areyto_play_events` (a session and what it reports).
+enricher), `areyto_play_session` and `areyto_play_events` (a session and what it reports), `areyto_lent` (what a node
+lends an output) and `areyto_making` (pieces being made).
 
 ## The shape of an item
 
@@ -74,6 +76,19 @@ serve.
 A converter engine is a library of cibucan's kind `cibucan_converter`, loaded beside the kinds here from the same
 folders, its settings a record of its provider like any other's. It says which formats it reads and writes and on which
 devices; the node decides from that and from what an item's probe found.
+
+## What an item is given in
+
+An extension that knows a medium says what it can give an item of it in, with the `areyto_output` kind: the formats,
+by open names of its own measures and limits, and for each way whether who asks plays it, what differs from the
+original, and whether it comes whole, a unit at a time or in pieces. Pieces are listed for a cibucan outlet and made
+when the node asks for them. The extension opens no file and no socket: the node lends it the item's bytes, the files
+beside it, the engines and outlets it has loaded, and a place to keep what it worked out. The node judges who may ask,
+keeps the pieces and stops asking once far enough ahead. A content type can also lay out its items' page, as badges and
+sections of titled lines.
+
+The node does not serve outputs or pages from these yet: an extension can implement both and test them against the
+contract suites.
 
 ## Rules every extension keeps
 

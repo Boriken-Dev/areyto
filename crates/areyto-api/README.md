@@ -21,6 +21,7 @@ and loaded at run time. Documentation: <https://boriken-dev.github.io/areyto/>.
 | `areyto_vocabulary` | `Vocabulary` | the terms a facet takes |
 | `areyto_enricher` | `Enricher` | facets added as a job |
 | `areyto_converter` | `Converter` | conversion edges between formats |
+| `areyto_output` | `Output` | what an item is given in: whole, by unit, or in pieces made on demand |
 | `areyto_geocoder` | `Geocoder` | coordinates to place names |
 | `areyto_tiles` | `Tiles` | map tiles |
 | `areyto_play_target` | `PlayTarget` | somewhere an item can be played to: render, cast, replay, stream, export |
@@ -42,7 +43,7 @@ areyto-api = { git = "https://github.com/Boriken-Dev/areyto" }
 
 | Flag | Adds | Default |
 | --- | --- | --- |
-| `testing` | `testing`: one contract suite per kind, and a mock provider of every kind | off |
+| `testing` | `testing`: a contract suite and a mock for each kind a provider implements | off |
 
 ## Quick start
 

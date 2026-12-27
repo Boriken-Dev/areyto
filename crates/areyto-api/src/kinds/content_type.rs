@@ -1,14 +1,15 @@
 //! `areyto_content_type`: what an item is.
 //!
 //! A content type names its item kinds and their default [`Shape`], recognises entries by name (and the first bytes
-//! when its name hints match), gives an item's icon, and may read technical facts and a thumbnail through a stream.
+//! when its name hints match), gives an item's icon, and may read technical facts and a thumbnail through a stream
+//! and lay out the details its page shows.
 
 use guatiao::library::{Object, ProviderError};
 use guatiao::{Bytes, FromValue, Map, Schema, ToValue};
 
 use crate::facets::{FacetDef, FacetValue, Part, Selector};
 use crate::kinds::source::ByteStream;
-use crate::models::{GroupKey, IconRef, Image, OwnRows, RecordDecl};
+use crate::models::{GroupKey, IconRef, Image, ItemRecord, OwnRows, RecordDecl};
 use crate::shape::{Position, Shape};
 use crate::time::TimeValue;
 
@@ -85,6 +86,61 @@ pub trait ContentType: Send + Sync {
             "this content type cuts no slices",
         ))
     }
+
+    /// The details of an item's page, as badges and sections of titled lines. Unsupported when the type lays out
+    /// none: the node then shows the item kind's [`detail`](ItemKindInfo::detail) facets, with their units, as one
+    /// section. What the node knows of the item's file (its library, name, size and times) it says itself.
+    #[guatiao(since = 1)]
+    fn page(&self, item: PageItem) -> Result<Page, ProviderError> {
+        let _ = item;
+        Err(crate::error::unsupported(
+            "this content type lays out no page",
+        ))
+    }
+}
+
+/// An item, as [`ContentType::page`] is asked about it.
+#[derive(Debug, Clone, Default, PartialEq, ToValue, FromValue, Schema)]
+pub struct PageItem {
+    /// Its record.
+    pub item: ItemRecord,
+    /// The rows it has in the type's own tables.
+    #[map(default)]
+    pub own: Vec<OwnRows>,
+    /// The names of the files that belong to it besides its own.
+    #[map(default)]
+    pub beside: Vec<String>,
+    /// Its file's size in bytes, when it has one.
+    pub size: Option<u64>,
+}
+
+/// The details of an item's page.
+#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+pub struct Page {
+    /// A few words that say the most of it at a glance.
+    #[map(default)]
+    pub badges: Vec<String>,
+    /// The sections, in order.
+    #[map(default)]
+    pub sections: Vec<PageSection>,
+}
+
+/// One section of a page.
+#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+pub struct PageSection {
+    /// What it is of.
+    pub title: String,
+    /// Its lines, in order.
+    pub lines: Vec<PageLine>,
+}
+
+/// One line of a section.
+#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+pub struct PageLine {
+    /// What the line says of.
+    pub label: String,
+    /// What it says.
+    pub text: String,
 }
 
 /// A content type, described.

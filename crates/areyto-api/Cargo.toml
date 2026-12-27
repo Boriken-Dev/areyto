@@ -1,6 +1,6 @@
 [package]
 name = "areyto-api"
-description = "The areyto extension contract: Guatiao kinds for content types, metadata, sources, vocabularies, enrichers, converters, geocoders, tiles and play targets, and the core facets every item has"
+description = "The areyto extension contract: Guatiao kinds for content types, metadata, sources, vocabularies, enrichers, converters, outputs, geocoders, tiles and play targets, and the core facets every item has"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -16,6 +16,7 @@ default = []
 testing = []
 
 [dependencies]
+cibucan = { workspace = true }
 guatiao = { workspace = true, features = ["provider"] }
 
 [dev-dependencies]

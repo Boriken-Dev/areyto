@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - The documentation site (`mkdocs.yml`, `docs/`), built strictly, at <https://boriken-dev.github.io/areyto/>.
 - Workflows: `test.yml` (on demand; Linux x86_64 and arm64, macOS, Windows) and `docs.yml` (the only one that deploys
   the site).
+- `areyto-api`: the `areyto_output` kind, by which an extension says what it gives an item in and gives it: whole, by
+  unit, or in pieces made on demand for a cibucan outlet, with what the node lends it (`areyto_lent`) and the pieces'
+  making (`areyto_making`); `ContentType::page`, a type's own badges and titled sections; their contract suites and
+  mocks. `areyto-api` now depends on `cibucan`. The server does not serve from either yet.
 - `areyto-api`, the extension contract: nine Guatiao kinds (content types, metadata, sources, vocabularies, enrichers,
   converters, geocoders, map tiles, play targets) and six object kinds, with the models they exchange; an item's shape
   (`live`, `recorded`, `static`; `single`, `sequence`, `stream`, `container`), facets, entities, relations, times and

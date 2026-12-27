@@ -8,8 +8,12 @@ use std::sync::Mutex;
 use guatiao::library::ProviderError;
 use guatiao::{FromValue, Map, ToValue};
 
+mod output;
+pub use output::{OutputProbe, output};
+
 use super::mocks::MockStream;
 use super::read_all;
+use crate::kinds::content_type::PageItem;
 use crate::kinds::play_target::{Command, Input, PlayRequest, SessionState};
 use crate::kinds::source::Entry;
 use crate::models::{ItemRecord, ItemRef};
@@ -317,6 +321,44 @@ pub fn content_type(
         "the content type recognises one of the probes",
         || format!("{} probes", probes.len()),
     );
+    r
+}
+
+/// The suite of a content type's page details, over items of it. A type that lays out no page passes.
+pub fn page(provider: &dyn ContentType, items: &[PageItem]) -> Report {
+    let mut r = Report::default();
+    for item in items {
+        let Some(page) = r.optional("page", provider.page(item.clone())) else {
+            continue;
+        };
+        r.crosses("page", &page);
+        let id = &item.item.id;
+        r.check(
+            page.badges.iter().all(|b| !b.is_empty()),
+            "a badge says something",
+            || format!("{id}: {:?}", page.badges),
+        );
+        for section in &page.sections {
+            r.check(
+                !section.title.is_empty() && !section.lines.is_empty(),
+                "a section of a page has a title and a line",
+                || format!("{id}: {section:?}"),
+            );
+            r.check(
+                section
+                    .lines
+                    .iter()
+                    .all(|l| !l.label.is_empty() && !l.text.is_empty()),
+                "a line of a page has a label and says something",
+                || format!("{id}: {section:?}"),
+            );
+        }
+        r.check(
+            provider.page(item.clone()).as_ref().ok() == Some(&page),
+            "an item's page is the same asked again",
+            || id.clone(),
+        );
+    }
     r
 }
 

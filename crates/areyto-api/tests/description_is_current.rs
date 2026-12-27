@@ -59,6 +59,9 @@ fn every_kind_is_described_once() {
         "areyto_enrich_input",
         "areyto_play_session",
         "areyto_play_events",
+        "areyto_output",
+        "areyto_lent",
+        "areyto_making",
     ];
     let document = kind_document(KINDS);
     assert_eq!(

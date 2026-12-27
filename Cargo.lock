@@ -137,6 +137,7 @@ dependencies = [
 name = "areyto-api"
 version = "0.0.0"
 dependencies = [
+ "cibucan",
  "guatiao",
  "guatiao-serde",
 ]
