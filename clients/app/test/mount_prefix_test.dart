@@ -1,4 +1,7 @@
+import 'dart:typed_data';
+
 import 'package:areyto_app/api/http_api.dart';
+import 'package:areyto_app/api/models.dart';
 import 'package:areyto_app/api/wire.dart';
 import 'package:areyto_app/node_address.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -45,6 +48,47 @@ void main() {
       expect(api.tileTemplate('osm'), startsWith('https://host$prefix/api/v1/tiles/osm/'));
     });
   }
+
+  for (final base in ['https://10.0.0.9:8650', 'https://other.test/areyto/']) {
+    test('what the node says of itself by its public address is read from $base, where the app is', () async {
+      const path = '/api/v1/items/x/stream?ticket=t';
+      final at = '${base.replaceAll(RegExp(r'/+$'), '')}$path';
+      final api = HttpAreytoApi(
+        base: nodeAt(Uri.parse(base))!,
+        token: 'k',
+        client: MockClient(
+          (request) async => wire(
+            request.url.path.endsWith('/ticket')
+                ? {'ticket': 't', 'url': 'https://public.test$path', 'path': path, 'seconds': 5}
+                : {
+                    'choices': [
+                      {'how': 'original', 'format': 'video/mp4', 'url': 'https://public.test$path', 'path': path},
+                    ],
+                  },
+          ),
+        ),
+      );
+      expect((await api.ticket('x')).url, at);
+      expect((await api.playback('x', const PlaybackAsk())).choices.single.url, at);
+    });
+  }
+
+  test('bytes in an answer come as they are under a prefix', () async {
+    final api = HttpAreytoApi(
+      base: Uri.parse('https://host/areyto'),
+      token: 'k',
+      client: MockClient(
+        (_) async => wire({
+          'unit': 0,
+          'width': 1,
+          'height': 1,
+          'format': 'bgrx',
+          'pixels': Uint8List.fromList([1, 2, 3, 0]),
+        }),
+      ),
+    );
+    expect((await api.page('s', 0, width: 1, height: 1)).pixels, [1, 2, 3, 0]);
+  });
 
   test('an answered address that is already absolute is left alone', () async {
     final api = HttpAreytoApi(

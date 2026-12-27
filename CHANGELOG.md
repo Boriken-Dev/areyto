@@ -684,6 +684,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The app shows pictures and plays films from whichever address its page was opened at. It read them from the node's
+  `public_url`, which a browser refuses to a page opened at another name or by an IP address. A session's page also comes
+  with its pixels where the node is served under a prefix.
 - An episode looked up beside its series, before the series was matched, is asked for again once it is; the first of a
   new series could stay without its title and picture.
 - A clip in a series' `Specials` folder is a video called by its file's name, not a film. The next scan reads a library's
