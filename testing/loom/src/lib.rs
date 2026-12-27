@@ -15,16 +15,24 @@
 
 #![forbid(unsafe_code)]
 
+use areyto_api::cibucan::Signal;
+use areyto_api::cibucan::outlet::{Item, Listing, Piece, Pieces, Rendition};
 use areyto_api::facets::{FacetDef, id};
 use areyto_api::guatiao::library::{Object, ProviderError};
 use areyto_api::guatiao::{FromValue, Map, Provider, Schema, ToValue, Value};
 use areyto_api::kinds::content_type::{
-    ContentTypeInfo, ItemKindInfo, Probe, Probed, Recognition, Unit, UnitAsk,
+    ContentTypeInfo, ItemKindInfo, Page, PageItem, PageLine, PageSection, Probe, Probed,
+    Recognition, Unit, UnitAsk,
 };
 use areyto_api::kinds::converter::{ConverterInfo, Cost, Edge};
+use areyto_api::kinds::output::{
+    Making, Measure, Next, Offer, Offers, Original, OutputAsk, OutputInfo, OutputItem, Wanted,
+    given,
+};
 use areyto_api::models::IconRef;
+use areyto_api::playback::{how, seek};
 use areyto_api::shape::{self, SequenceShape, Shape};
-use areyto_api::{ByteStream, ContentType, Converter, error, names};
+use areyto_api::{ByteStream, ContentType, Converter, Lent, Output, error, formats, names};
 use areyto_kit::Memory;
 
 /// The content type's id.
@@ -273,6 +281,44 @@ impl ContentType for Loom {
         })
     }
 
+    fn page(&self, item: PageItem) -> Result<Page, ProviderError> {
+        let facts = &item.item.facts;
+        let number = |facet: &str| facts.get(facet).and_then(|v| i64::try_from(v).ok());
+        let section = |title: &str, of: &[(&str, &str, &str)]| {
+            let lines: Vec<PageLine> = of
+                .iter()
+                .filter_map(|(facet, label, unit)| {
+                    Some(PageLine {
+                        label: (*label).to_string(),
+                        text: format!("{}{unit}", number(facet)?),
+                    })
+                })
+                .collect();
+            (!lines.is_empty()).then(|| PageSection {
+                title: title.to_string(),
+                lines,
+            })
+        };
+        let sections = [
+            section("Loom", &[(facet::SHAFTS, "Shafts", "")]),
+            section(
+                "Cloth",
+                &[
+                    (facet::ENDS, "Ends", ""),
+                    (facet::PICKS, "Picks", ""),
+                    (facet::SETT, "Sett", " ends/cm"),
+                ],
+            ),
+        ];
+        Ok(Page {
+            badges: number(facet::SHAFTS)
+                .map(|shafts| format!("{shafts} shafts"))
+                .into_iter()
+                .collect(),
+            sections: sections.into_iter().flatten().collect(),
+        })
+    }
+
     fn unit(
         &self,
         item_kind: String,
@@ -298,10 +344,23 @@ impl ContentType for Loom {
 
 /// How a drawdown is drawn.
 #[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
-#[map(crate = ::areyto_api::guatiao)]
+#[map(crate = ::areyto_api::guatiao, deny_unknown_fields)]
 pub struct ChartOptions {
     /// The character a lifted end is drawn with; `#` when not said.
     pub lifted: Option<String>,
+}
+
+impl ChartOptions {
+    /// The character `options` draw a lifted end with.
+    fn lifted(options: Map) -> Result<char, ProviderError> {
+        let options = ChartOptions::from_value(&Value::from(options))
+            .map_err(|e| error::bad_value(&format!("the chart's options: {e:?}")))?;
+        Ok(options.lifted.and_then(|l| l.chars().next()).unwrap_or('#'))
+    }
+
+    fn described() -> Result<Value, ProviderError> {
+        ChartOptions::schema().map_err(|e| error::internal(&e.to_string()))
+    }
 }
 
 /// A draft drawn out as its whole drawdown, as a converter.
@@ -323,7 +382,7 @@ impl Converter for Chart {
                     ratio: 1.0,
                     latency_ms: 0,
                 },
-                options: Some(ChartOptions::schema().map_err(|e| error::internal(&e.to_string()))?),
+                options: Some(ChartOptions::described()?),
                 ..Edge::default()
             }],
         })
@@ -338,10 +397,265 @@ impl Converter for Chart {
         if edge != "chart" {
             return Err(error::not_found(edge));
         }
-        let options = ChartOptions::from_value(&Value::from(options))
-            .map_err(|e| error::bad_value(&format!("the chart's options: {e:?}")))?;
-        let lifted = options.lifted.and_then(|l| l.chars().next()).unwrap_or('#');
+        let lifted = ChartOptions::lifted(options)?;
         let chart = read(&mut *input)?.chart(lifted);
         Ok(Memory::new(chart.into_bytes()).into_object())
+    }
+}
+
+/// The keys of what [`Cloth`] offers.
+mod key {
+    pub const CHART: &str = "chart";
+    pub const ROWS: &str = "rows";
+    pub const PICKS: &str = "picks";
+}
+
+/// The picks of one piece.
+const PER_PIECE: usize = 2;
+/// The time a pick is listed to take: a draft has no clock, and a listing places each piece on one.
+const PICK_MS: u64 = 1000;
+
+/// What a draft is given in: its chart whole, its rows a pick at a time, and its picks in pieces of two.
+#[derive(Debug, Clone, Default, Provider)]
+#[provider(Output, crate = ::areyto_api::guatiao, id = "areyto_testing_loom_cloth", name = "Weaving cloth")]
+pub struct Cloth;
+
+/// The draft a node lends.
+fn lent_draft(lent: &mut Object<dyn Lent>) -> Result<Draft, ProviderError> {
+    read(&mut *lent.open(0)?)
+}
+
+/// A draft's sizes, by the facets' names.
+fn measured(draft: &Draft) -> Map {
+    let mut measures = Map::new();
+    measures.set(facet::ENDS, i64::from(count(draft.threading.len())));
+    measures.set(facet::PICKS, i64::from(count(draft.treadling.len())));
+    measures.set(facet::SHAFTS, i64::from(draft.shafts()));
+    measures
+}
+
+impl Output for Cloth {
+    fn describe(&self) -> Result<OutputInfo, ProviderError> {
+        let measure = |id: &str, title: &str| Measure {
+            id: id.to_string(),
+            title: title.to_string(),
+            unit: None,
+        };
+        Ok(OutputInfo {
+            id: "loom-cloth".to_string(),
+            title: "Weaving cloth".to_string(),
+            takes: vec![FORMAT.to_string()],
+            gives: vec![CHART.to_string(), ROW.to_string()],
+            measures: vec![
+                measure(facet::ENDS, "Ends"),
+                measure(facet::PICKS, "Picks"),
+                measure(facet::SHAFTS, "Shafts"),
+            ],
+            limits: vec!["max_ends".to_string()],
+            options: Some(ChartOptions::described()?),
+            ..OutputInfo::default()
+        })
+    }
+
+    fn offers(
+        &self,
+        item: OutputItem,
+        ask: OutputAsk,
+        mut lent: Object<dyn Lent>,
+    ) -> Result<Offers, ProviderError> {
+        if item.format.as_deref() != Some(FORMAT) {
+            return Ok(Offers {
+                why: vec![format!("only a draft ({FORMAT}) is woven")],
+                ..Offers::default()
+            });
+        }
+        ChartOptions::lifted(ask.options.clone())?;
+        let draft = lent_draft(&mut lent)?;
+        let ends = i64::from(count(draft.threading.len()));
+        // Whether a take matches `format` with room for the draft's ends.
+        let played = |format: &str| {
+            ask.takes.iter().any(|take| {
+                let limits = ask.limits_for(take);
+                let most = limits.get("max_ends").and_then(|v| i64::try_from(v).ok());
+                formats::matches(&take.format, format) && most.is_none_or(|most| ends <= most)
+            })
+        };
+        let offer = |key: &str, format: &str, given: &str| Offer {
+            key: key.to_string(),
+            format: format.to_string(),
+            how: how::CONVERTED.to_string(),
+            given: given.to_string(),
+            played: played(format),
+            measures: measured(&draft),
+            ..Offer::default()
+        };
+        let mut offers = vec![
+            Offer {
+                differs: vec!["drawn as a chart".to_string()],
+                ..offer(key::CHART, CHART, given::WHOLE)
+            },
+            Offer {
+                differs: vec!["drawn a pick at a time".to_string()],
+                seek: Some(seek::UNITS.to_string()),
+                units: Some(u64::from(count(draft.treadling.len()))),
+                ..offer(key::ROWS, ROW, given::UNITS)
+            },
+        ];
+        let mut why = Vec::new();
+        let outlet = lent
+            .outlets()?
+            .into_iter()
+            .find(|o| o.takes.iter().any(|t| formats::matches(t, ROW)));
+        match outlet {
+            Some(outlet) => offers.push(Offer {
+                differs: vec!["drawn two picks to a piece".to_string()],
+                seek: Some(seek::TIME.to_string()),
+                through: Some(outlet.id),
+                ..offer(key::PICKS, ROW, given::PIECES)
+            }),
+            None => why.push("no outlet hands its picks out".to_string()),
+        }
+        Ok(Offers {
+            offers,
+            original: Some(Original {
+                played: played(FORMAT),
+                measures: measured(&draft),
+                ..Original::default()
+            }),
+            why,
+        })
+    }
+
+    fn open(
+        &self,
+        _item: OutputItem,
+        wanted: Wanted,
+        mut lent: Object<dyn Lent>,
+    ) -> Result<Object<dyn ByteStream>, ProviderError> {
+        let text = match (wanted.key.as_str(), wanted.unit) {
+            (key::CHART, None) => {
+                let lifted = ChartOptions::lifted(wanted.options)?;
+                lent_draft(&mut lent)?.chart(lifted)
+            }
+            (key::ROWS, Some(unit)) => {
+                let draft = lent_draft(&mut lent)?;
+                usize::try_from(unit)
+                    .ok()
+                    .and_then(|i| draft.row(i))
+                    .ok_or_else(|| error::not_found(&format!("pick {unit}")))?
+                    + "\n"
+            }
+            (key::PICKS, None) => {
+                return Err(error::unsupported("picks are given in pieces"));
+            }
+            _ => return Err(error::not_found(&wanted.key)),
+        };
+        Ok(Memory::new(text.into_bytes()).into_object())
+    }
+
+    fn listing(
+        &self,
+        _item: OutputItem,
+        key: String,
+        mut lent: Object<dyn Lent>,
+    ) -> Result<Object<dyn Listing>, ProviderError> {
+        if key != key::PICKS {
+            return Err(error::not_found(&key));
+        }
+        let picks = lent_draft(&mut lent)?.treadling.len();
+        Ok(PickList { picks }.into_object())
+    }
+
+    fn make(
+        &self,
+        _item: OutputItem,
+        key: String,
+        rendition: String,
+        first: u64,
+        mut lent: Object<dyn Lent>,
+        _wake: Object<dyn Signal>,
+    ) -> Result<Object<dyn Making>, ProviderError> {
+        if key != key::PICKS || rendition != key::PICKS {
+            return Err(error::not_found(&format!("{key}/{rendition}")));
+        }
+        Ok(Weaving {
+            draft: lent_draft(&mut lent)?,
+            next: first,
+        }
+        .into_object())
+    }
+}
+
+/// The pieces of a draft of `picks` picks.
+struct PickList {
+    picks: usize,
+}
+
+impl Listing for PickList {
+    fn item(&mut self) -> Result<Item, ProviderError> {
+        Ok(Item {
+            renditions: vec![Rendition {
+                id: key::PICKS.to_string(),
+                format: ROW.to_string(),
+                ..Rendition::default()
+            }],
+            length_ms: Some(self.picks as u64 * PICK_MS),
+            ..Item::default()
+        })
+    }
+
+    fn pieces(&mut self, rendition: &str) -> Result<Pieces, ProviderError> {
+        if rendition != key::PICKS {
+            return Err(error::not_found(rendition));
+        }
+        let pieces = (0..self.picks)
+            .step_by(PER_PIECE)
+            .zip(0..)
+            .map(|(first, number)| Piece {
+                number,
+                start_ms: first as u64 * PICK_MS,
+                length_ms: PER_PIECE.min(self.picks - first) as u64 * PICK_MS,
+                ..Piece::default()
+            })
+            .collect();
+        Ok(Pieces {
+            pieces,
+            ..Pieces::default()
+        })
+    }
+}
+
+/// A draft's pieces being made, from `next` on.
+struct Weaving {
+    draft: Draft,
+    next: u64,
+}
+
+impl Making for Weaving {
+    fn next(&mut self) -> Result<Next, ProviderError> {
+        let rows: String = usize::try_from(self.next)
+            .ok()
+            .and_then(|piece| piece.checked_mul(PER_PIECE))
+            .map(|first| {
+                (first..first.saturating_add(PER_PIECE))
+                    .filter_map(|i| self.draft.row(i))
+                    .map(|row| row + "\n")
+                    .collect()
+            })
+            .unwrap_or_default();
+        if rows.is_empty() {
+            return Ok(Next::Ended);
+        }
+        let number = self.next;
+        self.next += 1;
+        Ok(Next::Piece {
+            number,
+            bytes: rows.into_bytes().into(),
+        })
+    }
+
+    fn cancel(&mut self) -> Result<(), ProviderError> {
+        self.draft.treadling.clear();
+        Ok(())
     }
 }
