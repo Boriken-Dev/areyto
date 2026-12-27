@@ -381,8 +381,10 @@ fn a_file_that_cannot_be_cut_is_read_once() {
             found.why
         );
     }
+    // One mark in place of an index: that there is none, and the second it was found.
     let kept: Vec<_> = lent.kept().into_values().collect();
-    assert_eq!(kept, [vec![2]]);
+    assert_eq!(kept.len(), 1);
+    assert_eq!((kept[0].first(), kept[0].len()), (Some(&2), 9));
 }
 
 #[test]

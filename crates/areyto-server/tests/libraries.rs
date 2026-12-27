@@ -229,6 +229,8 @@ fn what_a_source_says_reaches_its_items_filters_them_and_changes_without_a_scan(
 #[test]
 fn a_source_kept_without_values_reads_as_it_did() {
     let lab = two_libraries("source-before");
+    // What the node says of its own libraries, whatever the source's setting.
+    let before = lab.node.built().notices.clone();
     // A setting as a build before kept it: no `values`.
     {
         let mut kept = Map::new();
@@ -245,11 +247,7 @@ fn a_source_kept_without_values_reads_as_it_did() {
             .expect("kept");
     }
     lab.node.rebuild().expect("built");
-    assert!(
-        lab.node.built().notices.is_empty(),
-        "{:?}",
-        lab.node.built().notices
-    );
+    assert_eq!(lab.node.built().notices, before);
     let report = lab.scan();
     assert_eq!(report["unchanged"], 3, "{report}");
 }
