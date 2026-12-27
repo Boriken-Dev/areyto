@@ -328,7 +328,7 @@ impl Makings {
                 {
                     drop(running);
                     let left = deadline.saturating_duration_since(Instant::now());
-                    let (_, timed) = owing
+                    let (_progress, timed) = owing
                         .changed
                         .wait_timeout_while(lock(&owing.state), left, |state| {
                             state.end.is_none() && state.waiters > 0
@@ -422,8 +422,6 @@ impl Makings {
                 .unwrap_or_else(PoisonError::into_inner);
         };
         state.waiters -= 1;
-        shared.changed.notify_all();
-        shared.poke();
         shared.changed.notify_all();
         shared.poke();
         answer

@@ -412,18 +412,21 @@ fn a_provider_blocked_inside_next_loses_its_place_at_the_deadline() {
 fn a_full_node_answers_busy() {
     let folder = Folder::new();
     let makings = folder.service(1);
+    makings.set_clock(Arc::new(|| 1_000));
     let provider = Provider::new(Behavior::Normal);
     assert_eq!(
         piece(&makings, provider.job("a"), 0, &viewer("one", "a")).unwrap(),
         [0]
     );
+    makings.set_clock(Arc::new(|| 1_004));
+    // Told to come back when the making there is will have gone unasked long enough to make room.
     let busy = piece(&makings, provider.job("b"), 0, &viewer("two", "b")).unwrap_err();
-    assert_eq!(busy, ApiError::Busy(1));
+    assert_eq!(busy, ApiError::Busy(6));
     assert_eq!(busy.code(), "busy");
     assert_eq!(busy.status(), axum::http::StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(
         axum::response::IntoResponse::into_response(busy).headers()["retry-after"],
-        "1"
+        "6"
     );
 }
 

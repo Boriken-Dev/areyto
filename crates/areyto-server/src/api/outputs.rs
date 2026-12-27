@@ -1037,7 +1037,6 @@ pub(super) fn playback_choices(
                 .collect(),
             url: format!("{base}{path}"),
             path,
-            ..Choice::default()
         });
     }
     let original = offers.original.and_then(|as_is| {

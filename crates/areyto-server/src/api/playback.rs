@@ -53,6 +53,17 @@ async fn playback(
         let item = known(&node, &id)?;
         let built = node.built();
         let ask = legacy_ask(&requested, &built)?;
+        // Which tracks an item has is for its outputs to judge, but one with none has none to choose from.
+        let trackless = item
+            .shape
+            .stream
+            .as_ref()
+            .is_none_or(|stream| stream.tracks.is_empty());
+        if trackless && !requested.tracks.is_empty() {
+            return Err(ApiError::BadRequest(
+                "the item has no tracks to choose from".to_string(),
+            ));
+        }
         let extra = super::outputs::playback_choices(&node, &built, &item, &requested, &person)?;
         let unit_formats = built
             .providers()
@@ -64,6 +75,7 @@ async fn playback(
             &ask,
             if extra.has_units { &[] } else { &unit_formats },
         )?;
+        let mut different_original = false;
         if let Some(original) = extra.original {
             let choice = &mut plan
                 .choices
@@ -72,6 +84,7 @@ async fn playback(
                 .expect("the original is always a choice")
                 .choice;
             choice.takes = original.played;
+            different_original = original.played && !original.differs.is_empty();
             choice.limits = Limits::from_value(&Value::from(original.measures)).unwrap_or_default();
             if let Some(format) = original.format {
                 plan.item.format = Some(format.clone());
@@ -108,13 +121,12 @@ async fn playback(
         if !extra.choices.is_empty() {
             choices.extend(extra.choices);
             let original_first = ask.prefer.as_deref() == Some(prefer::ORIGINAL);
-            let another_track = !requested.tracks.is_empty();
             choices.sort_by_key(|choice| {
                 let original = choice.how == how::ORIGINAL;
                 if original_first {
                     (!original, !choice.takes, false)
                 } else {
-                    (false, !choice.takes, original == another_track)
+                    (false, !choice.takes, original == different_original)
                 }
             });
         }

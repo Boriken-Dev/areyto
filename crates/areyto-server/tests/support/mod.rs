@@ -431,27 +431,31 @@ impl Lab {
         lab
     }
 
+    /// A node with or without the video library, its catalog a file: `previous` is the same node before it was
+    /// stopped, whose catalog and files it starts again over.
     pub fn with_video_library(
         name: &str,
         enabled: bool,
         previous: Option<Lab>,
         link: fn(&mut PluginHost),
     ) -> Lab {
-        let (media, state) = if let Some(lab) = previous {
+        let (media, state, catalog) = if let Some(lab) = previous {
             let Lab {
                 media,
                 state,
                 server,
                 node,
+                catalog,
                 ..
             } = lab;
             drop(server);
             drop(node);
-            (media, state)
+            (media, state, catalog.expect("a catalog in a file"))
         } else {
             (
                 Folder::new(&format!("{name}-media")),
                 Folder::new(&format!("{name}-state")),
+                Folder::new(&format!("{name}-catalog")),
             )
         };
         let libraries = plugins(&format!("{name}-plugins"));
@@ -465,14 +469,13 @@ impl Lab {
                 std::fs::remove_file(file).expect("leave the video library out");
             }
         }
-        let lab = Lab::loaded(
-            libraries,
-            media,
-            state,
-            DbStore::in_memory(Settings::default()).expect("the catalog"),
-            Access::in_memory(),
-            link,
-        );
+        let store = DbStore::open(
+            Location::file(&catalog.0.join("catalog.db")),
+            Settings::default(),
+        )
+        .expect("a catalog");
+        let mut lab = Lab::loaded(libraries, media, state, store, Access::in_memory(), link);
+        lab.catalog = Some(catalog);
         lab.wait_for_engines();
         lab
     }

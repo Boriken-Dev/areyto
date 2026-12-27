@@ -122,6 +122,7 @@ fn a_capture_no_browser_takes_says_why() {
     let body = answer.json();
     let why = body["why"].as_str().expect("why");
     assert!(why.contains("application/vnd.tcpdump.pcap"), "{why}");
+    assert!(why.contains("no other format"), "{why}");
     assert_eq!(body["choices"][0]["how"], "original");
 }
 

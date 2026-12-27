@@ -6,6 +6,7 @@ extern crate alloc;
 
 mod support;
 
+use alloc::collections::BTreeSet;
 use alloc::sync::Arc;
 use core::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use core::time::Duration;
@@ -361,6 +362,19 @@ fn sound_a_browser_lacks_is_converted_and_the_picture_handed_on() {
     assert_eq!(sound["limits"]["max_height"], 1080);
     assert_eq!(sound["limits"]["max_channels"], 2);
     assert!(path_of(sound).contains("/v0copy-a0aac-c2.one."), "{sound}");
+    let item = format!("/api/v1/items/{}", support::item_ref(&id));
+    let page = lab.get(&item).json()["page"].clone();
+    assert_eq!(
+        page["badges"],
+        json!(["1080p", "H.264", "Dolby Digital 5.1"])
+    );
+    assert!(
+        page["sections"]
+            .as_array()
+            .expect("page sections")
+            .iter()
+            .any(|section| section["title"] == "Sound 1")
+    );
 
     // The playlist is of the whole film, from its places, and begins nothing.
     let watched = Watched::of(&lab, sound);
@@ -489,11 +503,35 @@ fn another_sound_track_is_another_way() {
         &json!({ "takes": browser(), "tracks": { "sound": 1 } }),
     ));
     assert!(path_of(&second).contains("-a1aac"), "{second}");
+    // The file as it is would play its default sound: what has the track asked comes before it.
+    let mut anything = browser();
+    anything
+        .as_array_mut()
+        .expect("takes")
+        .push(json!({ "format": "video/x-matroska" }));
+    let both = ask(
+        &lab,
+        &id,
+        &json!({ "takes": anything, "tracks": { "sound": 1 } }),
+    );
+    assert_eq!(both["choices"][0]["how"], "converted", "{both}");
     assert!(
         second["changes"].to_string().contains("from DTS"),
         "{second}"
     );
     assert_eq!(Watched::of(&lab, &second).ask(0).status, 200);
+    let selected = path_of(&second);
+    let key = selected
+        .rsplit('/')
+        .nth(1)
+        .expect("the selected track's key");
+    let item = format!("/api/v1/items/{}", support::item_ref(&id));
+    let direct = lab.get(&format!("{item}/content?output=areyto_output_video:{key}"));
+    assert_eq!(direct.status, 303, "{}", direct.text());
+    let path = direct
+        .header("location")
+        .expect("an entry with its own ticket");
+    assert_eq!(lab.get_as(path, None, &[]).status, 200);
 }
 
 #[test]
@@ -707,7 +745,32 @@ fn another_items_key_and_a_full_length_forgery_make_nothing() {
 #[test]
 fn a_node_serves_the_original_without_video_and_converts_after_it_returns() {
     let film = Film::common(20_000).matroska();
-    let lab = Lab::with_video_library("convert-unloaded", false, None, link);
+    let lab = Lab::with_video_library("convert-kept", true, None, link);
+    lab.library(&[("film.mkv", &film)]);
+    lab.scan();
+    let id = lab.ids("kind:video").remove(0);
+
+    // Without its library the film is still in the catalog, offered only as it is.
+    let lab = Lab::with_video_library("convert-unloaded", false, Some(lab), link);
+    lab.scan();
+    assert_eq!(lab.ids("kind:video"), [id.clone()]);
+    let item = format!("/api/v1/items/{}", support::item_ref(&id));
+    let outputs = lab.get(&format!("{item}/outputs")).json();
+    assert_eq!(outputs["offers"], json!([]), "{outputs}");
+    assert_eq!(lab.get(&format!("{item}/content")).body, film);
+
+    let lab = Lab::with_video_library("convert-restored", true, Some(lab), link);
+    lab.scan();
+    assert_eq!(lab.ids("kind:video"), [id.clone()]);
+    let choice = choice(&lab, &id);
+    assert_eq!(choice["how"], "converted");
+    Watched::of(&lab, &choice).segment(0);
+}
+
+#[test]
+fn a_node_that_never_had_video_lists_a_film_as_a_file() {
+    let film = Film::common(20_000).matroska();
+    let lab = Lab::with_video_library("convert-never", false, None, link);
     lab.library(&[("film.mkv", &film)]);
     lab.scan();
     assert!(lab.ids("kind:video").is_empty());
@@ -716,14 +779,6 @@ fn a_node_serves_the_original_without_video_and_converts_after_it_returns() {
     let outputs = lab.get(&format!("{item}/outputs")).json();
     assert_eq!(outputs["offers"], json!([]), "{outputs}");
     assert_eq!(lab.get(&format!("{item}/content")).body, film);
-
-    let lab = Lab::with_video_library("convert-restored", true, Some(lab), link);
-    lab.library(&[("film.mkv", &film)]);
-    lab.scan();
-    let id = lab.ids("kind:video").remove(0);
-    let choice = choice(&lab, &id);
-    assert_eq!(choice["how"], "converted");
-    Watched::of(&lab, &choice).segment(0);
 }
 
 #[test]
@@ -892,8 +947,8 @@ fn a_film_is_listed_in_its_own_size_and_each_smaller_one() {
         // How often this film's pictures come is known from their lasting half a second.
         let said = said.trim_end_matches(",FRAME-RATE=2.000");
         assert_eq!(
-            said.split(',').collect::<std::collections::BTreeSet<_>>(),
-            wanted.split(',').collect::<std::collections::BTreeSet<_>>()
+            said.split(',').collect::<BTreeSet<_>>(),
+            wanted.split(',').collect::<BTreeSet<_>>()
         );
         assert!(
             address.ends_with(&format!("/{way}/index.m3u8")),
