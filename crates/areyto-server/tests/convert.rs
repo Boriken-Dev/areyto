@@ -768,17 +768,20 @@ fn a_node_serves_the_original_without_video_and_converts_after_it_returns() {
 }
 
 #[test]
-fn a_node_that_never_had_video_lists_a_film_as_a_file() {
+fn a_film_no_library_knew_is_read_by_the_next_scan_once_one_does() {
     let film = Film::common(20_000).matroska();
     let lab = Lab::with_video_library("convert-never", false, None, link);
     lab.library(&[("film.mkv", &film)]);
+    let report = lab.scan();
+    assert_eq!(report["unrecognised"], 1, "{report}");
+    assert_eq!(report["new"], json!([]), "{report}");
+
+    let lab = Lab::with_video_library("convert-added", true, Some(lab), link);
     lab.scan();
-    assert!(lab.ids("kind:video").is_empty());
-    let file = lab.ids("kind:file").remove(0);
-    let item = format!("/api/v1/items/{}", support::item_ref(&file));
-    let outputs = lab.get(&format!("{item}/outputs")).json();
-    assert_eq!(outputs["offers"], json!([]), "{outputs}");
-    assert_eq!(lab.get(&format!("{item}/content")).body, film);
+    let id = lab.ids("kind:video").remove(0);
+    let choice = choice(&lab, &id);
+    assert_eq!(choice["how"], "converted");
+    Watched::of(&lab, &choice).segment(0);
 }
 
 #[test]
