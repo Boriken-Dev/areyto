@@ -319,6 +319,25 @@ fn a_moving_listing_reuses_a_piece_by_number_after_its_position_changes() {
 }
 
 #[test]
+fn a_request_with_little_time_left_does_not_end_the_making_it_began() {
+    let folder = Folder::new();
+    let makings = folder.service(1);
+    let silent = Provider::new(Behavior::Silent);
+    // All but a tenth of its second went before there was a making to wait for.
+    let started = Instant::now()
+        .checked_sub(Duration::from_millis(900))
+        .expect("an earlier moment");
+    let result = makings.get(
+        silent.job("silent"),
+        PieceRequest::Piece(0),
+        &viewer("one", "a"),
+        started,
+    );
+    assert_eq!(result, Err(ApiError::Busy(1)));
+    assert_eq!(running(&makings), 1);
+}
+
+#[test]
 fn a_silent_provider_times_out_with_a_retry() {
     let folder = Folder::new();
     let makings = folder.service(1);

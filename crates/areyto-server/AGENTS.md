@@ -197,6 +197,9 @@ The node lends opened streams, seeks and reopens sources through the read-ahead 
 keeps provider data and pieces in bounded caches. Providers decide what they offer and how
 to make their pieces using the loaded engines and outlets.
 
+`convert::cache::retire_segments(state: &Path) -> io::Result<Vec<OsString>>` removes the files of the earlier segment
+cache from `<state>/segments`, and the folder once empty; it answers what it left. `serve` calls it at start.
+
 
 ## Who asks, and how they may sign in (`tls`, `caller`, `gate`, `directory`)
 
@@ -630,8 +633,10 @@ rendition, ends 30 s after the last ask, and is left at once by a viewer who jum
 asks by one who moves to another rendition not played with it. A viewer is a sign-in's session, else a ticket; who
 begins another item is a session, else an account. With no place free the answer is 503, code `busy`, with
 `Retry-After`. A request has 60 s in all to wait for a place and its piece. A slow or silent making gives 503 with
-`Retry-After`. A provider that panics, errs, gives more than 256 MiB at once or gives pieces out of order ends that
-making with a 502. `[convert] enabled = false` offers nothing in pieces.
+`Retry-After`; one silent for 30 s or more when a request's time ends is ended. A provider that panics, errs, gives
+more than 256 MiB at once or gives pieces out of order ends that making with a 502. A making ended for silence or
+failure leaves one line in the log (item, way, piece, reason; no ticket). `[convert] enabled = false` offers nothing
+in pieces.
 
 **An item's pictures.** Each item answered (a page's, `GET /api/v1/items/{ref}`'s, a part list's) carries `art`, the
 roles it has pictures in, so a client asks for no other: `Item::art` (the roles its metadata layers name, set when it is

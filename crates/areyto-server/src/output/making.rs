@@ -165,6 +165,8 @@ enum End {
 }
 
 struct Progress {
+    /// When the making began, or last made something.
+    moved: Instant,
     /// The place of the next piece to be made.
     next: usize,
     /// The furthest place asked for.
@@ -185,6 +187,7 @@ impl Shared {
         let asked = clock.read().unwrap_or_else(PoisonError::into_inner)();
         Self {
             state: Mutex::new(Progress {
+                moved: Instant::now(),
                 next: first,
                 wanted: first,
                 asked,
@@ -396,7 +399,7 @@ impl Makings {
                     (shared, first_key.clone(), wanted)
                 }
             };
-            if let Some(bytes) = self.wait(&shared, &key, request, slot, first, deadline)? {
+            if let Some(bytes) = self.wait(&shared, &key, &job, request, first, deadline)? {
                 return Ok(bytes);
             }
             if Instant::now() >= deadline {
@@ -409,11 +412,12 @@ impl Makings {
         &self,
         shared: &Shared,
         key: &str,
+        job: &Job,
         request: PieceRequest,
-        slot: u128,
         first: usize,
         deadline: Instant,
     ) -> Result<Option<Vec<u8>>, ApiError> {
+        let slot = request.slot(&job.pieces);
         let mut state = lock(&shared.state);
         let had = (state.next, state.start);
         let answer = loop {
@@ -451,11 +455,16 @@ impl Makings {
             }
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
-                // Retire a silent making so another request can retry.
+                // One that made something meanwhile is slow.
                 if (state.next, state.start) != had {
                     break Err(ApiError::Busy(5));
                 }
-                state.end = Some(End::TimedOut);
+                // A silent one is retired so that the next ask begins another; not one that a request with little of
+                // its time left has only just begun.
+                if state.moved.elapsed() >= self.timeout / 2 {
+                    state.end = Some(End::TimedOut);
+                    report(job, state.next, "the provider did not answer in time");
+                }
                 break Err(ApiError::Busy(1));
             }
             (state, _) = shared
@@ -743,16 +752,27 @@ fn failed(job: &Job, shared: &Shared, why: String) {
     if state.end.is_some() {
         return;
     }
-    let number = job
-        .pieces
-        .get(state.next)
-        .map_or_else(|| "end".to_string(), |piece| piece.number.to_string());
+    let place = state.next;
     state.end = Some(End::Failed(why.clone()));
     shared.changed.notify_all();
     drop(state);
+    report(job, place, &why);
+}
+
+/// The one line a making that gave no piece leaves in the log. It names no address, and a ticket in the provider's
+/// own words is taken out.
+fn report(job: &Job, place: usize, why: &str) {
+    let number = job
+        .pieces
+        .get(place)
+        .map_or_else(|| "end".to_string(), |piece| piece.number.to_string());
     eprintln!(
         "areyto: item {:?}, way {:?}/{:?}/{:?}, piece {number}: {:?}",
-        job.item.id, job.provider, job.key, job.rendition, why
+        job.item.id,
+        job.provider,
+        job.key,
+        job.rendition,
+        crate::api::scrub(why)
     );
 }
 
@@ -825,6 +845,7 @@ fn drive(
                 keep(cache, key, 0, bytes.as_ref())?;
                 state = lock(&shared.state);
                 state.start = true;
+                state.moved = Instant::now();
             }
             Next::Start { .. } => {
                 return Err("the making gave its start twice or after a piece".to_string());
@@ -841,6 +862,7 @@ fn drive(
                 keep(cache, key, slot, bytes.as_ref())?;
                 state = lock(&shared.state);
                 state.next += 1;
+                state.moved = Instant::now();
             }
         }
         shared.changed.notify_all();
