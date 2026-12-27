@@ -110,6 +110,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `TilesInfo::copyright`, a page spelling the credit out; `error::off`/`is_off`, a provider turned off by its settings.
 - `areyto-kit` `web`: `Client::ask`, a `GET` answered whatever its status, with its headers and extra headers of the
   request's own; `Reply::fresh_s`, how long an answer stays fresh by `Cache-Control` and `Expires`.
+- The app's words can be selected and copied on every page and in its questions and filters: by a mouse's drag and
+  Ctrl+C, or a held finger. Not in the player or on the map, where a drag moves what is shown.
 - The app's map: the tile set's credit on a plate readable over any tile, linking its copyright page; the tiles
   dimmed for the dark theme with the places drawn over them untouched; a failed tile asked again at the next move;
   a line over the map when there is no tile set or none of its tiles answers.

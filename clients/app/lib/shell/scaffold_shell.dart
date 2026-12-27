@@ -265,25 +265,27 @@ class _ScaffoldShellState extends State<ScaffoldShell> {
       body: body,
       bottomNavigationBar: sections.length < 2
           ? null
-          : NavigationBar(
-              key: ShellKeys.bar,
-              selectedIndex: selected,
-              onDestinationSelected: (i) => i < shown.length ? _go(i) : _more(context, shown.length),
-              destinations: [
-                for (final s in shown)
-                  NavigationDestination(
-                    icon: Icon(s.icon),
-                    selectedIcon: Icon(s.selectedIcon ?? s.icon),
-                    label: s.title,
-                    tooltip: s.title,
-                  ),
-                if (overflow)
-                  NavigationDestination(
-                    key: ShellKeys.more,
-                    icon: const Icon(Icons.more_horiz),
-                    label: MaterialLocalizations.of(context).moreButtonTooltip,
-                  ),
-              ],
+          : SelectionContainer.disabled(
+              child: NavigationBar(
+                key: ShellKeys.bar,
+                selectedIndex: selected,
+                onDestinationSelected: (i) => i < shown.length ? _go(i) : _more(context, shown.length),
+                destinations: [
+                  for (final s in shown)
+                    NavigationDestination(
+                      icon: Icon(s.icon),
+                      selectedIcon: Icon(s.selectedIcon ?? s.icon),
+                      label: s.title,
+                      tooltip: s.title,
+                    ),
+                  if (overflow)
+                    NavigationDestination(
+                      key: ShellKeys.more,
+                      icon: const Icon(Icons.more_horiz),
+                      label: MaterialLocalizations.of(context).moreButtonTooltip,
+                    ),
+                ],
+              ),
             ),
     );
   }
@@ -319,79 +321,81 @@ class _ScaffoldShellState extends State<ScaffoldShell> {
         children: [
           SafeArea(
             right: false,
-            child: NavigationRail(
-              key: ShellKeys.rail,
-              extended: extended,
-              minExtendedWidth: 220,
-              selectedIndex: sections.isEmpty ? null : at,
-              labelType: extended ? NavigationRailLabelType.none : NavigationRailLabelType.all,
-              onDestinationSelected: _go,
-              leading: Column(
-                crossAxisAlignment: extended ? CrossAxisAlignment.start : CrossAxisAlignment.center,
-                children: [
-                  if (widget.layout != null)
+            child: SelectionContainer.disabled(
+              child: NavigationRail(
+                key: ShellKeys.rail,
+                extended: extended,
+                minExtendedWidth: 220,
+                selectedIndex: sections.isEmpty ? null : at,
+                labelType: extended ? NavigationRailLabelType.none : NavigationRailLabelType.all,
+                onDestinationSelected: _go,
+                leading: Column(
+                  crossAxisAlignment: extended ? CrossAxisAlignment.start : CrossAxisAlignment.center,
+                  children: [
+                    if (widget.layout != null)
+                      Padding(
+                        padding: EdgeInsets.only(left: extended ? 8 : 0, top: 4),
+                        child: IconButton(
+                          key: ShellKeys.railToggle,
+                          tooltip: extended ? widget.collapseLabel : widget.expandLabel,
+                          icon: Icon(extended ? Icons.menu_open : Icons.menu),
+                          onPressed: () => _toggleRail(extended),
+                        ),
+                      ),
                     Padding(
-                      padding: EdgeInsets.only(left: extended ? 8 : 0, top: 4),
-                      child: IconButton(
-                        key: ShellKeys.railToggle,
-                        tooltip: extended ? widget.collapseLabel : widget.expandLabel,
-                        icon: Icon(extended ? Icons.menu_open : Icons.menu),
-                        onPressed: () => _toggleRail(extended),
+                      padding: EdgeInsets.fromLTRB(extended ? 16 : 0, 12, 0, 12),
+                      child: Text(
+                        extended ? widget.title : widget.title.characters.first.toUpperCase(),
+                        style: theme.textTheme.titleLarge?.copyWith(
+                          fontWeight: FontWeight.w800,
+                          color: theme.colorScheme.primary,
+                          letterSpacing: 0.5,
+                        ),
                       ),
                     ),
-                  Padding(
-                    padding: EdgeInsets.fromLTRB(extended ? 16 : 0, 12, 0, 12),
-                    child: Text(
-                      extended ? widget.title : widget.title.characters.first.toUpperCase(),
-                      style: theme.textTheme.titleLarge?.copyWith(
-                        fontWeight: FontWeight.w800,
-                        color: theme.colorScheme.primary,
-                        letterSpacing: 0.5,
+                    if (primary != null)
+                      extended
+                          ? Padding(
+                              padding: const EdgeInsets.only(left: 12, bottom: 8),
+                              child: FilledButton.tonalIcon(
+                                key: primary.key,
+                                onPressed: primary.onPressed,
+                                icon: Icon(primary.icon),
+                                label: Text(primary.title),
+                              ),
+                            )
+                          : Padding(
+                              padding: const EdgeInsets.only(bottom: 8),
+                              child: IconButton.filledTonal(
+                                key: primary.key,
+                                tooltip: primary.title,
+                                icon: Icon(primary.icon),
+                                onPressed: primary.onPressed,
+                              ),
+                            ),
+                  ],
+                ),
+                trailing: Expanded(
+                  child: Align(
+                    alignment: Alignment.bottomCenter,
+                    child: Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [for (final a in widget.actions) _actionButton(a)],
                       ),
-                    ),
-                  ),
-                  if (primary != null)
-                    extended
-                        ? Padding(
-                            padding: const EdgeInsets.only(left: 12, bottom: 8),
-                            child: FilledButton.tonalIcon(
-                              key: primary.key,
-                              onPressed: primary.onPressed,
-                              icon: Icon(primary.icon),
-                              label: Text(primary.title),
-                            ),
-                          )
-                        : Padding(
-                            padding: const EdgeInsets.only(bottom: 8),
-                            child: IconButton.filledTonal(
-                              key: primary.key,
-                              tooltip: primary.title,
-                              icon: Icon(primary.icon),
-                              onPressed: primary.onPressed,
-                            ),
-                          ),
-                ],
-              ),
-              trailing: Expanded(
-                child: Align(
-                  alignment: Alignment.bottomCenter,
-                  child: Padding(
-                    padding: const EdgeInsets.only(bottom: 12),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [for (final a in widget.actions) _actionButton(a)],
                     ),
                   ),
                 ),
+                destinations: [
+                  for (final s in sections)
+                    NavigationRailDestination(
+                      icon: Icon(s.icon),
+                      selectedIcon: Icon(s.selectedIcon ?? s.icon),
+                      label: Text(s.title, overflow: TextOverflow.ellipsis),
+                    ),
+                ],
               ),
-              destinations: [
-                for (final s in sections)
-                  NavigationRailDestination(
-                    icon: Icon(s.icon),
-                    selectedIcon: Icon(s.selectedIcon ?? s.icon),
-                    label: Text(s.title, overflow: TextOverflow.ellipsis),
-                  ),
-              ],
             ),
           ),
           Expanded(child: body),

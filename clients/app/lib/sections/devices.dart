@@ -1,3 +1,4 @@
+import 'package:caney/shell.dart' show SelectableTextArea;
 import 'package:material_ui/material_ui.dart';
 
 import '../api/api.dart';
@@ -65,7 +66,7 @@ class _DevicesPageState extends State<DevicesPage> {
       context: context,
       builder: (dialog) => AlertDialog(
         title: Text(strings.signOutOthers),
-        content: Text(strings.signOutOthersAsk(others.length)),
+        content: SelectableTextArea(child: Text(strings.signOutOthersAsk(others.length))),
         actions: [
           TextButton(onPressed: () => Navigator.of(dialog).pop(false), child: Text(strings.cancel)),
           FilledButton(
