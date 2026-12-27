@@ -1,5 +1,6 @@
 import 'package:areyto_app/api/models.dart';
 import 'package:areyto_app/player/control.dart';
+import 'package:areyto_app/player/outside.dart';
 import 'package:areyto_app/player/player_page.dart';
 import 'package:areyto_app/strings.dart';
 import 'package:areyto_app/targets/picture.dart';
@@ -7,7 +8,7 @@ import 'package:areyto_app/targets/platform_viewers.dart';
 import 'package:areyto_app/targets/registry.dart';
 import 'package:areyto_app/targets/system.dart';
 import 'package:areyto_app/theme.dart';
-import 'package:caney/caney.dart' show WindowFullscreen;
+import 'package:caney/caney.dart' show PlayingInfo, PlayingKeys, WindowFullscreen;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -74,6 +75,37 @@ class FakeFullscreen extends ValueNotifier<bool> implements WindowFullscreen {
   }
 }
 
+/// A system that remembers what it was told and asked for.
+class FakeSystem implements PlayerSystem {
+  final List<String> told = [];
+  int awake = 0;
+  PlayingInfo? info;
+  PlayingKeys? keys;
+
+  @override
+  VoidCallback keepAwake(String why) {
+    awake++;
+    return () => awake--;
+  }
+
+  @override
+  void show(PlayingInfo info, PlayingKeys keys) {
+    this.info = info;
+    this.keys = keys;
+    told.add('show ${info.title}');
+  }
+
+  @override
+  void position({required Duration at, required Duration? length, required bool playing}) =>
+      told.add('${playing ? 'plays' : 'paused'} ${at.inSeconds} of ${length?.inSeconds}');
+
+  @override
+  void clear() {
+    keys = null;
+    told.add('clear');
+  }
+}
+
 const List<Chapter> chapters = [
   Chapter(
     title: 'Opening',
@@ -89,7 +121,13 @@ const List<Chapter> chapters = [
   ),
 ];
 
-Future<FakeViewers> play(WidgetTester tester, {Size size = const Size(390, 844), WindowFullscreen? window}) async {
+Future<FakeViewers> play(
+  WidgetTester tester, {
+  Size size = const Size(390, 844),
+  WindowFullscreen? window,
+  FakeSystem? system,
+  String format = 'x/moving',
+}) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
@@ -97,7 +135,7 @@ Future<FakeViewers> play(WidgetTester tester, {Size size = const Size(390, 844),
   final item = fakeItem(
     'v',
     'broad',
-    format: 'x/moving',
+    format: format,
     shape: const Shape(temporality: 'recorded', structure: 'stream', stream: StreamShape(durationMs: 6000000)),
   );
   await tester.pumpWidget(
@@ -109,6 +147,7 @@ Future<FakeViewers> play(WidgetTester tester, {Size size = const Size(390, 844),
         registry: TargetRegistry([SystemTarget(viewers: viewers)]),
         chapters: chapters,
         fullscreenOf: (_) => window,
+        system: system ?? FakeSystem(),
       ),
     ),
   );
@@ -147,6 +186,68 @@ void main() {
     await tester.pump(const Duration(seconds: 4));
     await tester.pumpAndSettle();
     expect(controlsOpacity(tester), 1, reason: 'paused, they stay');
+  });
+
+  testWidgets('the system is told what plays, its keys drive it, and the screen stays on while a picture moves', (
+    tester,
+  ) async {
+    final system = FakeSystem();
+    final viewers = await play(tester, system: system);
+    expect(system.told.sublist(system.told.length - 2), ['show ${system.info!.title}', 'plays 0 of 6000']);
+    expect(system.awake, 1);
+    system.told.clear();
+
+    viewers.control!.report(position: const Duration(seconds: 1), playing: true);
+    expect(system.told, isEmpty, reason: 'the system counts on by itself');
+
+    system.keys!.skip!(system.keys!.skipForward);
+    expect(viewers.told, ['seek 31']);
+    expect(system.told.last, 'plays 31 of 6000');
+    system.keys!.seek!(const Duration(minutes: 50));
+    expect(system.told.last, 'plays 3000 of 6000');
+
+    system.keys!.pause!();
+    expect(system.told.last, 'paused 3000 of 6000');
+    expect(system.awake, 0, reason: 'a paused picture lets the screen go off');
+    system.keys!.play!();
+    expect(system.awake, 1);
+
+    await tester.pumpWidget(const SizedBox());
+    expect(system.told.last, 'clear');
+    expect(system.awake, 0);
+  });
+
+  testWidgets('sound alone has the keys and lets the screen go off', (tester) async {
+    final system = FakeSystem();
+    await play(tester, system: system, format: 'audio/x-any');
+    expect(system.keys?.pause, isNotNull);
+    expect(system.awake, 0);
+  });
+
+  testWidgets('what has no length has no keys to move in it, and nothing playing takes the keys off', (tester) async {
+    final system = FakeSystem();
+    final control = MediaControl()..attach(play: () {}, pause: () {}, seek: (_) {});
+    final outside = PlayerOutside(system: system, control: control);
+    void tell() => outside.tell(
+      opened: 0,
+      info: () => const PlayingInfo(title: 'Now'),
+      awake: true,
+      why: 'a test',
+    );
+    control.report(position: const Duration(seconds: 5), playing: true);
+    tell();
+    expect(system.keys!.play, isNotNull);
+    expect(system.keys!.skip, isNull);
+    expect(system.keys!.seek, isNull);
+    control.report(position: const Duration(seconds: 5), duration: const Duration(minutes: 1), playing: true);
+    tell();
+    expect(system.keys!.seek, isNotNull, reason: 'the length came later');
+    control.stop();
+    tell();
+    expect(system.told.last, 'clear');
+    outside.dispose();
+    expect(system.told.where((t) => t == 'clear'), hasLength(1));
+    expect(system.awake, 0);
   });
 
   testWidgets('the scrubber marks each chapter, and the list jumps to one', (tester) async {

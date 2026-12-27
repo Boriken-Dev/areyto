@@ -230,6 +230,7 @@ class AppStrings {
   String get pause => 'Pause';
   String get back => 'Back';
   String get fullScreen => 'Full screen';
+  String get filmPlays => 'A video is playing';
   String get leaveFullScreen => 'Leave full screen';
   String back10() => 'Back 10 seconds';
   String forward30() => 'Forward 30 seconds';

@@ -416,6 +416,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - App: the player fills the screen with a button beside the time, or in the bar at the top over a picture or pages,
   wherever the window can be asked (a browser; not on an iPhone, which has none for a page). Leaving the player gives
   the screen back.
+- App: in a browser the media keys play, pause and move in what plays, and the system shows its title and, where the
+  browser is signed in by its cookie, its picture; what has no length has no keys to move in it. The screen stays on
+  while a moving picture plays, and may go off when it is paused, over sound alone and after the player.
 
 ### Changed
 

@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:caney/caney.dart' show WindowFullscreen;
+import 'package:caney/caney.dart' show PlayingInfo, PlayingPicture, WindowFullscreen;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -12,6 +12,7 @@ import '../targets/picture.dart';
 import '../targets/registry.dart';
 import '../views/artwork.dart';
 import 'control.dart';
+import 'outside.dart';
 import 'transport.dart';
 
 /// Where each chapter of [chapters] that is a time range starts.
@@ -44,6 +45,7 @@ class PlayerPage extends StatefulWidget {
     this.set = const [],
     this.hideAfter = const Duration(seconds: 3),
     this.fullscreenOf = WindowFullscreen.of,
+    this.system = const PlayerSystem(),
   });
 
   final Item item;
@@ -61,12 +63,16 @@ class PlayerPage extends StatefulWidget {
   /// fills the screen already.
   final WindowFullscreen? Function(BuildContext context) fullscreenOf;
 
+  /// Where the media keys and a screen that stays on are asked for.
+  final PlayerSystem system;
+
   @override
   State<PlayerPage> createState() => _PlayerPageState();
 }
 
 class _PlayerPageState extends State<PlayerPage> {
   final MediaControl _control = MediaControl();
+  late final PlayerOutside _outside = PlayerOutside(system: widget.system, control: _control);
   late Item _item = widget.item;
   int _opened = 0;
   bool _shown = true;
@@ -119,6 +125,16 @@ class _PlayerPageState extends State<PlayerPage> {
     if (_shown && _moving && _hide == null) _soon();
     // With nothing to tap to bring them back, the bars stay over the words that say why nothing plays.
     if (!_shown && _control.stopped) setState(() => _shown = true);
+    _outside.tell(opened: _opened, info: _info, awake: _moving, why: strings.filmPlays);
+  }
+
+  /// What the system shows of the item. The browser fetches the picture itself, with its cookie and no bearer.
+  PlayingInfo _info() {
+    final role = widget.api.headers.isEmpty ? _item.artIn(ArtUse.square) : null;
+    return PlayingInfo(
+      title: _item.title ?? strings.untitled,
+      pictures: [if (role != null) PlayingPicture.address(Uri.parse(widget.api.artworkUrl(_item.ref, role)))],
+    );
   }
 
   @override
@@ -138,6 +154,7 @@ class _PlayerPageState extends State<PlayerPage> {
   void dispose() {
     _hide?.cancel();
     if (_filled) _fullscreen?.request(false);
+    _outside.dispose();
     _control
       ..removeListener(_changed)
       ..dispose();
@@ -387,7 +404,7 @@ class _PlayerPageState extends State<PlayerPage> {
                 tooltip: strings.back10(),
                 icon: const Icon(Icons.replay_10),
                 onPressed: () {
-                  c.seek(c.position - const Duration(seconds: 10));
+                  c.seek(c.position - skipsBack);
                   _touched();
                 },
               ),
@@ -405,7 +422,7 @@ class _PlayerPageState extends State<PlayerPage> {
                 tooltip: strings.forward30(),
                 icon: const Icon(Icons.forward_30),
                 onPressed: () {
-                  c.seek(c.position + const Duration(seconds: 30));
+                  c.seek(c.position + skipsForward);
                   _touched();
                 },
               ),
