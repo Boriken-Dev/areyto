@@ -58,6 +58,21 @@ or `channels` and `sample_rate` (the spellings are `areyto_api::shape::detail`).
 
 ## Units and playback
 
+An output plugin declares what it takes and what it can give. The node lists an item's original, the outputs'
+judgements of it, and their offers at `GET /api/v1/items/{ref}/outputs`. The response includes each output's
+title, measures, options schema, limits and selectable tracks.
+
+`GET /api/v1/items/{ref}/content` gives the original by default, including validators and byte ranges when the
+size is known. Use `?format=…` or a weighted `Accept` header to choose a representation. The query takes
+precedence. Use `output=` to choose a provider, `unit=` for a unit counted from zero, and `limit.NAME=` and
+`track.NAME=` for declared limits and tracks. Other query names are provider options. An unknown name is
+`400`, and `406` gives the list of available representations. A choice given in pieces redirects to an
+outlet entry under `/content/{ticket}/{provider}/{key}/`. Follow the names the outlet gives. Each request
+checks the ticket and the current grant.
+
+An item detail answer includes `page` with badges and titled sections of label-and-text lines from the
+content type. When the type supplies no sections, the node uses the kind's detail facets and their units.
+
 A content type that can hand out the units of a sequence offers the optional slot `unit` and lists in
 `unit_formats` the formats whose units it answers: unit `n` (a page, a section) in its own format, or a picture
 fitted to an `edge` in a format the client `takes`; a reflowable book's section answers its member's `path`, and a

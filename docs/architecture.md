@@ -53,6 +53,13 @@ records in its catalog.
   and lasting as `[access] sign_in_s` and `sign_in_idle_s` say; the account and the rules are asked again on each
   request, and each sign-in is listed and ended on its own ([TLS and signing in](proxy.md)). The
   server writes no file but the catalog.
+- **Outputs.** A provider says what an item can be given in and gives it (the [`areyto_output` kind](kinds.md)); the
+  server knows no medium. It judges rights and tickets on every request, lends the provider the item's bytes, the
+  engines and outlets loaded and a small store, and keeps the pieces made under the item's bytes and the offer's key.
+  One place starts, joins and ends every making: it runs 30 s ahead of who watches, at most `[convert] at_once` at a
+  time (at least 2 by default), ends unasked, and follows a viewer who jumps or moves to another item. With no place
+  free the answer is `503`, code `busy`, with `Retry-After`; a provider that fails, stops answering or gives pieces
+  out of order ends its own making and no other.
 - **Out of view.** An item is `shown`, `hidden` or `temporary` for everyone (`PUT /api/v1/items/{ref}/visibility`,
   with `edit_metadata`), and each person can hide one for themselves. An item out of view takes everything under it
   along, and is left out of every listing, count, view, collection, playlist and event, unless the query asks with

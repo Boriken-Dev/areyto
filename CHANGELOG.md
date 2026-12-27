@@ -20,7 +20,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - `areyto-api`: the `areyto_output` kind, by which an extension says what it gives an item in and gives it: whole, by
   unit, or in pieces made on demand for a cibucan outlet, with what the node lends it (`areyto_lent`) and the pieces'
   making (`areyto_making`); `ContentType::page`, a type's own badges and titled sections; their contract suites and
-  mocks. `areyto-api` now depends on `cibucan`. The server does not serve from either yet.
+  mocks. `areyto-api` now depends on `cibucan`.
+- The server loads outputs and outlets from plugins. Item details include the type's `page`, and
+  `/outputs` and `/content` discover and serve representations, including ticketed pieces made on demand.
+  Playback appends the providers' offers to its choices. A full making service answers `503` with the
+  `busy` code and `Retry-After`.
 - `areyto-api`, the extension contract: nine Guatiao kinds (content types, metadata, sources, vocabularies, enrichers,
   converters, geocoders, map tiles, play targets) and six object kinds, with the models they exchange; an item's shape
   (`live`, `recorded`, `static`; `single`, `sequence`, `stream`, `container`), facets, entities, relations, times and
