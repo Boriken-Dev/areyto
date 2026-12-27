@@ -7,6 +7,7 @@ import 'package:areyto_app/targets/platform_viewers.dart';
 import 'package:areyto_app/targets/registry.dart';
 import 'package:areyto_app/targets/system.dart';
 import 'package:areyto_app/theme.dart';
+import 'package:caney/caney.dart' show WindowFullscreen;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -59,6 +60,20 @@ class FakeViewers implements PlatformViewers {
   }
 }
 
+/// A window that fills the screen when asked, unless it [refuses].
+class FakeFullscreen extends ValueNotifier<bool> implements WindowFullscreen {
+  FakeFullscreen({this.refuses = false}) : super(false);
+
+  final bool refuses;
+  final List<bool> asked = [];
+
+  @override
+  void request(bool on, {Object? display}) {
+    asked.add(on);
+    if (!refuses) value = on;
+  }
+}
+
 const List<Chapter> chapters = [
   Chapter(
     title: 'Opening',
@@ -74,7 +89,7 @@ const List<Chapter> chapters = [
   ),
 ];
 
-Future<FakeViewers> play(WidgetTester tester, {Size size = const Size(390, 844)}) async {
+Future<FakeViewers> play(WidgetTester tester, {Size size = const Size(390, 844), WindowFullscreen? window}) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
@@ -93,6 +108,7 @@ Future<FakeViewers> play(WidgetTester tester, {Size size = const Size(390, 844)}
         api: FakeApi(items: [item]),
         registry: TargetRegistry([SystemTarget(viewers: viewers)]),
         chapters: chapters,
+        fullscreenOf: (_) => window,
       ),
     ),
   );
@@ -147,6 +163,53 @@ void main() {
     expect(find.text('End'), findsOneWidget);
   });
 
+  testWidgets('the full screen button fills the screen and gives it back, and leaving the player does too', (
+    tester,
+  ) async {
+    final window = FakeFullscreen();
+    await play(tester, window: window);
+    final button = find.byKey(const ValueKey('player-fullscreen'));
+    expect(find.descendant(of: button, matching: find.byIcon(Icons.fullscreen)), findsOneWidget);
+
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(window.asked, [true]);
+    expect(find.descendant(of: button, matching: find.byIcon(Icons.fullscreen_exit)), findsOneWidget);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(window.asked, [true, false]);
+
+    // Left by the person's own key, the button says so.
+    await tester.tap(button);
+    window.value = false;
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: button, matching: find.byIcon(Icons.fullscreen)), findsOneWidget);
+
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox());
+    expect(window.value, isFalse, reason: 'the page asked for it, so it gives it back');
+  });
+
+  testWidgets('a screen that was full already stays so when the player goes', (tester) async {
+    final window = FakeFullscreen()..value = true;
+    await play(tester, window: window);
+    await tester.pumpWidget(const SizedBox());
+    expect(window.asked, isEmpty);
+  });
+
+  testWidgets('a window that refuses keeps the button as it was, and one that has none shows none', (tester) async {
+    final window = FakeFullscreen(refuses: true);
+    await play(tester, window: window);
+    await tester.tap(find.byKey(const ValueKey('player-fullscreen')));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.fullscreen), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox());
+    await play(tester);
+    expect(find.byKey(const ValueKey('player-fullscreen')), findsNothing);
+  });
+
   testWidgets('a tap on the scrubber seeks to where it falls', (tester) async {
     final viewers = await play(tester, size: const Size(1440, 900));
     final box = tester.getRect(find.byKey(const ValueKey('scrubber')));
@@ -164,6 +227,7 @@ void main() {
     final set = [
       for (final n in ['one', 'two', 'three']) fakeItem(n, 'even', title: 'Still $n', format: 'image/png'),
     ];
+    final still = FakeFullscreen();
     await tester.pumpWidget(
       MaterialApp(
         theme: mediaTheme(),
@@ -172,6 +236,7 @@ void main() {
           api: FakeApi(items: set),
           registry: const TargetRegistry([PictureTarget()]),
           set: set,
+          fullscreenOf: (_) => still,
         ),
       ),
     );

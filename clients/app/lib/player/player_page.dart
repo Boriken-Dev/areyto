@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:caney/caney.dart' show WindowFullscreen;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -42,6 +43,7 @@ class PlayerPage extends StatefulWidget {
     this.chapters = const [],
     this.set = const [],
     this.hideAfter = const Duration(seconds: 3),
+    this.fullscreenOf = WindowFullscreen.of,
   });
 
   final Item item;
@@ -55,6 +57,10 @@ class PlayerPage extends StatefulWidget {
   /// How long the bars stay after a tap while a moving picture plays.
   final Duration hideAfter;
 
+  /// The full screen of the window this is drawn in; null where the window has none to ask for, as on a phone, whose app
+  /// fills the screen already.
+  final WindowFullscreen? Function(BuildContext context) fullscreenOf;
+
   @override
   State<PlayerPage> createState() => _PlayerPageState();
 }
@@ -65,6 +71,10 @@ class _PlayerPageState extends State<PlayerPage> {
   int _opened = 0;
   bool _shown = true;
   Timer? _hide;
+  WindowFullscreen? _fullscreen;
+
+  /// Whether this page asked for the full screen, and so gives it back when it goes.
+  bool _filled = false;
 
   /// What plays the item, made once per opening: built again, a browser's player would be a new element.
   late Widget _player = _makePlayer();
@@ -119,8 +129,15 @@ class _PlayerPageState extends State<PlayerPage> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _fullscreen = widget.fullscreenOf(context);
+  }
+
+  @override
   void dispose() {
     _hide?.cancel();
+    if (_filled) _fullscreen?.request(false);
     _control
       ..removeListener(_changed)
       ..dispose();
@@ -145,6 +162,28 @@ class _PlayerPageState extends State<PlayerPage> {
   void _touched() {
     if (!_shown) setState(() => _shown = true);
     _soon();
+  }
+
+  /// Fills the screen or gives it back. A browser grants it only straight from the click.
+  void _fill(WindowFullscreen window) {
+    _filled = !window.value;
+    window.request(_filled);
+    _touched();
+  }
+
+  /// The button that fills the screen, where the window can.
+  Widget? _fillButton() {
+    final window = _fullscreen;
+    if (window == null) return null;
+    return ValueListenableBuilder(
+      valueListenable: window,
+      builder: (context, on, _) => IconButton(
+        key: const ValueKey('player-fullscreen'),
+        tooltip: on ? strings.leaveFullScreen : strings.fullScreen,
+        icon: Icon(on ? Icons.fullscreen_exit : Icons.fullscreen),
+        onPressed: () => _fill(window),
+      ),
+    );
   }
 
   /// Moves to [chapter]: a seek when the controls drive a stream, else the item opened again at its start.
@@ -284,6 +323,8 @@ class _PlayerPageState extends State<PlayerPage> {
                               icon: const Icon(Icons.format_list_numbered),
                               onPressed: _chapterList,
                             ),
+                          // Beside the time where there is a transport.
+                          if (!drives) ?_fillButton(),
                         ],
                       ),
                     ),
@@ -368,12 +409,18 @@ class _PlayerPageState extends State<PlayerPage> {
                   _touched();
                 },
               ),
-              const Spacer(),
-              Text(
-                length == null ? clockText(c.position) : '${clockText(c.position)} / ${clockText(length)}',
-                style: theme.textTheme.bodyMedium,
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  length == null ? clockText(c.position) : '${clockText(c.position)} / ${clockText(length)}',
+                  textAlign: TextAlign.end,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodyMedium,
+                ),
               ),
               const SizedBox(width: 8),
+              ?_fillButton(),
             ],
           ),
         ),

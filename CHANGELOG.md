@@ -413,6 +413,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   changes them on the items already read without reading a file (`library::say`); a facet no loaded provider fills is
   refused (`library::check`, `Providers::knows_facet`). Films kept apart in a folder of their own join the same library
   and are still found by a filter.
+- App: the player fills the screen with a button beside the time, or in the bar at the top over a picture or pages,
+  wherever the window can be asked (a browser; not on an iPhone, which has none for a page). Leaving the player gives
+  the screen back.
 
 ### Changed
 

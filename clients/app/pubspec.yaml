@@ -19,13 +19,13 @@ dependencies:
   caney:
     git:
       url: https://github.com/Boriken-Dev/caney.git
-      ref: 25434de5b37cb1b51e24ac8cbe74bab731849fb6
-  # Values and the wire encoding the node answers in; the commit the server's Cargo.toml pins.
+      ref: cca7096d29833d3ddf42ab5d08584e7506d3fe87
+  # Values and the wire encoding the node answers in; the commit caney's links pin.
   guatiao:
     git:
       url: https://github.com/Boriken-Dev/guatiao.git
       path: bindings/dart/guatiao
-      ref: 2e2de028905cf9d5d272761a632d1281363987d0
+      ref: f1b8358e1258cb9ec1b57ddf7c6a974aeca6c783
   http: ^1.6.0
   # Material widgets, which the pinned Flutter ships as a package of its own.
   material_ui: ^1.11.1
