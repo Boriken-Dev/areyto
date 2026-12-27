@@ -192,7 +192,7 @@ mod tests {
 
     use super::*;
 
-    fn reader(open: Opener) -> Reader {
+    fn from_opener(open: Opener) -> Reader {
         let mut stream = open(0).expect("opened");
         let size = ByteStream::size(&mut *stream).expect("size");
         Reader::at(open, stream, u64::try_from(size).expect("known size"), 0)
@@ -244,7 +244,7 @@ mod tests {
             }
             .into_object())
         });
-        (reader(open), opened)
+        (from_opener(open), opened)
     }
 
     #[test]
@@ -314,7 +314,7 @@ mod tests {
             .into_object())
         });
         let mut all = Vec::new();
-        let mut reader = reader(open);
+        let mut reader = from_opener(open);
         reader
             .read_to_end(&mut all)
             .expect("asked again, it reads on");
