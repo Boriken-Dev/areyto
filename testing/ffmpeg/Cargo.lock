@@ -554,7 +554,7 @@ dependencies = [
 [[package]]
 name = "cibucan"
 version = "0.0.0"
-source = "git+https://github.com/Boriken-Dev/cibucan?rev=ec0a7d0fb49634bc330cf18bfb40329abb0ab8d4#ec0a7d0fb49634bc330cf18bfb40329abb0ab8d4"
+source = "git+https://github.com/Boriken-Dev/cibucan?rev=47331b78801427fb7aee533fc48dc4054f687c57#47331b78801427fb7aee533fc48dc4054f687c57"
 dependencies = [
  "guatiao",
 ]
@@ -562,7 +562,7 @@ dependencies = [
 [[package]]
 name = "cibucan-ffmpeg"
 version = "0.0.0"
-source = "git+https://github.com/Boriken-Dev/cibucan?rev=ec0a7d0fb49634bc330cf18bfb40329abb0ab8d4#ec0a7d0fb49634bc330cf18bfb40329abb0ab8d4"
+source = "git+https://github.com/Boriken-Dev/cibucan?rev=47331b78801427fb7aee533fc48dc4054f687c57#47331b78801427fb7aee533fc48dc4054f687c57"
 dependencies = [
  "cibucan",
  "cibucan-kit",
@@ -573,7 +573,7 @@ dependencies = [
 [[package]]
 name = "cibucan-ffmpeg-plugin"
 version = "0.0.0"
-source = "git+https://github.com/Boriken-Dev/cibucan?rev=ec0a7d0fb49634bc330cf18bfb40329abb0ab8d4#ec0a7d0fb49634bc330cf18bfb40329abb0ab8d4"
+source = "git+https://github.com/Boriken-Dev/cibucan?rev=47331b78801427fb7aee533fc48dc4054f687c57#47331b78801427fb7aee533fc48dc4054f687c57"
 dependencies = [
  "cibucan",
  "cibucan-ffmpeg",
@@ -582,7 +582,7 @@ dependencies = [
 [[package]]
 name = "cibucan-kit"
 version = "0.0.0"
-source = "git+https://github.com/Boriken-Dev/cibucan?rev=ec0a7d0fb49634bc330cf18bfb40329abb0ab8d4#ec0a7d0fb49634bc330cf18bfb40329abb0ab8d4"
+source = "git+https://github.com/Boriken-Dev/cibucan?rev=47331b78801427fb7aee533fc48dc4054f687c57#47331b78801427fb7aee533fc48dc4054f687c57"
 dependencies = [
  "cibucan",
  "cibucan-media",
@@ -592,7 +592,7 @@ dependencies = [
 [[package]]
 name = "cibucan-media"
 version = "0.0.0"
-source = "git+https://github.com/Boriken-Dev/cibucan?rev=ec0a7d0fb49634bc330cf18bfb40329abb0ab8d4#ec0a7d0fb49634bc330cf18bfb40329abb0ab8d4"
+source = "git+https://github.com/Boriken-Dev/cibucan?rev=47331b78801427fb7aee533fc48dc4054f687c57#47331b78801427fb7aee533fc48dc4054f687c57"
 dependencies = [
  "cibucan",
  "guatiao",

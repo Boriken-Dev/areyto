@@ -437,6 +437,10 @@ impl ByteConverter for Unwraps {
     }
 
     fn open(&self, spec: Spec) -> Result<Object<dyn Session>, ProviderError> {
+        // An item is all there, and the engine is told: it may look ahead.
+        if spec.stream.as_ref().and_then(|stream| stream.whole) != Some(true) {
+            return Err(ProviderError::bad_value("a film not said to be whole"));
+        }
         let output = Media {
             format: spec.to,
             ..Media::default()

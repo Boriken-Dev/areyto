@@ -389,6 +389,8 @@ pub fn make(item: &Item, facts: &Facts, engines: &[Abilities], recipe: &Recipe) 
     };
     spec.stream = Some(StreamSpec {
         keep_clock: Some(true),
+        // An item is all there: its encoder may look ahead, which is faster.
+        whole: Some(true),
         picture_track: recipe.picture.map(|p| p.track),
         sound_track: recipe.sound.map(|s| s.track),
         ..spec.stream.unwrap_or_default()

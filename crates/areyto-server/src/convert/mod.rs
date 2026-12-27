@@ -62,7 +62,7 @@ const FACTS: usize = 64;
 /// How long a file's stamp, once asked, stands, in seconds.
 const STAMP_S: i64 = 5;
 /// What the cache's keys are made for: raised when the same way is made another way, so nothing older is taken.
-const MADE_AS: &str = "areyto/segments/1";
+const MADE_AS: &str = "areyto/segments/2";
 
 /// Why there is no segment.
 #[derive(Debug, Clone, PartialEq, Eq)]

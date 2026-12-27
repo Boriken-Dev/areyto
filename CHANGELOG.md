@@ -359,6 +359,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - The app's player moves between those sizes by itself, names the one playing under "Automatic", and holds one picked
   without starting again. It moves up only with ten seconds in hand, and a size's late start is not counted against the
   link. `hls.js` is asked before the browser's own word on playlists.
+- A film converted as it is watched begins sooner and is converted faster: its first piece leaves the engine as soon as
+  it is made, and the encoder is told that the item is all there, so that it may look ahead.
 - The app plays what the browser cannot play as it is through those choices, says what is converted, and has the sound
   tracks and the quality in the player's menu.
 - Playback choices: `areyto_api::playback` (what a client takes, its limits, its preference and tracks; a choice's
