@@ -76,6 +76,7 @@
 //! | `#[map(with = path)]` | `path::{to_value_in, from_value, kind}` convert the field |
 //! | `#[map(as_text)]` | the field crosses as its `Display` text, read with `FromStr`, described as a string; on a `Vec<T>` or `Option<Vec<T>>`, per item |
 //! | `#[map(default = <expr>, none = "text")]` | on an `Option<T>`: `None` is written as the text, which reads back as `None`; the schema is `anyOf` the text and `T`'s kind |
+//! | `#[map(none = null)]` | on an `Option<T>`: `None` is written as null and reads back as `None`; an absent key is refused, and the schema requires the field, which takes null |
 //! | `#[map(skip_serializing_if = path)]` | the key is left out when `path(&field)` is true; needs `default` |
 //!
 //! On a struct, `#[map(transparent)]` and `#[map(deny_unknown_fields)]`; and
@@ -214,6 +215,10 @@ pub fn derive_to_value(input: TokenStream) -> TokenStream {
 /// | `#[schema(advanced)]` | hide unless asked for |
 /// | `#[schema(sensitive)]` | a passphrase or a key: never log it |
 /// | `#[schema(write_only)]` | `writeOnly` alone: accepted, never handed back |
+/// | `#[schema(destination)]` | the value decides who receives its entry's secrets: any change counts |
+/// | `#[schema(destination = "origin")]` | the same for a URL whose path may change |
+/// | `#[schema(identity)]` | the value names the list element it is in |
+/// | `#[schema(secret_name)]` | the value names a secret kept elsewhere |
 /// | `#[schema(annotate("x-key", <expr>))]` | an `x-` annotation, any `ToValue` value |
 /// | `#[schema(default = <expr>)]` | the value a consumer starts from |
 /// | `#[schema(read_only)]`, `#[schema(deprecated)]` | JSON Schema's annotations |

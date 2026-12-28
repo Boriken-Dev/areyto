@@ -17,6 +17,8 @@ pub const PICTURE: &str = "picture.frame";
 pub const SAMPLES: &str = "sound.samples";
 /// Coded pictures or sound: a packet a unit, as a container carries it.
 pub const PACKETS: &str = "media.packets";
+/// Subtitles read: the whole screen a unit, as [`cues`](crate::cues) describes it.
+pub const CUES: &str = "text.cues";
 
 /// The properties of a picture's description, as limits name them.
 pub mod property {
@@ -310,6 +312,14 @@ pub struct PacketDescription {
     pub bit_rate: Option<u64>,
     /// The track's language, as its container says.
     pub language: Option<String>,
+    /// The track's title, as its container says; of a track of subtitles.
+    pub title: Option<String>,
+    /// Whether the container marks a track of subtitles as forced: shown also to a viewer who asked for none.
+    pub forced: Option<bool>,
+    /// Whether it marks it as for the hard of hearing.
+    pub hearing_impaired: Option<bool>,
+    /// Whether it marks it as the one to show when nobody chose.
+    pub default: Option<bool>,
     /// `true` when every packet stands alone (every one a point to begin at: sound in PCM, pictures coded each by
     /// itself), so a live chain may drop one: the core's [`ALONE`](cibucan::model::property::ALONE). Absent: they
     /// do not, and a live chain makes their producer wait rather than lose what later packets need.

@@ -38,6 +38,20 @@ pub fn internal(message: &str) -> ProviderError {
     ProviderError::new(Status::GUATIAO_ERR_INTERNAL, message)
 }
 
+/// The status of a conversion that stopped because the input's clock went back where the output keeps it. cibucan's
+/// own number: Guatiao's status space is shared with its users' codes.
+pub const CLOCK_WENT_BACK: u32 = 0x4342_0001;
+
+/// The conversion is over at a clock that went back: a new one takes what follows.
+pub fn clock_went_back(message: &str) -> ProviderError {
+    ProviderError::new(Status::from(CLOCK_WENT_BACK), message)
+}
+
+/// Whether `error` means the input's clock went back ([`CLOCK_WENT_BACK`]).
+pub fn is_clock_went_back(error: &ProviderError) -> bool {
+    error.status == Status::from(CLOCK_WENT_BACK)
+}
+
 /// Whether `error` means "this engine does not do that".
 pub fn is_unsupported(error: &ProviderError) -> bool {
     error.status == Status::GUATIAO_ERR_UNSUPPORTED

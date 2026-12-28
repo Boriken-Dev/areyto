@@ -17,13 +17,15 @@ pub mod segment;
 pub mod slice;
 mod told;
 pub mod track;
+mod within;
 
 pub use bytes::ByteStep;
 pub use fallback::Fallback;
 pub use piped::PipedSession;
-pub use process::{ProcessSession, beside};
+pub use process::{ProcessSession, beside, places_beside};
 pub use reader::{Quiet, ReaderSession};
 pub use said::each_line;
 pub use segment::{Cutter, Segment};
 pub use slice::Slice;
 pub use track::{Cut, Tracked, Tracker};
+pub use within::output_within;

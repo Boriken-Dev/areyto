@@ -191,7 +191,9 @@ pub enum Ended {
     Finished,
     /// [`Running::cancel`] was called.
     Cancelled,
-    /// A run or a feed failed.
+    /// A run or a feed failed. One that failed because a clock went back
+    /// ([`is_clock_went_back`](crate::error::is_clock_went_back)) ends the chain this way only once what it made has
+    /// reached the drains: the feeds end as at the end of their input, and every stage after it finishes.
     Failed {
         /// Which: a stage's place, or `None` for a feed.
         stage: Option<usize>,
@@ -298,6 +300,8 @@ struct LinkState {
     units: usize,
     depth: usize,
     ended: bool,
+    /// Its taker takes no more: what is put in is given back at once.
+    closed: bool,
     gap: bool,
     /// The output whose next unit is marked [`flags::CHANGED`]: the unit that carried the mark was dropped.
     carry: Option<u32>,
@@ -360,6 +364,7 @@ impl Link {
                 units: 0,
                 depth,
                 ended: false,
+                closed: false,
                 gap: false,
                 carry: None,
                 read_alone: false,
@@ -377,6 +382,11 @@ impl Link {
     /// Puts `unit` in, or hands it back when full (and not live, or of units that do not stand alone).
     fn push(&self, output: u32, mut unit: Unit, live: bool) -> Result<(), Unit> {
         let mut state = self.state();
+        if state.closed {
+            drop(state);
+            drop(unit);
+            return Ok(());
+        }
         let mut oldest = None;
         if state.units >= state.depth {
             if !(live && state.oldest_alone()) {
@@ -409,6 +419,9 @@ impl Link {
     fn push_described(&self, output: u32, description: Map) {
         let alone = stands_alone(&description);
         let mut state = self.state();
+        if state.closed {
+            return;
+        }
         match state.items.back_mut() {
             Some(Item::Described(of, now, was)) if *of == output => {
                 *now = description;
@@ -425,7 +438,7 @@ impl Link {
     /// Whether a unit would go in without waiting.
     fn has_room(&self, live: bool) -> bool {
         let state = self.state();
-        state.units < state.depth || (live && state.oldest_alone())
+        state.closed || state.units < state.depth || (live && state.oldest_alone())
     }
 
     /// Takes the oldest item, with its output; and whether the queue has ended and is empty.
@@ -489,6 +502,13 @@ impl Link {
     fn end(&self) {
         self.state().ended = true;
         self.consumer.wake();
+    }
+
+    /// Takes no more: gives back what it holds, and lets whoever fills it go on.
+    fn close(&self) {
+        self.state().closed = true;
+        self.clear();
+        self.producer.wake();
     }
 
     fn clear(&self) {
@@ -602,6 +622,10 @@ fn refuse(message: Message) {
 struct Shared {
     stop: AtomicBool,
     ended: Mutex<Option<Ended>>,
+    /// The feeds are to end: a clock went back, and the chain is finishing what came before.
+    finishing: AtomicBool,
+    /// How it ends once finished, unless something ends it at once.
+    later: Mutex<Option<Ended>>,
     wakers: Mutex<Vec<Waker>>,
     links: Mutex<Vec<Arc<Link>>>,
     stages: Vec<Arc<Mailbox>>,
@@ -612,11 +636,43 @@ impl Shared {
     fn end(&self, how: Ended) {
         {
             let mut ended = self.ended.lock().unwrap_or_else(PoisonError::into_inner);
+            // What fails while the chain finishes does not hide why it is finishing.
+            let how = match how {
+                Ended::Failed { .. } | Ended::Changed { .. } => self.take_later().unwrap_or(how),
+                how => how,
+            };
             if ended.is_none() {
                 *ended = Some(how);
             }
         }
         self.stop.store(true, Ordering::Release);
+        self.wake_all();
+    }
+
+    /// Ends the feeds, and has the chain end as `how` once what is in it has gone through.
+    fn finish(&self, how: Ended) {
+        {
+            let mut later = self.later.lock().unwrap_or_else(PoisonError::into_inner);
+            if later.is_none() {
+                *later = Some(how);
+            }
+        }
+        self.finishing.store(true, Ordering::Release);
+        self.wake_all();
+    }
+
+    fn finishing(&self) -> bool {
+        self.finishing.load(Ordering::Acquire)
+    }
+
+    fn take_later(&self) -> Option<Ended> {
+        self.later
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+    }
+
+    fn wake_all(&self) {
         for waker in self
             .wakers
             .lock()
@@ -808,6 +864,8 @@ impl Chain {
         let shared = Arc::new(Shared {
             stop: AtomicBool::new(false),
             ended: Mutex::new(None),
+            finishing: AtomicBool::new(false),
+            later: Mutex::new(None),
             wakers: Mutex::new(Vec::new()),
             links: Mutex::new(Vec::new()),
             stages: self
@@ -1018,11 +1076,14 @@ impl Running {
         {
             link.clear();
         }
-        self.shared
+        let ended = self
+            .shared
             .ended
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .take()
+            .take();
+        ended
+            .or_else(|| self.shared.take_later())
             .unwrap_or(Ended::Finished)
     }
 }
@@ -1083,6 +1144,12 @@ fn run_feed(
             if let Message::Ask { name, value, .. } = message {
                 feed.asked(&name, &value);
             }
+        }
+        if shared.finishing() {
+            for link in &links {
+                link.end();
+            }
+            break;
         }
         if more && slots.is_empty() {
             match feed.feed(&mut slots, &waker) {
@@ -1320,14 +1387,58 @@ fn run_stage(work: StageWork, shared: &Shared, options: Options) {
         Ok(false)
     })();
     mailbox.close();
-    match outcome {
-        Err(Stop::Failed(error)) => shared.end(failed(Some(at), error)),
-        Err(Stop::Changed { input, description }) => shared.end(Ended::Changed {
-            stage: at,
-            input,
-            description,
-        }),
-        Ok(_) => {}
+    // How the stage failed, and whether what it made goes through the chain before the chain ends.
+    let failure = match outcome {
+        Err(Stop::Failed(error)) => {
+            let through = crate::error::is_clock_went_back(&error);
+            Some((failed(Some(at), error), through))
+        }
+        Err(Stop::Changed { input, description }) => {
+            let how = Ended::Changed {
+                stage: at,
+                input,
+                description,
+            };
+            Some((how, false))
+        }
+        Ok(_) => None,
+    };
+    match failure {
+        // While the chain finishes, a stage that fails ends its own part alone: what is queued still goes on.
+        Some((how, through)) if through || shared.finishing() => {
+            // What waited for room is the last it gives; its outputs then end as ever.
+            if let Some(output) = held {
+                while !out_slots.is_empty() && !shared.stopped() {
+                    let seen = waker.generation();
+                    let out = &mut outs[output as usize];
+                    match deliver(
+                        output,
+                        &mut out_slots,
+                        out,
+                        &outputs,
+                        rest.as_ref(),
+                        options,
+                    ) {
+                        Ok(true) => {}
+                        Ok(false) => waker.wait(seen),
+                        Err(_) => break,
+                    }
+                }
+            }
+            for link in &inputs {
+                link.close();
+            }
+            shared.finish(how);
+            for (_, link) in &outputs {
+                link.end();
+            }
+            if let Some(rest) = &rest {
+                rest.end();
+            }
+            let _ = run.cancel();
+        }
+        Some((how, _)) => shared.end(how),
+        None => {}
     }
     if shared.stopped() {
         let _ = run.cancel();

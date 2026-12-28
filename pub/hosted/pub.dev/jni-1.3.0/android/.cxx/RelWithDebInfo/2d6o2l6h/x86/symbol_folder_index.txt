@@ -1,0 +1,1 @@
+C:\Users\jose\devel\caney\.agents\scratch\android_next\app_main\build\jni\intermediates\cxx\RelWithDebInfo\2d6o2l6h\obj\x86

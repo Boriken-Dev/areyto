@@ -441,3 +441,18 @@ fn a_rate_held_lower_than_the_items_is_one_change() {
         Some(3000)
     );
 }
+
+#[test]
+fn an_item_whose_container_is_not_known_is_converted_into_one_that_is_named() {
+    for (from, to) in [
+        ("video/*", "video/mp4; codecs=\"avc1,mp4a.40.2\""),
+        ("audio/*", "audio/aac"),
+    ] {
+        let ways = plan(&asked(item(from, &[]), vec![accept(to, &[])])).expect("a plan");
+        let way = &ways[0];
+        assert_eq!(way.route, route::CONVERTED, "{from}");
+        let spec = way.spec.as_ref().expect("a conversion");
+        assert_eq!(spec.from, from);
+        assert!(!spec.to.contains('*'), "{}", spec.to);
+    }
+}

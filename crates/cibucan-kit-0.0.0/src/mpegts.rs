@@ -4,4 +4,4 @@
 pub mod sync;
 mod tracker;
 
-pub use tracker::TsTracker;
+pub use tracker::{TsTracker, shown_at};

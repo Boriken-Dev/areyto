@@ -15,7 +15,6 @@ mod pin;
 mod trust;
 
 use std::borrow::Cow;
-use std::collections::BTreeSet;
 use std::fmt;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -30,10 +29,10 @@ use coqui_access::{
 };
 use coqui_access_kit::pick::Pick;
 use coqui_access_kit::{
-    Keyed, MemoryTable, PutKind, RecordLimits, Reloading, SourceError, Table, TableChange,
-    change_record, check_keys, check_put, claim_record, plan_enrol, secret, unix_now,
+    Keyed, MemoryTable, PutKind, RecordChecks, RecordLimits, Reloading, SourceError, Table,
+    TableChange, change_record, check_put, claim_record, plan_enrol, secret, unix_now,
 };
-use coqui_peer::{WaitingLimits, WaitingQueue};
+use coqui_peer::{WaitingLimits, WaitingQueue, WaitingSettings, WhenFull, WhenTotalFull};
 use coqui_peer_tls::{CaPolicy, Digest, PeerId, Policy, Trust};
 
 use pin::{Kind, Normal};
@@ -60,6 +59,11 @@ pub fn default_waiting_limits() -> WaitingLimits {
     limits
 }
 
+/// How far ahead of [`Instant::now`] the waiting queue counts its time, about a thousand years:
+/// on Windows an `Instant` cannot go back past the boot, and a waiting entry can be older. An
+/// entry's age counts up to this much.
+const QUEUE_AHEAD: Duration = Duration::from_secs(1 << 35);
+
 /// Places one source holds on the waiting list unless the builder says otherwise.
 pub const DEFAULT_WAITING_PER_SOURCE: usize = 1;
 /// Places on the waiting list in all unless the builder says otherwise.
@@ -80,10 +84,11 @@ pub struct PeerRecord {
     pub id: String,
     /// The peer's name; unique in the table.
     pub name: String,
-    /// The SHA-256 fingerprint of a certificate it pins: written in its canonical form, read
-    /// in any spelling `coqui-peer-tls` reads. Absent for an account pinned by other means.
-    #[map(as_text)]
-    pub certificate: Option<PeerId>,
+    /// The SHA-256 fingerprint of a certificate it pins, in any spelling `coqui-peer-tls`
+    /// reads; what the provider writes is canonical (`sha256:<hex>`). Text that is no such
+    /// fingerprint sets this record aside, and no other. Absent for an account pinned by other
+    /// means.
+    pub certificate: Option<String>,
     /// Further pins, each naming its `kind` (`fingerprint` or `key`): with `certificate`,
     /// everything the account is known by. A certificate renewed on the same key keeps a
     /// `key` pin. An account holds at least one pin and at most the provider's `max_pins`.
@@ -109,7 +114,7 @@ impl PeerRecord {
         Self {
             id: id.into(),
             name: name.into(),
-            certificate: Some(*certificate),
+            certificate: Some(certificate.canonical()),
             pins: Vec::new(),
             email: None,
             groups: Vec::new(),
@@ -156,17 +161,35 @@ impl PeerRecord {
         self
     }
 
+    /// The pin `certificate` names; the inner `None` when its text is no SHA-256 fingerprint.
+    fn own_pin(&self) -> Option<Option<Normal>> {
+        self.certificate.as_deref().map(|text| {
+            text.parse::<PeerId>()
+                .ok()
+                .filter(|id| id.digest() == Digest::Sha256)
+                .map(|id| Normal::of_fingerprint(&id))
+        })
+    }
+
     /// Every pin the peer holds, in one spelling; `None` when one is not valid.
     fn held(&self) -> Option<Vec<Normal>> {
-        self.certificate
-            .iter()
-            .map(|id| Some(Normal::of_fingerprint(id)))
+        self.own_pin()
+            .into_iter()
             .chain(self.pins.iter().map(Pin::normal))
             .collect()
     }
 
+    /// The pins of the peer that are valid, in one spelling, whatever the others are.
+    fn valid_pins(&self) -> impl Iterator<Item = Normal> + '_ {
+        self.own_pin()
+            .flatten()
+            .into_iter()
+            .chain(self.pins.iter().filter_map(Pin::normal))
+    }
+
+    /// Whether `pin` is among [`valid_pins`](Self::valid_pins).
     fn holds(&self, pin: &Normal) -> bool {
-        self.held().is_some_and(|held| held.contains(pin))
+        self.valid_pins().any(|held| held == *pin)
     }
 
     fn pin_count(&self) -> usize {
@@ -184,10 +207,8 @@ impl PeerRecord {
         if self.pin_count() >= most {
             return Err(SourceError::Full);
         }
-        match (normal.kind, self.certificate) {
-            (Kind::Fingerprint, None) => {
-                self.certificate = pin.value.parse::<PeerId>().ok();
-            }
+        match (normal.kind, self.certificate.is_some()) {
+            (Kind::Fingerprint, false) => self.certificate = Some(normal.value),
             _ => self.pins.push(Pin {
                 kind: pin.kind.clone(),
                 value: normal.value,
@@ -199,8 +220,7 @@ impl PeerRecord {
     /// Takes one pin away; when this is the last pin on a disabled record, the record keeps
     /// no pins.
     fn take_pin(&mut self, normal: &Normal) {
-        let own = self.certificate.as_ref().map(Normal::of_fingerprint);
-        if own.as_ref() == Some(normal) {
+        if self.own_pin().flatten().as_ref() == Some(normal) {
             self.certificate = None;
         } else {
             self.pins
@@ -285,6 +305,8 @@ pub struct MtlsAccountsBuilder {
     max_pins: usize,
     limits: RecordLimits,
     waiting_limits: WaitingLimits,
+    when_full: WhenFull,
+    when_total_full: WhenTotalFull,
     waits: Option<Duration>,
     owned_only: bool,
     owner_of: OwnerOf,
@@ -303,6 +325,8 @@ impl fmt::Debug for MtlsAccountsBuilder {
             .field("max_records", &self.max_records)
             .field("max_pins", &self.max_pins)
             .field("waiting_limits", &self.waiting_limits)
+            .field("waiting_when_full", &self.when_full)
+            .field("waiting_when_total_full", &self.when_total_full)
             .field("trust", &self.trust)
             .field("max_chain", &self.max_chain)
             .finish_non_exhaustive()
@@ -388,12 +412,31 @@ impl MtlsAccountsBuilder {
     }
 
     /// The bounds on the waiting list, applied by coqui-peer's [`WaitingQueue`]: places per
-    /// source, places in all (a newcomer past them is not written down; nobody is pushed out
-    /// for it), and how soon one fingerprint from one source is written down again. Default
-    /// [`default_waiting_limits`].
+    /// source, places in all, and how soon one fingerprint from one source is written down
+    /// again. Default [`default_waiting_limits`].
     #[must_use]
     pub fn waiting_limits(mut self, limits: WaitingLimits) -> Self {
         self.waiting_limits = limits;
+        self
+    }
+
+    /// What a source holding its places does with another certificate. Default
+    /// [`WhenFull::Refuse`]: it is not written down. [`WhenFull::ReplaceOldest`] writes it in
+    /// place of the source's oldest, so that peers sharing a source can push each other out.
+    #[must_use]
+    pub fn waiting_when_full(mut self, when_full: WhenFull) -> Self {
+        self.when_full = when_full;
+        self
+    }
+
+    /// What a newcomer gets once every place on the list is taken. Default
+    /// [`WhenTotalFull::Refuse`]: it is not written down, so strangers from enough sources shut
+    /// everybody out until entries are accepted or expire.
+    /// [`WhenTotalFull::ReplaceLargestSource`] writes it in place of the oldest entry of the
+    /// source with the most, so that they push out those who wait instead.
+    #[must_use]
+    pub fn waiting_when_total_full(mut self, when_total_full: WhenTotalFull) -> Self {
+        self.when_total_full = when_total_full;
         self
     }
 
@@ -432,12 +475,13 @@ impl MtlsAccountsBuilder {
         self
     }
 
-    /// Loads the table and makes the provider.
+    /// Loads the table and makes the provider. A peer that is invalid, or shares its name, its id
+    /// or a pin with another, is held and refused; the others sign in.
     ///
     /// # Errors
     ///
-    /// Returns an error when the table cannot be loaded or holds an invalid or duplicated
-    /// peer, or the trust needs a CA and none is given.
+    /// Returns an error when the table cannot be loaded or holds too many peers, or the trust
+    /// needs a CA and none is given.
     pub fn build(self) -> Result<MtlsAccounts, SourceError> {
         if self.account.iter().any(|pick| pick.check().is_err()) {
             return Err(SourceError::invalid(
@@ -460,29 +504,17 @@ impl MtlsAccountsBuilder {
         let waiting_table = self
             .waiting
             .unwrap_or_else(|| Arc::new(MemoryTable::<Unaccepted>::new()));
-        let mut queue = WaitingQueue::new(self.waiting_limits);
-        // What is waiting already counts against its source, as old as it was written down.
-        let (now, now_unix) = (Instant::now(), (self.clock)());
-        for had in waiting_table
-            .load()
-            .map(|kept| kept.records)
-            .unwrap_or_default()
-        {
-            if is_expired_at(self.waits, &had, now_unix) {
-                continue;
-            }
-            let age = Duration::from_secs(u64::try_from(now_unix - had.seen_unix).unwrap_or(0));
-            let at = now.checked_sub(age).unwrap_or(now);
-            queue.remember(had.fingerprint, source_of(had.peer.as_deref()), at);
-        }
+        let mut waiting_settings = WaitingSettings::default();
+        waiting_settings.limits = self.waiting_limits;
+        waiting_settings.when_full = self.when_full;
+        waiting_settings.when_total_full = self.when_total_full;
         Ok(MtlsAccounts {
-            peers: Reloading::new(table, move |records| {
-                validate(records, max, max_pins, &limits)
-            })?,
+            peers: Reloading::checked(table, checks(max, max_pins, limits))?,
             limits,
             max_pins,
             waiting_table,
-            queue: Mutex::new(queue),
+            waiting_settings,
+            waiting_lock: Mutex::new(()),
             waits: self.waits,
             owned_only: self.owned_only,
             owner_of: self.owner_of,
@@ -519,9 +551,10 @@ impl MtlsAccountsBuilder {
 pub struct MtlsAccounts {
     peers: Reloading<PeerRecord>,
     waiting_table: Arc<dyn Table<Unaccepted>>,
-    /// Decides who is written down as waiting; held while the waiting table is read and
-    /// written.
-    queue: Mutex<WaitingQueue>,
+    /// What the queue deciding who is written down as waiting is built under.
+    waiting_settings: WaitingSettings,
+    /// Held while accepted entries are taken off the list, and while it is listed.
+    waiting_lock: Mutex<()>,
     limits: RecordLimits,
     max_pins: usize,
     waits: Option<Duration>,
@@ -537,10 +570,14 @@ pub struct MtlsAccounts {
 
 impl fmt::Debug for MtlsAccounts {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let queue = self.queue.lock().unwrap_or_else(PoisonError::into_inner);
         formatter
             .debug_struct("MtlsAccounts")
-            .field("waiting_limits", &queue.limits())
+            .field("waiting_limits", &self.waiting_settings.limits)
+            .field("waiting_when_full", &self.waiting_settings.when_full)
+            .field(
+                "waiting_when_total_full",
+                &self.waiting_settings.when_total_full,
+            )
             .field("trust", &self.trust)
             .finish_non_exhaustive()
     }
@@ -562,6 +599,8 @@ impl MtlsAccounts {
             max_chain: DEFAULT_MAX_CHAIN,
             policy: Policy::default(),
             waiting_limits: default_waiting_limits(),
+            when_full: WhenFull::default(),
+            when_total_full: WhenTotalFull::default(),
             waits: None,
             owned_only: false,
             owner_of: Arc::new(|person| person.owner.clone().unwrap_or_else(|| person.id.clone())),
@@ -579,21 +618,20 @@ impl MtlsAccounts {
     /// The decision is made inside the waiting table's own update, from the entries it holds
     /// then (a file table is locked for it), with a queue built from them. So entries another
     /// provider or process wrote count against their source and the total, and two racing
-    /// providers cannot both take the last place.
+    /// providers cannot both take the last place. What the queue pushes out for it is removed
+    /// in the same write.
     fn wait(&self, fingerprint: &PeerId, from: Option<String>) {
         if self.waits.is_some_and(|limit| limit.is_zero()) {
             return;
         }
-        let queue = self.queue.lock().unwrap_or_else(PoisonError::into_inner);
-        let limits = queue.limits();
-        drop(queue);
         let source = source_of(from.as_deref());
         let now_unix = self.now();
         // Whether it could be written is not the peer's to be told.
         let _ = self.waiting_table.mutate(&mut |waits| {
             let mut expired = Vec::new();
-            let now = Instant::now();
-            let mut fresh = WaitingQueue::new(limits);
+            let clock = Instant::now();
+            let now = clock.checked_add(QUEUE_AHEAD).unwrap_or(clock);
+            let mut fresh = self.queue();
             let mut live = 0;
             let mut already = false;
             for had in waits {
@@ -605,7 +643,8 @@ impl MtlsAccounts {
                     already = true;
                 }
                 live += 1;
-                let age = Duration::from_secs(u64::try_from(now_unix - had.seen_unix).unwrap_or(0));
+                let age = u64::try_from(now_unix.saturating_sub(had.seen_unix)).unwrap_or(0);
+                let age = Duration::from_secs(age).min(QUEUE_AHEAD);
                 let at = now.checked_sub(age).unwrap_or(now);
                 fresh.remember(had.fingerprint, source_of(had.peer.as_deref()), at);
             }
@@ -629,12 +668,25 @@ impl MtlsAccounts {
         });
     }
 
+    /// An empty waiting queue under the provider's settings.
+    fn queue(&self) -> WaitingQueue {
+        let settings = self.waiting_settings;
+        WaitingQueue::builder()
+            .limits(settings.limits)
+            .when_full(settings.when_full)
+            .when_total_full(settings.when_total_full)
+            .build()
+            .expect("a waiting queue requires no setting")
+    }
+
     /// MtlsAccounts that are accepted wait no more.
     fn waited(&self, accepted: &[Normal]) {
-        let mut queue = self.queue.lock().unwrap_or_else(PoisonError::into_inner);
+        let _lock = self
+            .waiting_lock
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         for had in self.waits() {
             if accepted.contains(&Normal::of_fingerprint(&had.fingerprint)) {
-                queue.forget(&had.fingerprint);
                 let _ = self.waiting_table.remove(&had.fingerprint.canonical());
             }
         }
@@ -691,6 +743,16 @@ impl Authenticator for MtlsAccounts {
             let found = self
                 .peers
                 .read(|records| {
+                    // One set aside may be disabled, or pin the key of a certificate another peer
+                    // pins: whoever else holds a pin of it does not answer for it.
+                    if records.set_aside().iter().any(|aside| {
+                        [&by_fingerprint, &by_key]
+                            .into_iter()
+                            .flatten()
+                            .any(|pin| aside.record.holds(pin))
+                    }) {
+                        return Err(SourceError::Unreadable);
+                    }
                     let fp_peer = by_fingerprint
                         .as_ref()
                         .and_then(|pin| records.readable().iter().find(|peer| peer.holds(pin)));
@@ -822,7 +884,7 @@ impl Accounts for MtlsAccounts {
                         owner: peer.owner.clone(),
                         ..AccountInfo::default()
                     })
-                    .chain(records.unreadable().iter().map(AccountInfo::unreadable_at))
+                    .chain(records.unreadable_accounts(|peer| peer.owner.as_deref()))
                     .collect())
             })
             .map_err(|reason| reason.reading("peer table"))
@@ -993,7 +1055,10 @@ impl Accounts for MtlsAccounts {
     }
 
     fn waiting(&self) -> Result<Vec<Waiting>, ProviderError> {
-        let _queue = self.queue.lock().unwrap_or_else(PoisonError::into_inner);
+        let _lock = self
+            .waiting_lock
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         Ok(self
             .waits()
             .into_iter()
@@ -1110,56 +1175,55 @@ fn key_of_leaf(attempt: &Attempt, chain: &[coqui_access::guatiao::Bytes]) -> Opt
     Pin::key_of_certificate(leaf.as_ref())
 }
 
-fn validate(
-    peers: &[PeerRecord],
-    max: usize,
-    max_pins: usize,
-    limits: &RecordLimits,
-) -> Result<(), SourceError> {
-    check_keys(peers, max)?;
-    let mut ids = BTreeSet::new();
-    let mut pinned = BTreeSet::new();
-    for peer in peers {
+/// What each peer must be, and that no two have one name, one id or one pin.
+fn checks(max: usize, max_pins: usize, limits: RecordLimits) -> RecordChecks<PeerRecord> {
+    RecordChecks::new(max, move |peer: &PeerRecord| {
+        if peer.own_pin() == Some(None) {
+            return Some("the certificate is not identified by its SHA-256 fingerprint");
+        }
         let Some(held) = peer.held() else {
-            return Err(SourceError::invalid(
-                "a peer is pinned by a SHA-256 fingerprint or a public key",
-            ));
+            return Some("a pin is no SHA-256 fingerprint or public key");
         };
-        if (!peer.disabled && held.is_empty())
-            || held.len() > max_pins
-            || held.iter().any(|pin| !pinned.insert(pin.clone()))
+        if !peer.disabled && held.is_empty() {
+            Some("the peer holds no pin")
+        } else if held.len() > max_pins {
+            Some("the peer holds too many pins")
+        } else if held
+            .iter()
+            .enumerate()
+            .any(|(at, pin)| held[..at].contains(pin))
         {
-            return Err(SourceError::invalid(
-                "a peer holds no pin, too many, or a pin another peer or itself holds",
-            ));
-        }
-        if peer
-            .certificate
-            .is_some_and(|id| id.digest() != Digest::Sha256)
+            Some("the peer holds one pin twice")
+        } else if !limits.allows_field(&peer.id) {
+            Some("the id is not valid")
+        } else if !limits.allows_field(&peer.name) {
+            Some("the name is not valid")
+        } else if peer
+            .owner
+            .as_deref()
+            .is_some_and(|owner| !limits.allows_field(owner))
         {
-            return Err(SourceError::invalid(
-                "a peer certificate is identified by its SHA-256 fingerprint",
-            ));
-        }
-        if !limits.allows_field(&peer.id)
-            || !limits.allows_field(&peer.name)
-            || peer
-                .owner
-                .as_deref()
-                .is_some_and(|owner| !limits.allows_field(owner))
-            || !ids.insert(&peer.id)
-            || !limits.allows_groups(&peer.groups)
-            || peer
-                .email
-                .as_ref()
-                .is_some_and(|email| !limits.allows_email(email))
+            Some("the owner is not valid")
+        } else if !limits.allows_groups(&peer.groups) {
+            Some("the groups are not valid")
+        } else if peer
+            .email
+            .as_ref()
+            .is_some_and(|email| !limits.allows_email(email))
         {
-            return Err(SourceError::invalid(
-                "a peer entry is invalid or duplicated",
-            ));
+            Some("the email address is not valid")
+        } else {
+            None
         }
-    }
-    Ok(())
+    })
+    .unshared("another record has the same id", |peer| {
+        vec![Cow::Borrowed(peer.id.as_str())]
+    })
+    .unshared("another record has the same pin", |peer| {
+        peer.valid_pins()
+            .map(|pin| Cow::Owned(format!("{:?} {}", pin.kind, pin.value)))
+            .collect()
+    })
 }
 
 #[cfg(test)]
@@ -1269,7 +1333,7 @@ mod tests {
     }
 
     #[test]
-    fn disabled_peers_and_malformed_tables_are_refused() {
+    fn a_disabled_peer_is_refused_and_one_certificate_is_one_peer() {
         let known = fingerprint();
         let certificate = known.to_string();
         let build = |records: Vec<PeerRecord>| {
@@ -1299,7 +1363,10 @@ mod tests {
             PeerRecord::new("1", "a", &known),
             PeerRecord::new("2", "b", &known),
         ];
-        assert!(build(twice).is_err(), "one certificate is one peer");
+        let peers = build(twice).unwrap();
+        let answer = peers.authenticate(attempt(Some(&certificate)));
+        let internal = coqui_access::guatiao::Status::GUATIAO_ERR_INTERNAL;
+        assert_eq!(answer.unwrap_err().status, internal);
     }
 
     #[test]
@@ -1456,6 +1523,115 @@ mod tests {
         assert_eq!(peers.waiting().unwrap().len(), 2);
     }
 
+    /// The addresses the waiting table holds entries from, in the table's order.
+    fn sources(waiting: &MemoryTable<Unaccepted>) -> Vec<String> {
+        waiting
+            .load()
+            .unwrap()
+            .records
+            .into_iter()
+            .map(|entry| entry.peer.unwrap())
+            .collect()
+    }
+
+    fn replacing(waiting: &Arc<MemoryTable<Unaccepted>>, places: usize) -> MtlsAccountsBuilder {
+        let mut limits = default_waiting_limits();
+        limits.total = places;
+        MtlsAccounts::builder()
+            .waiting(waiting.clone())
+            .waiting_limits(limits)
+            .waiting_when_total_full(WhenTotalFull::ReplaceLargestSource)
+    }
+
+    #[test]
+    fn a_full_list_that_replaces_drops_the_oldest_in_the_write_that_adds_the_newcomer() {
+        let waiting = Arc::new(MemoryTable::<Unaccepted>::new());
+        let peers = replacing(&waiting, 2).build().unwrap();
+        for last in 1..=2 {
+            peers
+                .authenticate(from_source(last, &fingerprint()))
+                .unwrap();
+        }
+        let before = waiting.load().unwrap().revision.get();
+        peers.authenticate(from_source(3, &fingerprint())).unwrap();
+        assert_eq!(sources(&waiting), ["192.0.2.2:4000", "192.0.2.3:4000"]);
+        assert_eq!(
+            waiting.load().unwrap().revision.get(),
+            before + 1,
+            "one write"
+        );
+    }
+
+    #[test]
+    fn a_full_list_gives_up_the_older_entry_however_old_and_however_ordered() {
+        // Centuries old, so older than any machine's uptime; the older one second in the table.
+        let seen = |address: &str, seen_unix| {
+            Unaccepted::new(&fingerprint(), Some(address.to_owned()), seen_unix)
+        };
+        let waiting = Arc::new(MemoryTable::from_records([
+            seen("192.0.2.1:4000", -8_000_000_000),
+            seen("192.0.2.2:4000", -9_000_000_000),
+        ]));
+        let peers = replacing(&waiting, 2).build().unwrap();
+        peers.authenticate(from_source(3, &fingerprint())).unwrap();
+        assert_eq!(sources(&waiting), ["192.0.2.1:4000", "192.0.2.3:4000"]);
+    }
+
+    #[test]
+    fn the_largest_source_of_a_table_another_wrote_gives_way() {
+        let entry = |address: &str, seen: i64| {
+            Unaccepted::new(&fingerprint(), Some(address.to_owned()), seen)
+        };
+        let waiting = Arc::new(MemoryTable::from_records([
+            entry("192.0.2.1:4000", 100),
+            entry("192.0.2.2:4000", 200),
+            entry("192.0.2.2:4001", 300),
+        ]));
+        let mut limits = default_waiting_limits();
+        limits.per_source = 2;
+        limits.total = 3;
+        let peers = replacing(&waiting, 3)
+            .waiting_limits(limits)
+            .build()
+            .unwrap();
+        peers.authenticate(from_source(3, &fingerprint())).unwrap();
+        assert_eq!(
+            sources(&waiting),
+            ["192.0.2.1:4000", "192.0.2.2:4001", "192.0.2.3:4000"]
+        );
+    }
+
+    #[test]
+    fn a_source_holding_its_place_can_be_told_to_replace_it() {
+        let waiting = Arc::new(MemoryTable::<Unaccepted>::new());
+        let peers = MtlsAccounts::builder()
+            .waiting(waiting.clone())
+            .waiting_when_full(WhenFull::ReplaceOldest)
+            .build()
+            .unwrap();
+        let [first, second] = [(); 2].map(|()| fingerprint());
+        // The table keeps whole seconds, and a source records one new peer a second.
+        waiting
+            .put(Unaccepted::new(
+                &first,
+                Some("192.0.2.9:4000".to_owned()),
+                unix_now() - 5,
+            ))
+            .unwrap();
+        peers.authenticate(from_source(9, &second)).unwrap();
+        let kept = waiting.load().unwrap().records;
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].fingerprint, second);
+    }
+
+    #[test]
+    fn a_full_list_refuses_by_default_and_says_what_it_was_told() {
+        let peers = MtlsAccounts::builder().build().unwrap();
+        let text = format!("{peers:?}");
+        assert!(text.contains("waiting_when_full: Refuse"), "{text}");
+        assert!(text.contains("waiting_when_total_full: Refuse"), "{text}");
+    }
+
     #[test]
     fn two_addresses_in_one_ipv6_64_share_one_place() {
         let peers = MtlsAccounts::builder().build().unwrap();
@@ -1517,10 +1693,12 @@ mod tests {
         assert_eq!(PeerRecord::from_value(&value).unwrap(), record);
         let mut grouped = map.clone();
         grouped.set("certificate", known.to_base32_grouped());
-        assert_eq!(PeerRecord::from_value(&grouped.into()).unwrap(), record);
+        let read = PeerRecord::from_value(&grouped.into()).unwrap();
+        assert!(read.holds(&Normal::of_fingerprint(&known)));
         let mut bad = map;
         bad.set("certificate", "bad");
-        assert!(PeerRecord::from_value(&bad.into()).is_err());
+        let read = PeerRecord::from_value(&bad.into()).unwrap();
+        assert!(read.held().is_none());
     }
 
     #[test]

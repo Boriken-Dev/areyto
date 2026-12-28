@@ -1,5 +1,6 @@
 //! Sessions a sign-in leaves behind: issued once as `<id>.<secret>`, checked by reading
-//! one record without writing, and ended by timeout, sign-out or cause.
+//! one record without writing, and ended by timeout, sign-out or cause. A token made
+//! elsewhere is carried over by its SHA-256 ([`Sessions::import`]).
 //!
 //! **A session that stands is not yet a sign-in that stands.** [`Sessions::check`] answers
 //! only that the token was issued, has not ended and has not run out. A consumer still looks
@@ -14,13 +15,14 @@ use std::sync::{Arc, Mutex, PoisonError};
 use coqui_access::guatiao::{FromValue, Schema, ToValue};
 use coqui_access::{Factor, Person, SignInContext, methods, purposes};
 use coqui_builder::Describe;
+use data_encoding::HEXLOWER;
 
 use crate::secret;
-use crate::table::{Keyed, SourceError, Table, unix_now};
-use crate::ticket::{
+use crate::standing::{
     CLOCK_SKEW_S, Clock, SWEEP_INTERVAL_S, add_secs, check_nonzero_limits, order_stamp,
     table_error_message, turn,
 };
+use crate::table::{Keyed, SourceError, Table, unix_now};
 
 /// How long a session lasts from sign-in by default, in seconds: 12 hours.
 pub const DEFAULT_LASTS_S: u64 = 43_200;
@@ -30,6 +32,13 @@ pub const DEFAULT_PER_PERSON: u32 = 20;
 
 /// Domain separation for session secret digests.
 const SECRET_DOMAIN: &str = "session";
+
+/// Domain separation for the id of an imported session, derived from its token's digest.
+const IMPORTED_ID_DOMAIN: &str = "session-imported-id";
+
+/// Domain separation for what an imported session keeps of its token's digest. It is not
+/// [`SECRET_DOMAIN`], so neither kind of record opens the way the other does.
+const IMPORTED_SECRET_DOMAIN: &str = "session-imported";
 
 /// Minimum seconds between touch retries after a failed or dropped touch, and minimum
 /// interval when `idle_s` is set.
@@ -230,7 +239,7 @@ impl SignedIn {
     }
 }
 
-/// A standing session as returned by [`Sessions::issue`] and [`Sessions::list`].
+/// A session as [`Sessions::issue`], [`Sessions::import`] and [`Sessions::list`] answer it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Session {
     /// Random identifier, safe in a log or a list, opening nothing on its own.
@@ -241,8 +250,44 @@ pub struct Session {
     pub issued: i64,
     /// When the session was last seen, in Unix seconds.
     pub seen: i64,
-    /// Fixed end timestamp in Unix seconds, if `lasts_s` was configured.
+    /// Fixed end in Unix seconds, if it has one: the earlier of the one it was recorded with and
+    /// `issued` plus the `lasts_s` of the [`Sessions`] answering.
     pub until: Option<i64>,
+    /// Orders sessions issued in one second: the later issued has the greater, so
+    /// `(issued, order)` is the order of issue, which `per_person` trims by among sessions last
+    /// used together. `None` for a session recorded without it, which comes before any that
+    /// has it.
+    pub order: Option<i64>,
+}
+
+/// What [`Sessions::issue`] did. `Debug` hides the token.
+#[derive(Clone)]
+#[non_exhaustive]
+pub struct Issued {
+    /// The token, `<id>.<secret>`, given out this once.
+    pub token: String,
+    /// The session the token opens.
+    pub session: Session,
+    /// The sessions of the person that stood until now and `per_person` ended to make room for
+    /// this one, the first to go first: a host closes what it holds open for them. Those that had
+    /// run out by themselves are removed too and are not among them.
+    pub ended: Vec<Session>,
+    /// Why the older sessions could not all be read or removed, when they could not: the new
+    /// session stands all the same, more than `per_person` may stand until the next
+    /// [`Sessions::issue`] tries again, and `ended` holds those that did go.
+    pub trim_error: Option<SessionError>,
+}
+
+impl fmt::Debug for Issued {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Issued")
+            .field("token", &"[REDACTED]")
+            .field("id", &self.session.id)
+            .field("ended", &self.ended.len())
+            .field("trim_error", &self.trim_error)
+            .finish()
+    }
 }
 
 /// What a [`Table<SessionRecord>`] stores for one session: never the secret itself, only its
@@ -262,13 +307,22 @@ pub struct SessionRecord {
 }
 
 impl SessionRecord {
-    fn into_session(self, seen: i64) -> Session {
+    /// The end under a lifetime of `lasts_s`: the one recorded, or `issued + lasts_s` when that
+    /// is earlier.
+    fn until_under(&self, lasts_s: Option<u64>) -> Option<i64> {
+        let longest = lasts_s.map(|lasts| add_secs(self.issued, lasts));
+        [self.until, longest].into_iter().flatten().min()
+    }
+
+    fn into_session(self, seen: i64, lasts_s: Option<u64>) -> Session {
+        let until = self.until_under(lasts_s);
         Session {
             id: self.id,
             signed_in: self.signed_in,
             issued: self.issued,
             seen,
-            until: self.until,
+            until,
+            order: self.order,
         }
     }
 }
@@ -324,6 +378,11 @@ fn table_error(error: SourceError) -> SessionError {
 }
 
 /// Which sessions of a person [`Sessions::end_all`] ends.
+///
+/// A session with an `approved` step (a device signed in from another one) also matches
+/// [`Password`](Self::Password), [`Certificate`](Self::Certificate),
+/// [`Passkey`](Self::Passkey) and [`Code`](Self::Code), whatever `keep` or id they name: which
+/// credential its approver had used is not recorded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Which<'a> {
     /// Every session of that person, unreadable records included.
@@ -357,6 +416,8 @@ impl Which<'_> {
         match self {
             Self::Every => true,
             Self::EveryBut(keep_id) => record.id != *keep_id,
+            // Whoever approved it may have used the credential that changed.
+            _ if has(methods::APPROVED) => true,
             Self::Password => has(methods::PASSWORD),
             Self::Certificate { keep } => {
                 has(methods::CERTIFICATE)
@@ -401,6 +462,7 @@ pub struct StandingSession(Arc<StandingInner>);
 struct StandingInner {
     id: String,
     signed_in: SignedIn,
+    issued: i64,
     record_seen: i64,
     ends: Option<i64>,
     limits: SessionLimits,
@@ -428,6 +490,21 @@ impl StandingSession {
     /// The session's identifier.
     pub fn id(&self) -> &str {
         &self.0.id
+    }
+
+    /// Their name to read in a list ([`SignedIn::name`]); empty when the sign-in gave none.
+    pub fn name(&self) -> &str {
+        &self.0.signed_in.name
+    }
+
+    /// When the session was issued, in Unix seconds.
+    pub fn issued(&self) -> i64 {
+        self.0.issued
+    }
+
+    /// Whether a program signed in ([`SignedIn::program`]).
+    pub(crate) fn program(&self) -> bool {
+        self.0.signed_in.program
     }
 
     /// The sign-in steps that opened the session.
@@ -560,22 +637,20 @@ impl Sessions {
         self
     }
 
-    /// Issues a new session for `who`, returning `(token, session)` where `token` is given out
-    /// once as `<id>.<secret>`.
+    /// Issues a new session for `who`: the token, given out this once, and what the session
+    /// displaced.
     ///
-    /// The new session is stored first; the person's older ones are then trimmed to `per_person`,
-    /// and what cannot be removed now is removed at their next sign-in.
+    /// The new session is stored first; the person's older ones of its kind are then trimmed to
+    /// `per_person`. A trim that fails is told in [`Issued::trim_error`] and does not fail the
+    /// issue: the session is stored by then, so an error would leave one that stands and that
+    /// nobody holds the token of, and one bad write would keep the person signed out.
     ///
     /// # Errors
     ///
     /// [`SessionError::Refused`] when [`SignedIn::person`] holds a NUL, and
     /// [`SessionError::Unavailable`] if the random source fails or the session cannot be stored.
-    pub fn issue(&self, who: SignedIn) -> Result<(String, Session), SessionError> {
-        if who.person.contains('\0') {
-            return Err(SessionError::Refused(
-                "a person holds no NUL character".to_owned(),
-            ));
-        }
+    pub fn issue(&self, who: SignedIn) -> Result<Issued, SessionError> {
+        check_person(&who.person)?;
         let _guard = self
             .issue_lock
             .lock()
@@ -615,65 +690,212 @@ impl Sessions {
             );
         }
 
-        // The session is stored, so what is left over waits for the next sign-in.
-        let _ = self.trim(&record, now);
+        let mut ended = Vec::new();
+        let trim_error = self.trim(&record, now, &mut ended).err().map(table_error);
 
-        Ok((token, record.into_session(now)))
+        Ok(Issued {
+            token,
+            session: record.into_session(now, self.limits.lasts_s),
+            ended,
+            trim_error,
+        })
+    }
+
+    /// Carries over a session whose token was made elsewhere and of which `token_sha256`, the
+    /// SHA-256 of the whole token, is what is held. [`Sessions::check`] and [`Sessions::end`]
+    /// then take that token.
+    ///
+    /// **Only for tokens of at least 128 random bits.** The digest is neither salted nor slow,
+    /// and the session's id, which is written in logs and lists, is derived from it: a token
+    /// that can be guessed can be found from the id.
+    ///
+    /// The session ends at the earlier of `until` and `issued + lasts_s`. `seen` is when the
+    /// token was last used, held between `issued` and now: the idle timeout runs from it, and
+    /// `per_person` orders by it. No session of the person is evicted; the next
+    /// [`Sessions::issue`] counts this one towards `per_person`.
+    ///
+    /// A digest whose session is held is answered with that session unchanged, whatever the
+    /// other arguments say of it, so a carry-over that stopped half way can be run again. A
+    /// session signed out or swept is not remembered: importing its digest again brings it
+    /// back, so import once and then drop the old store.
+    ///
+    /// # Errors
+    ///
+    /// [`SessionError::Refused`] when [`SignedIn::person`] holds a NUL, `issued` is more than
+    /// 60 s ahead of the clock, or no session is held and this one has already run out, by its
+    /// end or by `idle_s` since `seen`; [`SessionError::Unavailable`] when the table cannot be
+    /// read or written.
+    pub fn import(
+        &self,
+        token_sha256: [u8; 32],
+        who: SignedIn,
+        issued: i64,
+        seen: i64,
+        until: Option<i64>,
+    ) -> Result<Session, SessionError> {
+        let (record, run_out) = self.imported(token_sha256, who, issued, seen, until)?;
+        let mut held = None;
+        self.table
+            .update_one(&record.id, &mut |current| {
+                held = current.cloned();
+                Ok((current.is_none() && !run_out).then(|| record.clone()))
+            })
+            .map_err(table_error)?;
+        // A held session is answered whatever this call says of its age.
+        if held.is_none() && run_out {
+            return Err(run_out_already());
+        }
+        let record = held.unwrap_or(record);
+        let seen = record.seen;
+        Ok(record.into_session(seen, self.limits.lasts_s))
+    }
+
+    /// The record [`Sessions::import`] would add, for a host that adds it itself, with records
+    /// of other kinds in one transaction (`AccessTables::change`). Nothing is read or written:
+    /// add it with `put_new`, whose [`SourceError::Taken`] is a session already held, to be left
+    /// as it is.
+    ///
+    /// # Errors
+    ///
+    /// [`SessionError::Refused`] as [`Sessions::import`], and for a session that has already run
+    /// out whether or not one is held.
+    pub fn import_record(
+        &self,
+        token_sha256: [u8; 32],
+        who: SignedIn,
+        issued: i64,
+        seen: i64,
+        until: Option<i64>,
+    ) -> Result<SessionRecord, SessionError> {
+        let (record, run_out) = self.imported(token_sha256, who, issued, seen, until)?;
+        if run_out {
+            return Err(run_out_already());
+        }
+        Ok(record)
+    }
+
+    /// The record a carried-over token is kept as, and whether it has run out already.
+    fn imported(
+        &self,
+        token_sha256: [u8; 32],
+        who: SignedIn,
+        issued: i64,
+        seen: i64,
+        until: Option<i64>,
+    ) -> Result<(SessionRecord, bool), SessionError> {
+        check_person(&who.person)?;
+        let now = (self.clock)();
+        if issued > now.saturating_add(CLOCK_SKEW_S) {
+            return Err(SessionError::Refused(
+                "a session is not issued in the future".to_owned(),
+            ));
+        }
+        let longest = self.limits.lasts_s.map(|lasts| add_secs(issued, lasts));
+        let until = [until, longest].into_iter().flatten().min();
+        // A use is neither before the issue nor after now.
+        let seen = seen.max(issued).min(now);
+        let (id, secret_hash) = imported_keys(&HEXLOWER.encode(&token_sha256));
+        let record = SessionRecord {
+            id,
+            secret_hash,
+            signed_in: who,
+            issued,
+            seen,
+            until,
+            order: Some(order_stamp()),
+        };
+        let run_out = !record_alive_with(&record, now, None, self.limits);
+        Ok((record, run_out))
     }
 
     /// Removes what has run out of the person `new` belongs to, and their sessions of its kind past
     /// `per_person`, the one unused longest first and, of those last used in one second, the
-    /// first issued.
-    fn trim(&self, new: &SessionRecord, now: i64) -> Result<(), SourceError> {
+    /// first issued. Those removed for `per_person` are added to `ended`.
+    fn trim(
+        &self,
+        new: &SessionRecord,
+        now: i64,
+        ended: &mut Vec<Session>,
+    ) -> Result<(), SourceError> {
         let Some(limit) = self.limits.per_person else {
             return Ok(());
         };
         let max = usize::try_from(limit).unwrap_or(usize::MAX);
-        let mut gone = Vec::new();
-        let mut same_kind: Vec<(i64, i64, Option<i64>, String)> = Vec::new();
+        let mut run_out = Vec::new();
+        let mut same_kind: Vec<(i64, SessionRecord)> = Vec::new();
         let existing = self.table.of_account(&new.signed_in.person)?;
         {
             let map = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             for held in existing.into_iter().filter(|held| held.id != new.id) {
                 let mem_used = map.get(&held.id).map(|entry| entry.last_used);
-                if !record_alive_with(&held, now, mem_used, self.limits.idle_s) {
-                    gone.push(held.id);
+                if !record_alive_with(&held, now, mem_used, self.limits) {
+                    run_out.push(held.id);
                 } else if held.signed_in.program == new.signed_in.program {
                     let used = mem_used.map_or(held.seen, |used| used.max(held.seen));
-                    same_kind.push((used, held.issued, held.order, held.id));
+                    same_kind.push((used, held));
                 }
             }
         }
-        same_kind.sort();
+        same_kind.sort_by(|(used, held), (other_used, other)| {
+            (used, held.issued, held.order, &held.id).cmp(&(
+                other_used,
+                other.issued,
+                other.order,
+                &other.id,
+            ))
+        });
         let over = (same_kind.len() + 1).saturating_sub(max);
-        gone.extend(same_kind.into_iter().take(over).map(|(_, _, _, id)| id));
-        for id in gone {
-            self.table.remove(&id)?;
-            self.state
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .remove(&id);
+        for id in run_out {
+            self.remove_record(&id)?;
+        }
+        for (used, held) in same_kind.into_iter().take(over) {
+            // One that another process removed meanwhile was not ended here.
+            if self.remove_record(&held.id)? {
+                ended.push(held.into_session(used, self.limits.lasts_s));
+            }
         }
         Ok(())
     }
 
-    /// Checks `token` (`<id>.<secret>`), reading one record and never writing.
+    /// Removes the record of session `id` and what this process holds of it; whether the table
+    /// held it.
+    fn remove_record(&self, id: &str) -> Result<bool, SourceError> {
+        let removed = self.table.remove(id)?;
+        self.state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(id);
+        Ok(removed)
+    }
+
+    /// Checks `token`, an issued `<id>.<secret>` or an imported one, reading at most two
+    /// records and never writing.
     ///
     /// # Errors
     ///
     /// [`SessionError::Unavailable`] when the table or the session record cannot be read.
     pub fn check(&self, token: &str) -> Result<Checked, SessionError> {
-        let Some((id, presented)) = parse_token(token) else {
-            return Ok(Checked::Gone);
-        };
-        let Some(record) = self.table.get(id).map_err(table_error)? else {
-            return Ok(Checked::Gone);
-        };
-        let presented_hash = secret::hash(presented, Some(SECRET_DOMAIN));
-        if !secret::same(&record.secret_hash, &presented_hash) {
-            return Ok(Checked::Gone);
+        Ok(match self.opened_by(token)? {
+            Some(record) => self.evaluate(record),
+            None => Checked::Gone,
+        })
+    }
+
+    /// The record `token` opens: the one its `<id>.<secret>` form names or, when it has not
+    /// that form or no record has that id, the one imported under its digest.
+    fn opened_by(&self, token: &str) -> Result<Option<SessionRecord>, SessionError> {
+        if let Some((id, presented)) = parse_token(token)
+            && let Some(record) = self.table.get(id).map_err(table_error)?
+        {
+            let presented = secret::hash(presented, Some(SECRET_DOMAIN));
+            return Ok(secret::same(&record.secret_hash, &presented).then_some(record));
         }
-        Ok(self.evaluate(record))
+        if token.is_empty() {
+            return Ok(None);
+        }
+        let (id, expected) = imported_keys(&secret::hash_bytes(token.as_bytes()));
+        let record = self.table.get(&id).map_err(table_error)?;
+        Ok(record.filter(|record| secret::same(&record.secret_hash, &expected)))
     }
 
     /// Checks session `id` without a secret, for a host that already verified who asks.
@@ -701,14 +923,14 @@ impl Sessions {
             .unwrap_or_else(PoisonError::into_inner)
             .get(&record.id)
             .map(|entry| entry.last_used);
-        if !record_alive_with(&record, now, mem_used, self.limits.idle_s) {
+        if !record_alive_with(&record, now, mem_used, self.limits) {
             self.state
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .remove(&record.id);
             return Checked::Gone;
         }
-        let ends = self.ends_at(record.until, now);
+        let ends = self.ends_at(record.until_under(self.limits.lasts_s), now);
         {
             let mut map = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             let entry = map.entry(record.id.clone()).or_insert_with(|| SeenEntry {
@@ -725,6 +947,7 @@ impl Sessions {
         Checked::Stands(StandingSession(Arc::new(StandingInner {
             id: record.id,
             signed_in: record.signed_in,
+            issued: record.issued,
             record_seen: record.seen,
             ends,
             limits: self.limits,
@@ -767,7 +990,7 @@ impl Sessions {
                     return Ok(None);
                 };
                 if record.signed_in.person != person
-                    || !record_alive_with(record, now, mem_used, self.limits.idle_s)
+                    || !record_alive_with(record, now, mem_used, self.limits)
                 {
                     return Ok(None);
                 }
@@ -826,7 +1049,7 @@ impl Sessions {
             .table
             .remove_where(&mut |record| {
                 let mem_used = known_before.get(&record.id).copied();
-                if record_alive_with(record, now, mem_used, self.limits.idle_s) {
+                if record_alive_with(record, now, mem_used, self.limits) {
                     kept.insert(record.id.clone());
                     false
                 } else {
@@ -859,51 +1082,71 @@ impl Sessions {
         let map = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let mut standing = Vec::new();
         for record in records {
-            if record.issued > now.saturating_add(CLOCK_SKEW_S)
-                || record.seen > now.saturating_add(CLOCK_SKEW_S)
-            {
+            let mem_used = map.get(&record.id).map(|entry| entry.last_used);
+            if !record_alive_with(&record, now, mem_used, self.limits) {
                 continue;
             }
-            if record.until.is_some_and(|until| now >= until) {
-                continue;
-            }
-            let effective_seen = map
-                .get(&record.id)
-                .map_or(record.seen, |entry| entry.last_used.max(record.seen));
-            if let Some(idle_s) = self.limits.idle_s {
-                let idle_s = i64::try_from(idle_s).unwrap_or(i64::MAX);
-                if now.saturating_sub(effective_seen) >= idle_s {
-                    continue;
-                }
-            }
-            standing.push(record.into_session(effective_seen));
+            let seen = mem_used.map_or(record.seen, |used| used.max(record.seen));
+            standing.push(record.into_session(seen, self.limits.lasts_s));
         }
         Ok(standing)
     }
 
-    /// Signs out the session identified by `token`, returning `true` when it existed and the
-    /// secret matched.
+    /// Of the session ids `ids`, those that no longer stand, in the order given, from one read
+    /// of the whole table: for a host that holds streams open and closes those of sessions that
+    /// ended. It counts as no use of any session.
+    ///
+    /// An id whose record cannot be read is answered with the rest, since nothing says it
+    /// stands. That is not a sign-out: [`Sessions::check`] of its token stays
+    /// [`SessionError::Unavailable`].
+    ///
+    /// # Errors
+    ///
+    /// [`SessionError::Unavailable`] when the table cannot be read.
+    pub fn gone<'a, I: AsRef<str>>(&self, ids: &'a [I]) -> Result<Vec<&'a str>, SessionError> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let now = (self.clock)();
+        let records = self.table.load().map_err(table_error)?.records;
+        let asked: HashSet<&str> = ids.iter().map(AsRef::as_ref).collect();
+        let map = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut standing = HashMap::new();
+        for record in &records {
+            let Some(id) = asked.get(record.id.as_str()) else {
+                continue;
+            };
+            let mem_used = map.get(&record.id).map(|entry| entry.last_used);
+            let alive = record_alive_with(record, now, mem_used, self.limits);
+            // Two records of one id open nothing, as `check` finds.
+            standing
+                .entry(*id)
+                .and_modify(|stands| *stands = false)
+                .or_insert(alive);
+        }
+        Ok(ids
+            .iter()
+            .map(AsRef::as_ref)
+            .filter(|id| standing.get(id) != Some(&true))
+            .collect())
+    }
+
+    /// Signs out the session identified by `token`, issued or imported, returning `true` when
+    /// it existed and the secret matched.
     ///
     /// # Errors
     ///
     /// [`SessionError::Unavailable`] when the table cannot be read or written.
     pub fn end(&self, token: &str) -> Result<bool, SessionError> {
-        let Some((id, presented)) = parse_token(token) else {
+        let Some(record) = self.opened_by(token)? else {
             return Ok(false);
         };
-        let Some(record) = self.table.get(id).map_err(table_error)? else {
-            return Ok(false);
-        };
-        let presented_hash = secret::hash(presented, Some(SECRET_DOMAIN));
-        if !secret::same(&record.secret_hash, &presented_hash) {
-            return Ok(false);
-        }
-        let removed = self.table.remove(id).map_err(table_error)?;
+        let removed = self.table.remove(&record.id).map_err(table_error)?;
         if removed {
             self.state
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .remove(id);
+                .remove(&record.id);
         }
         Ok(removed)
     }
@@ -966,23 +1209,24 @@ impl Sessions {
     }
 }
 
+/// Whether `record` stands at `now` under `limits`, last used in this process at `mem_used`.
 fn record_alive_with(
     record: &SessionRecord,
     now: i64,
     mem_used: Option<i64>,
-    idle_s: Option<u64>,
+    limits: SessionLimits,
 ) -> bool {
     if record.issued > now.saturating_add(CLOCK_SKEW_S)
         || record.seen > now.saturating_add(CLOCK_SKEW_S)
     {
         return false;
     }
-    if let Some(until) = record.until
+    if let Some(until) = record.until_under(limits.lasts_s)
         && now >= until
     {
         return false;
     }
-    if let Some(idle_s) = idle_s {
+    if let Some(idle_s) = limits.idle_s {
         let idle_s = i64::try_from(idle_s).unwrap_or(i64::MAX);
         let last_used = mem_used.map_or(record.seen, |used| used.max(record.seen));
         if now.saturating_sub(last_used) >= idle_s {
@@ -990,6 +1234,28 @@ fn record_alive_with(
         }
     }
     true
+}
+
+fn run_out_already() -> SessionError {
+    SessionError::Refused("the session has already run out".to_owned())
+}
+
+fn check_person(person: &str) -> Result<(), SessionError> {
+    if person.contains('\0') {
+        return Err(SessionError::Refused(
+            "a person holds no NUL character".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+/// The id of the session imported under a token's digest (written as lowercase hex), and what
+/// its record keeps in place of a secret's hash.
+fn imported_keys(digest: &str) -> (String, String) {
+    (
+        secret::hash(digest, Some(IMPORTED_ID_DOMAIN)),
+        secret::hash(digest, Some(IMPORTED_SECRET_DOMAIN)),
+    )
 }
 
 fn parse_token(token: &str) -> Option<(&str, &str)> {
@@ -1008,6 +1274,35 @@ mod tests {
     use coqui_builder::Partial;
 
     use super::*;
+    use crate::table::MemoryTable;
+
+    #[test]
+    fn an_issued_record_is_not_opened_the_way_an_imported_one_is() {
+        // An issued record sitting under the very id a token imports to, holding the hash of
+        // that token or of its digest as issued ones do.
+        let token = "0123456789abcdef0123456789abcdef";
+        let digest = secret::hash_bytes(token.as_bytes());
+        let (id, _) = imported_keys(&digest);
+        for held in [token, digest.as_str()] {
+            let table = Arc::new(MemoryTable::<SessionRecord>::new());
+            table
+                .put(SessionRecord {
+                    id: id.clone(),
+                    secret_hash: secret::hash(held, Some(SECRET_DOMAIN)),
+                    signed_in: SignedIn::new("ana", Vec::new()),
+                    issued: 100,
+                    seen: 100,
+                    until: Some(200),
+                    order: None,
+                })
+                .unwrap();
+            let sessions = Sessions::new(table, SessionLimits::DEFAULT)
+                .unwrap()
+                .clock(|| 150);
+            assert!(matches!(sessions.check(token).unwrap(), Checked::Gone));
+            assert!(!sessions.end(token).unwrap());
+        }
+    }
 
     #[test]
     fn session_limits_describe_defaults_and_none() {

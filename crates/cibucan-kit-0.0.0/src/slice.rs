@@ -3,7 +3,7 @@
 //! **Matroska and WebM** ([`matroska`]): given the file (`Read + Seek`) and a time, a reader of a valid Matroska
 //! stream: its EBML header, its segment (of unknown size, as a stream's is), its `Info` and `Tracks` as they are, then
 //! its clusters from the one the cue at or before that time points at, to the end of the segment. With it, the time on
-//! the item's clock that first cluster begins at: what a conversion is told its input begins at. The clusters keep
+//! the item's clock of the stream's first picture: what a conversion is told its input begins at. The clusters keep
 //! their own times, so the stream says the item's clock by itself as well. Without cues, a cluster is found by looking
 //! forward from an estimate made by the duration, halving the stretch looked in, a bounded number of times; and the
 //! last cluster at or before the time whose first picture a decoder can begin at is taken where one is seen.
@@ -114,7 +114,8 @@ enum Body<R> {
 }
 
 impl<R> Slice<R> {
-    /// Where on the item's clock the stream begins, in milliseconds: the time of its first cluster.
+    /// Where on the item's clock the stream begins, in milliseconds: the time of its first picture, else (sound
+    /// alone) of its first cluster or sample. Other tracks may begin a little before it.
     pub fn begins_at_ms(&self) -> u64 {
         self.begins_at_ms
     }
@@ -401,7 +402,14 @@ pub fn matroska<R: Read + Seek>(mut file: R, at_ms: u64) -> Result<Slice<R>, Sli
             };
             (named.time, from)
         }
-        None => (time, chosen),
+        // A sound may stand before the cluster's first picture: the stream begins where that picture is.
+        None => match head.picture {
+            Some(track) => (
+                walk.first_of(&cluster, time, track)?.unwrap_or(time),
+                chosen,
+            ),
+            None => (time, chosen),
+        },
     };
     let begins_at_ms = head.millis(time);
     file.seek(SeekFrom::Start(from))?;
@@ -716,6 +724,39 @@ impl<R: Read + Seek> Walk<'_, R> {
             first = false;
             if of != track && here >= time {
                 beside.push(element);
+            }
+        }
+        Ok(None)
+    }
+
+    /// The time of the first block of `track` in `cluster`, whose own is `cluster_time`.
+    fn first_of(
+        &mut self,
+        cluster: &Element,
+        cluster_time: u64,
+        track: u64,
+    ) -> Result<Option<u64>, SliceError> {
+        let end = match cluster.size {
+            UNKNOWN_SIZE => self.length,
+            _ => cluster.end().min(self.length),
+        };
+        let mut at = cluster.data;
+        for _ in 0..CLUSTER_ELEMENTS {
+            if at >= end {
+                break;
+            }
+            let element = self.element(at)?;
+            if element.size == UNKNOWN_SIZE || matches!(element.id, CLUSTER | CUES) {
+                break;
+            }
+            at = element.end();
+            if !matches!(element.id, SIMPLE_BLOCK | BLOCK_GROUP) {
+                continue;
+            }
+            if let Some((of, after, _)) = self.block(&element)?
+                && of == track
+            {
+                return Ok(Some(cluster_time.saturating_add_signed(i64::from(after))));
             }
         }
         Ok(None)

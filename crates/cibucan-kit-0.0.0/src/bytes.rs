@@ -106,6 +106,16 @@ struct State {
     given: u64,
 }
 
+impl State {
+    /// The failure to answer with now. A clock that went back is said once what was made has been taken.
+    fn failure(&self) -> Option<ProviderError> {
+        self.failed
+            .as_ref()
+            .filter(|why| self.output.is_empty() || !cibucan::error::is_clock_went_back(why))
+            .map(|why| ProviderError::new(why.status, why.message()))
+    }
+}
+
 struct Shared {
     state: Mutex<State>,
     signal: Object<dyn Signal>,
@@ -318,10 +328,10 @@ impl Flow for SessionFlow {
     fn poll(&mut self) -> u32 {
         let state = self.state();
         let mut bits = 0;
-        if !state.output.is_empty() || state.output_ended {
+        if !state.output.is_empty() || state.output_ended || state.failed.is_some() {
             bits |= flow_readiness::OUTPUT;
         }
-        if state.input.len() < ROOM && !state.input_ended {
+        if state.input.len() < ROOM && !state.input_ended && state.failed.is_none() {
             bits |= flow_readiness::ROOM;
         }
         if state.output_ended && state.output.is_empty() {
@@ -332,8 +342,11 @@ impl Flow for SessionFlow {
 
     fn offer(&mut self, _input: u32, units: &mut Batch<'_>) -> Result<u64, ProviderError> {
         let mut state = self.state();
-        if let Some(error) = &state.failed {
-            return Err(ProviderError::new(error.status, error.message()));
+        if let Some(error) = state.failure() {
+            return Err(error);
+        }
+        if state.failed.is_some() {
+            return Ok(moved::FULL);
         }
         let mut count = 0u64;
         for at in 0..units.capacity() {
@@ -357,8 +370,8 @@ impl Flow for SessionFlow {
 
     fn pull(&mut self, _output: u32, units: &mut Batch<'_>) -> Result<u64, ProviderError> {
         let mut state = self.state();
-        if let Some(error) = &state.failed {
-            return Err(ProviderError::new(error.status, error.message()));
+        if let Some(error) = state.failure() {
+            return Err(error);
         }
         let mut count = 0u64;
         for at in 0..units.capacity() {
@@ -447,7 +460,7 @@ mod tests {
     use cibucan::guatiao::library::{Object, ProviderError};
     use cibucan::run::{Chain, Drain, Ended, Feed, Gone, Options, Waker};
     use cibucan::unit::{Slots, Unit, unit_of_vec};
-    use cibucan::{Source, into_run};
+    use cibucan::{RunHandle, Source, into_run};
     use cibucan_media::{Session, SessionInfo};
 
     use super::SessionFlow;
@@ -593,6 +606,45 @@ mod tests {
             Box::new(|_, _| {}),
         )
         .expect("a session")
+    }
+
+    #[test]
+    fn what_was_made_is_pulled_before_a_clock_that_went_back_is_said() {
+        cibucan::testing::within(120, || {
+            let session = PipedSession::spawn_failing(
+                "converting",
+                SessionInfo::default(),
+                |_from, mut to| {
+                    to.write_all(&[7; 200_000]).expect("written");
+                    Err(cibucan::error::clock_went_back("the clock went back"))
+                },
+            )
+            .expect("a session");
+            let waker = Waker::new();
+            let flow = SessionFlow::start(
+                session.into_object(),
+                waker.signal(),
+                cibucan::guatiao::Map::new(),
+            )
+            .expect("a run");
+            // Nothing is pulled until the failure is in.
+            while flow.state().failed.is_none() {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let mut run = RunHandle::new(into_run(flow));
+            let mut slots = Slots::new(4);
+            let mut given = 0;
+            let why = loop {
+                if let Err(why) = run.pull(0, &mut slots) {
+                    break why;
+                }
+                while let Some(unit) = slots.take() {
+                    given += unit.bytes(0).map_or(0, <[u8]>::len);
+                }
+            };
+            assert_eq!(given, 200_000);
+            assert!(cibucan::error::is_clock_went_back(&why), "{why:?}");
+        });
     }
 
     #[test]

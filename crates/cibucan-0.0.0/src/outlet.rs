@@ -199,6 +199,9 @@ pub struct Pieces {
     /// The longest a piece has been or will be, listed or not, where the host keeps it: what a list has said of its
     /// longest may not become less once that piece has left it.
     pub longest_ms: Option<u64>,
+    /// How long the host means a piece to be, where it cuts at the first place it can from then on: what a client can
+    /// plan by while there are few pieces, the first of which is often longer.
+    pub aim_ms: Option<u64>,
 }
 
 /// One piece of a rendition.

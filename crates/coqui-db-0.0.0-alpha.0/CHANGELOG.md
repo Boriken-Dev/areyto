@@ -9,6 +9,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `Settings::owner_only` and `DatabaseBuilder::owner_only`, on by default: a SQLite file the database
+  makes is its owner's alone on Unix (mode `0600` from the call that makes it), and so are the `-wal`,
+  `-shm` and `-journal` SQLite makes beside it, whatever the umask. Made by the superuser in another
+  user's folder, the file is that user's. A link to nothing in the file's place is refused
+  (`InvalidLocation`) where a file was made through it. A file that is there keeps its permissions, and
+  `Database::file_access` tells them (`FileAccess`). On Windows a file takes its folder's access list, as
+  before.
+- `Database::copy_to(path)` copies a SQLite database to a new file while it is written to: whole, as one
+  moment had it, its owner's alone on Unix, holding up no writer and ending however busy they are. There
+  may be nothing at `path` (`Conflict`), and a copy that fails leaves nothing. PostgreSQL answers
+  `Unsupported`: use `pg_dump`.
+- `DatabaseBuilder::read_only` opens a SQLite file in WAL mode in a folder that cannot be written when there
+  is no `-wal` beside it, or an empty one (SQLite refused it: "attempt to write a readonly database"). It is
+  opened as immutable, so nobody may write to it meanwhile; a read it is seen to change under is `Contended`.
+- `ErrorKind::LogWaiting`: the same file with a `-wal` that holds something is refused, saying that changes
+  wait in the log, where SQLite said "unable to open database file". So is a file of 0 bytes beside such a
+  log, in any folder: SQLite removed the log unread and showed an empty database.
+- `ErrorKind::NoStore`: a records store opened read-only on a database with no table at all, a SQLite file of
+  0 bytes included, says that there is no store yet. It was `SchemaLacking`, which a database that holds other
+  tables still is.
 - Records: `Store::open_schemas` and `Store::with_schemas` open a store on several schemas at once. The
   open asks one question for all of them (their versions and digests in one statement), and a check,
   `Store::check` or a read-only open, asks the bookkeeping once for all, so the round trips of an open
@@ -269,7 +289,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
-- `guatiao` (feature `guatiao`, so `records`) at cf1b1c9d: the wire encoding, the derives and the schema documents give the same bytes as before (`tests/guatiao_bytes.rs` holds what the earlier pin wrote and reads it back), so no stored value, digest or statement changes, and no API of this crate changes.
+- `guatiao` (feature `guatiao`, so `records`) at 60dded53 and `coqui-builder` at c51fa944: the wire encoding, the derives and the schema documents give the same bytes as before (`tests/guatiao_bytes.rs` holds what the earlier pin wrote and reads it back), so no stored value, digest or statement changes, and no API of this crate changes.
 
 - PostgreSQL: a connection costs one round trip in place of two: `statement_timeout`, `lock_timeout` and
   `idle_in_transaction_timeout` travel with its startup as `options`, no `SET` after it. A server that

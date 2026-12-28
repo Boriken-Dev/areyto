@@ -48,6 +48,17 @@ pub struct FieldRef<'a> {
     required: bool,
 }
 
+/// What counts as a change of a field that decides who receives a secret:
+/// see [`FieldRef::destination`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Destination {
+    /// Any change of the value.
+    Any,
+    /// A change of the URL's scheme, user, host or port. Its path, query
+    /// and fragment may change.
+    Origin,
+}
+
 /// One alternative of an enumeration.
 ///
 /// A value and the label keyed against it, resolved here so a caller never
@@ -331,6 +342,30 @@ impl<'a> FieldRef<'a> {
             || matches!(self.kind(), Kind::Unknown(vocab::REF))
     }
 
+    /// Whether the value decides who receives the secrets of its entry, and
+    /// what counts as a change of it: `x-destination`, by itself, on what an
+    /// optional wraps or on a member of an `allOf`.
+    ///
+    /// `"origin"` is [`Destination::Origin`] only beside `format: "uri"`,
+    /// and [`Destination::Any`] on any other field.
+    pub fn destination(&self) -> Option<Destination> {
+        super::redact::destination_of(self.schema, 0)
+    }
+
+    /// Whether the value names the list element it is in: `x-identity`,
+    /// found as [`destination`](FieldRef::destination) is. A form may keep a
+    /// row's state by it.
+    pub fn is_identity(&self) -> bool {
+        super::redact::marks_flag(self.schema, vocab::X_IDENTITY, 0)
+    }
+
+    /// Whether the value names a secret kept elsewhere: `x-secret-name`,
+    /// found as [`destination`](FieldRef::destination) is. The name itself
+    /// is not hidden.
+    pub fn is_secret_name(&self) -> bool {
+        super::redact::marks_flag(self.schema, vocab::X_SECRET_NAME, 0)
+    }
+
     /// JSON Schema's `readOnly`: shown, never edited. Validation does not
     /// refuse a value for it; a renderer disables the control.
     pub fn is_read_only(&self) -> bool {
@@ -611,13 +646,17 @@ impl<'a> Kind<'a> {
             Declared::Several => return Kind::Unknown(vocab::TYPE),
             Declared::Absent => {
                 // No `type` is not automatically malformed: `anyOf` alone
-                // is what an untagged union is.
+                // is what an untagged union is, and a tagged `oneOf` a
+                // variant.
                 return if let Some(any_of) = m.get(vocab::ANY_OF) {
                     Kind::Union(any_of)
-                } else if m.get(vocab::ONE_OF).is_some() {
-                    // Arms that are not all constants are a shape this
-                    // build does not read.
-                    Kind::Unknown(vocab::ONE_OF)
+                } else if let Some(arms) = m.get(vocab::ONE_OF) {
+                    match variant_tag(m) {
+                        Some(tag) => Kind::Variant { tag, arms },
+                        // Arms that are not all constants are a shape this
+                        // build does not read.
+                        None => Kind::Unknown(vocab::ONE_OF),
+                    }
                 } else if m.get(vocab::ALL_OF).is_some() {
                     Kind::Unknown(vocab::ALL_OF)
                 } else {
@@ -659,10 +698,7 @@ impl<'a> Kind<'a> {
             // same way an arm with no fields is: it is an object nothing
             // further is declared about. With a tag it is a variant, and a
             // variant with no arms cannot be selected from.
-            vocab::TYPE_OBJECT => match m
-                .get(vocab::X_VARIANT_TAG)
-                .and_then(TryAsRef::<str>::try_as_ref)
-            {
+            vocab::TYPE_OBJECT => match variant_tag(m) {
                 Some(tag) => match m.get(vocab::ONE_OF) {
                     Some(arms) => Kind::Variant { tag, arms },
                     None => Kind::Unknown(ty),
@@ -939,6 +975,12 @@ fn declared_type(k: &Value) -> Declared<'_> {
         None if list.is_empty() => Declared::Several,
         None => Declared::Named(vocab::TYPE_NULL),
     }
+}
+
+/// The key `m` stores a variant's arm under, when it names one.
+fn variant_tag(m: &Map) -> Option<&str> {
+    m.get(vocab::X_VARIANT_TAG)
+        .and_then(TryAsRef::<str>::try_as_ref)
 }
 
 /// Whether `v` is `{"type": "null"}` or `{"const": null}`.

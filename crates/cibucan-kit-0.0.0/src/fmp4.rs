@@ -29,8 +29,9 @@ pub struct Track {
     pub id: u32,
     /// What it carries.
     pub carries: Carries,
-    /// Its codec as a manifest names it (`avc1.64001f`, `mp4a.40.2`),
-    /// when it is one known here.
+    /// Its codec as a manifest names it (`avc1.64001f`, `mp4a.40.2`), or
+    /// the name of its sample entry where no more of it is known here.
+    /// `None` when the opening does not describe the track's samples.
     pub codec: Option<String>,
 }
 
@@ -133,8 +134,54 @@ fn codec(media: &[u8]) -> Option<String> {
         b"ac-3" => Some("ac-3".to_string()),
         b"ec-3" => Some("ec-3".to_string()),
         b"Opus" => Some("opus".to_string()),
-        _ => None,
+        b"hvc1" | b"hev1" => hevc(kind, entry.get(found(b"hvcC")? + 4..)?),
+        b"av01" => av1(entry.get(found(b"av1C")? + 4..)?),
+        // Encrypted: the entry's name says that, and not what is in it.
+        b"encv" | b"enca" => None,
+        _ => kind
+            .iter()
+            .all(u8::is_ascii_alphanumeric)
+            .then(|| String::from_utf8_lossy(kind).into_owned()),
     }
+}
+
+/// An H.265 codec as RFC 6381 has it, from its configuration record: the
+/// profile and the space it is of, what it is compatible with, the tier
+/// and level, and the constraints up to the last that says anything.
+fn hevc(kind: &[u8], record: &[u8]) -> Option<String> {
+    let general = *record.get(1)?;
+    let space = ["", "A", "B", "C"][usize::from(general >> 6)];
+    let compatible = number(record, 2)?.reverse_bits();
+    let tier = if general & 0x20 == 0 { 'L' } else { 'H' };
+    let mut said = format!(
+        "{}.{space}{}.{compatible:X}.{tier}{}",
+        String::from_utf8_lossy(kind),
+        general & 0x1f,
+        record.get(12)?
+    );
+    let constraints = record.get(6..12)?;
+    let used = constraints.iter().rposition(|byte| *byte != 0);
+    for byte in &constraints[..used.map_or(0, |at| at + 1)] {
+        said.push_str(&format!(".{byte:X}"));
+    }
+    Some(said)
+}
+
+/// An AV1 codec as its binding to MP4 names it: profile, level and tier,
+/// and how many bits a sample has.
+fn av1(record: &[u8]) -> Option<String> {
+    let (first, second) = (*record.get(1)?, *record.get(2)?);
+    let profile = first >> 5;
+    let tier = if second & 0x80 == 0 { 'M' } else { 'H' };
+    let depth = match (second & 0x40 != 0, second & 0x20 != 0) {
+        (true, true) if profile == 2 => 12,
+        (true, _) => 10,
+        _ => 8,
+    };
+    Some(format!(
+        "av01.{profile}.{:02}{tier}.{depth:02}",
+        first & 0x1f
+    ))
 }
 
 /// The opening with one track left in it: what a player of that track
@@ -217,9 +264,11 @@ fn run(body: &[u8], each: Option<u32>) -> Option<Run<'_>> {
 }
 
 /// A fragment (one or more `moof` each followed by its `mdat`) with one
-/// track left in it. `None` when the fragment is not laid out in a way
-/// known here: sample bytes placed from anywhere but the start of their
-/// `moof`, or of a size nothing says.
+/// track left in it. One that holds nothing of `track`, as where a
+/// broadcast's sound stops for a while, is a fragment with no samples.
+/// `None` when it is no fragment, or not laid out in a way known here:
+/// sample bytes placed from anywhere but the start of their `moof`, or of
+/// a size nothing says.
 pub fn fragment_of(fragment: &[u8], track: u32) -> Option<Vec<u8>> {
     let mut out = Vec::new();
     let mut at = 0;
@@ -280,9 +329,6 @@ pub fn fragment_of(fragment: &[u8], track: u32) -> Option<Vec<u8>> {
             if mine {
                 kept.push((others, runs));
             }
-        }
-        if kept.is_empty() {
-            continue;
         }
         found = true;
         // The descriptions are as long as they were, so where the bytes
@@ -427,6 +473,40 @@ mod tests {
     }
 
     #[test]
+    fn every_sample_entry_is_a_codec_a_manifest_can_name() {
+        let named = |kind: &[u8; 4], inner: Vec<u8>| {
+            let entry = boxed(kind, &[&[0u8; 78][..], &inner].concat());
+            let described = boxed(b"stsd", &full(0, 0, &[&words(&[1])[..], &entry].concat()));
+            codec(&boxed(b"minf", &boxed(b"stbl", &described)))
+        };
+        // Main profile at level 3.1, and Main 10 of the high tier.
+        let main = [1, 0x01, 0x60, 0, 0, 0, 0xb0, 0, 0, 0, 0, 0, 93];
+        let ten = [1, 0x22, 0x20, 0, 0, 0, 0x90, 0, 0, 0, 0, 0, 153];
+        assert_eq!(
+            named(b"hvc1", boxed(b"hvcC", &main)),
+            Some("hvc1.1.6.L93.B0".to_string())
+        );
+        assert_eq!(
+            named(b"hev1", boxed(b"hvcC", &ten)),
+            Some("hev1.2.4.H153.90".to_string())
+        );
+        assert_eq!(
+            named(b"av01", boxed(b"av1C", &[0x81, 0x04, 0x0c, 0])),
+            Some("av01.0.04M.08".to_string())
+        );
+        assert_eq!(
+            named(b"av01", boxed(b"av1C", &[0x81, 0x08, 0x40, 0])),
+            Some("av01.0.08M.10".to_string())
+        );
+        assert_eq!(named(b"fLaC", Vec::new()), Some("fLaC".to_string()));
+        assert_eq!(named(b"encv", Vec::new()), None);
+        assert_eq!(named(b"enca", Vec::new()), None);
+        // A record that is not there, or is cut short, says nothing.
+        assert_eq!(named(b"hvc1", Vec::new()), None);
+        assert_eq!(named(b"av01", boxed(b"av1C", &[0x81])), None);
+    }
+
+    #[test]
     fn an_opening_is_left_with_one_track_and_what_goes_with_it() {
         let sound = opening_of(&opening(), 2).expect("a sound track");
         assert_eq!(
@@ -477,7 +557,20 @@ mod tests {
             }
             assert_eq!(read, bytes);
         }
-        assert_eq!(fragment_of(&both, 9), None);
         assert_eq!(fragment_of(b"not a fragment", 1), None);
+    }
+
+    #[test]
+    fn a_fragment_with_nothing_of_a_track_is_one_with_no_samples() {
+        let both = fragment(7);
+        let picture = fragment_of(&both, 1).expect("the picture's");
+        let whole = [both, picture].concat();
+        let sound = fragment_of(&whole, 2).expect("the sound's");
+        let parts: Vec<_> = boxes(&sound).collect();
+        let kinds: Vec<_> = parts.iter().map(|(kind, ..)| kind).collect();
+        assert_eq!(kinds, [b"moof", b"mdat", b"moof", b"mdat"]);
+        let within: Vec<_> = boxes(parts[2].2).map(|(kind, ..)| kind).collect();
+        assert_eq!(within, [*b"mfhd"]);
+        assert!(parts[3].2.is_empty());
     }
 }

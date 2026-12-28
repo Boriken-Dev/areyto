@@ -98,10 +98,11 @@ pub struct Cost {
 /// One conversion, as a host asks for it.
 #[derive(Debug, Clone, Default, PartialEq, ToValue, FromValue, Schema)]
 pub struct Spec {
-    /// What is written in: its format, with its codecs where they are known.
+    /// What is written in: its format, with its codecs where they are known. `video/*` or `audio/*` where the
+    /// container is not known, for an engine that finds it out.
     pub from: String,
-    /// What is to come out: its format, with the codecs each track is to have. A track whose codec is the one it has
-    /// and that no limit touches is copied.
+    /// What is to come out: its format, never a pattern, with the codecs each track is to have. A track whose codec
+    /// is the one it has and that no limit touches is copied.
     pub to: String,
     /// What the output is held to. Only what changes something belongs here: a host plans first.
     #[map(default)]
@@ -128,13 +129,19 @@ pub struct StreamSpec {
     /// times are cut at the same places. An engine that cannot refuses.
     pub keep_clock: Option<bool>,
     /// Where on the item's clock the input given begins, in milliseconds: the time of its first picture, which is one
-    /// a decoder can begin at. With `keep_clock` the output is stamped on that clock whatever the input's own times
-    /// are, and its keyframes are the first picture of every two seconds of it.
+    /// a decoder can begin at (of its first sound where it has none). With `keep_clock` that picture is shown there,
+    /// whatever the input's own times are, and an input whose times say so already, within the millisecond, is not
+    /// moved; its keyframes are the first picture of every two seconds of that clock.
     pub starts_at_ms: Option<u64>,
     /// The longest a fragment of a fragmented container may be, in milliseconds.
     pub fragment_ms: Option<u32>,
-    /// `Some(true)`: deinterlace the picture. An engine deinterlaces an interlaced picture it encodes anyway.
+    /// `Some(true)`: make interlaced pictures progressive. `Some(false)`: keep the fields of those that are encoded,
+    /// in a codec that codes them. Not said, an engine makes those it encodes progressive wherever the codec's players
+    /// want them so, whatever `input` says of them.
     pub deinterlace: Option<bool>,
+    /// `Some(true)`: pictures keep the size of the first one, later ones fitted into it, also in a container that
+    /// could say a new size. A picture that could be handed on is then encoded.
+    pub keep_size: Option<bool>,
     /// `Some(false)`: leave the picture out. `Some(true)`: make a blank one for an input that has none.
     pub picture: Option<bool>,
     /// The picture track to take, counted from 0 among the input's pictures; the first when absent.

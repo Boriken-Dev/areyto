@@ -494,7 +494,11 @@ answers `None` for a string.
 Defaulting getters, mirroring the header's `static inline` helpers:
 `bool_or`, `int_or`, `float_or`, `str_or`, `bytes_or`. Iteration is the
 containers': `map.iter()`, `map.keys()`, `map.values()`, `list.iter()`.
-Structural comparison is `PartialEq` on both the node and the container.
+Structural comparison is `PartialEq` on both the node and the container; a
+map's keys count in their order. `Value::same_pairs(&other)` and
+`Map::same_pairs(&other)` ignore that order at every depth: compare a kept
+configuration with one that went through JSON, a page or a language whose
+maps sort their keys with them, never with `==`.
 `Dump(&v)` is a bounded `Debug` tree for diagnostics; a node or key in
 `Alloc::wiping()` prints `[sensitive]`.
 
@@ -733,7 +737,8 @@ crosses as is in the table under "Field types" below.
 `#[map(default = <expr>)]` (an absent key reads as it, the field is not
 required, and the schema carries it; on the struct, `#[map(default)]` does
 that for every field with no default of its own, from the struct's `Default`); `#[schema(title, description,
-sensitive, default, read_only, deprecated, examples(..))]` on the field and
+sensitive, destination, identity, secret_name, default, read_only, deprecated,
+examples(..))]` on the field and
 `#[schema(min_length, max_length, pattern, format, multiple_of, min_items,
 max_items)]` on its kind -- named after the keys they write. The derive also
 accepts attributes for presentation keys **it does not own**, which are
@@ -801,7 +806,9 @@ hand-written impl reports a missing key, and where in the tree an error
 happened, the same way.
 
 An `Option<T>` field is omitted when `None` rather than written as null,
-and both spellings read back as `None`. `#[map(default = <expr>, none =
+and both spellings read back as `None`. `#[map(none = null)]` keeps the
+member there instead: `None` is written as null, the schema requires it
+and takes null, and a reader refuses it absent. `#[map(default = <expr>, none =
 "text")]` writes the `None` as that text instead (the inner type must read
 no string), reads the text as `None` and any other value as the inner
 one, and describes the field as `anyOf` the text and the inner kind with
@@ -847,7 +854,7 @@ one's grammar exactly; these types are one implementation of them.
 | `Value` | itself, deep-copied | `{}` |
 | `Map`, `List` | itself | `{type: object, additionalProperties: {}}`, `{type: array, items: {}}` |
 | `Text`, `Number`, `Buffer` | itself | `string`, `number`, `bytes` |
-| `Option<T>` | `T`, or omitted / null | `T` accepting null |
+| `Option<T>` | `T`, or omitted / null (null alone with `none = null`) | `T` accepting null |
 | `Box<T>`, `Arc<T>`, `Rc<T>`, `Cow<'_, T>`, `&T` (write only) | as `T` | as `T` |
 | `Box<str>`, `Arc<str>`, `Rc<str>`, `Box<[T]>`, `Arc<[T]>`, `Rc<[T]>` | string, list | as `String`, `Vec<T>` |
 | `char` | text of one code point | `string`, `minLength` = `maxLength` = 1 |
@@ -1005,8 +1012,9 @@ nothing about schemas.
 ```
 
 Keys we added are `x-` prefixed, which is the space the specification
-reserves for exactly that, and there are **three**: `x-sensitive`,
-`x-enum-labels`, `x-variant-tag`. Everything else in a document is either
+reserves for exactly that, and there are **six**: `x-sensitive`,
+`x-destination`, `x-identity`, `x-secret-name`, `x-enum-labels`,
+`x-variant-tag`. Everything else in a document is either
 JSON Schema's or an annotation somebody else named — carried, never
 interpreted here, and not listed here either. A crate that writes one
 documents it in its own header.
@@ -1075,6 +1083,10 @@ What every builder writes is JSON Schema's own, named after the keyword:
 | `description` | `description` | `SchemaBuilder`, `FieldBuilder`, `ArmBuilder` |
 | `sensitive` | `x-sensitive` **and** `writeOnly` | `FieldBuilder` |
 | `write_only` | `writeOnly` alone | `FieldBuilder`, `KindBuilder` |
+| `destination` | `x-destination: true`: decides who receives its entry's secrets | `FieldBuilder` |
+| `destination_origin` | `x-destination: "origin"`: the same for a `format: "uri"` whose path may change | `FieldBuilder` |
+| `identity` | `x-identity`: names the list element the field is in | `FieldBuilder` |
+| `secret_name` | `x-secret-name`: names a secret kept elsewhere, itself not hidden | `FieldBuilder` |
 | `read_only` | `readOnly` | `FieldBuilder` |
 | `deprecated` | `deprecated` | `FieldBuilder` |
 | `examples(values)` | `examples` | `FieldBuilder` |
@@ -1228,7 +1240,7 @@ through. `\s`, `\b` and `\p{..}` keep the `regex` crate's Unicode meaning
 | `map_of(values)` | `type: "object"` + `additionalProperties`: the value schema |
 | `enumeration(choices)` | `type: "string"` + `enum` + `x-enum-labels` (a map, keyed by value) |
 | `union(arms)` | `anyOf` — **any** arm accepting is enough, and no `type` |
-| `variant(tag, arms)` | `type: "object"` + `x-variant-tag` + `oneOf`, each arm pinning the tag with `const` and requiring it |
+| `variant(tag, arms)` | `type: "object"` + `x-variant-tag` + `oneOf`, each arm pinning the tag with `const` and requiring it; read as one without `type` too |
 
 `anyOf` for a union and `oneOf` for a variant is not cosmetic: a union
 asks only whether the value is acceptable, so `oneOf` would reject a value
@@ -1244,6 +1256,8 @@ FieldRef::new(key, &schema) -> Option<FieldRef>   // answers is_required() false
 FieldRef: .key() .kind() .format() .declared_type() .title() .description() .default() .is_sensitive()
           .is_secret()   // what `redact` hides whole: x-sensitive or writeOnly, on an optional's inner
                          // schema or an allOf member too, or a $ref not inlined; ask it before showing
+          .destination() -> Option<Destination>   // Any | Origin (x-destination, found as is_secret finds a mark)
+          .is_identity() .is_secret_name()        // x-identity, x-secret-name, the same way
            .is_read_only() .is_deprecated() .examples() -> &[Value]
            .is_required() .is_nullable() .extra(key) .extras()
            // a hint this crate does not name is read with .extra(key),
@@ -1303,10 +1317,13 @@ schema::validate::{bool_is_true, text_of, BOOL_WORDS}   // the text grammar
 schema::validate::text_for(field, &value) -> Option<String>      // a value's spelling under a field
 schema::validate::read_text(field, text, alloc) -> Result<Value, ValidationError>   // and back
 schema::redact(schema, &value, "***") -> Result<Value, ValueError>
-schema::unredact(schema, &submitted, &stored, "***") -> Result<Value, ValueError>   // the write-back half
+schema::unredact(schema, &submitted, &stored, "***") -> Result<Value, UnredactError>   // the write-back half
+schema::destinations_changed(schema, &submitted, &stored, "***") -> Result<Vec<Bound>, ValueError>   // its comparison alone
+enum UnredactError { Refused(Vec<Bound>), Value(ValueError) }   // #[non_exhaustive]
+Bound { key: String, by: Option<String> }                       // paths, never a value
 schema::differences(schema, &value, baseline: Option<&Value>, "***") -> Result<Vec<Difference>, ValueError>
 schema::differences_value(schema, &value, baseline, "***") -> Result<Value, ValueError>  // the list below, as a value
-// each has an `_in` form naming the allocator
+// each but `destinations_changed` has an `_in` form naming the allocator
 Difference { path: Vec<String>, value: Option<Value>, baseline: Option<Value> };  difference.key() -> String
 ```
 
@@ -1369,23 +1386,63 @@ does the same and follows local `$ref`s itself; `GUATIAO_ERR_WRONG_KIND`
 for a schema that is not a map, `GUATIAO_ERR_BAD_VALUE` for a placeholder
 that is not UTF-8.
 
-**`unredact` puts the secrets back.** A form shows a value through
+**`unredact` puts the secrets back, and does not protect** a schema that
+marks no `x-destination` (whoever submits the form sends the stored password
+to a host of their choosing), a form that can change its provider (refuse
+every placeholder yourself), a secret kept apart from the settings (no
+placeholder: ask `destinations_changed`), or a file replaced behind its path.
+It refuses for everybody; a host that lets an owner keep a secret asks
+`destinations_changed` and decides. A form shows a value through
 `redact`; what it returns holds the placeholder wherever a secret was left
 alone. `unredact(schema, &submitted, &stored, placeholder)` is a copy of
 `submitted` in which every secret position (exactly the ones `redact`
 replaces, by the same rules, and the places it hides for lack of a
 description) holding text equal to the placeholder takes the value at the
-same position in `stored`. Positions pair by object key, by list index and
-by a variant's selected arm (a changed discriminant pairs with nothing); a
-union is read from `stored`. Anything else at a secret position was
-retyped and is kept, and so is every value elsewhere, a text equal to the
-placeholder included. A placeholder with nothing stored under it is
-`ValueError::Unpaired` (the error holds no text, so it does not name the
-position). `redact` then `unredact` with the form unchanged gives `stored`
+same position in `stored`. Positions pair by object key, by a variant's
+selected arm (a changed discriminant pairs with nothing) and, in a list, by
+the field its elements mark `x-identity` (a missing, doubled or new name
+pairs with nothing), or by content, below, when they mark none; a union is
+read from `stored`. Anything else at a secret position was retyped and is
+kept, and so is every value elsewhere, a text equal to the placeholder
+included where the schema describes a text there. `UnredactError::Refused` lists **every** placeholder
+that cannot be put back, in the document's order: `by` the destination that
+changed, or `None` where nothing is stored under it. `redact` then `unredact` with the form unchanged gives `stored`
 exactly. Run `inline_refs` first. `unredact_in` names the allocator. From C,
-`guatiao_schema_unredact(schema, submitted, stored, placeholder, alloc, out)`
-follows local `$ref`s and answers `GUATIAO_ERR_BAD_VALUE` for an unpaired
-placeholder.
+`guatiao_schema_unredact(schema, submitted, stored, placeholder, alloc, out,
+out_error /* nullable */)` follows local `$ref`s and answers
+`GUATIAO_ERR_BAD_VALUE` for a refusal, `out_error` then the list
+`[{key, by}]` (`by` left out where there is none).
+
+**A list whose elements mark no `x-identity` pairs by content**: an
+element as `redact` shows it (no secret is part of it), without undeclared
+keys, a declared key left out, holding nothing (null, empty text, list,
+map, bytes) or holding its `default` being the same. A content that one
+stored and one submitted element have pairs them wherever they stand; one
+several have pairs each with the element at its own place, only when those
+places are the same in both lists (bare secrets in a list are one content),
+not counting an added one that holds no placeholder.
+Then exactly one stored and one submitted element left over, at the same
+place, pair. Anything else pairs with nothing: two entries edited in one
+call, or one moved and edited, are asked for again. Not told apart: two
+entries shown alike that changed places, and one replaced at its place with
+the placeholder kept (a destination mark refuses that). `destinations_changed`
+pairs the same way, and nothing about a pairing depends on what a secret
+holds.
+
+**What a destination binds**: the secrets of its entry (the document, a
+list's element, an open map's value) at any depth and of the entries below;
+from an entry holding no secret of its own, also those of the nearest entry
+above that holds one. Holding is read off the submitted value: not null, not
+empty, a placeholder only where `stored` holds something. A destination left
+out is its schema's `default`. It changed when it did not bind the secret in
+`stored`, or had another value; taken out of an entry that stays, it changed
+too. A secret typed new is always taken. `destinations_changed` lists every
+held secret a changed destination binds (typed new included), every
+`x-secret-name` bound or changed, and every placeholder nothing is stored
+for: empty, `unredact` refuses nothing. From C,
+`guatiao_schema_destinations_changed(schema, submitted, stored, placeholder,
+alloc, out)`. `docs/encodings.md` has the rule in full and
+`tests/vectors/destinations.json` the shared vectors.
 
 **`differences` lists where a value departs from the schema's defaults**,
 or from `baseline` when one is given: one `Difference` per place, with the

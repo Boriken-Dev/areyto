@@ -8,6 +8,7 @@ pub use cibucan;
 pub use cibucan::error;
 pub use cibucan::guatiao;
 
+pub mod cues;
 pub mod edges;
 pub mod facts;
 pub mod formats;
@@ -23,6 +24,7 @@ pub mod surface;
 #[cfg_attr(docsrs, doc(cfg(feature = "testing")))]
 pub mod testing;
 
+pub use cues::{CueCanvas, CueDescription, CueLine, CuePicture, CueScreen, CueSpan};
 pub use formats::Format;
 pub use forms::{
     PacketDescription, PictureDescription, PictureDetail, PictureLayout, PictureView, PixelAspect,

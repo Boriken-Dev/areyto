@@ -498,6 +498,16 @@ fn an_empty_edit_moves_the_track_later() {
 }
 
 #[test]
+fn a_picture_that_begins_after_the_sound_is_where_the_slice_says_it_begins() {
+    let mut picture = pictures(250, 25);
+    picture.edits = Some((500, 0));
+    let (begins, bytes) = sliced(mp4(&[picture, sound(470)], true), 0);
+    assert_eq!(begins, 500);
+    let (samples, _) = fragments(&bytes, &[1000, 48_000]);
+    assert_eq!(of(&samples, 2)[0].dts, 0, "the sound before it is there");
+}
+
+#[test]
 fn two_sound_tracks_come_out_in_step() {
     let (begins, bytes) = sliced(
         mp4(&[pictures(250, 25), sound(470), sound(470)], false),

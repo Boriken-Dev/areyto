@@ -901,9 +901,9 @@ pub(super) fn open<R: Read + Seek>(
         sample
     };
     let begins = shown_at(&tracks[leader], &begin);
-    let mut begins_at_ms = millis(begins, tracks[leader].timescale);
+    let begins_at_ms = millis(begins, tracks[leader].timescale);
     // The other tracks from their sample shown when the picture begins; when it begins after the time, from the
-    // time, and the slice begins with the earliest of them.
+    // time.
     let late = begins_at_ms > at_ms;
     let from = if late {
         i128::from(at_ms) * i128::from(tracks[leader].timescale) / 1000
@@ -933,8 +933,6 @@ pub(super) fn open<R: Read + Seek>(
         let text = TEXT.contains(&&track.handler);
         if text {
             text_from[at] = Some(i64::try_from(target.max(0)).unwrap_or(i64::MAX));
-        } else if late && let Some(shown) = chosen.1 {
-            begins_at_ms = begins_at_ms.min(millis(shown, track.timescale));
         }
         walks[at] = chosen.0;
     }

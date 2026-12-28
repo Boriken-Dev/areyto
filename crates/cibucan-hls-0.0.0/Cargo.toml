@@ -1,0 +1,28 @@
+# cibucan/crates/cibucan-hls at 8d5d72275ca5afbc0ff6b0d400a380153d7d6bec, with what it inherits written out.
+[package]
+name = "cibucan-hls"
+description = "An HLS outlet for cibucan: the playlists of an item whose pieces the host makes and sends"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.89"
+license = "MPL-2.0"
+publish = false
+readme = "README.md"
+exclude = [".*", "*.local.*"]
+[dependencies]
+[dependencies.cibucan]
+path = "crates/cibucan"
+[dependencies.cibucan-media]
+path = "crates/cibucan-media"
+[dev-dependencies]
+[dev-dependencies.cibucan]
+path = "crates/cibucan"
+features = ["testing"]
+[lints]
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+missing_debug_implementations = "warn"
+[lints.clippy]
+std_instead_of_core = "warn"
+std_instead_of_alloc = "warn"

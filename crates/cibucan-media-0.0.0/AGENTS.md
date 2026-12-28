@@ -50,9 +50,14 @@ before it is refused at load.
 - `Device { id, name, kind, decodes, encodes, at_once }`, `kind` in `device_kind` (`software`, `hardware`).
 - `DeviceFailure { device, tried, reason }`, `Cost { cpu, ratio = 1.0, latency_ms }`.
 - `Spec { from, to, limits, range: Option<Range>, device, options, stream: Option<StreamSpec> }`.
-- `StreamSpec { input: StreamInfo, keep_clock, starts_at_ms, fragment_ms, deinterlace, picture, picture_track,
+- `Spec::from`, and `Media::format` of a planner's input, may be `video/*` or `audio/*`: an item whose container is not
+  known, for an engine whose ability takes that pattern to find out. `Spec::to` is never one.
+- `StreamSpec { input: StreamInfo, keep_clock, starts_at_ms, fragment_ms, deinterlace, keep_size, picture, picture_track,
   sound_track, every_sound, downmix, input_again, whole }`; `StreamInfo { width, height, rate_kbps, frame_rate, interlaced,
   has_picture }`.
+  `starts_at_ms` is the time of the input's first picture, one a decoder can begin at (of its first sound where it has
+  none); with `keep_clock` that picture is shown there, and an input whose times say so already is not moved.
+  `keep_size`: every picture is given the size of the first, also in a container that could say a new one.
 - `Media { format, properties: Limits }`, `SessionInfo { output: Media, device, again: Option<Range> }`,
   `Notice { component, version, license, text }`.
 - `seek`: `none`, `by_input`, `by_time`, `by_units`. `downmix::STEREO` is ITU-R BS.775.
@@ -74,12 +79,13 @@ before it is refused at load.
   a time would.
 - `check_limits(&Ability, &Spec)`: `bad value` naming the first limit the ability does not hold. `unknown_limit`.
 - `ability_for(&[Ability], &Spec) -> Option<&Ability>`.
-- `error::{unsupported, not_found, bad_value, busy, gone, internal, is_unsupported, is_busy}`.
+- `error::{unsupported, not_found, bad_value, busy, gone, internal, is_unsupported, is_busy}`, and
+  `error::{CLOCK_WENT_BACK, clock_went_back, is_clock_went_back}` (the core's).
 
 ## Forms and views
 
-- Forms: `forms::PICTURE = "picture.frame"`, `SAMPLES = "sound.samples"`, `PACKETS = "media.packets"`; the core's
-  `bytes` form carries `type` (a format's essence), `top` and `format`.
+- Forms: `forms::PICTURE = "picture.frame"`, `SAMPLES = "sound.samples"`, `PACKETS = "media.packets"`,
+  `CUES = "text.cues"` (below); the core's `bytes` form carries `type` (a format's essence), `top` and `format`.
 - `PictureDescription { width, height, layout, frame_rate, interlaced, surface, time_base, detail, matrix, range,
   primaries, transfer, visible, pixel_aspect, rotation, alpha, device, readers, held, fences }` (`to_map`, `of`);
   layouts `RGBA8`, `BGRA8`, `RGB8`, `LUMA8`, `YUV420P`, `YUV422P`, `YUV444P`, `NV12`, and in 16-bit little-endian
@@ -112,9 +118,10 @@ before it is refused at load.
   part of it is made up; 0 says nothing. A decoder that knows says so, or leaves the picture out and flags the next
   `GAP`.
 - `PacketDescription { codec, medium, time_base, setup, track, width, height, layout, frame_rate, sample_rate,
-  channels, bit_rate, language, alone, framing, length_size, matrix, range, primaries, transfer,
-  pixel_aspect, rotation }` (`to_map`, `of`):
-  one coded track of a container; `setup` is the codec's extradata. `framing` (H.264, HEVC): `framing::ANNEX_B`
+  channels, bit_rate, language, title, forced, hearing_impaired, default, alone, framing, length_size, matrix, range,
+  primaries, transfer, pixel_aspect, rotation }` (`to_map`, `of`):
+  one coded track of a container; `setup` is the codec's extradata; `title`, `forced`, `hearing_impaired` and
+  `default` are said of subtitle tracks. `framing` (H.264, HEVC): `framing::ANNEX_B`
   (start codes) or `framing::LENGTH` (each unit after its length of `length_size` bytes, setup in `avcC` or `hvcC`
   form); `framing::of_setup(codec, setup)` tells it where the setup decides it. The colour fields as a picture's.
 - `PictureLayout::of(&Map)` checks a description once per flow; then `view(&Unit) -> Result<Option<PictureView>>`
@@ -128,6 +135,32 @@ before it is refused at load.
 - **Settled**: `PacketDescription`'s and `SoundDescription`'s names, as written into a flow's map, are settled: a host
   of another language may copy them as text. A field may be added, optional and absent meaning "not stated"; none is
   renamed, removed or given another meaning. `PictureDescription` is settled the same way.
+
+## Subtitles (`cues`, form `text.cues`)
+
+A unit is the **whole screen** of subtitles from its `start` on: every line or picture that shows then, or nothing,
+which clears it. Whoever draws it, or arrives at a time, needs the last screen at or before that time.
+
+- `start` and `order` are places in the flow's `time_base`; `length` is how long the screen is known to hold, 0 until
+  the next. Where an end is known another screen follows at it (cleared, or with what stays), so reading lengths and
+  reading screens alone agree; that screen comes once the input showed nothing comes before it.
+- Part 0 is a `CueScreen` in guatiao's wire encoding (`CueScreen::of(&Unit)`; `guatiao_wire_decode` from another
+  language), a map by field names:
+  `CueScreen { canvas: Option<CueCanvas { width, height }>, lines: Vec<CueLine { spans: Vec<CueSpan { text, italic }>
+  }>, pictures: Vec<CuePicture { x, y, width, height, forced, png }>, time_out: Option<u64> }`. An absent key is not
+  known; `lines` and `pictures` are both empty when the screen is cleared.
+- **Text** is plain characters, a list of lines, italics a flag on a span. **Not markup**: it may hold `<`, `&`,
+  braces and backslashes, so escape it before writing HTML or anything of the kind. No control characters; any other
+  Unicode, invisible and direction-changing ones included. Text has no canvas and no place.
+- **Pictures** are PNG with a palette of up to 256 RGBA colours, at `x`, `y` in pixels of the canvas, within it;
+  scale the canvas to where the video is shown. `forced`: shown also to a viewer who asked for none.
+- `time_out`: how long after `start` the screen may be taken down when nothing replaced it (a broadcast's guard
+  against silence), not an end to wait for.
+- `CueDescription { time_base, codec, content, track, language, title, forced, hearing_impaired, default }`
+  (`to_map`, `of`), `content` `"text"` or `"pictures"` (`cues::content`). Screens are said to stand alone.
+- A unit flagged `GAP` says something was passed over before it.
+- **Begun at a time** (an input sliced there, a channel joined), a track does not say what already shows: nothing is
+  given until its next screen. A host that needs the screen of a time begins some seconds before it.
 
 ## Surfaces and fences (`surface`)
 

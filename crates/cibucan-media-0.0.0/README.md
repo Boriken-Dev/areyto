@@ -17,6 +17,8 @@ the engines say what they can do, and the planner answers every way the client c
   input, a poll with a timeout, close) and `notices()`. The kit's `ByteStep` offers it as the core's step kind.
 - **Forms and typed views**: `picture.frame` and `sound.samples`, described once per flow; a `PictureView` over a
   unit's planes, checked once.
+- **Subtitles as what shows** (`cues`): a unit is the whole screen from its time on, plain text with italics or
+  PNG pictures placed on a canvas, or nothing, which clears it.
 - **Formats are MIME types with parameters**, as text (`video/mp2t; codecs="avc1,mp4a.40.2"`, `image/png`); patterns
   (`image/*`) stand for a whole top-level type.
 - **Open limits**: named whole numbers, the well-known ones constants (`max_width`, `max_height`, `max_edge`,

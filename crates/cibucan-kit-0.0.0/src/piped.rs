@@ -35,9 +35,13 @@ pub struct PipedSession {
     input: Fed,
     /// How the work went, once it has returned. Disconnected without a
     /// word when it panicked.
-    verdict: Receiver<Result<(), String>>,
+    verdict: Receiver<Result<(), ProviderError>>,
+    /// What came of it, once heard.
+    heard: Option<Result<(), ProviderError>>,
     /// Whether the verdict was already looked at.
     judged: bool,
+    /// Whether the work says its failures as errors ([`PipedSession::spawn_failing`]).
+    coded: bool,
     held: Option<Box<dyn Any + Send>>,
 }
 
@@ -57,6 +61,33 @@ impl PipedSession {
     pub fn spawn<W>(name: &str, info: SessionInfo, work: W) -> Result<PipedSession, ProviderError>
     where
         W: FnOnce(PipeReader, PipeWriter) -> Result<(), String> + Send + 'static,
+    {
+        let work = move |reads, writes| work(reads, writes).map_err(|why| error::internal(&why));
+        PipedSession::start(name, info, work, false)
+    }
+
+    /// As [`PipedSession::spawn`], for work that says why it could not go on as an error, whose status the session
+    /// answers with. For a clock that went back (`error::is_clock_went_back`), a write that finds the work gone takes
+    /// nothing, and the failure is said once its output has been read to the end.
+    pub fn spawn_failing<W>(
+        name: &str,
+        info: SessionInfo,
+        work: W,
+    ) -> Result<PipedSession, ProviderError>
+    where
+        W: FnOnce(PipeReader, PipeWriter) -> Result<(), ProviderError> + Send + 'static,
+    {
+        PipedSession::start(name, info, work, true)
+    }
+
+    fn start<W>(
+        name: &str,
+        info: SessionInfo,
+        work: W,
+        coded: bool,
+    ) -> Result<PipedSession, ProviderError>
+    where
+        W: FnOnce(PipeReader, PipeWriter) -> Result<(), ProviderError> + Send + 'static,
     {
         let failed = |what: &str, why: std::io::Error| {
             error::internal(&format!("could not start {what} for {name}: {why}"))
@@ -79,7 +110,9 @@ impl PipedSession {
             output,
             input,
             verdict,
+            heard: None,
             judged: false,
+            coded,
             held: None,
         })
     }
@@ -90,19 +123,33 @@ impl PipedSession {
         self
     }
 
+    /// How the work went, waited for [`VERDICT_WAIT`] at most, and kept.
+    fn hear(&mut self) -> Option<&Result<(), ProviderError>> {
+        if self.heard.is_none() {
+            self.heard = match self.verdict.recv_timeout(VERDICT_WAIT) {
+                Ok(went) => Some(went.map_err(|why| {
+                    let message = format!("{} failed: {}", self.name, why.message());
+                    ProviderError::new(why.status, &message)
+                })),
+                Err(RecvTimeoutError::Timeout) => None,
+                Err(RecvTimeoutError::Disconnected) => Some(Err(error::internal(&format!(
+                    "{} stopped without saying why",
+                    self.name
+                )))),
+            };
+        }
+        self.heard.as_ref()
+    }
+
     /// Once the output has ended: an error if the work failed. Work that
     /// has not returned within [`VERDICT_WAIT`] is not judged.
     fn judge(&mut self) -> Result<(), ProviderError> {
         if core::mem::replace(&mut self.judged, true) {
             return Ok(());
         }
-        match self.verdict.recv_timeout(VERDICT_WAIT) {
-            Ok(Ok(())) | Err(RecvTimeoutError::Timeout) => Ok(()),
-            Ok(Err(why)) => Err(error::internal(&format!("{} failed: {why}", self.name))),
-            Err(RecvTimeoutError::Disconnected) => Err(error::internal(&format!(
-                "{} stopped without saying why",
-                self.name
-            ))),
+        match self.hear() {
+            Some(Err(why)) => Err(ProviderError::new(why.status, why.message())),
+            _ => Ok(()),
         }
     }
 }
@@ -144,13 +191,25 @@ impl Session for PipedSession {
         match self.input.write(src) {
             Taken::Some(taken) => Ok(taken as i64),
             Taken::None => Ok(0),
-            // Work that failed says why; only work that ended well simply takes no more.
-            Taken::Gone => self.judge().and_then(|()| {
-                Err(error::gone(&format!(
-                    "{} stopped reading its input",
-                    self.name
-                )))
-            }),
+            Taken::Gone => {
+                let later = self.coded
+                    && match self.hear() {
+                        // Still finishing what it writes: it says how it went at the end of that.
+                        None => true,
+                        Some(went) => went.as_ref().is_err_and(error::is_clock_went_back),
+                    };
+                if later {
+                    self.input.close();
+                    return Ok(0);
+                }
+                // Work that failed says why; only work that ended well simply takes no more.
+                self.judge().and_then(|()| {
+                    Err(error::gone(&format!(
+                        "{} stopped reading its input",
+                        self.name
+                    )))
+                })
+            }
         }
     }
 
@@ -257,6 +316,40 @@ mod tests {
             std::thread::yield_now();
         };
         assert_eq!(failed.message(), "converting failed: no decoder for it");
+    }
+
+    #[test]
+    fn a_write_to_work_stopped_by_the_clock_takes_nothing_and_the_output_comes_before_why() {
+        // It stops reading at once and is still writing when a write finds it gone.
+        let work = |input: PipeReader, mut output: PipeWriter| {
+            drop(input);
+            std::thread::sleep(VERDICT_WAIT + Duration::from_millis(500));
+            output.write_all(b"made").expect("written");
+            Err(error::clock_went_back("the clock went back"))
+        };
+        let mut session = PipedSession::spawn_failing("converting", SessionInfo::default(), work)
+            .expect("starts");
+        let started = Instant::now();
+        while started.elapsed() < Duration::from_millis(200) {
+            session.write(&[0; 1024]).expect("taken or not");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let mut made = Vec::new();
+        let mut buffer = [0u8; 64];
+        let failed = loop {
+            match session.poll(readiness::READABLE, 2000) {
+                Ok(state) if state & readiness::READABLE != 0 => {
+                    let read = session.read(&mut buffer).expect("read") as usize;
+                    made.extend_from_slice(&buffer[..read]);
+                }
+                Ok(state) => assert_eq!(state & readiness::ENDED, 0, "it ended without why"),
+                Err(why) => break why,
+            }
+            session.write(&[0; 1024]).expect("taken or not");
+        };
+        assert_eq!(made, b"made");
+        assert!(error::is_clock_went_back(&failed), "{failed:?}");
+        assert_eq!(failed.message(), "converting failed: the clock went back");
     }
 
     #[test]

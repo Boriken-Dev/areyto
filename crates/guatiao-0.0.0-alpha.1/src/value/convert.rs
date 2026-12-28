@@ -35,7 +35,8 @@
 //! reading takes either. The asymmetry is what makes the round trip
 //! total. A reader that must tell them apart uses
 //! [`Map::get`](crate::Map::get), which answers `None` only for an absent
-//! key.
+//! key. A derived field marked `#[map(none = null)]` is the exception: its
+//! `None` is written as null and its key is required.
 //!
 //! **`Vec<T>` is a list for every `T`, `Vec<u8>` included**; a field
 //! that must cross as the bytes kind wears [`Bytes`]. Coherence refuses
@@ -112,6 +113,39 @@ pub enum MapError {
         /// The dotted path of the key being read when it stopped.
         key: String,
     },
+}
+
+/// The path `rest` below `at`: a name after a `.`, and an index or a key
+/// as it is, since a bracket is already punctuation (`tags[2]`, never
+/// `tags.[2]`).
+fn joined(at: &str, rest: &str) -> String {
+    let dot = if rest.is_empty() || rest.starts_with('[') {
+        ""
+    } else {
+        "."
+    };
+    format!("{at}{dot}{rest}")
+}
+
+/// `[key]` for an entry of an open map, quoted where it would otherwise
+/// read as a position or end early: the path grammar of `guatiao-intake`.
+pub(crate) fn bracketed(key: &str) -> String {
+    let position = key == "0"
+        || (!key.starts_with('0')
+            && key.bytes().all(|b| b.is_ascii_digit())
+            && key.parse::<usize>().is_ok());
+    if !(position || key.is_empty() || key.starts_with('"') || key.contains(['[', ']'])) {
+        return format!("[{key}]");
+    }
+    let mut out = String::from("[\"");
+    for c in key.chars() {
+        if matches!(c, '"' | '\\') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out.push_str("\"]");
+    out
 }
 
 impl MapError {
@@ -201,17 +235,7 @@ impl MapError {
     /// nested map reports `"tls.verify"` rather than `"verify"`.
     #[must_use]
     pub fn under(self, prefix: &str) -> MapError {
-        self.rekey(&|key| {
-            if key.is_empty() {
-                prefix.to_string()
-            } else if key.starts_with('[') {
-                // An index is already punctuation: `tags[2]`, never
-                // `tags.[2]`.
-                format!("{prefix}{key}")
-            } else {
-                format!("{prefix}.{key}")
-            }
-        })
+        self.rekey(&|key| joined(prefix, key))
     }
 
     /// The same error, about `key` instead.
@@ -221,10 +245,11 @@ impl MapError {
     }
 
     /// Re-roots this error under a list position — `"[2]"`, which a
-    /// surrounding [`MapError::under`] then turns into `"tags[2]"`.
+    /// surrounding [`MapError::under`] then turns into `"tags[2]"`, and
+    /// one about a field of that element into `"[2].name"`.
     #[must_use]
     pub fn at(self, index: usize) -> MapError {
-        self.rekey(&|key| format!("[{index}]{key}"))
+        self.rekey(&|key| joined(&format!("[{index}]"), key))
     }
 
     /// The same, for one entry of an **open** map, whose keys are data:
@@ -232,10 +257,11 @@ impl MapError {
     ///
     /// A bracket rather than a dot for the same reason an index gets one:
     /// a declared field is named, and a key that came with the data is
-    /// reached.
+    /// reached. A key that would read as something else there is quoted:
+    /// `env["a]b"]`.
     #[must_use]
     pub fn at_key(self, entry: &str) -> MapError {
-        self.rekey(&|key| format!("[{entry}]{key}"))
+        self.rekey(&|key| joined(&bracketed(entry), key))
     }
 
     fn rekey(self, f: &dyn Fn(&str) -> String) -> MapError {

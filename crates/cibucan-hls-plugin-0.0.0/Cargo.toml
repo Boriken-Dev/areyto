@@ -1,0 +1,25 @@
+# cibucan/crates/cibucan-hls/plugin at 8d5d72275ca5afbc0ff6b0d400a380153d7d6bec, with what it inherits written out.
+[package]
+name = "cibucan-hls-plugin"
+description = "The HLS outlet as a library a host loads"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.89"
+license = "MPL-2.0"
+publish = false
+exclude = [".*", "*.local.*"]
+[lib]
+crate-type = ["cdylib"]
+[dependencies]
+[dependencies.cibucan]
+path = "crates/cibucan"
+[dependencies.cibucan-hls]
+path = "crates/cibucan-hls"
+[lints]
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+missing_debug_implementations = "warn"
+[lints.clippy]
+std_instead_of_core = "warn"
+std_instead_of_alloc = "warn"

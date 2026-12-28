@@ -11,6 +11,9 @@
 //!   the same picture;
 //! - otherwise the session ends with why.
 //!
+//! A clock that went back (`error::is_clock_went_back`) is the input's and no failure of a candidate's: what the
+//! conversion made is handed on, then the session answers with that error.
+//!
 //! A conversion that stopped answering has failed: one that neither takes the input offered to it nor gives output
 //! for [`QUIET`] (or what [`Fallback::quiet_for`] says), or gives nothing for that time after its input ended. The
 //! time runs only while it refuses input that is offered (a write that took none, or it is not writable when asked)
@@ -79,6 +82,8 @@ pub struct Fallback {
     input_again: bool,
     state: State,
     input_ended: bool,
+    /// The error to answer with once what is ready has been read.
+    ending: Option<ProviderError>,
     /// What was written, while nothing has been handed on, and how much of it a replacement has been given.
     replay: Option<Vec<u8>>,
     replayed: usize,
@@ -202,6 +207,7 @@ impl Fallback {
                         input_again,
                         state: State::Running,
                         input_ended: false,
+                        ending: None,
                         replay: Some(Vec::new()),
                         replayed: 0,
                         ready: VecDeque::new(),
@@ -284,11 +290,16 @@ impl Fallback {
     }
 
     /// The conversion failed with `why`: go on on the next candidate, ask for the input again, or end.
-    fn failing(&mut self, why: String) -> Result<(), ProviderError> {
-        (self.failed)(&self.current, &why);
-        self.inner = None;
+    fn failing(&mut self, why: ProviderError) -> Result<(), ProviderError> {
         self.full = false;
         self.not_waiting();
+        if error::is_clock_went_back(&why) {
+            self.stop_with(why);
+            return Ok(());
+        }
+        let why = why.message();
+        (self.failed)(&self.current, why);
+        self.inner = None;
         let next_and_replay = !self.handed_on && self.replay.is_some();
         if next_and_replay {
             while let Some(candidate) = self.candidates.pop_front() {
@@ -320,6 +331,20 @@ impl Fallback {
         Err(error::gone(&format!(
             "the conversion failed and could not go on elsewhere: {why}"
         )))
+    }
+
+    /// Ends the session at `why`, which no other candidate would get past.
+    fn stop_with(&mut self, why: ProviderError) {
+        self.inner = None;
+        // A replacement's output from before the time it goes on from was handed on already.
+        if self.resume_ms.is_none() {
+            let held = core::mem::take(&mut self.held);
+            self.hand_on_raw(&held);
+        }
+        self.held.clear();
+        self.held_ms = None;
+        self.ending = Some(why);
+        self.state = State::Over;
     }
 
     /// Gives a replacement what was written before it, and ends its input when that had ended.
@@ -432,7 +457,7 @@ impl Fallback {
         let ready = match polled {
             Ok(ready) => ready,
             Err(why) => {
-                self.failing(why.message().to_string())?;
+                self.failing(why)?;
                 return Ok(Pulled::Something);
             }
         };
@@ -459,13 +484,13 @@ impl Fallback {
                     self.answered();
                     self.take(&buffer[..got]);
                 }
-                Err(why) => self.failing(why.message().to_string())?,
+                Err(why) => self.failing(why)?,
             }
             return Ok(Pulled::Something);
         }
         if ready & readiness::ENDED != 0 {
             if !self.input_ended {
-                self.failing("it ended before its input did".to_string())?;
+                self.failing(error::gone("it ended before its input did"))?;
                 return Ok(Pulled::Something);
             }
             // The last piece is whole: the output is.
@@ -520,13 +545,13 @@ impl Session for Fallback {
                 && since.elapsed() >= self.quiet
             {
                 let seconds = self.quiet.as_secs_f64();
-                self.failing(if self.input_ended {
+                self.failing(error::gone(&if self.input_ended {
                     format!("it gave nothing for {seconds} s after its input ended")
                 } else {
                     format!(
                         "it neither took the input offered to it nor gave anything for {seconds} s"
                     )
-                })?;
+                }))?;
             }
             // Until there is a piece to read or nothing more to be had: what came before is not told of again.
             let mut wait = timeout_ms;
@@ -546,9 +571,13 @@ impl Session for Fallback {
         let mut answer = 0;
         if !self.ready.is_empty() {
             answer |= readiness::READABLE;
+        } else if let Some(why) = self.ending.take() {
+            return Err(why);
         }
         match self.state {
             State::Again(_) => return Ok(readiness::AGAIN),
+            // Not ended while there is still an error to say.
+            State::Over if self.ending.is_some() => {}
             State::Over => answer |= readiness::ENDED,
             State::Running => {
                 if self.stirred.swap(false, Ordering::SeqCst) {
@@ -598,7 +627,7 @@ impl Session for Fallback {
                 Ok(took)
             }
             Err(why) => {
-                self.failing(why.message().to_string())?;
+                self.failing(why)?;
                 Ok(0)
             }
         }
@@ -610,7 +639,7 @@ impl Session for Fallback {
             return Ok(());
         }
         match self.inner.as_mut().map(|inner| inner.end_input()) {
-            Some(Err(why)) => self.failing(why.message().to_string()),
+            Some(Err(why)) => self.failing(why),
             _ => Ok(()),
         }
     }

@@ -170,6 +170,11 @@ impl TsTracker {
         (out, self.changed_preamble())
     }
 
+    /// The distance from one packet to the next in the bytes [`push`](TsTracker::push) answers, once found.
+    pub fn packet_size(&self) -> Option<usize> {
+        self.packet_size
+    }
+
     /// Where the bytes last answered by [`push`](TsTracker::push) can be
     /// cut: the offset of each packet that starts a picture a decoder can
     /// begin at (or, in a stream of sound alone, any frame), with the
@@ -208,16 +213,7 @@ impl TsTracker {
         if payload.len() < 9 || payload[..3] != [0, 0, 1] {
             return None;
         }
-        // The time a frame is shown at: 33 bits of a 90 kHz clock.
-        let stamped = payload[7] & 0x80 != 0 && payload.len() >= 14;
-        let time = stamped.then(|| {
-            let ticks = u64::from(payload[9] >> 1 & 0x07) << 30
-                | u64::from(payload[10]) << 22
-                | u64::from(payload[11] >> 1) << 15
-                | u64::from(payload[12]) << 7
-                | u64::from(payload[13] >> 1);
-            ticks / 90
-        });
+        let time = stamp_of(payload).map(|ticks| ticks / 90);
         let unit = payload
             .get(9 + usize::from(payload[8])..)
             .unwrap_or_default();
@@ -330,6 +326,32 @@ impl TsTracker {
             }
             _ => {}
         }
+    }
+}
+
+/// The time the frame that starts in `payload`, the head of a packetized stream, is shown at.
+fn stamp_of(payload: &[u8]) -> Option<u64> {
+    let stamped = payload.len() >= 14 && payload[..3] == [0, 0, 1] && payload[7] & 0x80 != 0;
+    stamped.then(|| {
+        u64::from(payload[9] >> 1 & 0x07) << 30
+            | u64::from(payload[10]) << 22
+            | u64::from(payload[11] >> 1) << 15
+            | u64::from(payload[12]) << 7
+            | u64::from(payload[13] >> 1)
+    })
+}
+
+/// The time the frame that starts in `packet` is shown at, in the 33 bits of the stream's 90 kHz clock: what a
+/// [`cut`](TsTracker::cuts) gives in milliseconds, exact. `None` for a packet no frame with a time starts in.
+pub fn shown_at(packet: &[u8]) -> Option<u64> {
+    let packet = packet.get(..PACKET)?;
+    if packet[0] != SYNC_BYTE || packet[1] & 0x40 == 0 {
+        return None;
+    }
+    match packet[3] & 0x30 {
+        0x10 => stamp_of(&packet[4..]),
+        0x30 => stamp_of(packet.get(5 + usize::from(packet[4])..)?),
+        _ => None,
     }
 }
 
@@ -449,6 +471,15 @@ pub(crate) mod tests {
 
     fn video(counter: u8) -> Vec<u8> {
         packet(0x100, false, counter, &[counter; 16])
+    }
+
+    #[test]
+    fn a_frames_time_is_read_to_the_tick_from_the_packet_it_starts_in() {
+        let ticks = (1 << 32) + 12_345;
+        let started = frame(0x100, 0, ticks, &[0, 0, 1, 0xb3]);
+        assert_eq!(shown_at(&started), Some(ticks));
+        assert_eq!(shown_at(&video(1)), None);
+        assert_eq!(shown_at(&started[..100]), None);
     }
 
     #[test]
