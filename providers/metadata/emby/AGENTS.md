@@ -75,6 +75,9 @@ pub struct EmbyConfig {
 pub struct PathPair { pub there: String, pub source: String, pub here: String /* default "" */ }
 ```
 
+In the schema `address`, `ca_file` and `fingerprint` are `x-destination` (they decide who receives the key) and
+`key_file` is `x-secret-name`.
+
 ## `dto`
 
 `dto::Item` (`BaseItemDto`'s fields read, PascalCase: `Id`, `Name`, `OriginalTitle`, `Path`, `Type`, `ProviderIds`,

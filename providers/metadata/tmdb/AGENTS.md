@@ -70,6 +70,9 @@ pub struct TmdbConfig {
 }
 ```
 
+In the schema `address`, `ca_file` and `fingerprint` are `x-destination` (they decide who receives the token) and
+`key_file` is `x-secret-name`; pictures are asked without the token, so `images` is neither.
+
 ## `dto`
 
 TMDB's answers as its reference documents them, unknown fields ignored: `Search`, `Found`, `FindAnswer`, `Named`,

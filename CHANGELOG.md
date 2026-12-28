@@ -15,9 +15,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - `areyto-api`: `Choice::limits` and `Size::limits` are maps by measure name, so a measure of any medium reaches the
   client; `OutputInfo::pieces` says an output needs an outlet; `Offer::varies`, for pieces, says whether one made
   again can stand in for the first.
+- Built on newer revisions of Guatiao, coqui-access, coqui-db, coqui-peer-tls, coqui-syshttp and cibucan. Sign-ins
+  already given out stand.
+- An account that cannot be used is closed: one whose record is damaged, and every one that shares a name, an id, a
+  key or a certificate pin with another, a key and a password account included.
+- A hop in a trusted proxy's address header may carry a port, which is left out (the address was unknown, and so held
+  to the rules of an unknown one), and `client_address_header = "forwarded"` is read as RFC 7239.
+- Lowering `[access] sign_in_s` also shortens the sign-ins already given out, from when each was made.
+- On a Unix machine with no certificate authority, plain `http` requests are now sent; an `https` one fails naming
+  the system's certificate store.
+- A new catalog file is readable and writable by its owner alone on Unix. One already there keeps its permissions.
 
 ### Added
 
+- `areyto accounts` and `GET /api/v1/accounts` [manage]: the catalog's key and password accounts, and why any of
+  them, or a certificate pin, cannot be used.
+- The settings that decide who receives a stored secret are marked in their schemas (`x-destination`,
+  `x-secret-name`, `x-identity`): the address and trust of the Emby and TMDB providers, the database's location, the
+  worker's server and a source's provider. A host that hides secrets with Guatiao's `redact` does not put one back
+  after one of these changed.
 - The video and audio providers describe their items and supply HLS offers through the shared
   `areyto-content-streams` library. Install `cibucan-hls-plugin` beside the engine. Set the device
   and film sizes on the output provider: `[[convert.sizes]]` and `convert.device` in `areyto.cfg`

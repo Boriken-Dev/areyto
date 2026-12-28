@@ -45,7 +45,8 @@ areyto serve                       # `listening on http://127.0.0.1:8650`
 `areyto key --rotate NAME` prints a new key for the account, its groups kept, and `areyto key --remove NAME` removes
 its key. Every process serving the catalog refuses the old key from its next request, so a leaked key is dealt with
 while the server runs. `POST /api/v1/keys/{name}/rotate` and `DELETE /api/v1/keys/{name}` do the same for a key with
-the `manage` right.
+the `manage` right. `areyto accounts`, or `GET /api/v1/accounts` with the same right, lists the accounts and says why
+one cannot be used.
 
 One process serves a catalog whose database cannot announce changes to it; where it can (a server), several processes serve one
 catalog behind a load balancer, each in the roles its `[server] roles` names (`web`, `worker`); the deployment guide

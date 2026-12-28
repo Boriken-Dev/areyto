@@ -67,8 +67,10 @@ certificate_verified = false               # the default: the proxy checks no au
 ```
 
 - The headers of any other peer are ignored: its own address is the client's.
-- The client's address is the last one in the header that is no trusted proxy. When the header is missing, malformed, or
-  names trusted proxies only, the address is unknown, and an unknown address is inside no network.
+- The client's address is the last one in the header that is no trusted proxy, each with or without a port
+  (`192.0.2.1:4711`, `[2001:db8::1]:4711`). When the header is missing, malformed, or names trusted proxies only, the
+  address is unknown, and an unknown address is inside no network.
+- `client_address_header = "forwarded"` reads the RFC 7239 `Forwarded` header: the `for` of each of its elements.
 - `certificate_header` carries the client's certificate chain as base64 DER, the client's certificate first, comma
   separated (HAProxy's `ssl_c_der,base64`, Traefik), or as PEM, plain or percent-encoded (nginx's
   `$ssl_client_escaped_cert`): at most eight certificates and 16 KiB. **The proxy must delete the header from every
@@ -145,8 +147,9 @@ sign_in_idle_s = 2592000   # it ends when not used for 30 days; each use moves i
 # sign_in_s = 43200        # the longest it lasts from when it is made, used or not
 ```
 
-With both, whichever comes first; with neither, twelve hours from the sign-in. A sign-in made with a certificate never
-outlives the certificate. A use is written a while after the request, at most every few minutes, never while it waits.
+With both, whichever comes first; with neither, twelve hours from the sign-in. A lower `sign_in_s` also shortens the
+sign-ins already given out, from when each was made. A sign-in made with a certificate never outlives the
+certificate. A use is written a while after the request, at most every few minutes, never while it waits.
 The browser's cookie is renewed each time the app asks who it is (`GET /api/v1/account`).
 
 Each person sees where they are signed in (`GET /api/v1/account/sessions`: the device in a few words, where from and

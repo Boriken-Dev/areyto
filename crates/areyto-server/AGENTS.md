@@ -22,6 +22,8 @@ areyto [--config PATH] worker                # prints `working for URL as ID`, t
 areyto [--config PATH] key NAME [--group G]  # makes a bearer key (`ck_…`) for a new account in the catalog; prints it once
 areyto [--config PATH] key --rotate NAME     # a new key for the account NAME, its groups kept; prints it once
 areyto [--config PATH] key --remove NAME     # removes the account NAME's key (and the account); prints nothing
+areyto [--config PATH] accounts              # `NAME\tKIND\tGROUPS\tSTATE` a line: KIND key, password or certificate
+                                             # (pins that cannot be used); STATE enabled, disabled or `cannot be used: WHY`
 areyto [--config PATH] grant SUBJECT RIGHT…  # in the catalog; SUBJECT: group:<g> | account:<name> | person:<id> | any
 areyto [--config PATH] password NAME [--group G]  # a password account; the password is one line of standard input
 areyto [--config PATH] password --remove NAME     # removes the account NAME (a key's or a password's) and its sign-ins
@@ -126,7 +128,10 @@ pub fn default_state_dir() -> PathBuf;
   grant naming no right, by name; an unknown key in a grant is refused like any other.
 - `[access] sign_in_s` and `sign_in_idle_s`: how long a sign-in lasts from when it is made, and unused; with both,
   whichever comes first; with neither, `signins::SIGN_IN_LASTS` (12 h) from when it is made; 0 is refused ("at least
-  1").
+  1"). A lower `sign_in_s` shortens the sign-ins already given out too.
+- Schema marks, for a host that shows settings with their secrets hidden: `Database::location`, `Worker::server` and
+  `NodeSource::provider` (and `node::SourceSetting::provider`) are `x-destination`, `Database::password_file` and
+  `Worker::key_file` `x-secret-name`, and `NodeSource::id` `x-identity`, since a source's settings may hold a secret.
 - `[server] tls`: HTTPS on `listen`, which then answers no plain HTTP. A key file others than its owner can open is
   refused on Unix (Windows modes are not checked); an error names `[server] tls` and the file. Read once, at the start.
 - `[access] trusted_proxies` (addresses, networks; everyone is refused), `client_address_header` (`x-forwarded-for`),
@@ -238,8 +243,9 @@ pub mod directory { pub const PASSWORD_FILE: &str;   // "bind_password_file"
 ```
 
 - The headers are read by coqui-access-claims' `forwarded`, each value as its bytes. A peer that is no trusted proxy is
-  the client, its headers ignored. Behind one, the client is the last hop that is no trusted proxy; a list missing,
-  malformed or all proxies is an unknown address (`None`), which is in no network. The certificate header holds base64
+  the client, its headers ignored. Behind one, the client is the last hop that is no trusted proxy, a port after it
+  left out; a list missing, malformed or all proxies is an unknown address (`None`), which is in no network. With
+  `address_header` `forwarded` the hops are the RFC 7239 header's `for`. The certificate header holds base64
   DER (comma separated, the client's first) or PEM, plain, folded or percent-encoded (nginx's
   `$ssl_client_escaped_cert`), told apart by its content; the chain is `Unreadable` past eight certificates or 16 KiB,
   when any certificate in it does not parse, or when the header came twice. `Presented::verified` is
@@ -307,6 +313,8 @@ pub mod rights { LIST, VIEW, VIEW_SENSITIVE, PLAY, CAST, STREAM, SHARE, REPLAY, 
 pub struct Who { pub person: String, pub name: String, pub groups: Vec<String> }
 pub struct Grant { pub subject: String, pub rights: Vec<String> }   // ToValue, FromValue, Schema; deny unknown keys
 pub struct AccessError(pub String);
+pub struct Account { pub name: String, pub kind: String, pub groups: Vec<String>, pub disabled: bool,
+                     pub unreadable_reason: Option<String> }   // ToValue
 pub mod kinds { KEY = "key", PASSWORD = "password", CERTIFICATE = "certificate",
                 CERTIFICATE_WAITING = "certificate_waiting", GRANT = "grant", GENERATION = "generation",
                 TRIES = "throttle", SIGN_IN = "sign_in", SIGN_IN_NOTE = "sign_in_note": &str; }
@@ -320,6 +328,7 @@ impl Access {
     pub fn add_password(&self, name: &str, password: &str, groups: &[&str]) -> Result<(), AccessError>;
     pub fn remove(&self, name: &str) -> Result<bool, AccessError>;   // a key's or a password account's
     pub fn remove_key(&self, name: &str) -> Result<bool, AccessError>;   // a key's account only
+    pub fn accounts(&self) -> Result<Vec<Account>, AccessError>;   // key and password accounts, and unusable pins
     pub fn generation(&self, name: &str) -> Result<Option<u64>, AccessError>;
     pub fn generation_made(&self, name: &str) -> Result<u64, AccessError>;   // a random first one when none
     pub fn end_sign_ins(&self, name: &str) -> Result<(), AccessError>;      // raises it; keys untouched
@@ -381,11 +390,19 @@ impl Access {
   ("the grants are set by `[access] grants` in areyto.cfg; change them there") and the catalog's are neither read nor seeded.
 - `rotate_key` is coqui-access-key's `put` of the name alone with `PutIntent::Change` (another key, the id, groups,
   `disabled` and expiry kept), refused inside its transaction when the kind holds no such key, so it never makes an
-  account; `remove_key` is `false` for a name with no key. A password account of the name is never touched by either.
-- An unknown right or subject is refused by name. A record that cannot be read is an account that is there and
-  refused, never absent: its name is taken, never asked of the directory, and `by_password` of it is `Ok(None)`;
-  `by_key`, `by_person`, `by_certificate` and `holds_certificate` refuse while a record of their kind cannot be read
-  and none that reads answers (any of them may be it), and `by_name` of it is an error. Each such refusal is logged.
+  account; `remove_key` is `false` for a name with no key.
+  A password account of the name is left alone by `rotate_key`, and by `remove_key` except where the two share it,
+  which closes both.
+- An unknown right or subject is refused by name. An account that cannot be used is there and refused, never absent:
+  one whose record is damaged, one sharing an id, a key or a pin with another of its kind (coqui-access sets both
+  aside), and a key account and a password account sharing a name or an id (areyto closes both; only writing past
+  `add_key` and `add_password` makes such a pair). Its name is taken, never asked of the directory, and `by_password`
+  and `by_key` of it are `Ok(None)`; `by_key`, `by_person`, `by_certificate` and `holds_certificate` refuse while such
+  a record of their kind is held and none that can be used answers (any of them may be it), and `by_name` of it is an
+  error. Each such refusal is logged.
+- `accounts` lists, by name then kind, every key and password account and every certificate pin that cannot be used,
+  with why (`unreadable_reason`, never a secret; no groups for a damaged record). A directory's are not listed.
+  `remove` and `remove_key` take both records of a shared name.
   A table that cannot be read at all is an error ("could not find out"), never a refusal. Grants that cannot be read
   grant nothing. No error or `Debug` holds a key, password or hash.
 
@@ -568,6 +585,7 @@ is a `Refusal` `{"error", "code"}` in the negotiated format; every answer has `X
 | `GET /api/v1/forms/{library,source,play_profile}` [manage] | `{form, schema, layout}` |
 | `GET /api/v1/sources`, `PUT`/`DELETE /api/v1/sources/{id}` [manage] | `{sources, notices}`; 204; 409 while a library names it. A `PUT` checks its `values` (400 naming a facet no loaded provider fills) and gives them to the items already read from it, and the containers above them, from the catalog alone (`library::say`) |
 | `GET /api/v1/libraries` [list], `GET`/`PUT`/`DELETE /api/v1/libraries/{id}` [list/manage/manage] | a `Library` value; 204; 204. A `PUT` that no longer names a source first takes that source's items and the containers left empty (`library::forget` with `Gone::Sources`), then writes the setting. `DELETE` takes every item, then the entries of the sources no other library names (another library's are cleared for its next scan), then the setting: 404 when unknown, 409 while a scan of it runs here (as for a `PUT` that drops a source), scans held until it ends. Sources and files stay |
+| `GET /api/v1/accounts` [manage] | `{accounts: [{name, kind, groups, disabled, unreadable_reason}]}`, as `Access::accounts` answers; `unreadable_reason` null for one that can be used |
 | `POST /api/v1/keys/{name}/rotate` [manage] | `{key}`, the account's new key, once (its groups kept); 404 when it has no key |
 | `DELETE /api/v1/keys/{name}` [manage] | 204; 404 when the account has no key; the key is refused from the next request |
 | `POST /api/v1/libraries/{id}/scans` [manage] | body: a `ScanOptions` (`{"full": true}` reads every entry again, unchanged ones too, their items reported `changed` and their `ingest` jobs queued again), or none for its defaults; an unknown key is 400. 202 `{task}` (the task's `about`: `library`, `full`), `Location: /api/v1/tasks/{task}`; scans run one at a time, with their enrichers when the process has `worker` |
@@ -677,7 +695,7 @@ pub struct Worker;
 impl Worker {
     pub fn new(server: &str, key: String, node: areyto_core::nodes::Node, lease: Duration,
                profile: ComputeProfile, providers: Arc<Providers>) -> Result<Worker, WorkerError>;
-               // node's devices: the profile's if none; Unprepared: the system trusts no authority
+               // node's devices: the profile's if none; Unprepared: no client can be made
     pub fn node(&self) -> &areyto_core::nodes::Node;
     pub fn check_in(&self) -> Result<(), WorkerError>;
     pub fn work_once(&self) -> Result<usize, WorkerError>;          // jobs claimed; 0 when none it can run is left

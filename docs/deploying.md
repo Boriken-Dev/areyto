@@ -80,6 +80,18 @@ lease within one `lease_s` of its lapsing.
   `[access.throttle]` holds across the frontends (give them the same one). Nothing is kept on a filesystem the
   processes share.
 
+### Accounts that cannot be used
+
+An account is closed, and everything it was given is refused, when its record is damaged, or when it shares a name,
+an id, a key or a certificate pin with another: nobody can say whose it is, so both are closed and the others sign
+in as ever. `areyto accounts`, and `GET /api/v1/accounts` with the right `manage`, list every key and password
+account and every certificate pin that cannot be used, and why; no key, password or hash is shown. `areyto key
+--remove NAME`, `areyto password --remove NAME` or `areyto certificate --remove NAME` takes it away (both, where a key
+and a password account share the name), and it can be made again.
+
+A new catalog file is its owner's alone on Unix (mode `0600`, and so are the files SQLite makes beside it): run every
+process that shares it as that user. A file already there keeps its permissions.
+
 ### Known gaps
 
 - **Play sessions and scan tasks belong to one process.** `POST .../play`, `GET`/`DELETE /api/v1/sessions` and

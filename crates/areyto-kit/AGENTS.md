@@ -159,8 +159,9 @@ pub fn agent_with(config: ureq::config::Config, trust: coqui_syshttp::tls::Trust
                   resolver: coqui_syshttp::Resolver) -> io::Result<ureq::Agent>;
 ```
 
-- `config`'s limits and redirects hold; its proxy and TLS settings are unused. An error when the trust cannot be read
-  or holds no authority (a Linux system without CA certificates), for an agent asked only for `http://` too.
+- `config`'s limits and redirects hold; its proxy and TLS settings are unused. An error when the client cannot be
+  made. A Unix system with no certificate store still makes one: `http://` works, and an `https://` request fails
+  naming the store, which is read for the first server certificate.
 - The trust is read when the agent is made: an authority added to the system later is seen by the next agent (on Linux).
 - The way is chosen for each request: loopback straight (unless `NO_PROXY` holds `<-loopback>`), else the proxy
   variables, else the system's setting. A proxy is asked for a `CONNECT` tunnel for `http://` too; a route that does not
