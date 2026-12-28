@@ -35,6 +35,10 @@ class AppStrings {
   String get zoomOut => 'Zoom out';
   String get mapNoTiles => 'No map here: the node has no tile set. The places are drawn on a plain background.';
   String get mapTilesFailed => 'The map could not be loaded. The places are drawn on a plain background.';
+  String get mapPlacesFailed => 'The places here could not be read. Move the map to try again.';
+  String get mapPlaceFailed => 'What is at that place could not be read. Tap it to try again.';
+  String get mapHere => 'Here';
+  String mapItemsHere(int count) => count == 1 ? '1 item here' : '$count items here';
   String mapCredit(String credit) => '$credit: open its copyright page';
 
   // Sign-in.

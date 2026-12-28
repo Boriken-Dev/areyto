@@ -89,7 +89,9 @@ end.
   [Deploying](deploying.md#the-map-and-its-tiles)). The tiles are dimmed to sit in the dark theme; the clusters and
   lines keep their colours. The set's credit stays readable on a plate of its own, a link to its copyright page when
   the set names one. A tile that fails leaves its place empty and is asked again at the next move; with no tile set,
-  or none of its tiles answering, a line over the map says so. The first view fits the items' places.
+  or none of its tiles answering, a line over the map says so. The first view fits the items' places. A place with one
+  item opens it; one with more shows them in a panel, beside a wide map and under a narrow one, and the map stays where
+  it is. When the node does not answer, the places drawn stay and are asked for again.
 - **Timeline** draws the node's histogram by year; a bar opens to its months, a month to its days.
 - **Graph** lays the entities out by their relations, the most connected first, a few hundred at a time.
 

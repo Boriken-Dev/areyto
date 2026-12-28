@@ -8,20 +8,39 @@ import 'package:latlong2/latlong.dart';
 
 import '../api/api.dart';
 import '../api/models.dart';
+import '../shell/scaffold_shell.dart';
 import '../strings.dart';
+import 'card.dart';
 
 /// Where the set's items are: the node's clusters for the box in view and its zoom, and the traffic between placed
 /// hosts as lines weighted by bytes. Tiles come from the node's first tile set, dimmed to sit in the dark theme, its
 /// credit always readable over them; with no set, or none of its tiles answering, a line says so over a plain
 /// background.
+///
+/// A place holding one item opens it; one holding more shows them in a panel, beside a wide map and under a narrow one,
+/// while the map stays where it is. An answer that does not come leaves what is drawn, says so and is asked for again.
 class MapView extends StatefulWidget {
-  const MapView({super.key, required this.api, required this.query, this.onCluster, this.tileProvider});
+  const MapView({
+    super.key,
+    required this.api,
+    required this.query,
+    this.catalog = const Catalog([]),
+    this.onOpen,
+    this.onMenu,
+    this.tileProvider,
+  });
 
   final AreytoApi api;
   final String query;
 
-  /// Called with a cluster tapped; the map zooms into it when unset.
-  final ValueChanged<Cluster>? onCluster;
+  /// The kinds the items' cards take their shapes from.
+  final Catalog catalog;
+
+  /// Opens an item among those of its place.
+  final void Function(Item item, List<Item> among)? onOpen;
+
+  /// Opens an item's menu.
+  final ItemMenuAt? onMenu;
 
   /// Where tiles come from; the node's tile route when unset.
   @visibleForTesting
@@ -31,11 +50,38 @@ class MapView extends StatefulWidget {
   State<MapView> createState() => _MapViewState();
 }
 
+/// The deepest zoom the node groups places at.
+const int _deepest = 20;
+
+/// The term for the items inside [c], a cell of the node's grid at [zoom]: the globe is `2^zoom` cells a side, counted
+/// from the antimeridian eastwards and from the south pole northwards.
+@visibleForTesting
+String placeTerm(Cluster c, int zoom) {
+  final side = 1 << zoom;
+  final (width, height) = (360 / side, 180 / side);
+  final (west, south) = (c.x * width - 180, c.y * height - 90);
+  return 'place:within:$west,$south,${west + width},${south + height}';
+}
+
 class _MapViewState extends State<MapView> {
   final MapController _controller = MapController();
   MapAnswer? _answer;
   TileSet? _tiles;
   Object? _error;
+
+  /// Counts what was asked: an answer to an earlier question than the last is dropped.
+  int _asked = 0;
+
+  /// Asks again for what did not come, a little later each time.
+  Timer? _again;
+  int _tries = 0;
+
+  /// The query of the place whose items the panel shows.
+  String? _place;
+
+  /// Whether the place tapped last could not be read.
+  bool _placeFailed = false;
+
   bool _ready = false;
   bool _fitted = false;
 
@@ -66,12 +112,14 @@ class _MapViewState extends State<MapView> {
     super.didUpdateWidget(old);
     if (old.query != widget.query) {
       _fitted = false;
+      _place = null;
       _load(zoom: _ready ? _controller.camera.zoom.round() : 2);
     }
   }
 
   @override
   void dispose() {
+    _again?.cancel();
     _controller.dispose();
     unawaited(_askAgain.close());
     super.dispose();
@@ -121,19 +169,32 @@ class _MapViewState extends State<MapView> {
     0, 0, 0, 1, 0, //
   ]);
 
-  Future<void> _load({required int zoom, String? box}) async {
+  static const List<Duration> _waits = [Duration(seconds: 1), Duration(seconds: 3), Duration(seconds: 8)];
+
+  Future<void> _load({required int zoom, String? box, bool again = false}) async {
+    _again?.cancel();
+    if (!again) _tries = 0;
+    final asked = ++_asked;
     try {
-      final answer = await widget.api.map(query: widget.query, zoom: zoom.clamp(0, 22), box: box);
-      if (!mounted) return;
-      setState(() => _answer = answer);
+      final answer = await widget.api.map(query: widget.query, zoom: zoom.clamp(0, _deepest), box: box);
+      if (!mounted || asked != _asked) return;
+      setState(() {
+        _answer = answer;
+        _error = null;
+      });
       _fit();
-      if (_points.isEmpty) _place();
+      if (_points.isEmpty) _show();
     } on ApiRefusal catch (e) {
-      if (mounted) setState(() => _error = e);
+      if (!mounted || asked != _asked) return;
+      setState(() => _error = e);
+      // Asked again only when no answer came or the node failed: what it refused it refuses again.
+      if ((e.status == 0 || e.status >= 500) && _tries < _waits.length) {
+        _again = Timer(_waits[_tries++], () => _load(zoom: zoom, box: box, again: true));
+      }
     }
   }
 
-  void _place() {
+  void _show() {
     if (_placed) return;
     _placed = true;
     _redraw();
@@ -154,7 +215,7 @@ class _MapViewState extends State<MapView> {
     } else {
       _controller.fitCamera(CameraFit.coordinates(coordinates: points, padding: const EdgeInsets.all(48)));
     }
-    _place();
+    _show();
   }
 
   void _moved(MapEvent event) {
@@ -165,25 +226,88 @@ class _MapViewState extends State<MapView> {
       _failed = 0;
       _askAgain.add(null);
     }
-    final b = event.camera.visibleBounds;
-    _load(zoom: event.camera.zoom.round(), box: '${b.west},${b.south},${b.east},${b.north}');
+    _loadView();
   }
 
-  void _tapCluster(Cluster c) {
-    final open = widget.onCluster;
-    if (open != null) {
-      open(c);
+  /// Asks for what is in view now.
+  void _loadView() {
+    final camera = _controller.camera;
+    final b = camera.visibleBounds;
+    _load(zoom: camera.zoom.round(), box: '${b.west},${b.south},${b.east},${b.north}');
+  }
+
+  /// Opens the one item of a place, or shows the items of a place with more.
+  Future<void> _tapCluster(Cluster c) async {
+    final place = [widget.query, placeTerm(c, _answer!.zoom)].where((t) => t.trim().isNotEmpty).join(' ');
+    if (c.count > 1) {
+      setState(() {
+        _placeFailed = false;
+        _place = place;
+      });
       return;
     }
-    _controller.move(LatLng(c.lat, c.lon), _controller.camera.zoom + 2);
-    final b = _controller.camera.visibleBounds;
-    _load(zoom: _controller.camera.zoom.round(), box: '${b.west},${b.south},${b.east},${b.north}');
+    try {
+      final page = await widget.api.items(query: place, limit: 2);
+      if (!mounted) return;
+      setState(() {
+        _placeFailed = false;
+        if (page.items.length != 1) _place = place;
+      });
+      if (page.items.length == 1) widget.onOpen?.call(page.items.single, page.items);
+    } on ApiRefusal {
+      if (mounted) setState(() => _placeFailed = true);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_error != null) return Center(child: Text('$_error'));
     final answer = _answer;
+    if (_error != null && answer == null) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('$_error', textAlign: TextAlign.center),
+            const SizedBox(height: 12),
+            OutlinedButton(
+              key: const ValueKey('map:retry'),
+              onPressed: () => _load(zoom: 2),
+              child: Text(strings.retry),
+            ),
+          ],
+        ),
+      );
+    }
+    final place = _place;
+    return LayoutBuilder(
+      builder: (context, box) {
+        final beside = LayoutClass.of(box.maxWidth) != LayoutClass.compact;
+        return Flex(
+          direction: beside ? Axis.horizontal : Axis.vertical,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(child: _map(context, answer)),
+            if (place != null)
+              SizedBox(
+                width: beside ? math.min(360, box.maxWidth / 2) : null,
+                height: beside ? null : box.maxHeight / 2,
+                child: _PlaceItems(
+                  key: ValueKey('place:$place'),
+                  api: widget.api,
+                  query: place,
+                  catalog: widget.catalog,
+                  onOpen: widget.onOpen,
+                  onMenu: widget.onMenu,
+                  onClose: () => setState(() => _place = null),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _map(BuildContext context, MapAnswer? answer) {
     final theme = Theme.of(context);
     final most = (answer?.lines ?? const <MapLine>[]).fold<int>(1, (m, l) => math.max(m, l.bytes));
     final tiles = _tiles;
@@ -194,6 +318,7 @@ class _MapViewState extends State<MapView> {
         options: MapOptions(
           initialCenter: const LatLng(20, 0),
           initialZoom: 2,
+          maxZoom: _deepest.toDouble(),
           backgroundColor: theme.colorScheme.surfaceContainerLow,
           onMapReady: () {
             _ready = true;
@@ -255,10 +380,10 @@ class _MapViewState extends State<MapView> {
               alignment: AlignmentDirectional.bottomEnd,
               child: _Credit(credit: credit, copyright: tiles?.copyright),
             ),
-          if (_noTiles || (tiles != null && _failed > 0 && !_anyShown))
+          if (_line case final String line)
             Align(
               alignment: Alignment.topCenter,
-              child: _Line(text: _noTiles ? strings.mapNoTiles : strings.mapTilesFailed),
+              child: _Line(text: line),
             ),
           if (answer == null) Center(child: Text(strings.loading)),
         ],
@@ -266,7 +391,149 @@ class _MapViewState extends State<MapView> {
     );
   }
 
+  /// What the line over the map says is missing, when something is.
+  String? get _line {
+    if (_error != null) return strings.mapPlacesFailed;
+    if (_placeFailed) return strings.mapPlaceFailed;
+    if (_noTiles) return strings.mapNoTiles;
+    return _tiles != null && _failed > 0 && !_anyShown ? strings.mapTilesFailed : null;
+  }
+
   static double _badge(int count) => 28 + 6 * math.log(math.max(count, 1)) / math.ln10 * 2;
+}
+
+/// The items of one place as cards, a page at a time.
+class _PlaceItems extends StatefulWidget {
+  const _PlaceItems({
+    super.key,
+    required this.api,
+    required this.query,
+    required this.catalog,
+    required this.onClose,
+    this.onOpen,
+    this.onMenu,
+  });
+
+  final AreytoApi api;
+  final String query;
+  final Catalog catalog;
+  final VoidCallback onClose;
+  final void Function(Item item, List<Item> among)? onOpen;
+  final ItemMenuAt? onMenu;
+
+  @override
+  State<_PlaceItems> createState() => _PlaceItemsState();
+}
+
+class _PlaceItemsState extends State<_PlaceItems> {
+  final Completer<void> _gone = Completer();
+  List<Item> _items = const [];
+  int? _total;
+  bool _loading = false;
+  bool _failed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _more();
+  }
+
+  @override
+  void dispose() {
+    _gone.complete();
+    super.dispose();
+  }
+
+  Future<void> _more() async {
+    if (_loading) return;
+    setState(() {
+      _loading = true;
+      _failed = false;
+    });
+    try {
+      final page = await widget.api.items(query: widget.query, offset: _items.length, cancel: _gone.future);
+      if (!mounted) return;
+      setState(() {
+        _items = [..._items, ...page.items];
+        _total = page.items.isEmpty ? _items.length : page.total;
+      });
+    } on ApiRefusal {
+      if (mounted) setState(() => _failed = true);
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  /// Asks for the next page near the end. What scrolls here is not the page's own list: nothing above hears of it.
+  bool _scrolled(ScrollNotification n) {
+    final total = _total;
+    if (n.metrics.extentAfter < 800 && total != null && _items.length < total && !_failed) _more();
+    return true;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final total = _total;
+    final Widget? after = _failed
+        ? Padding(
+            padding: const EdgeInsets.all(16),
+            child: Center(
+              child: OutlinedButton(key: const ValueKey('place-retry'), onPressed: _more, child: Text(strings.retry)),
+            ),
+          )
+        : total == null || _items.length < total
+        ? const Padding(
+            padding: EdgeInsets.all(16),
+            child: Center(child: SizedBox.square(dimension: 28, child: CircularProgressIndicator(strokeWidth: 3))),
+          )
+        : null;
+    return Material(
+      key: const ValueKey('place-items'),
+      color: theme.colorScheme.surface,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 4, 4),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    total == null ? strings.mapHere : strings.mapItemsHere(total),
+                    style: theme.textTheme.titleMedium,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                IconButton(
+                  key: const ValueKey('place-close'),
+                  tooltip: strings.close,
+                  icon: const Icon(Icons.close),
+                  onPressed: widget.onClose,
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: _items.isEmpty && after != null
+                ? Center(child: after)
+                : NotificationListener<ScrollNotification>(
+                    onNotification: _scrolled,
+                    child: CardView(
+                      items: _items,
+                      catalog: widget.catalog,
+                      api: widget.api,
+                      onOpen: widget.onOpen == null ? null : (item) => widget.onOpen!(item, _items),
+                      onMenu: widget.onMenu,
+                      footer: after,
+                    ),
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 /// The tile set's credit, on a plate of its own so it reads over any tile; a link to its copyright page when the set

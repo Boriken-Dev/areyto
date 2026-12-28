@@ -198,8 +198,8 @@ class _LibrarySectionState extends State<LibrarySection> with ShownAgain {
     }
   }
 
-  Future<void> _open(Item item) async {
-    await widget.onOpen?.call(item, among: _sort.apply(_items));
+  Future<void> _open(Item item, {List<Item>? among}) async {
+    await widget.onOpen?.call(item, among: among ?? _sort.apply(_items));
     if (mounted) _load(keep: true);
   }
 
@@ -437,7 +437,13 @@ class _LibrarySectionState extends State<LibrarySection> with ShownAgain {
     'map' => DeferredView(
       name: 'map',
       load: map.loadLibrary,
-      builder: (_) => map.MapView(api: widget.api, query: _query),
+      builder: (_) => map.MapView(
+        api: widget.api,
+        query: _query,
+        catalog: catalog,
+        onOpen: (item, among) => _open(item, among: among),
+        onMenu: _menu,
+      ),
     ),
     'timeline' => TimelineView(api: widget.api, query: _query),
     'graph' => GraphView(api: widget.api, query: _query),
