@@ -160,6 +160,8 @@ void main() {
     // The tile set is known at once; the places come a moment later, as over a network.
     await tester.pump(const Duration(milliseconds: 100));
     await tester.pump(const Duration(milliseconds: 300));
+    // Asked again for the view they are fitted to.
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.pumpAndSettle();
     await settleTiles(tester);
 

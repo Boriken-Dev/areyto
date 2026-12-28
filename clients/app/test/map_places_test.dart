@@ -156,6 +156,8 @@ void main() {
 
   testWidgets('an answer that does not come leaves the places drawn, and is asked for again', (tester) async {
     final api = TurnsApi([
+      // The whole set, then the view it is fitted to.
+      const MapAnswer(zoom: 2, clusters: [one]),
       const MapAnswer(zoom: 2, clusters: [one]),
       const ApiRefusal(0, 'ClientException: Failed to fetch'),
       const MapAnswer(zoom: 3, clusters: [one]),
@@ -165,19 +167,20 @@ void main() {
     await tester.drag(find.byType(FlutterMap), const Offset(60, 0));
     await tester.pump(const Duration(milliseconds: 100));
 
-    expect(api.maps, 2);
+    expect(api.maps, 3);
     expect(cluster, findsOneWidget);
     expect(find.text(strings.mapPlacesFailed), findsOneWidget);
     expect(find.textContaining('ClientException'), findsNothing);
 
     await tester.pump(const Duration(seconds: 1));
     await tester.pumpAndSettle();
-    expect(api.maps, 3);
+    expect(api.maps, 4);
     expect(find.text(strings.mapPlacesFailed), findsNothing);
   });
 
   testWidgets('a refusal is not asked again by itself, and a first answer that never comes offers to', (tester) async {
     final refused = TurnsApi([
+      const MapAnswer(zoom: 2, clusters: [one]),
       const MapAnswer(zoom: 2, clusters: [one]),
       const ApiRefusal(400, 'no'),
     ]);
@@ -185,7 +188,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.drag(find.byType(FlutterMap), const Offset(60, 0));
     await tester.pump(const Duration(seconds: 30));
-    expect(refused.maps, 2);
+    expect(refused.maps, 3);
 
     final gone = TurnsApi([
       for (var i = 0; i < 4; i++) const ApiRefusal(0, 'Failed to fetch'),
@@ -199,6 +202,23 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('map:retry')));
     await tester.pumpAndSettle();
     expect(cluster, findsOneWidget);
+  });
+
+  testWidgets('the first view asks for the places as it groups them', (tester) async {
+    final api = TurnsApi([
+      const MapAnswer(
+        zoom: 8,
+        clusters: [
+          Cluster(count: 3, lat: 18.4, lon: -66.1, x: 1, y: 2),
+          Cluster(count: 1, lat: 40.7, lon: -74.0, x: 1, y: 3),
+        ],
+      ),
+    ]);
+    await tester.pumpWidget(host(MapView(api: api, query: '')));
+    await tester.pumpAndSettle();
+    final camera = MapCamera.of(tester.element(find.byType(MarkerLayer)));
+    expect(api.zooms, [8, camera.zoom.round()]);
+    expect(camera.zoom, lessThan(8));
   });
 
   testWidgets('no zoom past what the node groups by is asked for', (tester) async {

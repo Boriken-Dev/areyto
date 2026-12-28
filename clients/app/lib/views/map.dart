@@ -53,6 +53,10 @@ class MapView extends StatefulWidget {
 /// The deepest zoom the node groups places at.
 const int _deepest = 20;
 
+/// The zoom the whole set is asked at first, to learn where it is: one of its cells fits in a view at that zoom, so a
+/// set in one cell is in view wherever in it the items are.
+const int _whole = 8;
+
 /// The term for the items inside [c], a cell of the node's grid at [zoom]: the globe is `2^zoom` cells a side, counted
 /// from the antimeridian eastwards and from the south pole northwards.
 @visibleForTesting
@@ -104,7 +108,7 @@ class _MapViewState extends State<MapView> {
   void initState() {
     super.initState();
     _loadTiles();
-    _load(zoom: 2);
+    _load(zoom: _whole);
   }
 
   @override
@@ -113,7 +117,7 @@ class _MapViewState extends State<MapView> {
     if (old.query != widget.query) {
       _fitted = false;
       _place = null;
-      _load(zoom: _ready ? _controller.camera.zoom.round() : 2);
+      _load(zoom: _whole);
     }
   }
 
@@ -205,17 +209,18 @@ class _MapViewState extends State<MapView> {
     for (final l in _answer?.lines ?? const <MapLine>[]) ...[LatLng(l.fromLat, l.fromLon), LatLng(l.toLat, l.toLon)],
   ];
 
-  /// Brings the first answer's places into view, once.
+  /// Brings the first answer's places into view, once, and asks for them as that view groups them.
   void _fit() {
     final points = _points;
     if (!_ready || _fitted || points.isEmpty) return;
     _fitted = true;
     if (points.toSet().length == 1) {
-      _controller.move(points.first, math.max(_controller.camera.zoom, 8));
+      _controller.move(points.first, math.max(_controller.camera.zoom, _whole.toDouble()));
     } else {
       _controller.fitCamera(CameraFit.coordinates(coordinates: points, padding: const EdgeInsets.all(48)));
     }
     _show();
+    _loadView();
   }
 
   void _moved(MapEvent event) {
@@ -271,7 +276,7 @@ class _MapViewState extends State<MapView> {
             const SizedBox(height: 12),
             OutlinedButton(
               key: const ValueKey('map:retry'),
-              onPressed: () => _load(zoom: 2),
+              onPressed: () => _load(zoom: _whole),
               child: Text(strings.retry),
             ),
           ],
