@@ -212,8 +212,7 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// When the address is not `http` or `https`, the CA file cannot be read or holds no certificate, or the system
-    /// trusts no authority.
+    /// When the address is not `http` or `https`, or the CA file cannot be read or holds no certificate.
     pub fn new(base: &str, trust: &Trust, headers: Vec<(String, String)>) -> io::Result<Client> {
         let base = base.trim().trim_end_matches('/').to_string();
         if !(base.starts_with("https://") || base.starts_with("http://")) {

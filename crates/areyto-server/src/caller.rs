@@ -226,13 +226,24 @@ mod tests {
     }
 
     #[test]
+    fn a_port_after_a_hop_is_left_out() {
+        for (hop, client) in [
+            ("203.0.113.9:443", "203.0.113.9"),
+            ("[2001:db8::1]:4711", "2001:db8::1"),
+        ] {
+            let chain = format!("10.1.1.1, {hop}");
+            let caller = proxies().caller(address(PROXY), &headers(&[("x-forwarded-for", &chain)]));
+            assert_eq!(caller.address, address(client), "{hop}");
+        }
+    }
+
+    #[test]
     fn a_missing_malformed_or_all_trusted_list_is_an_unknown_address() {
         for pairs in [
             &[][..],
             &[("x-forwarded-for", "")],
             &[("x-forwarded-for", "192.0.2.3, 10.0.0.1")],
             &[("x-forwarded-for", "10.1.1.1, unknown")],
-            &[("x-forwarded-for", "10.1.1.1, 203.0.113.9:443")],
             &[("x-forwarded-for", "10.1.1.1,")],
         ] {
             let caller = proxies().caller(address(PROXY), &headers(pairs));

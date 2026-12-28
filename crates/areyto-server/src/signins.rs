@@ -23,8 +23,8 @@ use areyto_api::guatiao::{FromValue, Schema, ToValue};
 use coqui_access::{Factor, methods};
 use coqui_access_kit::db::DbTable;
 use coqui_access_kit::session::{
-    Checked, Marks, Session, SessionLimits, SessionRecord, Sessions, SignedIn, StandingSession,
-    Which,
+    Checked, Issued, Marks, Session, SessionLimits, SessionRecord, Sessions, SignedIn,
+    StandingSession, Which,
 };
 use coqui_access_kit::table::{Keyed, Table as _};
 
@@ -362,7 +362,17 @@ impl SignIns {
             .marks(marks)
             .program(!made.page);
         let sessions = self.sessions();
-        let (token, session) = sessions.issue(signed).map_err(|e| unavailable(&e))?;
+        // What it ended to make room needs nothing here: a ticket asks whether its session stands, and `tidy`
+        // forgets the notes.
+        let Issued {
+            token,
+            session,
+            trim_error,
+            ..
+        } = sessions.issue(signed).map_err(|e| unavailable(&e))?;
+        if let Some(why) = trim_error {
+            eprintln!("areyto: older sign-ins past the most were not ended: {why}");
+        }
         let note = Note {
             session: session.id.clone(),
             person: made.who.person.clone(),

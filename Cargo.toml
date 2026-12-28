@@ -28,7 +28,7 @@ areyto-vocabulary-basic = { path = "providers/vocabularies/basic" }
 # The catalog on the database its location names (a SQLite file or memory, a PostgreSQL server), its models kept as
 # typed columns through `records`; pinned by commit.
 # This revision uses rusqlite 0.41 and the Guatiao below.
-coqui-db = { git = "https://github.com/Boriken-Dev/coqui-db", rev = "9cc61fba8894946ca8f14f63d0ecc0ff32e58270", default-features = false, features = ["records", "databases"] }
+coqui-db = { git = "https://github.com/Boriken-Dev/coqui-db", rev = "24b390bb873edba91b6ddb335ad8573215bf8c41", default-features = false, features = ["records", "databases"] }
 # Packet captures: pcap and pcapng read block by block into a buffer of a fixed size.
 pcap-parser = { version = "0.17", default-features = false }
 pktbaffle = { version = "0.2", default-features = false, features = ["vm"] }
@@ -64,7 +64,7 @@ simple-dns = { version = "0.13", default-features = false, features = ["std"] }
 ureq = { version = "3.6", default-features = false }
 # HTTP as the system has it: the authorities it trusts and the proxy it names, for a ureq agent. Not published, so
 # pinned by commit.
-coqui-syshttp = { git = "https://github.com/Boriken-Dev/coqui-syshttp", rev = "339418ed04bb6eb3dc40ec787cdef173a077bb9d", features = ["ureq"] }
+coqui-syshttp = { git = "https://github.com/Boriken-Dev/coqui-syshttp", rev = "df4f353b05d29a33a77095fbb97f27c0df2a3283", features = ["ureq"] }
 # TLS with a verifier of our own: a service's one certificate accepted by its fingerprint.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 # HTTP dates (`Expires`, `Date`), for how long a service's answer stays fresh.
@@ -93,31 +93,31 @@ unicode-properties = { version = "0.1", default-features = false, features = ["g
 
 # The plugin ABI, pinned by commit. `guatiao` declares `links`, so a build holds one
 # revision of it: every dependency that pins Guatiao (cabuya, coqui-*) must name this one.
-guatiao = { git = "https://github.com/Boriken-Dev/guatiao", rev = "cf1b1c9d0fdae98c35702299f3cff150fe985478" }
-guatiao-serde = { git = "https://github.com/Boriken-Dev/guatiao", rev = "cf1b1c9d0fdae98c35702299f3cff150fe985478" }
-guatiao-intake = { git = "https://github.com/Boriken-Dev/guatiao", rev = "cf1b1c9d0fdae98c35702299f3cff150fe985478" }
+guatiao = { git = "https://github.com/Boriken-Dev/guatiao", rev = "846de4a43e17be6b7e3c146279be2c799d2128c2" }
+guatiao-serde = { git = "https://github.com/Boriken-Dev/guatiao", rev = "846de4a43e17be6b7e3c146279be2c799d2128c2" }
+guatiao-intake = { git = "https://github.com/Boriken-Dev/guatiao", rev = "846de4a43e17be6b7e3c146279be2c799d2128c2" }
 # Reads the LDAP accounts' settings type, at the Guatiao above.
-guatiao-builder = { git = "https://github.com/Boriken-Dev/guatiao", rev = "cf1b1c9d0fdae98c35702299f3cff150fe985478" }
+guatiao-builder = { git = "https://github.com/Boriken-Dev/guatiao", rev = "846de4a43e17be6b7e3c146279be2c799d2128c2" }
 # The contract engines convert films and sound by, its planner, and what a host needs to serve them in segments; an
 # engine itself is a loaded plugin. This revision pins the Guatiao above. areyto-api takes the core alone, for the
 # outlet, listing and run kinds its outputs speak; the rest is areyto-server's.
-cibucan = { git = "https://github.com/Boriken-Dev/cibucan", rev = "fb63958fdd6acd21a6d5db7f7b8a77cbe55c1ad9" }
-cibucan-media = { git = "https://github.com/Boriken-Dev/cibucan", rev = "fb63958fdd6acd21a6d5db7f7b8a77cbe55c1ad9" }
-cibucan-kit = { git = "https://github.com/Boriken-Dev/cibucan", rev = "fb63958fdd6acd21a6d5db7f7b8a77cbe55c1ad9" }
-cibucan-hls-plugin = { git = "https://github.com/Boriken-Dev/cibucan", rev = "fb63958fdd6acd21a6d5db7f7b8a77cbe55c1ad9" }
+cibucan = { git = "https://github.com/Boriken-Dev/cibucan", rev = "8d5d72275ca5afbc0ff6b0d400a380153d7d6bec" }
+cibucan-media = { git = "https://github.com/Boriken-Dev/cibucan", rev = "8d5d72275ca5afbc0ff6b0d400a380153d7d6bec" }
+cibucan-kit = { git = "https://github.com/Boriken-Dev/cibucan", rev = "8d5d72275ca5afbc0ff6b0d400a380153d7d6bec" }
+cibucan-hls-plugin = { git = "https://github.com/Boriken-Dev/cibucan", rev = "8d5d72275ca5afbc0ff6b0d400a380153d7d6bec" }
 # People and rights: keys, password, directory and certificate accounts, and ACLs. This revision pins the Guatiao above.
-coqui-access = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "b5ebac3f502723f84c1a5f2de37e85e952b0a810" }
-coqui-access-acl = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "b5ebac3f502723f84c1a5f2de37e85e952b0a810" }
+coqui-access = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "a6aded0e30090f36f854e8456c96ee172179100c" }
+coqui-access-acl = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "a6aded0e30090f36f854e8456c96ee172179100c" }
 # Who a proxied request comes from (`forwarded`).
-coqui-access-claims = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "b5ebac3f502723f84c1a5f2de37e85e952b0a810" }
-coqui-access-key = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "b5ebac3f502723f84c1a5f2de37e85e952b0a810" }
-coqui-access-kit = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "b5ebac3f502723f84c1a5f2de37e85e952b0a810" }
-coqui-access-password = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "b5ebac3f502723f84c1a5f2de37e85e952b0a810" }
-coqui-access-ldap = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "b5ebac3f502723f84c1a5f2de37e85e952b0a810" }
-coqui-access-mtls = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "b5ebac3f502723f84c1a5f2de37e85e952b0a810" }
-coqui-access-signin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "b5ebac3f502723f84c1a5f2de37e85e952b0a810" }
+coqui-access-claims = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "a6aded0e30090f36f854e8456c96ee172179100c" }
+coqui-access-key = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "a6aded0e30090f36f854e8456c96ee172179100c" }
+coqui-access-kit = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "a6aded0e30090f36f854e8456c96ee172179100c" }
+coqui-access-password = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "a6aded0e30090f36f854e8456c96ee172179100c" }
+coqui-access-ldap = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "a6aded0e30090f36f854e8456c96ee172179100c" }
+coqui-access-mtls = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "a6aded0e30090f36f854e8456c96ee172179100c" }
+coqui-access-signin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "a6aded0e30090f36f854e8456c96ee172179100c" }
 # The TLS listener, and what a client certificate says; at the commit coqui-access above uses.
-coqui-peer-tls = { git = "https://github.com/Boriken-Dev/coqui-peer-tls", rev = "8244831bf9904413f0ddcd68e27bcd5528ceada1", features = ["fields"] }
+coqui-peer-tls = { git = "https://github.com/Boriken-Dev/coqui-peer-tls", rev = "c3d665a5821a415fb6d83a488282bab2baca1e9a", features = ["fields"] }
 # TLS on tokio's sockets, over rustls with ring.
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 # The traits a file table's codec and the API's request bodies are read with; the format is serde_json.

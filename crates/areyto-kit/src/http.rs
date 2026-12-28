@@ -18,7 +18,8 @@ use ureq::config::Config;
 ///
 /// # Errors
 ///
-/// When the system's trust cannot be read, or holds no authority. There is no other trust to fall back to.
+/// When the client cannot be made. A system with no authority still makes one, for plain `http`: an `https` request
+/// then fails, naming the system's certificate store. There is no other trust to fall back to.
 pub fn agent(config: Config) -> io::Result<ureq::Agent> {
     agent_with(config, Trust::System, Resolver::system())
 }
@@ -29,7 +30,7 @@ pub fn agent(config: Config) -> io::Result<ureq::Agent> {
 ///
 /// # Errors
 ///
-/// When `trust` cannot be read, or holds no authority.
+/// When `trust` cannot be read, or is one given here that holds no authority.
 pub fn agent_with(config: Config, trust: Trust, resolver: Resolver) -> io::Result<ureq::Agent> {
     let failed = |why: &dyn core::fmt::Display| {
         io::Error::other(format!("the certificates to trust cannot be used: {why}"))

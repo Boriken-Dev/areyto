@@ -109,14 +109,21 @@ fn fingerprint_of(text: &str) -> Result<PeerId, PinError> {
         .ok_or(PinError::NotAFingerprint)
 }
 
-/// Every fingerprint `record` holds, canonical.
+/// Every fingerprint `record` holds, canonical: a record keeps them as text, in whatever spelling it was written. Text
+/// that is no SHA-256 fingerprint pins nothing.
 fn fingerprints(record: &PeerRecord) -> impl Iterator<Item = String> + '_ {
     let more = record
         .pins
         .iter()
         .filter(|pin| pin.kind == Pin::FINGERPRINT)
-        .map(|pin| pin.value.clone());
-    record.certificate.iter().map(PeerId::canonical).chain(more)
+        .map(|pin| pin.value.as_str());
+    record
+        .certificate
+        .as_deref()
+        .into_iter()
+        .chain(more)
+        .filter_map(|text| fingerprint_of(text).ok())
+        .map(|id| id.canonical())
 }
 
 fn now() -> i64 {

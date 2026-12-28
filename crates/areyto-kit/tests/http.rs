@@ -255,30 +255,48 @@ fn the_systems_authorities_and_proxy_are_the_ones_followed() {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn a_system_without_authorities_is_an_error_and_no_other_trust_is_used() {
-    if env::var(ALONE).is_ok() {
-        let url = format!("https://127.0.0.1:9/x?ticket={SECRET}");
+fn a_system_without_authorities_reaches_no_https_server_and_no_other_trust_is_used() {
+    if let Ok(given) = env::var(ALONE) {
+        let (plain, tls) = given.split_once(' ').expect("two addresses");
+        // Plain HTTP needs no authority.
+        let mut body = String::new();
+        fetch::open(&format!("http://{plain}/x"), None)
+            .expect("a stream")
+            .read_to_string(&mut body)
+            .expect("a body");
+        assert_eq!(body, "there");
+        let url = format!("https://{tls}/x?ticket={SECRET}");
         // Asked twice: a failure is not kept as the process's answer, nor is it a panic the second time.
         for _ in 0..2 {
             let Err(error) = fetch::open(&url, Some(SECRET)) else {
                 panic!("no authority vouches for anything");
             };
             let text = error.to_string();
-            assert!(text.contains("certificates to trust"), "{text}");
+            assert!(text.contains("certificate store"), "{text}");
             assert!(
-                text.contains("127.0.0.1:9/x") && !text.contains(SECRET),
+                text.contains(&format!("https://{tls}/x")) && !text.contains(SECRET),
                 "{text}"
             );
         }
-        assert!(Client::new("https://127.0.0.1:9", &web::Trust::System, headers()).is_err());
+        let client = Client::new(&format!("https://{tls}"), &web::Trust::System, headers())
+            .expect("a client");
+        let Err(failure) = client.get("/x", 100) else {
+            panic!("no authority vouches for anything");
+        };
+        let text = failure.to_string();
+        assert!(text.contains("certificate store"), "{text}");
         return;
     }
+    let identity = Identity::generate().expect("an identity");
+    let plain = Origin::plain(answer(200, "", "there"));
+    let tls = Origin::tls(&identity, answer(200, "", "there"));
     let file = env::temp_dir().join(format!("areyto-kit-no-authority-{}", std::process::id()));
     std::fs::write(&file, "").expect("written");
     alone(
-        "a_system_without_authorities_is_an_error_and_no_other_trust_is_used",
-        "yes",
+        "a_system_without_authorities_reaches_no_https_server_and_no_other_trust_is_used",
+        &format!("{} {}", plain.address, tls.address),
         &[("SSL_CERT_FILE", &file.to_string_lossy())],
     );
     let _ = std::fs::remove_file(&file);
+    assert!(tls.heads().is_empty(), "nothing was asked of it");
 }

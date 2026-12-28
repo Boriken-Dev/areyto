@@ -31,7 +31,7 @@ use crate::plugins::PluginHost;
 /// Why a worker stopped: the server could not be reached, or refused a request. It never holds the key.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WorkerError {
-    /// No request can be sent: the system's trust cannot be read, or holds no authority.
+    /// No request can be sent: the client for them cannot be made.
     Unprepared(String),
     /// The server could not be reached, or answered something unreadable.
     Unreachable(String),
@@ -105,7 +105,7 @@ impl Worker {
     ///
     /// # Errors
     ///
-    /// When the system's trust cannot be read, or holds no authority.
+    /// When the client cannot be made.
     pub fn new(
         server: &str,
         key: String,
