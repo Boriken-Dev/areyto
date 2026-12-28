@@ -37,8 +37,8 @@ packages:
     dependency: transitive
     description:
       path: "bindings/dart/cabuya"
-      ref: "0596853f416c178d3c600ae243554953e91d9f27"
-      resolved-ref: "0596853f416c178d3c600ae243554953e91d9f27"
+      ref: dd94f6e4d1a5c5c1a02339997c6adbf17053d391
+      resolved-ref: dd94f6e4d1a5c5c1a02339997c6adbf17053d391
       url: "https://github.com/Boriken-Dev/cabuya.git"
     source: git
     version: "0.0.0-alpha.0"
@@ -46,8 +46,8 @@ packages:
     dependency: "direct main"
     description:
       path: "."
-      ref: c1b65b8bf21a0a659db11519dec58d0f69b023eb
-      resolved-ref: c1b65b8bf21a0a659db11519dec58d0f69b023eb
+      ref: c60b62a7a7de63c814f50a2b4936b6410caba75e
+      resolved-ref: c60b62a7a7de63c814f50a2b4936b6410caba75e
       url: "https://github.com/Boriken-Dev/caney.git"
     source: git
     version: "0.0.0-alpha.0"
@@ -55,8 +55,8 @@ packages:
     dependency: transitive
     description:
       path: "packages/caney_core"
-      ref: c1b65b8bf21a0a659db11519dec58d0f69b023eb
-      resolved-ref: c1b65b8bf21a0a659db11519dec58d0f69b023eb
+      ref: c60b62a7a7de63c814f50a2b4936b6410caba75e
+      resolved-ref: c60b62a7a7de63c814f50a2b4936b6410caba75e
       url: "https://github.com/Boriken-Dev/caney.git"
     source: git
     version: "0.0.0-alpha.0"
@@ -300,8 +300,8 @@ packages:
     dependency: "direct main"
     description:
       path: "bindings/dart/guatiao"
-      ref: f1b8358e1258cb9ec1b57ddf7c6a974aeca6c783
-      resolved-ref: f1b8358e1258cb9ec1b57ddf7c6a974aeca6c783
+      ref: f5324a9ae436f891579abd9020674fe809598fc2
+      resolved-ref: f5324a9ae436f891579abd9020674fe809598fc2
       url: "https://github.com/Boriken-Dev/guatiao.git"
     source: git
     version: "0.0.0-alpha.1"
