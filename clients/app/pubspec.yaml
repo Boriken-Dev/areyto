@@ -6,8 +6,8 @@ version: 0.0.0-alpha.0+1
 # Flutter main, at the commit caney's tool/flutter.lock names (tools/sdk.lock, group app): caney's windows need its
 # windowing API, which stable Flutter lacks.
 environment:
-  sdk: ">=3.15.0-173.0.dev <4.0.0"
-  flutter: ">=3.51.0-1.0.pre-291"
+  sdk: ">=3.15.0-293.0.dev <4.0.0"
+  flutter: ">=3.52.0-1.0.pre-447"
 
 dependencies:
   flutter:
