@@ -7,6 +7,9 @@
 //! whichever holds it: a directory account whose name a key or a password account here has is refused. Grants come
 //! from `[access] grants` in areyto.cfg, else from the catalog, and are evaluated as one deny-overrides ACL. Every
 //! process on a catalog sees the others' changes. Nothing here shows a key, a password or a hash.
+//!
+//! An account that cannot be used is closed, not absent: one whose record is damaged, one sharing an id, a key or a pin
+//! with another, and a key and a password account of one name or id. [`Access::accounts`] says why.
 
 extern crate alloc;
 
@@ -20,8 +23,8 @@ use areyto_core::{DbStore, People, Settings};
 use coqui_access::guatiao::Status;
 use coqui_access::guatiao::library::ProviderError;
 use coqui_access::{
-    AccountPut, Accounts, Attempt, Authenticator, Directory, Lookup, Person, PutIntent, Subject,
-    Verdict, error,
+    AccountInfo, AccountPut, Accounts, Attempt, Authenticator, Directory, Lookup, Person,
+    PutIntent, Subject, Verdict, error,
 };
 use coqui_access_acl::{Acl, Context, Entry, Mode, Options, Principal};
 use coqui_access_key::{KeyRecord, Keys};
@@ -132,6 +135,25 @@ pub mod kinds {
     /// What areyto keeps beside each sign-in ([`Note`](crate::signins::Note)), by session id.
     pub const SIGN_IN_NOTE: &str = "sign_in_note";
 }
+
+/// An account in the catalog as whoever manages it sees it ([`Access::accounts`]).
+#[derive(Debug, Clone, PartialEq, Eq, ToValue)]
+#[map(crate = ::areyto_api::guatiao)]
+pub struct Account {
+    /// Its name; for one that cannot be used, the name its record is kept under.
+    pub name: String,
+    /// What the record is: `key`, `password`, or `certificate` for the pins of an account.
+    pub kind: String,
+    /// The groups it is in; none for one whose record cannot be used.
+    pub groups: Vec<String>,
+    /// Refused until it is enabled again.
+    pub disabled: bool,
+    /// Why it cannot be used, in words that hold no secret; absent for one that can.
+    pub unreadable_reason: Option<String>,
+}
+
+/// Why an account cannot be used where its provider gives no reason: its record does not read at all.
+const DAMAGED: &str = "its record cannot be read";
 
 /// Who signed in, as the account provider knows them.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -394,8 +416,8 @@ impl Access {
     }
 
     /// Removes the bearer key of the account `name`, and with it the account, as [`Access::remove`]; whether it had
-    /// one. A password account of that name is left alone. Every process on the catalog refuses the key from its next
-    /// sign-in.
+    /// one. Every process on the catalog refuses the key from its next sign-in. A password account sharing the name,
+    /// which closes both, goes with it.
     ///
     /// # Errors
     ///
@@ -541,6 +563,37 @@ impl Access {
             .ok_or_else(|| AccessError("bearer keys: no key was made".to_owned()))
     }
 
+    /// The key and password accounts of the catalog, and the certificate pins that cannot be used, by name; a
+    /// directory's accounts are the directory's and are not listed. One that cannot be used says why.
+    ///
+    /// # Errors
+    ///
+    /// When the accounts cannot be read.
+    pub fn accounts(&self) -> Result<Vec<Account>, AccessError> {
+        let keys = accounts_of(&self.keys, "bearer keys")?;
+        let passwords = accounts_of(&self.passwords, "password accounts")?;
+        let mut listed = Vec::new();
+        for (kind, own, other) in [
+            (kinds::KEY, &keys, &passwords),
+            (kinds::PASSWORD, &passwords, &keys),
+        ] {
+            listed.extend(own.iter().map(|held| {
+                let why = shared(&held.name, &held.id, other)
+                    .map(str::to_owned)
+                    .or_else(|| why_unreadable(held));
+                account(kind, held, why)
+            }));
+        }
+        listed.extend(
+            self.certificates
+                .closed()?
+                .iter()
+                .map(|held| account(kinds::CERTIFICATE, held, why_unreadable(held))),
+        );
+        listed.sort_by(|a, b| (&a.name, &a.kind).cmp(&(&b.name, &b.kind)));
+        Ok(listed)
+    }
+
     /// Who a bearer key is: `Ok(None)` for a key no provider knows or one refused (disabled,
     /// expired), and while a key that cannot be read is held, which may be this one.
     ///
@@ -553,8 +606,11 @@ impl Access {
             ..Attempt::default()
         };
         match signed_in(&self.keys, attempt) {
-            Ok(found) => Ok(found),
-            Err(error) => refused_if_unread(&self.key_table, None, "bearer keys", &error),
+            Ok(Some(who)) => self.unless_shared(who, &self.passwords, "password accounts"),
+            Ok(None) => Ok(None),
+            Err(error) => {
+                refused_if_unread(&self.key_table, &self.keys, None, "bearer keys", &error)
+            }
         }
     }
 
@@ -574,6 +630,7 @@ impl Access {
         let own = |error| {
             refused_if_unread(
                 &self.password_table,
+                &self.passwords,
                 Some(name),
                 "password accounts",
                 &error,
@@ -585,7 +642,8 @@ impl Access {
         };
         match verdict {
             Verdict::Valid(lookup) => match self.passwords.lookup(lookup) {
-                Ok(found) => Ok(found.map(who)),
+                Ok(Some(found)) => self.unless_shared(who(found), &self.keys, "bearer keys"),
+                Ok(None) => Ok(None),
                 Err(error) => own(error),
             },
             Verdict::Invalid => Ok(None),
@@ -634,20 +692,51 @@ impl Access {
         let passwords = found(
             self.passwords.lookup(lookup()),
             &self.password_table,
+            &self.passwords,
             (by, value),
             "password accounts",
         )?;
         if let Found::Account(who) = passwords {
-            return Ok(Found::Account(who));
+            return Ok(match self.unless_shared(who, &self.keys, "bearer keys")? {
+                Some(who) => Found::Account(who),
+                None => Found::Unreadable,
+            });
         }
         match found(
             self.keys.lookup(lookup()),
             &self.key_table,
+            &self.keys,
             (by, value),
             "bearer keys",
         )? {
+            Found::Account(who) => Ok(
+                match self.unless_shared(who, &self.passwords, "password accounts")? {
+                    Some(who) => Found::Account(who),
+                    None => Found::Unreadable,
+                },
+            ),
             Found::Nobody => Ok(passwords),
             keys => Ok(keys),
+        }
+    }
+
+    /// `who`, an account of one kind, unless one of `other`'s has its name or its id: both are closed, since one name
+    /// is one account and its grants would be two people's.
+    fn unless_shared(
+        &self,
+        who: Who,
+        other: &dyn Accounts,
+        what: &str,
+    ) -> Result<Option<Who>, AccessError> {
+        match shared(&who.name, &who.person, &accounts_of(other, what)?) {
+            Some(why) => {
+                eprintln!(
+                    "areyto: the account `{}` is refused: {why}",
+                    who.name.escape_debug()
+                );
+                Ok(None)
+            }
+            None => Ok(Some(who)),
         }
     }
 
@@ -675,7 +764,7 @@ impl Access {
         match self.own("name", name)? {
             Found::Account(who) => Ok(Some(who)),
             Found::Unreadable => Err(AccessError(format!(
-                "the account `{}` cannot be read",
+                "the account `{}` cannot be used",
                 name.escape_debug()
             ))),
             Found::Nobody => self.only_theirs(self.theirs("name", name)?),
@@ -692,9 +781,9 @@ impl Access {
         if !Access::of_directory(person) {
             return Ok(match self.own("id", person)? {
                 Found::Account(who) => Some(who),
-                // It may be the one that cannot be read: refused, until it can be.
+                // It may be the one that cannot be used: refused, until it can be.
                 Found::Unreadable => {
-                    eprintln!("areyto: a sign-in is refused: an account here cannot be read");
+                    eprintln!("areyto: a sign-in is refused: an account here cannot be used");
                     None
                 }
                 Found::Nobody => None,
@@ -881,6 +970,45 @@ where
     }
 }
 
+/// The accounts a provider holds, those it cannot use included.
+fn accounts_of(provider: &dyn Accounts, what: &str) -> Result<Vec<AccountInfo>, AccessError> {
+    provider
+        .accounts()
+        .map_err(|error| provider_error(what, &error))
+}
+
+/// What the account `name` with id `id`, of one kind, has in common with one of `other`, the other kind's.
+fn shared(name: &str, id: &str, other: &[AccountInfo]) -> Option<&'static str> {
+    if other.iter().any(|held| held.name == name) {
+        Some("a key account and a password account have this name")
+    } else if other
+        .iter()
+        .any(|held| held.unreadable != Some(true) && held.id == id)
+    {
+        Some("a key account and a password account have this id")
+    } else {
+        None
+    }
+}
+
+fn why_unreadable(held: &AccountInfo) -> Option<String> {
+    (held.unreadable == Some(true)).then(|| {
+        held.unreadable_reason
+            .clone()
+            .unwrap_or_else(|| DAMAGED.to_owned())
+    })
+}
+
+fn account(kind: &str, held: &AccountInfo, unreadable_reason: Option<String>) -> Account {
+    Account {
+        name: held.name.clone(),
+        kind: kind.to_owned(),
+        groups: held.groups.clone(),
+        disabled: held.disabled == Some(true),
+        unreadable_reason,
+    }
+}
+
 /// What a lookup of an account here found.
 enum Found {
     Account(Who),
@@ -893,6 +1021,7 @@ enum Found {
 fn found<T>(
     answered: Result<Option<Person>, ProviderError>,
     table: &DbTable<T>,
+    provider: &dyn Accounts,
     asked: (&str, &str),
     what: &str,
 ) -> Result<Found, AccessError>
@@ -905,7 +1034,7 @@ where
         Err(error) => {
             let (by, value) = asked;
             let key = (by == "name").then_some(value);
-            if unread(table, key)? {
+            if unread(table, provider, key)? {
                 Ok(Found::Unreadable)
             } else {
                 Err(provider_error(what, &error))
@@ -914,27 +1043,36 @@ where
     }
 }
 
-/// Whether `table` holds a record it cannot read: the one under `key`, or any when `None`. Its failing to answer is
-/// "could not find out".
-fn unread<T>(table: &DbTable<T>, key: Option<&str>) -> Result<bool, AccessError>
+/// Whether a record cannot be used, the one under `key` or any when `None`: one `table` cannot read, or one `provider`
+/// read and set aside. Their failing to answer is "could not find out".
+fn unread<T>(
+    table: &DbTable<T>,
+    provider: &dyn Accounts,
+    key: Option<&str>,
+) -> Result<bool, AccessError>
 where
     T: Keyed + ToValue + FromValue + Clone + Send,
 {
     let failed = |e: SourceError| AccessError(format!("the accounts: {e}"));
-    match key {
+    let unreadable = match key {
         Some(key) => match table.get(key) {
-            Err(SourceError::Unreadable) => Ok(true),
-            Ok(_) => Ok(false),
-            Err(e) => Err(failed(e)),
+            Err(SourceError::Unreadable) => true,
+            Ok(_) => false,
+            Err(e) => return Err(failed(e)),
         },
-        None => Ok(!table.load().map_err(failed)?.unreadable.is_empty()),
-    }
+        None => !table.load().map_err(failed)?.unreadable.is_empty(),
+    };
+    Ok(unreadable
+        || accounts_of(provider, "the accounts")?
+            .iter()
+            .any(|held| held.unreadable == Some(true) && key.is_none_or(|key| held.name == key)))
 }
 
-/// A sign-in's failure in `table`'s provider: a refusal, logged, when `table` holds a record it cannot read that may be
+/// A sign-in's failure in `provider` over `table`: a refusal, logged, when it holds a record it cannot use that may be
 /// the one asked for (under `key`, or any when `None`); else "could not find out".
 fn refused_if_unread<T>(
     table: &DbTable<T>,
+    provider: &dyn Accounts,
     key: Option<&str>,
     what: &str,
     error: &ProviderError,
@@ -942,8 +1080,8 @@ fn refused_if_unread<T>(
 where
     T: Keyed + ToValue + FromValue + Clone + Send,
 {
-    if unread(table, key)? {
-        eprintln!("areyto: a sign-in is refused: {what} hold a record that cannot be read");
+    if unread(table, provider, key)? {
+        eprintln!("areyto: a sign-in is refused: {what} hold a record that cannot be used");
         Ok(None)
     } else {
         Err(provider_error(what, error))

@@ -15,7 +15,8 @@ use alloc::sync::Arc;
 
 use coqui_access::guatiao::Status;
 use coqui_access::{
-    AccountPut, Accounts as _, Attempt, Authenticator as _, Limit, Lookup, Verdict, error,
+    AccountInfo, AccountPut, Accounts as _, Attempt, Authenticator as _, Limit, Lookup, Verdict,
+    error,
 };
 use coqui_access_kit::RecordLimits;
 use coqui_access_kit::db::{AccessTables, DbTable};
@@ -180,6 +181,18 @@ impl Certificates {
         Ok(())
     }
 
+    /// The pin records that cannot be used: damaged, or sharing an id or a pin with another.
+    pub(super) fn closed(&self) -> Result<Vec<AccountInfo>, AccessError> {
+        let held = self
+            .accounts
+            .accounts()
+            .map_err(|e| provider_error("certificates", &e))?;
+        Ok(held
+            .into_iter()
+            .filter(|account| account.unreadable == Some(true))
+            .collect())
+    }
+
     /// Removes every pin of the account `name`.
     pub(super) fn forget(&self, name: &str) -> Result<bool, AccessError> {
         self.table.remove(name).map_err(|e| table_error(&e))
@@ -234,6 +247,7 @@ impl Access {
             Err(e) => {
                 return super::refused_if_unread(
                     &self.certificates.table,
+                    &self.certificates.accounts,
                     None,
                     "certificates",
                     &e,
@@ -273,8 +287,14 @@ impl Access {
                 Ok(held
                     .is_some_and(|held| held.id == person && held.owner.as_deref() == Some(person)))
             }
-            Err(e) => super::refused_if_unread(&self.certificates.table, None, "certificates", &e)
-                .map(|_| false),
+            Err(e) => super::refused_if_unread(
+                &self.certificates.table,
+                &self.certificates.accounts,
+                None,
+                "certificates",
+                &e,
+            )
+            .map(|_| false),
         }
     }
 

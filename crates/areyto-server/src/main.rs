@@ -60,6 +60,9 @@ enum Command {
         #[arg(long, value_name = "NAME")]
         rotate: Option<String>,
     },
+    /// Prints the catalog's accounts, one a line: the name, `key`, `password` or `certificate` (pins that cannot be
+    /// used), the groups, and `enabled`, `disabled` or `cannot be used: ` and why, separated by tabs.
+    Accounts,
     /// Works for the server `[worker]` names: claims the jobs this node can run, runs them and sends back what they
     /// found, until stopped.
     Worker,
@@ -437,6 +440,24 @@ fn password(
         .map_err(|e| e.to_string())
 }
 
+/// `areyto accounts`: the catalog's accounts, and why any of them cannot be used.
+fn accounts(access: &Access) -> Result<(), String> {
+    for account in access.accounts().map_err(|e| e.to_string())? {
+        let state = match (&account.unreadable_reason, account.disabled) {
+            (Some(why), _) => format!("cannot be used: {why}"),
+            (None, true) => "disabled".to_owned(),
+            (None, false) => "enabled".to_owned(),
+        };
+        println!(
+            "{}\t{}\t{}\t{state}",
+            account.name,
+            account.kind,
+            account.groups.join(",")
+        );
+    }
+    Ok(())
+}
+
 /// `areyto certificate`: pins, lists or removes; clap allows exactly one of `pin`, `list`, `waiting` and `remove`.
 fn certificate(
     access: &Access,
@@ -529,6 +550,9 @@ fn main() -> ExitCode {
             })
         }),
         Command::Serve => serve(&loaded),
+        Command::Accounts => catalog(&loaded)
+            .and_then(|opener| access(&loaded, &opener))
+            .and_then(|access| accounts(&access)),
         Command::Worker => work(&loaded),
         Command::Key {
             name,
