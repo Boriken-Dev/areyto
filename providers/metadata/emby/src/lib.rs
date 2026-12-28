@@ -97,17 +97,21 @@ pub struct PathPair {
 pub struct EmbyConfig {
     /// Its address: `https://media.lan:8920`, with `/emby` after it for a server that wants it. Empty: off.
     #[map(default)]
+    #[schema(destination)]
     pub address: String,
     /// A file holding its API key (made in its dashboard, under API keys), readable by its owner alone. The key is
     /// never written here.
     #[map(default)]
+    #[schema(secret_name)]
     pub key_file: String,
     /// A PEM file of the authorities its certificate is checked against, in place of the system's.
     #[map(default)]
+    #[schema(destination)]
     pub ca_file: String,
     /// The SHA-256 fingerprint of the one certificate to accept, in place of any check of names or dates: for a
     /// server whose certificate is its own. 64 hexadecimal digits, `:` between pairs allowed.
     #[map(default)]
+    #[schema(destination)]
     pub fingerprint: String,
     /// A person's id on the server whose view of the library is read (`/Users/<id>/Items`); empty reads the whole
     /// library with the key (`/Items`).

@@ -576,3 +576,70 @@ fn it_is_off_without_a_key_file_and_refuses_the_short_key() {
     let short = "0123456789abcdef0123456789abcdef";
     assert!(Tmdb::new(TmdbConfig::default(), short).is_err());
 }
+
+#[test]
+fn a_changed_address_or_trust_does_not_take_the_token_along() {
+    use areyto_api::guatiao::schema::{
+        SchemaRef, UnredactError, destinations_changed, inline_refs, redact, unredact,
+    };
+    use areyto_api::guatiao::{FromValue as _, Schema as _, ToValue as _, Value};
+
+    let schema = inline_refs(&TmdbConfig::schema().expect("a schema")).expect("no references");
+    let schema = SchemaRef::new(&schema).expect("a schema");
+    let stored = TmdbConfig {
+        key_file: "tmdb.token".into(),
+        ..TmdbConfig::default()
+    };
+    // What a changed destination binds, of the settings as `edit` leaves them.
+    let bound = |edit: fn(&mut TmdbConfig)| {
+        let mut submitted = stored.clone();
+        edit(&mut submitted);
+        let submitted = submitted.to_value().expect("a value");
+        let stored = stored.to_value().expect("a value");
+        destinations_changed(schema, &submitted, &stored, "***")
+            .expect("compared")
+            .into_iter()
+            .map(|bound| (bound.key, bound.by.expect("a destination")))
+            .collect::<Vec<_>>()
+    };
+    let key_file = |by: &str| vec![("key_file".to_string(), by.to_string())];
+
+    assert_eq!(
+        bound(|s| s.address = "https://proxy.lan".into()),
+        key_file("address")
+    );
+    assert_eq!(
+        bound(|s| s.ca_file = "proxy.pem".into()),
+        key_file("ca_file")
+    );
+    assert_eq!(
+        bound(|s| s.fingerprint = "ab".repeat(32)),
+        key_file("fingerprint")
+    );
+    // Pictures are asked without the token.
+    assert_eq!(
+        bound(|s| s.images = "https://pictures.lan".into()),
+        Vec::new()
+    );
+
+    // `unredact` refuses what `redact` hid. A token file's name is shown as it is, so there is none of it to refuse;
+    // a secret written into the settings under a key they lack is hidden, and is not put back under a new address.
+    let mut kept = Map::from_value(&stored.to_value().expect("a value")).expect("a map");
+    kept.set("token", Value::from("typed here"));
+    let kept = Value::from(kept);
+    let shown = redact(schema, &kept, "***").expect("shown");
+    let mut form = Map::from_value(&shown).expect("a map");
+    assert_eq!(form.get("token"), Some(&Value::from("***")));
+    assert_eq!(form.get("key_file"), Some(&Value::from("tmdb.token")));
+    assert_eq!(unredact(schema, &shown, &kept, "***").expect("kept"), kept);
+    form.set("address", Value::from("https://proxy.lan"));
+    let answer = unredact(schema, &Value::from(form), &kept, "***");
+    let Err(UnredactError::Refused(refused)) = answer else {
+        panic!("the secret followed the address");
+    };
+    let refused: Vec<_> = refused
+        .iter()
+        .map(|b| (b.key.as_str(), b.by.as_deref()))
+        .collect();
+    assert_eq!(refused, [("token", Some("address"))]);
+}

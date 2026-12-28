@@ -83,18 +83,22 @@ pub struct TmdbConfig {
     /// A file holding the API Read Access Token (themoviedb.org, account settings, API), readable by its owner alone.
     /// Empty: off.
     #[map(default)]
+    #[schema(secret_name)]
     pub key_file: String,
     /// Its API's address.
     #[map(default = String::from("https://api.themoviedb.org"))]
+    #[schema(destination)]
     pub address: String,
     /// Its pictures' address.
     #[map(default = String::from("https://image.tmdb.org"))]
     pub images: String,
     /// A PEM file of the authorities its certificates are checked against, in place of the system's.
     #[map(default)]
+    #[schema(destination)]
     pub ca_file: String,
     /// The SHA-256 fingerprint of the one certificate to accept: for a proxy of its own in front of it.
     #[map(default)]
+    #[schema(destination)]
     pub fingerprint: String,
     /// The language of titles and summaries: `en-US`, `es-ES`.
     #[map(default = String::from("en-US"))]

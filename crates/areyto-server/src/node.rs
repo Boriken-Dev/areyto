@@ -52,6 +52,7 @@ pub mod family {
 #[map(crate = ::areyto_api::guatiao, deny_unknown_fields)]
 pub struct SourceSetting {
     /// The provider's id (`areyto_source_fs`).
+    #[schema(destination)]
     pub provider: String,
     /// Its settings, as its schema describes them.
     #[map(default = Map::new().into())]

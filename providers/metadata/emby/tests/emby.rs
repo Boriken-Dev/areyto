@@ -589,3 +589,71 @@ fn the_metadata_suite_passes() {
     )
     .assert_ok();
 }
+
+#[test]
+fn a_changed_address_or_trust_does_not_take_the_key_along() {
+    use areyto_api::guatiao::schema::{
+        SchemaRef, UnredactError, destinations_changed, inline_refs, redact, unredact,
+    };
+    use areyto_api::guatiao::{FromValue as _, Map, Schema as _, ToValue as _, Value};
+
+    let schema = inline_refs(&EmbyConfig::schema().expect("a schema")).expect("no references");
+    let schema = SchemaRef::new(&schema).expect("a schema");
+    let stored = EmbyConfig {
+        address: "https://media.lan:8920".into(),
+        key_file: "emby.key".into(),
+        ..EmbyConfig::default()
+    };
+    // What a changed destination binds, of the settings as `edit` leaves them.
+    let bound = |edit: fn(&mut EmbyConfig)| {
+        let mut submitted = stored.clone();
+        edit(&mut submitted);
+        let submitted = submitted.to_value().expect("a value");
+        let stored = stored.to_value().expect("a value");
+        destinations_changed(schema, &submitted, &stored, "***")
+            .expect("compared")
+            .into_iter()
+            .map(|bound| (bound.key, bound.by.expect("a destination")))
+            .collect::<Vec<_>>()
+    };
+    let key_file = |by: &str| vec![("key_file".to_string(), by.to_string())];
+
+    assert_eq!(
+        bound(|s| s.address = "https://elsewhere.lan:8920".into()),
+        key_file("address")
+    );
+    assert_eq!(
+        bound(|s| s.address = "http://media.lan:8920".into()),
+        key_file("address")
+    );
+    assert_eq!(
+        bound(|s| s.ca_file = "other.pem".into()),
+        key_file("ca_file")
+    );
+    assert_eq!(
+        bound(|s| s.fingerprint = "ab".repeat(32)),
+        key_file("fingerprint")
+    );
+    assert_eq!(bound(|s| s.user = "u1".into()), Vec::new());
+
+    // `unredact` refuses what `redact` hid. A key file's name is shown as it is, so there is none of it to refuse; a
+    // secret written into the settings under a key they lack is hidden, and is not put back under a new address.
+    let mut kept = Map::from_value(&stored.to_value().expect("a value")).expect("a map");
+    kept.set("api_key", Value::from("typed here"));
+    let kept = Value::from(kept);
+    let shown = redact(schema, &kept, "***").expect("shown");
+    let mut form = Map::from_value(&shown).expect("a map");
+    assert_eq!(form.get("api_key"), Some(&Value::from("***")));
+    assert_eq!(form.get("key_file"), Some(&Value::from("emby.key")));
+    assert_eq!(unredact(schema, &shown, &kept, "***").expect("kept"), kept);
+    form.set("address", Value::from("https://elsewhere.lan:8920"));
+    let answer = unredact(schema, &Value::from(form), &kept, "***");
+    let Err(UnredactError::Refused(refused)) = answer else {
+        panic!("the secret followed the address");
+    };
+    let refused: Vec<_> = refused
+        .iter()
+        .map(|b| (b.key.as_str(), b.by.as_deref()))
+        .collect();
+    assert_eq!(refused, [("api_key", Some("address"))]);
+}

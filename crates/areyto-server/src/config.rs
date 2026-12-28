@@ -185,9 +185,11 @@ pub struct Database {
     /// Where the catalog is, as a coqui-db location, a relative file taken from the configuration file's folder. Which
     /// database holds it is the location's to say; several processes share a catalog only where the database
     /// announces changes to them.
+    #[schema(destination)]
     pub location: Option<String>,
     /// A file holding the database password, read and trimmed; relative to the configuration file's folder. Used
     /// when the location names none.
+    #[schema(secret_name)]
     pub password_file: Option<String>,
 }
 
@@ -272,8 +274,10 @@ pub struct Node {
 #[map(crate = ::areyto_api::guatiao, deny_unknown_fields, default)]
 pub struct NodeSource {
     /// The catalog's id for it.
+    #[schema(identity)]
     pub id: String,
     /// The provider that reads it (`areyto_source_fs`).
+    #[schema(destination)]
     pub provider: String,
     /// That provider's settings, as here (`{ root = "/mnt/media" }`).
     pub settings: Value,
@@ -284,8 +288,10 @@ pub struct NodeSource {
 #[map(crate = ::areyto_api::guatiao, deny_unknown_fields, default)]
 pub struct Worker {
     /// The server's URL (`http://media.lan:8650`).
+    #[schema(destination)]
     pub server: Option<String>,
     /// A file holding a bearer key with the right `node.work`; relative to the configuration file's folder.
+    #[schema(secret_name)]
     pub key_file: Option<String>,
     /// How long it waits before asking again when no job is left, in seconds. Default 5.
     pub idle_s: Option<u64>,
