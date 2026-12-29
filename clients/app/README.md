@@ -108,6 +108,26 @@ opens is said to be so, with Try again: it is not signed out.
 The node's target offers do not say what a `render` target draws yet, so the app takes a sequence's as pages and a
 stream's as records.
 
+## The player
+
+An item plays over the whole window, in caney's `PictureFrame`: what plays it edge to edge, a bar at the top (back, the
+title, how it plays, the chapters) and, over a stream the app's controls drive, one at the foot (what is converted, the
+chapter playing, the scrubber, the skips, play, the time, subtitles, full screen). Over a moving picture that plays the
+bars go by themselves after three seconds, but not while a mouse is over them or a list is open; paused, or over a
+sound, a still or a page, they stay. A tap shows or hides them, and a mouse that moves brings them back. The whole
+picture answers a tap where the app's controls drive it; over a reader or a still view, whose edges and corners have
+buttons of their own, its middle does.
+
+The chapters, how it plays and the subtitles are lists over the picture, at the side of a wide window and from the foot
+of a narrow one, the row that is on marked, focused and in sight. A tap outside or Back closes one; the player behind it
+goes on as it was.
+
+OK or an arrow on the picture brings the bars, with the keyboard on play where there is a foot bar; a reader's left and
+right arrows turn its pages instead. With a remote, Back closes a list, then takes the bars off, then leaves. The player
+knows a remote by its keys (caney's `Steering.automatic`): a key only a remote has, as `select`, or an arrow among the
+bars. Until then, and again once a mouse moves or a finger comes down, Back and Escape close a list, else leave. `c`
+turns subtitles off and on wherever the keyboard is.
+
 ## Targets
 
 A target the app hosts draws one output: `platform` (the browser's media element on the web; none elsewhere yet),
@@ -132,5 +152,5 @@ itself. What a person chose is kept in the browser (`LayoutStore`, `captions`): 
 taken again for the next item that has it.
 
 The app draws them over the picture: text in its lower part, pictures where their canvas puts them on the film's own
-picture, both moved up while the player's bars show. They never take a tap, a screen reader does not read them by
-itself, and choosing one does not touch the player.
+picture, both kept clear of the player's bars, at the top and the foot, and of a list that comes from the foot. They
+never take a tap, a screen reader does not read them by itself, and choosing one does not touch the player.

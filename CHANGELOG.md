@@ -29,6 +29,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - A new catalog file is readable and writable by its owner alone on Unix. One already there keeps its permissions.
 - The app is built on a newer revision of caney: up and down in a text field on a page whose text can be selected move
   the caret, where they raised an error.
+- The app's player is caney's `PictureFrame`. A mouse over its bars keeps them and a move brings them back; OK or an
+  arrow reaches them, with the keyboard on play, and with a remote Back closes a list, then the bars, then leaves. The
+  chapters, how it plays and the subtitles are lists over the picture, at the side of a wide window. Captions keep
+  clear of the top bar too, and Escape leaves the player.
 
 ### Added
 
