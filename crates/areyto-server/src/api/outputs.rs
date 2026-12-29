@@ -31,7 +31,7 @@ use super::{
 };
 use crate::negotiate::{answer, answer_with};
 use crate::node::{Built, Node};
-use crate::output::{Input, Job, PieceRequest, Viewer, digest, lock};
+use crate::output::{Input, Job, PieceRequest, Viewer, Waiting, digest, lock};
 use crate::tickets::Ticket;
 
 const RAW: &str = "application/octet-stream";
@@ -213,14 +213,27 @@ fn takes_item(info: &OutputInfo, item: &Item) -> bool {
     info.takes.iter().any(|take| formats::matches(take, format))
 }
 
+/// Which outputs are asked.
+#[derive(Clone, Copy)]
+enum Wants<'a> {
+    /// Every one, for a list of what there is.
+    Listed,
+    /// What plays the item, or the one output named. One that accompanies an item is asked only when named.
+    Played(Option<&'a str>),
+}
+
 fn available(
     node: &Node,
     built: &Arc<Built>,
     item: &Item,
     input: &Input,
     ask: &OutputAsk,
-    only: Option<&str>,
+    wanted: Wants<'_>,
 ) -> Result<Available, ApiError> {
+    let only = match wanted {
+        Wants::Listed => None,
+        Wants::Played(only) => only,
+    };
     let state = node.outputs.get();
     let mut available = Available {
         original: item.source.as_ref().map(|_| AsIs {
@@ -247,6 +260,9 @@ fn available(
     }
     for (info, provider) in &built.assembled.outputs {
         if !takes_item(info, item) || !ask_fits(info, ask) || only.is_some_and(|id| id != info.id) {
+            continue;
+        }
+        if info.accompanies && matches!(wanted, Wants::Played(None)) {
             continue;
         }
         let mut asked = match &ask.key {
@@ -290,7 +306,9 @@ fn available(
             }
         };
         available.why.extend(offered.why);
-        if let (Some(as_is), Some(original)) = (&mut available.original, offered.original) {
+        if let (Some(as_is), Some(original), false) =
+            (&mut available.original, offered.original, info.accompanies)
+        {
             as_is.judgements.push(Judgement {
                 provider: info.id.clone(),
                 original,
@@ -348,7 +366,7 @@ async fn outputs(State(node): State<Shared>, person: Person, Path(id): Path<Stri
             &item,
             &input,
             &OutputAsk::default(),
-            None,
+            Wants::Listed,
         )?))
     })
     .await
@@ -759,7 +777,13 @@ async fn content(
     let query = query(params.as_deref())?;
     let head = method == Method::HEAD;
     let mut headers = headers;
-    let mut response = match blocking({
+    // A unit may wait for a place at an engine, and no longer than this request does.
+    let asker = query
+        .unit
+        .and_then(|_| node.outputs.get())
+        .map(|state| state.asker());
+    let waiting = asker.clone().map(Waiting::new);
+    let content = blocking({
         let headers = headers.clone();
         move || {
             let (person, sign_in, inherited) = if let Some(token) = &query.ticket {
@@ -817,7 +841,7 @@ async fn content(
                     Chosen::Missing
                 } else {
                     choose(
-                        &available(&node, &built, &item, &input, &ask, only)?,
+                        &available(&node, &built, &item, &input, &ask, Wants::Played(only))?,
                         &query,
                         &takes,
                         constrained,
@@ -874,7 +898,7 @@ async fn content(
                         .iter()
                         .find(|(info, _)| info.id == offered.provider)
                         .ok_or_else(|| ApiError::NotFound("output".to_string()))?;
-                    let lent = input.lent(&built, state, &offered.provider);
+                    let lent = input.lent_for_unit(&built, state, &offered.provider, asker);
                     let wanted = Wanted {
                         key: offered.offer.key,
                         unit: query.unit,
@@ -894,8 +918,11 @@ async fn content(
             })
         }
     })
-    .await?
-    {
+    .await?;
+    if let Some(waiting) = waiting {
+        waiting.answered();
+    }
+    let mut response = match content {
         Content::Response(response) => *response,
         Content::Bytes {
             source,
@@ -944,7 +971,14 @@ fn available_for_refusal(
     item: &Item,
     input: &Input,
 ) -> Result<Available, ApiError> {
-    let mut available = available(node, built, item, input, &OutputAsk::default(), None)?;
+    let mut available = available(
+        node,
+        built,
+        item,
+        input,
+        &OutputAsk::default(),
+        Wants::Listed,
+    )?;
     available.error = Some("nothing this item is given in fits what was asked".to_string());
     available.code = Some("not_acceptable".to_string());
     Ok(available)
@@ -970,12 +1004,12 @@ pub(super) fn playback_choices(
         .assembled
         .outputs
         .iter()
-        .any(|(info, _)| takes_item(info, item))
+        .any(|(info, _)| !info.accompanies && takes_item(info, item))
     {
         return Ok(PlaybackOutputs::default());
     }
     let input = input(node, built, item)?;
-    let offers = available(node, built, item, &input, ask, None)?;
+    let offers = available(node, built, item, &input, ask, Wants::Played(None))?;
     let has_units = offers
         .offers
         .iter()

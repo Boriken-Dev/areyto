@@ -191,6 +191,11 @@ pub struct OutputInfo {
     /// Whether this output offers pieces that need an outlet.
     #[map(default)]
     pub pieces: bool,
+    /// Whether what it offers goes with an item and is no way to play it: a node lists its offers on their own and
+    /// gives one when the output is named, and never puts one among the ways an item is played or takes this output's
+    /// word on the item as it is, which it gives none of.
+    #[map(default)]
+    pub accompanies: bool,
     /// The measures its offers are told by.
     #[map(default)]
     pub measures: Vec<Measure>,

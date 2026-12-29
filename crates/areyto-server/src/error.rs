@@ -55,7 +55,7 @@ impl core::fmt::Display for ApiError {
             | Self::Unavailable(m)
             | Self::Internal(m) => f.write_str(m),
             Self::Unauthorized => f.write_str("a key or a ticket is needed"),
-            Self::Busy(_) => f.write_str("the node has no place for another making"),
+            Self::Busy(_) => f.write_str("the node has no place free for this"),
             Self::NoCertificate => f.write_str("no client certificate came with the request"),
             Self::Unpinned => {
                 f.write_str("the client certificate is not one an account has pinned")

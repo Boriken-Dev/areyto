@@ -6,7 +6,7 @@ use areyto_api::cibucan::Signal;
 use areyto_api::cibucan::outlet::Listing;
 use areyto_api::facets::Selector;
 use areyto_api::guatiao::library::{Object, ProviderError};
-use areyto_api::guatiao::{FromValue, List, Map, Value};
+use areyto_api::guatiao::{FromValue, List, Map, ToValue, Value};
 use areyto_api::kinds::content_type::{
     ContentTypeInfo, Page, PageItem, Probe, Probed, Recognition,
 };
@@ -337,6 +337,25 @@ fn an_output_judges_the_limits_of_an_ask_and_keeps_what_it_counted() {
 }
 
 #[test]
+fn an_output_that_does_not_say_it_accompanies_is_a_way_to_play() {
+    let mut said = Map::try_from(
+        OutputInfo {
+            id: "a".to_string(),
+            accompanies: true,
+            ..OutputInfo::default()
+        }
+        .to_value()
+        .expect("a value"),
+    )
+    .expect("a map");
+    let read = |map: &Map| OutputInfo::from_value(&Value::from(map.clone())).expect("read");
+    assert!(read(&said).accompanies);
+    // What an extension built before the field sends.
+    said.remove("accompanies");
+    assert!(!read(&said).accompanies);
+}
+
+#[test]
 fn a_limit_or_a_track_no_output_declares_is_refused_by_its_name() {
     let known = [OutputInfo {
         limits: vec!["max_lines".to_string()],
@@ -393,12 +412,14 @@ enum OutputFault {
     PiecesUnsaid,
     DeafToCancel,
     PanicsWhenRefused,
+    AccompaniesAndJudges,
 }
 
 impl Output for PlantedOutput {
     fn describe(&self) -> Result<OutputInfo, ProviderError> {
         let mut info = mocks::MockOutput.describe()?;
         info.pieces = self.0 != OutputFault::PiecesUnsaid;
+        info.accompanies = self.0 == OutputFault::AccompaniesAndJudges;
         Ok(info)
     }
 
@@ -537,6 +558,10 @@ fn the_output_suite_catches_each_planted_fault() {
             "an output that offers pieces says it does",
         ),
         (OutputFault::DeafToCancel, "a cancelled making has ended"),
+        (
+            OutputFault::AccompaniesAndJudges,
+            "an output that only accompanies an item judges none as it is",
+        ),
         (
             OutputFault::PanicsWhenRefused,
             "a refused loan is an error, not a panic",

@@ -479,7 +479,7 @@ impl Makings {
     }
 }
 
-fn capacity(configured: Option<u32>, processors: usize) -> usize {
+pub(super) fn capacity(configured: Option<u32>, processors: usize) -> usize {
     configured.map_or((processors / 4).max(2), |value| (value as usize).max(1))
 }
 

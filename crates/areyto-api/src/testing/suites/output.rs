@@ -153,6 +153,11 @@ fn answered(r: &mut Report, info: &OutputInfo, probe: &OutputProbe, offers: &Off
             || format!("{format}: {:?}", keys(offers)),
         );
     }
+    r.check(
+        !info.accompanies || offers.original.is_none(),
+        "an output that only accompanies an item judges none as it is",
+        || format!("{:?}", offers.original),
+    );
     let twice = repeats(offers.offers.iter().map(|o| o.key.as_str()));
     r.check(twice.is_empty(), "each offer's key is its own", || {
         format!("{twice:?}")

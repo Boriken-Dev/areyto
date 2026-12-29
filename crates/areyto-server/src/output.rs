@@ -23,7 +23,9 @@ use crate::node::{Built, Node};
 use crate::plugins::BuiltEngine;
 
 mod making;
+mod places;
 pub(crate) use making::{Job, PieceRequest, Viewer};
+pub(crate) use places::{Asker, Waiting};
 
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -105,6 +107,8 @@ const ENTRY_BYTES: usize = 4 * 1024 * 1024;
 pub(crate) struct State {
     memo: Arc<Cache>,
     pub(crate) makings: making::Makings,
+    /// The engine runs of outputs given by unit, counted apart from the makings.
+    places: Arc<places::Places>,
     pub(crate) enabled: bool,
     pub(crate) device: Option<String>,
 }
@@ -123,9 +127,18 @@ impl State {
         Ok(Self {
             memo: Arc::new(memo),
             makings: making::Makings::new(Arc::new(pieces), settings.at_once),
+            places: Arc::new(places::Places::new(making::capacity(
+                settings.at_once,
+                std::thread::available_parallelism().map_or(1, usize::from),
+            ))),
             enabled: settings.enabled,
             device: settings.device.clone(),
         })
+    }
+
+    /// One request for a unit, which may wait for a place at an engine.
+    pub(crate) fn asker(&self) -> Arc<Asker> {
+        Arc::new(Asker::new(Arc::clone(&self.places)))
     }
 }
 
@@ -220,6 +233,21 @@ impl Input {
         self.lending(built, state, provider).into_object()
     }
 
+    /// What is lent to open a unit: with an `asker`, each engine run holds a place, waited for while it stays.
+    pub(crate) fn lent_for_unit(
+        &self,
+        built: &Arc<Built>,
+        state: Option<&State>,
+        provider: &str,
+        asker: Option<Arc<Asker>>,
+    ) -> Object<dyn Lent> {
+        Lending {
+            units: asker,
+            ..self.lending(built, state, provider)
+        }
+        .into_object()
+    }
+
     pub(crate) fn lender(
         &self,
         built: &Arc<Built>,
@@ -240,6 +268,7 @@ impl Input {
             source: self.source.clone(),
             beside: self.item.beside.clone(),
             enabled: state.is_none_or(|state| state.enabled),
+            units: None,
         }
     }
 }
@@ -273,6 +302,8 @@ struct Lending {
     source: Option<(Arc<dyn Source>, String)>,
     beside: Vec<String>,
     enabled: bool,
+    /// Set when a unit is being opened.
+    units: Option<Arc<Asker>>,
 }
 
 impl Lending {
@@ -337,15 +368,19 @@ impl Lent for Lending {
         if !self.enabled {
             return Err(error::refused("making is disabled"));
         }
-        self.built
+        let (engine, _) = self
+            .built
             .output_engines
             .0
             .iter()
             .find(|(lent, _)| lent.id == engine)
-            .ok_or_else(|| error::not_found("that engine is not loaded"))?
-            .0
-            .step
-            .open(open, wake)
+            .ok_or_else(|| error::not_found("that engine is not loaded"))?;
+        let Some(asker) = &self.units else {
+            return engine.step.open(open, wake);
+        };
+        let place = asker.place()?;
+        let run = engine.step.open(open, wake)?;
+        Ok(places::Placed::new(run, place).into_object())
     }
 
     fn outlets(&mut self) -> Result<Vec<OutletInfo>, ProviderError> {
@@ -410,6 +445,7 @@ mod tests {
             source: None,
             beside: Vec::new(),
             enabled: true,
+            units: None,
         };
         let name = "../outside";
         lent.remember(name, b"a").expect("an opaque name");
