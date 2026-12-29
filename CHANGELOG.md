@@ -27,6 +27,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - On a Unix machine with no certificate authority, plain `http` requests are now sent; an `https` one fails naming
   the system's certificate store.
 - A new catalog file is readable and writable by its owner alone on Unix. One already there keeps its permissions.
+- The app offers every way to sign in that the node offers from where you are (`GET /api/v1/sign-in`), in the node's
+  order: a password (or a key typed in its place) and a client certificate, where it asked for a password even when the
+  node would refuse one. It says why a sign-in was refused, counts down a wait the node names, and offers a password to
+  a node that does not say what it offers. A page its node served offers no way to another node.
 - The app is built on a newer revision of caney: up and down in a text field on a page whose text can be selected move
   the caret, where they raised an error.
 - The app's player is caney's `PictureFrame`. A mouse over its bars keeps them and a move brings them back; OK or an
