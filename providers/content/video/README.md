@@ -23,8 +23,10 @@ Documentation: <https://boriken-dev.github.io/areyto/>.
 - **Parts**: subtitles named after a video (`Film (2010).srt`, `Film (2010).en.forced.srt`) are its parts, and
   the first of several discs (`-cd1`, `.part1`) claims the others.
 - **Containers**: Matroska and WebM read through matroska-demuxer, MP4 and QuickTime through mp4-atom from the
-  `moov` box, passing over the media data however large; AVI and MPEG-TS recognised. Each track's kind, codec,
-  language, default and forced flags, size or channels, and the video's length.
+  `moov` box, passing over the media data however large; AVI (OpenDML's files too) from its header list; MPEG
+  program streams (`.mpg`, `.vob`, MPEG-1's system streams among them) from their first bytes and their two ends;
+  MPEG-TS recognised. Each track's kind, codec, language, default and forced flags, size or channels, and the
+  video's length.
 - **Codec strings**: each track's `codecs` parameter as a browser compares it (`avc1.640028`, `hvc1.2.4.L153.B0`,
   `av01.0.08M.10`, `mp4a.40.2`), with its profile, level, bit depth and interlacing, read from the codec private
   data; the real codec behind Matroska's `V_MS/VFW/FOURCC` and `A_MS/ACM`.
@@ -75,7 +77,8 @@ The full surface is in `AGENTS.md` beside this file.
 cargo test -p areyto-content-video
 ```
 
-The tests build their Matroska and MP4 files as they run; names are checked against `tests/vectors/names.json`.
+The tests build their Matroska, MP4, AVI and program-stream files as they run; names are checked against
+`tests/vectors/names.json`.
 
 ### Releasing
 

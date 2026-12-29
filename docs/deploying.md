@@ -161,6 +161,16 @@ What costs least is offered first. A picture the browser plays is handed on as i
 small part of what encoding a picture takes; a picture is encoded again only when the client plays none like it, or
 asked for less (a height, a rate). An item nobody has probed yet is offered as it is only.
 
+The video library reads the tracks and length of Matroska, WebM, MP4, QuickTime, AVI (OpenDML's too) and MPEG program
+streams (`.mpg`, `.mpeg`, `.vob`); a transport stream is listed without them, so it is offered as it is only. Films in
+AVI and program streams are converted with these limits:
+
+- the picture is always encoded again, never handed on, whatever its codec; the sound is handed on where a segment
+  carries it (AAC, MP3, MP2, AC-3, E-AC-3);
+- the subtitle tracks inside them are listed and not given; subtitle files beside them are;
+- an AVI with no index, or a program stream whose clock begins again part of the way through (a disc's parts joined
+  into one file), is offered as it is only.
+
 A node needs, in a folder of `[plugins] path`:
 
 - the video or audio provider library, which plans and cuts the pieces;

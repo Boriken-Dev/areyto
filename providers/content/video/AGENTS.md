@@ -14,7 +14,7 @@ which plans and makes pieces and reads subtitles.
 
 ```rust
 pub const ID: &str = "video";
-pub const EXTENSIONS: &[&str];           // mkv webm mp4 m4v mov avi ts m2ts mts wmv mpg mpeg flv ogv 3gp
+pub const EXTENSIONS: &[&str];           // mkv webm mp4 m4v mov avi ts m2ts mts wmv mpg mpeg flv ogv 3gp vob
 pub const SUBTITLE_EXTENSIONS: &[&str];  // srt ass ssa vtt sub idx sup
 pub const MAX_MOOV: u64 = 64 * 1024 * 1024;
 pub mod kind { MOVIE = "movie", EPISODE = "episode", SEASON = "season", SERIES = "series", VIDEO = "video",
@@ -102,7 +102,7 @@ pub struct Video;
   `series`, `video` (card `wide`); the video kinds are
   `recorded`, `stream`, clock `media`; seasons and series are `static` containers. `movie`, `episode` and `video`
   declare a `time` selector (examples `0-60000`, `60000-`). Formats MKV and MP4; name hints `*.<ext>` for `EXTENSIONS`;
-  `records`: the `file` table (`VideoFile::declaration`). `reader_version` 8: tags in square brackets after a film's year are no part of its name; a video in an extras folder, or a clip in `Specials`, is a `video`; a season is within its series; each track's codec string, profile,
+  `records`: the `file` table (`VideoFile::declaration`). `reader_version` 9: AVI's and program streams' tracks and lengths are read, and `.vob` is a video's name; tags in square brackets after a film's year are no part of its name; a video in an extras folder, or a clip in `Specials`, is a `video`; a season is within its series; each track's codec string, profile,
   level, bit depth and interlacing are read.
 - `recognise`: not mine unless the head is a known container or the extension is in `EXTENSIONS`, and never for
   `m4a`, `m4b`, `m4r`, `mka`, `weba`. Kind from `parse(key)` (the name when the key is empty). Confidence 90 by
@@ -123,9 +123,10 @@ pub struct Video;
   track); tracks by handler `vide`, `soun`, `subt`/`text`/`sbtl`/`clcp`, codec from the first sample entry
   (`h264`, `hevc`, `vp8`, `vp9`, `av1`, `mjpeg`, `aac`, `mp3`, `opus`, `flac`, `ac3`, `eac3`, `tx3g`, `webvtt`, else
   none), detail `language` from `mdhd`, `default` from the track being enabled, `width`/`height` or `channels`,
-  and what `Codec::fill` writes from `avcC`, `hvcC`, `av1C`, `vpcC` or the `esds` AAC configuration. AVI
-  and MPEG-TS: a stream with no tracks. One `file` row in `own`: `format` (`matroska`, `webm`, `mp4`, `quicktime`,
-  `avi`, `mpegts`), `duration_ms`, the first video track's `width` and `height`. Fact: Matroska's `title`. No parts; the
+  and what `Codec::fill` writes from `avcC`, `hvcC`, `av1C`, `vpcC` or the `esds` AAC configuration. AVI and
+  program streams: below. MPEG-TS: a stream with no tracks. One `file` row in `own`: `format` (`matroska`, `webm`,
+  `mp4`, `quicktime`, `avi`, `mpegts`, `mpegps`), `duration_ms`, the first video track's `width` and `height`. Fact:
+  Matroska's or AVI's `title`. No parts; the
   chapters of a Matroska file's first edition that has any (start and end in ns, the first display's string) or
   of an MP4's `moov/udta/chpl` (start in 100 ns units) are the shape's `toc`, as `areyto_kit::chapters::toc` makes
   them.
@@ -133,12 +134,26 @@ pub struct Video;
   `select` is the default (`unsupported`): a part plays by its time.
 - Errors: not a known container, or one that does not parse, is `bad_value`; a `moov` over `MAX_MOOV` is
   `refused`; the stream's own errors as `areyto_kit::from_io` maps them.
+- **AVI** (`areyto_content_streams::avi`), from the header list alone: a video track by its format's four-character
+  code (`codecs::bitmap_info`: `mpeg4` for DIVX, XVID, DX50, FMP4 and kin, `msmpeg4v3` for DIV3 and MP43,
+  `msmpeg4v2`, `h264`, `mjpeg`, `mpeg1`, `mpeg2`; H.264's profile and level from the data after the header) with
+  `width`, `height`, `frame_rate`; a sound track by its format tag (`codecs::wave_format`: `mp3`, `mp2`, `ac3`,
+  `dts`, `pcm`, `aac`, `vorbis`, ...) with `channels`, `sample_rate`; `txts` a subtitle track with no codec; `name`
+  from `strn`. Length: the video's frames (OpenDML's `dmlh` count where there is one) at its rate, else the longest
+  sound's. Title: `INFO`'s `INAM`.
+- **Program streams** (`areyto_content_streams::program`), from the first 4 MiB, in the order the tracks first appear:
+  video (`E0`-`EF`) `mpeg1` or `mpeg2` by whether a sequence extension follows the sequence header, `h264` where the
+  program stream map says so, with `width`, `height`, `frame_rate`, `aspect` (`4:3`, `16:9`, `2.21:1`, when not the
+  pixels' own) and what `Codec::fill` writes; sound (`C0`-`DF`: `mp2`, `mp3`, `mp1`, `aac`; private stream 1: `ac3`,
+  `dts`, `pcm`) with `channels`, `sample_rate` (`bit_depth` for LPCM); a DVD's subpictures as `vobsub` subtitles. A
+  file with none of these is `bad_value`. Length: from the earliest time stamp to the end of the last, read at the
+  file's two ends; none when the clock goes back anywhere it is looked at.
 
 ## Containers
 
 ```rust
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Container { Matroska, WebM, Mp4, QuickTime, Avi, MpegTs }
+pub enum Container { Matroska, WebM, Mp4, QuickTime, Avi, MpegTs, MpegPs }
 impl Container { pub fn name(self) -> &'static str; }
 pub fn sniff(head: &[u8]) -> Option<Container>;
 #[derive(Debug, Clone, Default)]
@@ -148,7 +163,8 @@ pub struct Streams { pub tracks: Vec<Track>, pub duration_ms: Option<u64>, pub s
 
 - `sniff`: EBML magic is Matroska, WebM when the EBML header's DocType says `webm`; `ftyp` at byte 4 is MP4, or
   QuickTime with brand `qt  `; `moov`, `mdat`, `wide` or `free` at byte 4 is QuickTime; `RIFF`…`AVI ` is AVI;
-  `0x47` at bytes 0 and 188 is MPEG-TS.
+  `0x47` at bytes 0 and 188 is MPEG-TS; a pack header (`00 00 01 BA`), MPEG-1's or MPEG-2's, is a program stream.
+  `name` and `mime` of a program stream are `mpegps` and `video/mpeg`.
 
 ## Gotchas
 

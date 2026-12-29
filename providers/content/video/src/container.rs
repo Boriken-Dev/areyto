@@ -1,5 +1,6 @@
 //! A video's container read for its tracks and length: Matroska and WebM through matroska-demuxer,
-//! MP4 and QuickTime through mp4-atom, reading the `moov` box and seeking past the media data.
+//! MP4 and QuickTime through mp4-atom, reading the `moov` box and seeking past the media data, and MPEG program
+//! streams and AVI through the streams library's readers, which look at the ends of a file alone.
 
 use areyto_kit::chapters::Chapter;
 use std::io::{Read, Seek, SeekFrom};
@@ -7,8 +8,9 @@ use std::io::{Read, Seek, SeekFrom};
 use areyto_api::error;
 use areyto_api::formats;
 use areyto_api::guatiao::library::ProviderError;
-use areyto_api::guatiao::{Map, Number, ToValue};
-use areyto_api::shape::{self, Track};
+use areyto_api::guatiao::{FromValue, Map, Number, ToValue};
+use areyto_api::shape::{self, Track, detail};
+use areyto_content_streams::{avi, program};
 use areyto_kit::from_io;
 use matroska_demuxer::{FlagInterlaced, MatroskaFile, TrackType};
 
@@ -36,6 +38,8 @@ pub enum Container {
     Avi,
     /// MPEG transport stream.
     MpegTs,
+    /// MPEG program stream (`mpg`, `vob`), MPEG-1's system stream among them.
+    MpegPs,
 }
 
 impl Container {
@@ -48,6 +52,7 @@ impl Container {
             Container::QuickTime => "quicktime",
             Container::Avi => "avi",
             Container::MpegTs => "mpegts",
+            Container::MpegPs => "mpegps",
         }
     }
 
@@ -60,6 +65,7 @@ impl Container {
             Container::QuickTime => "video/quicktime",
             Container::Avi => "video/x-msvideo",
             Container::MpegTs => "video/mp2t",
+            Container::MpegPs => "video/mpeg",
         }
     }
 }
@@ -98,6 +104,9 @@ pub fn sniff(head: &[u8]) -> Option<Container> {
     }
     if head.first() == Some(&0x47) && head.get(188) == Some(&0x47) {
         return Some(Container::MpegTs);
+    }
+    if program::sniff(head) {
+        return Some(Container::MpegPs);
     }
     None
 }
@@ -433,6 +442,215 @@ pub fn mp4<R: Read + Seek>(mut reader: R) -> Result<Streams, ProviderError> {
     }
     if streams.duration_ms.is_none() && longest > 0 {
         streams.duration_ms = Some(longest);
+    }
+    Ok(streams)
+}
+
+/// Frames a second to a thousandth: 23.976, not 23.976023976.
+fn frame_rate(map: &mut Map, frames: u64, seconds: u64) {
+    if frames > 0
+        && seconds > 0
+        && let Ok(rate) =
+            Number::new(&((frames as f64 * 1000.0 / seconds as f64).round() / 1000.0).to_string())
+    {
+        map.set(detail::FRAME_RATE, rate);
+    }
+}
+
+/// The stream types of a program stream map that name a codec no header of the stream is read for.
+const MPEG4_TYPE: u8 = 0x10;
+const AAC_TYPE: u8 = 0x0f;
+
+/// One track of a program stream as its first bytes say, with the ticks one of its pictures lasts.
+fn program_track(stream: &program::Elementary, mpeg1: bool) -> (Track, Option<u64>) {
+    let mut map = Map::new();
+    let mut lasts = None;
+    let (kind, codec) = match stream.kind {
+        program::Kind::Video => {
+            let h264 = stream.stream_type == Some(program::H264_TYPE);
+            let picture = match stream.stream_type {
+                Some(MPEG4_TYPE) => None,
+                _ if h264 => codecs::h264_picture(&stream.head),
+                _ => codecs::mpeg_picture(&stream.head),
+            };
+            let codec = match picture {
+                Some(picture) => {
+                    map.set("width", u64::from(picture.width));
+                    map.set("height", u64::from(picture.height));
+                    if let Some((frames, seconds)) = picture.frame_rate {
+                        frame_rate(&mut map, frames, seconds);
+                        lasts = (seconds * 90_000).checked_div(frames);
+                    }
+                    if let Some(aspect) = picture.aspect {
+                        map.set("aspect", aspect);
+                    }
+                    picture.codec
+                }
+                // No header in what was read: the map's word, else the version the packs are.
+                None if h264 => codecs::matroska("V_MPEG4/ISO/AVC", None),
+                None if stream.stream_type == Some(MPEG4_TYPE) => {
+                    codecs::matroska("V_MPEG4/ISO/ASP", None)
+                }
+                None if mpeg1 => codecs::matroska("V_MPEG1", None),
+                None => codecs::mpeg2_private(None),
+            };
+            (shape::track::VIDEO, codec)
+        }
+        program::Kind::Audio => {
+            let (named, sound) = match (stream.sub, stream.stream_type) {
+                (Some(0x80..=0x87), _) => (
+                    codecs::matroska("A_AC3", None),
+                    codecs::ac3_sound(&stream.head),
+                ),
+                (Some(0x88..=0x8f), _) => (
+                    codecs::matroska("A_DTS", None),
+                    codecs::dts_sound(&stream.head),
+                ),
+                (Some(_), _) => (codecs::matroska("A_PCM/INT/BIG", None), None),
+                (None, Some(AAC_TYPE)) => (
+                    codecs::aac_config(None, "A_AAC"),
+                    codecs::adts_sound(&stream.head),
+                ),
+                (None, _) => (
+                    codecs::matroska("A_MPEG/L2", None),
+                    codecs::mpeg_sound(&stream.head),
+                ),
+            };
+            if let Some(lpcm) = stream.lpcm {
+                map.set("channels", u64::from(lpcm.channels));
+                map.set("sample_rate", u64::from(lpcm.rate));
+                map.set(detail::BIT_DEPTH, u64::from(lpcm.bits));
+            }
+            let codec = match sound {
+                Some(sound) => {
+                    map.set("channels", u64::from(sound.channels));
+                    map.set("sample_rate", u64::from(sound.rate));
+                    sound.codec
+                }
+                None => named,
+            };
+            (shape::track::AUDIO, codec)
+        }
+        // A DVD's subtitle pictures.
+        program::Kind::Subtitle => (shape::track::SUBTITLE, codecs::matroska("S_VOBSUB", None)),
+    };
+    codec.fill(&mut map);
+    (track(kind, Some(&codec.name), map), lasts)
+}
+
+/// Reads a program stream's tracks from its first bytes, and its length from its two ends.
+pub fn program_stream<R: Read + Seek>(mut reader: R) -> Result<Streams, ProviderError> {
+    let size = reader.seek(SeekFrom::End(0)).map_err(|e| from_io(&e))?;
+    let head = program::head(&mut reader).map_err(|e| from_io(&e))?;
+    if head.streams.is_empty() {
+        return Err(error::bad_value(&format!(
+            "not a program stream this can read: no track in its first {} bytes",
+            program::PROBE_BYTES
+        )));
+    }
+    let mut streams = Streams::default();
+    let mut picture_ticks = None;
+    for stream in &head.streams {
+        let (track, lasts) = program_track(stream, head.mpeg1);
+        if stream.kind == program::Kind::Video {
+            picture_ticks = picture_ticks.or(lasts);
+            let side = |key: &str| track.detail.get(key).and_then(|v| u64::from_value(v).ok());
+            streams.size = streams.size.or(side("width").zip(side("height")));
+        }
+        streams.tracks.push(track);
+    }
+    // A picture that says no rate is taken to last as long as one of thirty a second.
+    streams.duration_ms =
+        program::length_ms(&mut reader, size, &head, picture_ticks.unwrap_or(3_000))
+            .map_err(|e| from_io(&e))?;
+    Ok(streams)
+}
+
+/// An AVI track's two-byte and four-byte words.
+fn word(format: &[u8], at: usize) -> Option<u64> {
+    let bytes = format.get(at..at + 2)?;
+    Some(u64::from(u16::from_le_bytes([bytes[0], bytes[1]])))
+}
+
+fn long(format: &[u8], at: usize) -> Option<i32> {
+    Some(i32::from_le_bytes(format.get(at..at + 4)?.try_into().ok()?))
+}
+
+/// An AVI picture's codec: its format's four-character code, with the profile and level H.264's own data says.
+fn avi_picture(format: &[u8]) -> codecs::Codec {
+    let named = codecs::bitmap_info(Some(format));
+    if named.name != "h264" {
+        return named;
+    }
+    // What follows the 40 bytes of the header: an `avcC`, or parameter sets as the stream writes them.
+    let private = format.get(40..).unwrap_or_default();
+    let said = match private.first() {
+        Some(1) => codecs::avc_config(private),
+        _ => codecs::h264_picture(private).map(|picture| picture.codec),
+    };
+    match said {
+        Some(said) => codecs::Codec {
+            tag: named.tag,
+            ..said
+        },
+        None => named,
+    }
+}
+
+/// Reads an AVI's header list: its tracks, length and title.
+pub fn avi_file<R: Read + Seek>(mut reader: R) -> Result<Streams, ProviderError> {
+    let file = avi::header(&mut reader)?;
+    let mut streams = Streams {
+        duration_ms: file.duration_ms(),
+        title: file.title.clone(),
+        ..Streams::default()
+    };
+    for stream in &file.streams {
+        let mut map = Map::new();
+        if let Some(name) = &stream.name {
+            map.set("name", name.as_str());
+        }
+        let (kind, codec) = match &stream.kind {
+            b"vids" => {
+                let side = |at, else_: u32| {
+                    long(&stream.format, at)
+                        .map(i32::unsigned_abs)
+                        .filter(|side| *side > 0)
+                        .unwrap_or(else_)
+                };
+                let size = (
+                    u64::from(side(4, file.size.0)),
+                    u64::from(side(8, file.size.1)),
+                );
+                if size.0 > 0 && size.1 > 0 {
+                    map.set("width", size.0);
+                    map.set("height", size.1);
+                    streams.size = streams.size.or(Some(size));
+                }
+                frame_rate(&mut map, u64::from(stream.rate), u64::from(stream.scale));
+                (shape::track::VIDEO, Some(avi_picture(&stream.format)))
+            }
+            b"auds" => {
+                if let Some(channels) = word(&stream.format, 2).filter(|n| *n > 0) {
+                    map.set("channels", channels);
+                }
+                if let Some(rate) = long(&stream.format, 4).filter(|n| *n > 0) {
+                    map.set("sample_rate", u64::from(rate.unsigned_abs()));
+                }
+                (
+                    shape::track::AUDIO,
+                    Some(codecs::wave_format(Some(&stream.format))),
+                )
+            }
+            b"txts" => (shape::track::SUBTITLE, None),
+            _ => continue,
+        };
+        if let Some(codec) = &codec {
+            codec.fill(&mut map);
+        }
+        streams
+            .tracks
+            .push(track(kind, codec.as_ref().map(|c| c.name.as_str()), map));
     }
     Ok(streams)
 }
