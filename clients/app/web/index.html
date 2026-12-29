@@ -16,7 +16,17 @@
 
   <script src="caney_mode.js"></script>
   <link rel="stylesheet" href="caney_splash.css">
+  <style>
+    .areyto-splash-ring {
+      display: block;
+      background: currentColor;
+      mask: url("brand-ring.svg") center / contain no-repeat;
+    }
+  </style>
   <title>areyto</title>
+  <link rel="icon" type="image/png" sizes="32x32" href="favicon.png">
+  <link rel="icon" type="image/svg+xml" sizes="any" href="favicon.svg">
+  <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png">
   <link rel="manifest" href="manifest.json">
 </head>
 <body>
@@ -25,7 +35,7 @@
        data-text-failed="areyto could not start." data-text-slow="This is taking longer than it should."
        data-text-reload="Load again">
     <div class="caney-splash-mark" aria-hidden="true">
-      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><circle cx="32" cy="32" r="28"/></svg>
+      <span class="areyto-splash-ring"></span>
     </div>
     <div class="caney-splash-bar" aria-hidden="true"><span></span></div>
     <p class="caney-splash-text" role="status" aria-live="polite">Loading…</p>

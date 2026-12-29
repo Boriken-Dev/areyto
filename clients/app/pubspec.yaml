@@ -55,3 +55,6 @@ hooks:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/sign-in-ring.png
+    - assets/sign-in-row.svg

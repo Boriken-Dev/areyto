@@ -7,5 +7,10 @@
     "theme_color": "#004d40",
     "description": "The areyto catalog: browse, search and play what one node holds.",
     "prefer_related_applications": false,
-    "icons": []
+    "icons": [
+        {"src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+        {"src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+        {"src": "icons/maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable"},
+        {"src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+    ]
 }

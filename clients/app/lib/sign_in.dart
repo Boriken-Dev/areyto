@@ -155,7 +155,17 @@ class _NodeSignInState extends State<NodeSignIn> {
     final served = widget.servedByNode ?? appServedByNode();
     return SignInFlow(
       backend: backend.flow,
-      brand: SignInBrand(name: strings.appName),
+      brand: SignInBrand(name: strings.appName, mark: const AssetImage('assets/sign-in-ring.png')),
+      background: SignInBackground.svgAsset(
+        'assets/sign-in-row.svg',
+        fit: BoxFit.contain,
+        alignment: Alignment.bottomCenter,
+        scrim: 0,
+        colours: {
+          '#a00001': (scheme) => Color.lerp(scheme.surfaceContainerLow, scheme.primary, 0.17)!,
+          '#a00002': (scheme) => Color.lerp(scheme.surfaceContainerLow, scheme.tertiary, 0.20)!,
+        },
+      ),
       strings: SignInStrings(
         password: strings.passwordOrKey,
         unreachable: strings.nodeUnreachable,
