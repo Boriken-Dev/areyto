@@ -21,14 +21,15 @@ NodeSession signedIn(FakeApi api) =>
     NodeSession(api: api, base: testNode, lasts: const Duration(hours: 1), name: 'ana');
 
 AccountSignIn signIn(String id, String device, Duration used, {bool current = false}) {
-  final now = DateTime.now().toUtc();
+  final local = DateTime.now();
+  final now = local.toUtc();
   return AccountSignIn(
     id: id,
     device: device,
     made: now.subtract(const Duration(days: 3)),
     used: now.subtract(used),
     usedFrom: '192.0.2.1',
-    ends: now.add(const Duration(days: 29, hours: 1)),
+    ends: DateTime(local.year, local.month, local.day + 29, 12).toUtc(),
     current: current,
   );
 }
