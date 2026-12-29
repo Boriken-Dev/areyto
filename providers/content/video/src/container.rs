@@ -1,6 +1,7 @@
-//! A video's container read for its tracks and length: Matroska and WebM through matroska-demuxer,
-//! MP4 and QuickTime through mp4-atom, reading the `moov` box and seeking past the media data, and MPEG program
-//! streams and AVI through the streams library's readers, which look at the ends of a file alone.
+//! A video's container read for its tracks and length: Matroska and WebM through matroska-demuxer, which is given
+//! the intact parts of the file (the streams library's `matroska`), MP4 and QuickTime through mp4-atom, reading the
+//! `moov` box and seeking past the media data, and MPEG program streams and AVI through the streams library's
+//! readers, which look at the ends of a file alone.
 
 use areyto_kit::chapters::Chapter;
 use std::io::{Read, Seek, SeekFrom};
@@ -8,13 +9,14 @@ use std::io::{Read, Seek, SeekFrom};
 use areyto_api::error;
 use areyto_api::formats;
 use areyto_api::guatiao::library::ProviderError;
-use areyto_api::guatiao::{FromValue, Map, Number, ToValue};
+use areyto_api::guatiao::{FromValue, Map, Number, Status, ToValue};
 use areyto_api::shape::{self, Track, detail};
-use areyto_content_streams::{avi, program};
+use areyto_content_streams::{Short, avi, matroska as parts, program};
 use areyto_kit::from_io;
 use matroska_demuxer::{FlagInterlaced, MatroskaFile, TrackType};
 
 use crate::codecs::{self, HevcConfig};
+use crate::text;
 use mp4_atom::{Atom, Codec, Header, Moov, ReadAtom, ReadFrom};
 
 /// The largest `moov` box read: a movie's index of samples, held in memory while it is read.
@@ -22,6 +24,9 @@ pub const MAX_MOOV: u64 = 64 * 1024 * 1024;
 
 /// Top-level MP4 boxes passed over looking for `moov`.
 const MAX_BOXES: usize = 4096;
+
+/// Top-level MP4 boxes looked at after `moov` for one that runs past the file's end.
+const MAX_AFTER: usize = 64;
 
 /// A video container, by its first bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -124,6 +129,8 @@ pub struct Streams {
     pub title: Option<String>,
     /// Its chapters: a Matroska file's first edition, an MP4's Nero chapter list.
     pub chapters: Vec<Chapter>,
+    /// What of the file could not be read, in words.
+    pub notices: Vec<String>,
 }
 
 fn track(kind: &str, codec: Option<&str>, detail: Map) -> Track {
@@ -148,9 +155,32 @@ fn demux_error(e: matroska_demuxer::DemuxError) -> ProviderError {
     }
 }
 
-/// Reads a Matroska or WebM file's segment information and tracks.
-pub fn matroska<R: Read + Seek>(reader: R) -> Result<Streams, ProviderError> {
-    let file = MatroskaFile::open(reader).map_err(demux_error)?;
+/// Reads a Matroska or WebM file's segment information, tracks and chapters: whatever of them stands whole.
+pub fn matroska<R: Read + Seek>(mut reader: R) -> Result<Streams, ProviderError> {
+    match matroska_parts(&mut reader, true) {
+        Err(why) if why.status == Status::GUATIAO_ERR_BAD_VALUE => {
+            // Damaged chapters cost nothing but themselves.
+            let mut streams = matroska_parts(&mut reader, false).map_err(|_| why)?;
+            streams
+                .notices
+                .push("its chapters could not be read".to_string());
+            Ok(streams)
+        }
+        read => read,
+    }
+}
+
+fn matroska_parts<R: Read + Seek>(
+    reader: &mut R,
+    chapters: bool,
+) -> Result<Streams, ProviderError> {
+    let wanted = parts::Wanted {
+        chapters,
+        ..parts::Wanted::default()
+    };
+    let view = parts::view(reader, wanted)?;
+    let short = view.short();
+    let file = MatroskaFile::open(view).map_err(demux_error)?;
     let info = file.info();
     let scale_ns = info.timestamp_scale().get() as f64;
     let mut streams = Streams {
@@ -158,6 +188,7 @@ pub fn matroska<R: Read + Seek>(reader: R) -> Result<Streams, ProviderError> {
             .duration()
             .map(|d| (d * scale_ns / 1_000_000.0).round() as u64),
         title: info.title().map(String::from),
+        notices: short.iter().map(ToString::to_string).collect(),
         ..Streams::default()
     };
     let ms = |ns: u64| ns / 1_000_000;
@@ -337,8 +368,62 @@ fn mp4_detail(codec: &Codec) -> Option<codecs::Codec> {
     })
 }
 
-/// Finds the `moov` box among an MP4 file's top-level boxes, seeking past the rest.
-fn find_moov<R: Read + Seek>(reader: &mut R) -> Result<Moov, ProviderError> {
+/// The movie box of `body`'s bytes. Text in it that is not UTF-8 is mended, and where that is not enough its user
+/// data is passed over, which `notices` says.
+fn movie_box(
+    header: &Header,
+    body: &mut [u8],
+    notices: &mut Vec<String>,
+) -> Result<Moov, ProviderError> {
+    let decode = |mut body: &[u8]| Moov::read_atom(header, &mut body);
+    match decode(body) {
+        Err(mp4_atom::Error::InvalidString(_)) => {}
+        read => return read.map_err(atom_error),
+    }
+    text::mend(body);
+    match decode(body) {
+        Err(mp4_atom::Error::InvalidString(_)) => {}
+        read => return read.map_err(atom_error),
+    }
+    if text::drop_user_data(body) {
+        notices.push("its user data could not be read: no chapters from it".to_string());
+    }
+    decode(body).map_err(atom_error)
+}
+
+/// The shortfall of a file of `length` bytes in which the box the reader stands after the header of, `size` bytes
+/// long, does not stand whole.
+fn short_box<R: Seek>(reader: &mut R, size: usize, length: Option<u64>) -> Option<Short> {
+    let said = reader.stream_position().ok()?.saturating_add(size as u64);
+    length
+        .filter(|length| said > *length)
+        .map(|has| Short { said, has })
+}
+
+/// The first box after the reader's place that runs past the file's end.
+fn overrun<R: Read + Seek>(reader: &mut R, length: Option<u64>) -> Option<Short> {
+    for _ in 0..MAX_AFTER {
+        // What is not a box, or cannot be read, says nothing: the movie box is read already.
+        let size = Option::<Header>::read_from(reader).ok()??.size?;
+        if let Some(short) = short_box(reader, size, length) {
+            return Some(short);
+        }
+        reader
+            .seek(SeekFrom::Current(i64::try_from(size).ok()?))
+            .ok()?;
+    }
+    None
+}
+
+/// Finds the `moov` box among an MP4 file's top-level boxes, seeking past the rest, and reads it.
+fn find_moov<R: Read + Seek>(
+    reader: &mut R,
+    notices: &mut Vec<String>,
+) -> Result<Moov, ProviderError> {
+    // A source that does not say how large it is has no shortfall to speak of.
+    let length = reader.seek(SeekFrom::End(0)).ok();
+    reader.seek(SeekFrom::Start(0)).map_err(|e| from_io(&e))?;
+    let mut short = None;
     for _ in 0..MAX_BOXES {
         let header = match Option::<Header>::read_from(reader).map_err(atom_error)? {
             Some(header) => header,
@@ -353,10 +438,25 @@ fn find_moov<R: Read + Seek>(reader: &mut R) -> Result<Moov, ProviderError> {
                     "a moov box of {size} bytes, over {MAX_MOOV}"
                 )));
             }
-            return Moov::read_atom(&header, reader).map_err(atom_error);
+            let mut body = Vec::new();
+            reader
+                .by_ref()
+                .take(size as u64)
+                .read_to_end(&mut body)
+                .map_err(|e| from_io(&e))?;
+            if body.len() < size {
+                return Err(error::bad_value(
+                    "not an MP4 file this can read: it is cut short inside its movie box",
+                ));
+            }
+            let moov = movie_box(&header, &mut body, notices)?;
+            let short = overrun(reader, length);
+            notices.extend(short.map(|short| short.to_string()));
+            return Ok(moov);
         }
         match header.size {
             Some(size) => {
+                short = short.or_else(|| short_box(reader, size, length));
                 let step = i64::try_from(size)
                     .map_err(|_| error::bad_value("a box too large to pass over"))?;
                 reader
@@ -367,14 +467,16 @@ fn find_moov<R: Read + Seek>(reader: &mut R) -> Result<Moov, ProviderError> {
             None => break,
         }
     }
-    Err(error::bad_value(
-        "no moov box: not an MP4 file this can read",
-    ))
+    let cut = short.map_or_else(String::new, |short| format!("; {short}"));
+    Err(error::bad_value(&format!(
+        "no moov box: not an MP4 file this can read{cut}"
+    )))
 }
 
 /// Reads an MP4 or QuickTime file's movie box: its tracks and length.
 pub fn mp4<R: Read + Seek>(mut reader: R) -> Result<Streams, ProviderError> {
-    let moov = find_moov(&mut reader)?;
+    let mut notices = Vec::new();
+    let moov = find_moov(&mut reader, &mut notices)?;
     let ms = |duration: u64, scale: u32| {
         (scale > 0).then(|| duration.saturating_mul(1000) / u64::from(scale))
     };
@@ -396,6 +498,7 @@ pub fn mp4<R: Read + Seek>(mut reader: R) -> Result<Streams, ProviderError> {
                     .collect()
             })
             .unwrap_or_default(),
+        notices,
         ..Streams::default()
     };
     let mut longest = 0;

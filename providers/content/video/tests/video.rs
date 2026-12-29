@@ -175,7 +175,7 @@ fn trak(
             },
             hdlr: Hdlr {
                 handler: handler.into(),
-                name: String::new(),
+                name: "Handler".to_string(),
             },
             minf: Minf {
                 vmhd: video.then(Vmhd::default),
@@ -1080,7 +1080,7 @@ fn a_matroska_probe_names_each_track_s_codec_and_an_interlaced_picture() {
         detail_text(&tracks[2].detail, "tag").as_deref(),
         Some("WVC1")
     );
-    assert_eq!(Video.describe().unwrap().reader_version, Some(10));
+    assert_eq!(Video.describe().unwrap().reader_version, Some(11));
 }
 
 #[test]
@@ -1097,4 +1097,132 @@ fn an_mp4_probe_names_its_aac_profile() {
         codecs[0].as_deref().is_some_and(|c| c.starts_with("hvc1.")),
         "{codecs:?}"
     );
+}
+
+// ---- An MP4 file that is odd or cut short ----
+
+/// `bytes` with the first `from` in them written over by `to`, as long.
+fn overwritten(mut bytes: Vec<u8>, from: &[u8], to: &[u8]) -> Vec<u8> {
+    assert_eq!(from.len(), to.len());
+    let at = bytes
+        .windows(from.len())
+        .position(|w| w == from)
+        .expect("the text");
+    bytes[at..at + to.len()].copy_from_slice(to);
+    bytes
+}
+
+fn box_of(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+    let size = u32::try_from(body.len() + 8).expect("a small box");
+    [&size.to_be_bytes()[..], kind, body].concat()
+}
+
+/// The boxes at the top of an MP4 file.
+fn boxes(bytes: &[u8]) -> Vec<&[u8]> {
+    let mut found = Vec::new();
+    let mut at = 0;
+    while at < bytes.len() {
+        let size = u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+        found.push(&bytes[at..at + size]);
+        at += size;
+    }
+    found
+}
+
+fn probed_mp4(bytes: Vec<u8>) -> areyto_api::kinds::content_type::Probed {
+    Video.probe(&mut MockStream::new(bytes)).expect("a probe")
+}
+
+fn said(probed: &areyto_api::kinds::content_type::Probed) -> Vec<&str> {
+    probed.notices.iter().map(|n| n.text.as_str()).collect()
+}
+
+/// The MP4 file of [`mp4`] with `name` as each track's handler name.
+fn named(name: &[u8; 7]) -> Vec<u8> {
+    let mut bytes = mp4(16);
+    let moov = bytes.len() - boxes(&bytes)[2].len();
+    let mut found = 0;
+    while let Some(at) = bytes[moov..].windows(7).position(|w| w == b"Handler") {
+        bytes[moov + at..moov + at + 7].copy_from_slice(name);
+        found += 1;
+    }
+    assert_eq!(found, 2);
+    bytes
+}
+
+#[test]
+fn text_of_a_movie_box_that_is_not_utf_8_costs_nothing_else() {
+    let whole = probed_mp4(mp4(16));
+    let latin = probed_mp4(named(b"Cam\xe9ra!"));
+    assert_eq!(latin.shape, whole.shape);
+    assert_eq!(said(&latin), [""; 0]);
+
+    let chaptered = mp4_chaptered(16, &[(0, "Cold Open"), (1_200_000_000, "Act One")]);
+    let latin = overwritten(chaptered, b"Cold Open", b"Cold \xd3pen");
+    assert_eq!(
+        chapters_of(&latin),
+        [
+            chapter("Cold ?pen", 0, Some(120_000)),
+            chapter("Act One", 120_000, None),
+        ]
+    );
+}
+
+#[test]
+fn user_data_that_cannot_be_read_is_passed_over_and_said() {
+    // A tag of a kind whose text is not mended.
+    let mut handler = vec![0; 8];
+    handler.extend(b"mdir");
+    handler.extend([0; 13]);
+    let tags = box_of(b"ilst", &box_of(b"name", b"Caf\xe9\0"));
+    let meta = [vec![0; 4], box_of(b"hdlr", &handler), tags].concat();
+    let udta = box_of(b"udta", &box_of(b"meta", &meta));
+    let bytes = mp4(16);
+    let [ftyp, mdat, moov] = boxes(&bytes)[..] else {
+        panic!("three boxes");
+    };
+    let moov = box_of(b"moov", &[&moov[8..], &udta].concat());
+    let probed = probed_mp4([ftyp, mdat, &moov].concat());
+    assert_eq!(probed.shape, probed_mp4(bytes.clone()).shape);
+    assert_eq!(
+        said(&probed),
+        ["its user data could not be read: no chapters from it"]
+    );
+}
+
+#[test]
+fn an_mp4_cut_in_its_media_keeps_its_tracks_and_says_so() {
+    let bytes = mp4(4_096);
+    let [ftyp, mdat, moov] = boxes(&bytes)[..] else {
+        panic!("three boxes");
+    };
+    let first = [ftyp, moov, mdat].concat();
+    let cut = first.len() - 80;
+    let probed = probed_mp4(first[..cut].to_vec());
+    assert_eq!(probed.shape, probed_mp4(bytes.clone()).shape);
+    let short = format!(
+        "the file is cut short: it says it has {} bytes and has {cut}",
+        first.len()
+    );
+    assert_eq!(said(&probed), [short.as_str()]);
+    assert_eq!(said(&probed_mp4(first)), [""; 0]);
+}
+
+#[test]
+fn an_mp4_cut_before_or_in_its_movie_box_is_refused_in_words() {
+    let bytes = mp4(4_096);
+    let refused = |length: usize| {
+        let why = Video
+            .probe(&mut MockStream::new(bytes[..length].to_vec()))
+            .expect_err("cut");
+        assert_eq!(why.status, Status::GUATIAO_ERR_BAD_VALUE);
+        why.to_string()
+    };
+    let in_moov = refused(bytes.len() - 80);
+    assert!(
+        in_moov.contains("cut short inside its movie box"),
+        "{in_moov}"
+    );
+    let before = refused(1_000);
+    assert!(before.contains("it says it has"), "{before}");
 }

@@ -104,7 +104,8 @@ pub struct Video;
   `series`, `video` (card `wide`); the video kinds are
   `recorded`, `stream`, clock `media`; seasons and series are `static` containers. `movie`, `episode` and `video`
   declare a `time` selector (examples `0-60000`, `60000-`). Formats MKV and MP4; name hints `*.<ext>` for `EXTENSIONS`;
-  `records`: the `file` table (`VideoFile::declaration`). `reader_version` 10: a video whose name ends in `-trailer` or alike is a `video`; AVI's and program streams' tracks and lengths are read, and `.vob` is a video's name; tags in square brackets after a film's year are no part of its name; a video in an extras folder, or a clip in `Specials`, is a `video`; a season is within its series; each track's codec string, profile,
+  `records`: the `file` table (`VideoFile::declaration`). `reader_version` 11: a Matroska file cut short or naming no
+  writer, and an MP4 with text that is not UTF-8, are read, and what could not be is a warning in `Probed::notices`; a video whose name ends in `-trailer` or alike is a `video`; AVI's and program streams' tracks and lengths are read, and `.vob` is a video's name; tags in square brackets after a film's year are no part of its name; a video in an extras folder, or a clip in `Specials`, is a `video`; a season is within its series; each track's codec string, profile,
   level, bit depth and interlacing are read.
 - `recognise`: not mine unless the head is a known container or the extension is in `EXTENSIONS`, and never for
   `m4a`, `m4b`, `m4r`, `mka`, `weba`. Kind from `parse(key)` (the name when the key is empty). Confidence 90 by
@@ -115,7 +116,12 @@ pub struct Video;
   title's letters and digits, lowercased, words joined by a space, with ` (<year>)` when the year is known. Parts
   from `parts(name, siblings)`. Hints: a movie or video's `title` and `year`; an episode's `series` and its
   episode `title`.
-- `probe`: by the first 256 bytes. Matroska or WebM: duration from the segment information (scaled to ms), the
+- `probe`: by the first 256 bytes. What stands whole is read, and what could not be is in `notices`. A Matroska or
+  WebM file goes to the demuxer by its intact parts (`areyto_content_streams::matroska`), so one cut short in its
+  media or index, or with damaged chapters or tags, keeps its tracks and length; damaged `Info` or `Tracks` are
+  `bad_value`. An MP4's text that is not UTF-8 (handler and data reference names, chapter titles) is mended, other
+  user data that cannot be read is passed over; a cut inside or before `moov` is `bad_value`, after it a notice. A
+  file cut short says `the file is cut short: it says it has N bytes and has M`. Matroska or WebM: duration from the segment information (scaled to ms), the
   title, and each video, audio and subtitle track: codec (`codecs::matroska`: a short name for common Matroska
   codec ids such as `hevc`, `opus`, `subrip`, the real one behind `V_MS/VFW/FOURCC` and `A_MS/ACM`; others
   lowercased), detail `language` (BCP 47 when given, never `und`), `name`, `default`, `forced`, `width` and `height`
@@ -160,7 +166,8 @@ impl Container { pub fn name(self) -> &'static str; }
 pub fn sniff(head: &[u8]) -> Option<Container>;
 #[derive(Debug, Clone, Default)]
 pub struct Streams { pub tracks: Vec<Track>, pub duration_ms: Option<u64>, pub size: Option<(u64, u64)>,
-                     pub title: Option<String> }
+                     pub title: Option<String>, pub chapters: Vec<areyto_kit::chapters::Chapter>,
+                     pub notices: Vec<String> }
 ```
 
 - `sniff`: EBML magic is Matroska, WebM when the EBML header's DocType says `webm`; `ftyp` at byte 4 is MP4, or
@@ -170,8 +177,9 @@ pub struct Streams { pub tracks: Vec<Track>, pub duration_ms: Option<u64>, pub s
 
 ## Gotchas
 
-- matroska-demuxer reads an element of the header at its declared size, bounded only by the file's length: a
-  crafted file can make it allocate up to that much.
+- matroska-demuxer reads an element at its declared size, bounded only by the length of what it is given: the probe
+  gives it the parts alone, each bounded (`areyto_content_streams::matroska`).
+- An MP4 cut in its media is probed, but the slicer refuses it, so it is offered as it is only.
 - The core does not yet pass siblings to `recognise`, so parts are found only where a caller fills
   `Probe::siblings`.
 - No embedded metadata provider yet: Matroska tags and MP4 `udta` titles are not read as records.

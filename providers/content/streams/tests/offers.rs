@@ -8,13 +8,15 @@ use areyto_api::cibucan::outlet::OutletInfo;
 use areyto_api::cibucan::{Edges, Open, Run, Signal, Step};
 use areyto_api::guatiao::library::{Object, ProviderError};
 use areyto_api::guatiao::{Bytes, Map};
-use areyto_api::kinds::output::{Engine, Lent, Offer, Offers, OutputAsk, OutputItem, OutputTake};
+use areyto_api::kinds::output::{
+    Engine, Lent, Next, Offer, Offers, OutputAsk, OutputItem, OutputTake,
+};
 use areyto_api::playback::{how, limit};
 use areyto_api::shape::{self, Shape, StreamShape, Track, detail};
 use areyto_api::testing::mocks::MockLent;
 use areyto_api::{ByteStream, error};
-use areyto_content_streams::testing::{Film, Films};
-use areyto_content_streams::{Settings, Size, offers};
+use areyto_content_streams::testing::{Film, Films, begun};
+use areyto_content_streams::{Settings, Size, listing, make, offers};
 
 /// A node with the test engine and the outlet of playlists, over a mock's loan.
 struct Node {
@@ -412,6 +414,25 @@ fn a_file_that_cannot_be_cut_is_read_once() {
 }
 
 #[test]
+fn an_index_kept_under_the_old_name_does_not_make_a_matroska_file_an_mp4() {
+    let whole = minute().matroska();
+    let lent = lent_of(whole.clone());
+    // Its kind (an MP4), the file's size, its length and its one place to begin at.
+    let mut old = vec![1];
+    let numbers = [whole.len() as u64, 60_000, 0];
+    old.extend(numbers.iter().flat_map(|n| n.to_le_bytes()));
+    node(&lent, true)
+        .remember("stream-index-1", &old)
+        .expect("kept");
+    listed(&lent, HANDED_ON);
+    let kept = lent.kept();
+    let read = kept
+        .get("stream-index-2")
+        .expect("read from the file again");
+    assert_eq!(read.first(), Some(&0), "a Matroska file's");
+}
+
+#[test]
 fn sizes_are_checked_and_kept_largest_first() {
     let size = |name: &str, height, rate_kbps| Size {
         name: name.to_string(),
@@ -441,5 +462,168 @@ fn sizes_are_checked_and_kept_largest_first() {
     ] {
         let why = settings(sizes).in_order().expect_err(named);
         assert!(why.message().contains(named), "{why}");
+    }
+}
+
+// ---- A film that is cut short or odd ----
+
+const HANDED_ON: &str = "avc1.640028,mp4a.40.2,ac-3";
+
+fn minute() -> Film {
+    let mut film = Film::common(60_000);
+    film.sounds.push(("A_AAC", 2));
+    film
+}
+
+fn lent_of(bytes: Vec<u8>) -> MockLent {
+    MockLent::new(bytes).with_step("films", Arc::new(Films))
+}
+
+/// The first offer of `lent`'s film to a player of `codecs`, and the one rendition it lists with its pieces.
+fn listed(lent: &MockLent, codecs: &str) -> (Offer, String, usize) {
+    let found = asked(item(), takes(&[&playlist(codecs)]), lent).expect("offers");
+    let offer = found
+        .offers
+        .first()
+        .unwrap_or_else(|| panic!("{:?}", found.why))
+        .clone();
+    let mut list = listing(
+        "video",
+        &Settings::default(),
+        item(),
+        &offer.key,
+        node(lent, true),
+    )
+    .expect("a listing");
+    let rendition = list.item().expect("renditions").renditions[0].id.clone();
+    let pieces = list.pieces(&rendition).expect("pieces").pieces.len();
+    (offer, rendition, pieces)
+}
+
+/// The pieces of a making from `first` on, and why it failed where it did. A making that never ends fails the test.
+fn making(
+    lent: &MockLent,
+    offer: &Offer,
+    rendition: &str,
+    first: u64,
+) -> (Vec<Vec<u8>>, Option<String>) {
+    let mut making = make(
+        "video",
+        &Settings::default(),
+        item(),
+        (&offer.key, rendition, first),
+        node(lent, true),
+        areyto_api::cibucan::flow::signal(|| {}),
+    )
+    .expect("a making");
+    let mut pieces = Vec::new();
+    for _ in 0..100_000 {
+        match making.next() {
+            Ok(Next::Piece { bytes, .. }) => pieces.push(bytes.as_ref().to_vec()),
+            Ok(Next::Start { .. } | Next::Wait) => {}
+            Ok(Next::Ended) => return (pieces, None),
+            Err(why) => return (pieces, Some(why.to_string())),
+        }
+    }
+    panic!("a making that does not end");
+}
+
+/// The times of the pictures in every piece of a making.
+fn pictures(pieces: &[Vec<u8>]) -> Vec<u64> {
+    begun(&pieces.concat(), true)
+}
+
+/// `bytes` with the segment information's writer's name turned into an empty space.
+fn nameless(mut bytes: Vec<u8>) -> Vec<u8> {
+    let at = bytes
+        .windows(2)
+        .position(|w| w == [0x4d, 0x80])
+        .expect("a muxing app");
+    // The id, a size of eight bytes and "test" become a void element as long.
+    bytes[at..at + 2].copy_from_slice(&[0xec, 0x01]);
+    bytes[at + 2..at + 9].copy_from_slice(&[0, 0, 0, 0, 0, 0, 5]);
+    bytes
+}
+
+#[test]
+fn a_film_cut_in_its_cues_or_with_no_writer_named_plays_as_the_whole_one() {
+    let film = minute();
+    let whole = film.matroska();
+    let lent = lent_of(whole.clone());
+    let (offer, _, count) = listed(&lent, HANDED_ON);
+    assert_eq!(offer.how, how::CONTAINER);
+    for damaged in [whole[..whole.len() - 80].to_vec(), nameless(whole.clone())] {
+        let lent = lent_of(damaged);
+        // The second reading is by the index the first one kept.
+        for _ in 0..2 {
+            let (offer, rendition, pieces) = listed(&lent, HANDED_ON);
+            assert_eq!(offer.how, how::CONTAINER, "its picture handed on");
+            // The cues that were lost were the last places it could be begun at.
+            assert!(count - pieces <= 1, "{pieces} of {count}");
+            let (made, failed) = making(&lent, &offer, &rendition, 0);
+            assert_eq!(failed, None);
+            assert_eq!(made.len(), pieces);
+            assert_eq!(pictures(&made), film.times());
+            let (late, failed) = making(&lent, &offer, &rendition, pieces as u64 / 2);
+            assert_eq!(failed, None);
+            assert!(film.times().ends_with(&pictures(&late)));
+        }
+    }
+}
+
+#[test]
+fn a_film_cut_in_its_clusters_plays_to_where_it_ends_and_says_so_past_it() {
+    let film = minute();
+    let whole = film.matroska();
+    let taken = "avc1.640028,mp4a.40.2";
+    let cut = &whole[..whole.len() / 4];
+    let lent = lent_of(cut.to_vec());
+    let (offer, rendition, count) = listed(&lent, taken);
+    assert_eq!(count, 30, "the length it says");
+    let (made, failed) = making(&lent, &offer, &rendition, 0);
+    let failed = failed.expect("the rest is not there");
+    assert!(failed.contains("before the item does"), "{failed}");
+    let shown = pictures(&made);
+    assert!(film.times().starts_with(&shown));
+    // Every picture whose block stands whole, the last of which may be cut itself.
+    let begun = cut.windows(4).filter(|w| *w == [0, 0, 1, 0xe0]).count();
+    assert!(
+        (begun - 1..=begun).contains(&shown.len()) && (20..40).contains(&begun),
+        "{} of {begun}",
+        shown.len()
+    );
+    // A piece begun past the end.
+    let (_, failed) = making(&lent, &offer, &rendition, 10);
+    let failed = failed.expect("nothing is there");
+    assert!(failed.contains("before the item does"), "{failed}");
+}
+
+#[test]
+fn a_film_cut_anywhere_near_a_cluster_is_answered_and_never_spins() {
+    let film = minute();
+    let whole = film.matroska();
+    let cluster = [0x1f, 0x43, 0xb6, 0x75];
+    let at: Vec<usize> = (0..whole.len() - 4)
+        .filter(|at| whole[*at..].starts_with(&cluster))
+        .collect();
+    let middle = at[at.len() / 2];
+    // In the cluster's id, its size, its time, a block's header and a block.
+    for past in [0, 2, 7, 13, 15, 24, 31, 34, 2_000] {
+        let lent = lent_of(whole[..middle + past].to_vec());
+        let found =
+            asked(item(), takes(&[&playlist("avc1.640028,mp4a.40.2")]), &lent).expect("offers");
+        if found.offers.is_empty() {
+            assert!(!found.why.is_empty(), "{past}");
+            continue;
+        }
+        let (offer, rendition, pieces) = listed(&lent, "avc1.640028,mp4a.40.2");
+        // The pieces just before the cut are there.
+        let near = film.keys_ms[at.len() / 2] / 2_000 - 2;
+        let (made, _) = making(&lent, &offer, &rendition, near);
+        assert!(!pictures(&made).is_empty(), "{past}");
+        for first in [0, pieces as u64 / 2, pieces as u64 - 1] {
+            let (made, _) = making(&lent, &offer, &rendition, first);
+            assert!(film.times().contains(pictures(&made).first().unwrap_or(&0)));
+        }
     }
 }

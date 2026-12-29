@@ -75,6 +75,15 @@ pub(crate) enum Own {
     Program(program::Timing),
     /// An AVI, from a key frame on.
     Avi,
+    /// Matroska the slicer refuses as it is, sliced from what stands whole in it.
+    Parts,
+}
+
+impl Own {
+    /// Whether the kit's slicer reads it.
+    pub(crate) fn sliced(&self) -> bool {
+        matches!(self, Own::Sliced | Own::Parts)
+    }
 }
 
 /// What is known of an item's file beyond what the catalog holds, read from its index alone.
@@ -362,7 +371,7 @@ pub(crate) fn make(
         // Told it encodes H.264 from H.264, an engine puts key frames where the input has them, not on the grid
         // the pieces are listed at. A file it looks into itself is told of another codec, and it decodes what it
         // finds.
-        let told = match facts.own != Own::Sliced && is == codec::H264 {
+        let told = match !facts.own.sliced() && is == codec::H264 {
             true => codec::MPEG4,
             false => &is,
         };

@@ -26,7 +26,7 @@ use cibucan_kit::slice;
 use cibucan_media::cues::{CueDescription, CueScreen, content};
 use sha2::{Digest as _, Sha256};
 
-use crate::file::{self, File};
+use crate::file::{self, File, Sliceable};
 use crate::page::{Tag, tags};
 use crate::ways::{LONGEST_MS, Own};
 
@@ -383,7 +383,7 @@ fn readable(lent: &mut dyn Lent) -> Result<Option<u64>, String> {
     };
     match file::facts(lent) {
         // A stretch of a film is read through the kit's slicer, which reads Matroska and MP4.
-        Ok(facts) if facts.own != Own::Sliced => Err(cannot()),
+        Ok(facts) if !facts.own.sliced() => Err(cannot()),
         Ok(facts) => Ok(facts.places.duration_ms.filter(|ms| *ms <= LONGEST_MS)),
         Err(why) if error::is_unsupported(&why) => Err(cannot()),
         Err(why) => Err(why.message().to_string()),
@@ -848,8 +848,10 @@ pub fn open(
     let stretch = match (&subtitle.place, file) {
         (Place::Inside { counted, .. }, _) => {
             let at = span.from_ms.saturating_sub(LEAD_MS);
+            // A file with no index is read as it is, and fails there in words of its own.
+            let own = file::facts(&mut *lent).map_or(Own::Sliced, |facts| facts.own);
             let mut input = slice::between(
-                File::open(&mut *lent)?,
+                Sliceable::of(File::open(&mut *lent)?, &own)?,
                 at,
                 span.to_ms.saturating_add(TAIL_MS),
             )

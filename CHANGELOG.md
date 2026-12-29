@@ -778,7 +778,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Fixed
 
 - Chrome no longer lays its own cast button over a film in the app.
-- A probe may give notices beside what it read, and a scan reports them under the entry's name.
+- A Matroska or WebM film that is cut short, in its index, its tags or its media, or whose information names no
+  writer, gives its tracks and length and plays up to where it ends, where it gave nothing. The scan says once that
+  the file is cut short, with the length it says and the length it has. A title that is not UTF-8 is read as far as
+  it is; damaged chapters cost only the chapters.
+- An MP4 or QuickTime film with text in its movie box that is not UTF-8 (a handler's name, a chapter's title) is
+  read, where the whole file was refused. One cut short after its movie box says so.
+- A probe may give notices beside what it read, and a scan reports them under the entry's name. The video type reads
+  every film again at the next scan.
+- A conversion of an item that ends before its length gives the pieces it made before it says so.
+- A Matroska file is told to the conversion planner as Matroska; every one was told as MP4. What was kept
+  of each file's index is read from the file again.
 - A trailer or another extra named after its film (`Film (2010)-trailer.mov`) is an extra, no second film.
 - A film or a sound whose file says it runs more than 30 days is offered as it is only: planning its conversion listed
   a piece for every two seconds it claimed, which a damaged or made-up file could turn into more memory than there is.

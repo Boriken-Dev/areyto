@@ -12,7 +12,8 @@ and makes their pieces as the node asks for them. Install the `cibucan-hls-plugi
 alongside the conversion engine to get HLS playback.
 
 Matroska and MP4 are begun in the middle by cibucan's slicer. Its `program` and `avi` modules read MPEG program
-streams and AVI for their tracks, and begin them in the middle for the same making.
+streams and AVI for their tracks, and begin them in the middle for the same making. Its `matroska` module gives the
+intact parts of a Matroska file that is cut short or damaged as one the slicer and the demuxer read.
 
 Its `cues` module reads a film's subtitle tracks, and the subtitle files beside it, 30 seconds at a time, as what
 shows on the screen.

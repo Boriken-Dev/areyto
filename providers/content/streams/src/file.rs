@@ -11,7 +11,7 @@ use areyto_api::kinds::output::Lent;
 use cibucan_kit::slice::{self, Places, SliceError};
 
 use crate::ways::{Facts, Own};
-use crate::{avi, program};
+use crate::{avi, matroska, program};
 
 /// Owns the loan while a slice of it is being read by a making.
 pub(crate) struct File {
@@ -50,7 +50,49 @@ impl Seek for File {
     }
 }
 
-const INDEX: &str = "stream-index-1";
+/// What the slicer is given of a Matroska file it refuses as it is.
+const PLAYED: matroska::Wanted = matroska::Wanted {
+    chapters: false,
+    cues: true,
+    clusters: true,
+};
+
+/// The lent file as the slicer reads it.
+pub(crate) enum Sliceable {
+    AsItIs(File),
+    /// What stands whole in a Matroska file that is cut short or damaged.
+    Parts(matroska::View<File>),
+}
+
+impl Sliceable {
+    pub(crate) fn of(file: File, own: &Own) -> Result<Self, ProviderError> {
+        Ok(match own {
+            Own::Parts => Self::Parts(matroska::view(file, PLAYED)?),
+            _ => Self::AsItIs(file),
+        })
+    }
+}
+
+impl Read for Sliceable {
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        match self {
+            Self::AsItIs(file) => file.read(bytes),
+            Self::Parts(parts) => parts.read(bytes),
+        }
+    }
+}
+
+impl Seek for Sliceable {
+    fn seek(&mut self, position: SeekFrom) -> io::Result<u64> {
+        match self {
+            Self::AsItIs(file) => file.seek(position),
+            Self::Parts(parts) => parts.seek(position),
+        }
+    }
+}
+
+// One kept as "stream-index-1" may call a Matroska file an MP4, so none of that name is read.
+const INDEX: &str = "stream-index-2";
 const MATROSKA: &str = "video/x-matroska";
 const MP4: &str = "video/mp4";
 /// A container the engine is left to see for itself.
@@ -85,6 +127,8 @@ fn cannot() -> ProviderError {
 /// What is kept of a program stream and of an AVI, after their kind.
 const PROGRAM: u8 = 3;
 const AVI: u8 = 4;
+/// The index of a Matroska file read from its parts.
+const PARTS: u8 = 5;
 
 /// A sound track of a program stream as one number: its stream id, and its sub-stream id when it has one.
 fn sound_number((id, sub): (u8, Option<u8>)) -> u64 {
@@ -134,7 +178,7 @@ fn decode(bytes: &[u8]) -> Option<Facts> {
     let mut numbers = values.iter().map(|n| u64::from_le_bytes(*n));
     let size = numbers.next()?;
     let container = match kind {
-        0 => MATROSKA,
+        0 | PARTS => MATROSKA,
         1 => MP4,
         PROGRAM => {
             let timing = program::Timing {
@@ -163,7 +207,10 @@ fn decode(bytes: &[u8]) -> Option<Facts> {
             begins_ms,
             duration_ms,
         },
-        own: Own::Sliced,
+        own: match kind {
+            PARTS => Own::Parts,
+            _ => Own::Sliced,
+        },
     })
 }
 
@@ -218,15 +265,42 @@ pub(crate) fn facts(lent: &mut dyn Lent) -> Result<Facts, ProviderError> {
         return Ok(probed(size, Own::Avi));
     }
     // An EBML header; whatever else a slice is made of is an MP4.
-    let is_matroska = head == [0x1a, 0x45, 0xdf, 0xa3];
+    let is_matroska = head.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]);
     let container = if is_matroska { MATROSKA } else { MP4 };
-    let places = match slice::places(file) {
-        Ok(places) => places,
-        // A source that cannot be read now may be in a moment.
-        Err(SliceError::Io(why)) => return Err(failed(why)),
-        Err(_) => return Err(refused(lent)),
+    // The slicer reads no file that is cut short, so a Matroska one is given to it by its parts.
+    let cut = is_matroska && matroska::short(&mut file).map_err(failed)?.is_some();
+    let as_it_is = match cut {
+        true => None,
+        false => match slice::places(&mut file) {
+            Ok(places) => Some(places),
+            // A source that cannot be read now may be in a moment.
+            Err(SliceError::Io(why)) => return Err(failed(why)),
+            Err(_) => None,
+        },
     };
-    let mut bytes = vec![u8::from(!is_matroska)];
+    let (places, own) = match as_it_is {
+        Some(places) => (places, Own::Sliced),
+        None if !is_matroska => return Err(refused(lent)),
+        None => {
+            let parts = match matroska::view(file, PLAYED) {
+                Ok(parts) => parts,
+                Err(why) if why.status == Status::GUATIAO_ERR_BAD_VALUE => {
+                    return Err(refused(lent));
+                }
+                Err(why) => return Err(why),
+            };
+            match slice::places(parts) {
+                Ok(places) => (places, Own::Parts),
+                Err(SliceError::Io(why)) => return Err(failed(why)),
+                Err(_) => return Err(refused(lent)),
+            }
+        }
+    };
+    let kind = match own {
+        Own::Parts => PARTS,
+        _ => u8::from(!is_matroska),
+    };
+    let mut bytes = vec![kind];
     for n in [size, places.duration_ms.unwrap_or_default()]
         .iter()
         .chain(&places.begins_ms)
@@ -239,7 +313,7 @@ pub(crate) fn facts(lent: &mut dyn Lent) -> Result<Facts, ProviderError> {
         container,
         places,
         size,
-        own: Own::Sliced,
+        own,
     })
 }
 

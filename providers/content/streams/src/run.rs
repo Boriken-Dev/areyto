@@ -11,7 +11,7 @@ use cibucan::{RunHandle, Signal, Slots};
 use cibucan_kit::{Cutter, Segment, slice};
 use cibucan_media::edges;
 
-use crate::file::File;
+use crate::file::{File, Sliceable};
 use crate::ways::{Made, Own, SEGMENT};
 use crate::{avi, program};
 
@@ -26,7 +26,7 @@ const UNITS: usize = 4;
 
 /// The item read from a place on.
 enum Input {
-    Sliced(slice::Slice<File>),
+    Sliced(slice::Slice<Sliceable>),
     Program(program::Begun<File>),
     Avi(avi::Begun<File>),
 }
@@ -47,7 +47,8 @@ fn opened(own: &Own, at_ms: u64, lent: &mut dyn Lent) -> Result<(Input, u64), Pr
         |why: &dyn core::fmt::Display| error::internal(&format!("not begun at {at_ms} ms: {why}"));
     let mut file = File::open(lent)?;
     Ok(match own {
-        Own::Sliced => {
+        Own::Sliced | Own::Parts => {
+            let file = Sliceable::of(file, own)?;
             let input = slice::open(file, at_ms).map_err(|why| unread(&why))?;
             let begins = input.begins_at_ms();
             (Input::Sliced(input), begins)
@@ -112,6 +113,7 @@ pub(crate) fn begin(
         read_all: false,
         said_end: false,
         stopped: None,
+        ran_short: None,
         held: None,
         last: None,
         cut: false,
@@ -135,6 +137,8 @@ struct Conversion {
     // Why the item could be read no further. What was read before is converted still, but for the last segment cut
     // after it: the engine, its input ended, may have cut that one short.
     stopped: Option<ProviderError>,
+    // Said once the pieces made before the item ran short of its length have been given.
+    ran_short: Option<ProviderError>,
     held: Option<Segment>,
     // A cut after the last listed piece is the sliver the index folded into it.
     last: Option<Vec<u8>>,
@@ -253,7 +257,7 @@ impl Conversion {
                 self.cut = true;
                 self.cut(last)?;
             }
-            self.finish()?;
+            self.ran_short = self.finish().err();
         }
         Ok(moved != 0)
     }
@@ -264,6 +268,10 @@ impl Making for Conversion {
         loop {
             if let Some(piece) = self.ready.pop_front() {
                 return Ok(piece);
+            }
+            if let Some(why) = self.ran_short.take() {
+                let _ = self.cancel();
+                return Err(why);
             }
             if self.ended {
                 return Ok(Next::Ended);

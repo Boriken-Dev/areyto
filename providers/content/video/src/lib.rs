@@ -15,6 +15,7 @@ mod container;
 mod names;
 
 mod output;
+mod text;
 
 pub use output::{CueOutput, StreamOutput};
 
@@ -26,7 +27,7 @@ use areyto_api::guatiao::{FromValue, Map, Provider, Schema, ToValue};
 use areyto_api::kinds::content_type::{
     ContentTypeInfo, ItemKindInfo, Probe, Probed, Recognition, SelectorDef,
 };
-use areyto_api::models::{GroupKey, IconRef, ItemRecord, Outer, OwnRows, RecordDecl};
+use areyto_api::models::{GroupKey, IconRef, ItemRecord, Notice, Outer, OwnRows, RecordDecl};
 use areyto_api::shape::{self, Position, SetRef, Shape, StreamShape};
 use areyto_api::{ByteStream, ContentType, error, formats, names as vocab};
 use areyto_kit::{Reader, chapters, from_io};
@@ -309,7 +310,7 @@ impl ContentType for Video {
             name_hints: EXTENSIONS.iter().map(|e| format!("*.{e}")).collect(),
             records: vec![VideoFile::declaration()?],
             // Raised whenever recognising or probing reads a file differently, so the next scan reads its files again.
-            reader_version: Some(10),
+            reader_version: Some(11),
             ..ContentTypeInfo::default()
         })
     }
@@ -368,9 +369,18 @@ impl ContentType for Video {
         };
         let own = OwnRows::of(FILE_RECORD, &[file])
             .map_err(|e| error::bad_value(&format!("a file row: {e:?}")))?;
+        let notices = streams
+            .notices
+            .iter()
+            .map(|text| Notice {
+                level: vocab::level::WARNING.to_string(),
+                subject: None,
+                text: text.clone(),
+            })
+            .collect();
         Ok(Probed {
             facts,
-            notices: Vec::new(),
+            notices,
             shape: Some(stream_shape(streams)),
             times: Vec::new(),
             facets: Vec::new(),

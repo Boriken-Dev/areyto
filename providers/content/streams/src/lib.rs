@@ -6,6 +6,7 @@
 pub mod avi;
 pub mod cues;
 mod file;
+pub mod matroska;
 mod page;
 mod playback;
 pub mod program;
@@ -13,6 +14,25 @@ mod run;
 #[cfg(feature = "testing")]
 pub mod testing;
 mod ways;
+
+/// A file shorter than it says it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Short {
+    /// The bytes it says it has, from its beginning: where its container's largest part ends.
+    pub said: u64,
+    /// The bytes it has.
+    pub has: u64,
+}
+
+impl core::fmt::Display for Short {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(
+            f,
+            "the file is cut short: it says it has {} bytes and has {}",
+            self.said, self.has
+        )
+    }
+}
 
 use areyto_api::guatiao::library::{Object, ProviderError};
 use areyto_api::guatiao::{FromValue, Map, Schema, ToValue, Value};

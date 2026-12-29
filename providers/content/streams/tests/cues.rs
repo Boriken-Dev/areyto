@@ -327,6 +327,20 @@ fn units_hold_each_thing_said_once_but_what_shows_across_a_border() {
 }
 
 #[test]
+fn a_film_cut_in_its_cues_gives_the_units_of_the_whole_one() {
+    let film = film().matroska();
+    let item = whole();
+    let units = |bytes: &[u8]| {
+        let loan = Loan::new(MockLent::new(bytes.to_vec()));
+        let offers = offered(&item, &loan);
+        assert_eq!(offers.offers.len(), 3, "{:?}", offers.why);
+        let english = key(&offers, 0);
+        [0, 1, 3].map(|at| lines(&unit(&item, &english, at, &loan).expect("a unit")))
+    };
+    assert_eq!(units(&film[..film.len() - 80]), units(&film));
+}
+
+#[test]
 fn a_unit_made_once_is_answered_again_without_an_engine() {
     let loan = Loan::new(MockLent::new(film().matroska()));
     let item = whole();

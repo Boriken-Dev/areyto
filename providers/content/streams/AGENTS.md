@@ -123,6 +123,32 @@ pub fn begin<R: Read + Seek>(file: R, avi: &Avi, at_ms: u64) -> io::Result<(Begu
 - `length_ms` answers none for a clock that goes back: it looks at the first and the last bytes and at places between,
   so a restart inside a part shorter than the way between two places may not be seen.
 
+## A Matroska file cut short or damaged (`matroska`)
+
+```rust
+pub struct Short { pub said: u64, pub has: u64 }        // at the crate's root; `Display`: "the file is cut short: ..."
+// matroska
+pub const MAX_EBML_HEADER: u64;  pub const MAX_ELEMENTS: usize = 65_536;  pub const MAX_SEEKS: usize = 256;
+pub const MAX_SEEK_HEAD: u64;    pub const MAX_INFO: u64 = 1 MiB;         pub const MAX_TRACKS: u64 = 16 MiB;
+pub const MAX_CHAPTERS: u64 = 16 MiB;  pub const MAX_CUES: u64 = 16 MiB;
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Wanted { pub chapters: bool, pub cues: bool, pub clusters: bool }
+pub struct View<R>;                                     // Read + Seek; `short() -> Option<Short>`
+pub fn short<R: Read + Seek>(file: &mut R) -> io::Result<Option<Short>>;
+pub fn view<R: Read + Seek>(file: R, wanted: Wanted) -> Result<View<R>, ProviderError>;
+```
+
+- `view` presents the intact parts of a file as one file: the EBML header, a segment of unknown size holding a seek
+  head, `Info` written anew (clock, length, title made UTF-8, empty writers' names), `Tracks` and `Chapters` as they
+  are, the cue points that name a cluster the file holds, then the file's bytes from its first cluster (one empty
+  cluster without `clusters`). `matroska-demuxer` and the slicer read it where they refuse the file. Only the headers
+  at the top of the segment are walked, and no cluster is read.
+- `bad_value` (naming why, and the shortfall) for a file whose `Info` or `Tracks` do not stand whole; chapters that do
+  not are left out.
+- The outputs use it for a Matroska file that is shorter than it says or that the slicer refuses. A film cut in its
+  media plays up to where it ends: a making past the end fails in words ("it ended at ..."), after the pieces it
+  made. One cut before its cues is only offered with its picture encoded.
+
 ## Subtitles a stretch at a time (`cues`)
 
 ```rust
@@ -166,8 +192,8 @@ pub fn open(content_type: &str, item: OutputItem, wanted: Wanted, lent: Object<d
 
 ## What is remembered
 
-The index of the item's file, through `Lent::remember` under `stream-index-1`: its container, size, duration and the
-times it can be begun at, or that it has none. One that does not read is read from the file again. A source that could
+The index of the item's file, through `Lent::remember` under `stream-index-2`: its container, size, duration and the
+times it can be begun at, whether it is read from its parts, or that it has none. One that does not read is read from the file again. A source that could
 not be read is not remembered.
 
 ## Testing (`testing`, feature `testing`)

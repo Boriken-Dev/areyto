@@ -162,7 +162,13 @@ small part of what encoding a picture takes; a picture is encoded again only whe
 asked for less (a height, a rate). An item nobody has probed yet is offered as it is only.
 
 The video library reads the tracks and length of Matroska, WebM, MP4, QuickTime, AVI (OpenDML's too) and MPEG program
-streams (`.mpg`, `.mpeg`, `.vob`); a transport stream is listed without them, so it is offered as it is only. Films in
+streams (`.mpg`, `.mpeg`, `.vob`); a transport stream is listed without them, so it is offered as it is only.
+
+A film that is cut short, or odd at one place, keeps what can be read of it, and the scan says what was not: a Matroska
+film plays up to where it ends, and one cut before its index of places is converted with its picture encoded. An MP4 cut
+in its media is offered as it is only. Damaged tracks or a damaged movie box are reported as a failure.
+
+Films in
 AVI and program streams are converted with these limits:
 
 - the picture is always encoded again, never handed on, whatever its codec; the sound is handed on where a segment
