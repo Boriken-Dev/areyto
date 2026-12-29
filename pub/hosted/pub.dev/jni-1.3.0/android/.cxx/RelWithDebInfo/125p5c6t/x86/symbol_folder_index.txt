@@ -1,0 +1,1 @@
+C:\Users\jose\devel\bohio-wt\app\app\ui\build\jni\intermediates\cxx\RelWithDebInfo\125p5c6t\obj\x86

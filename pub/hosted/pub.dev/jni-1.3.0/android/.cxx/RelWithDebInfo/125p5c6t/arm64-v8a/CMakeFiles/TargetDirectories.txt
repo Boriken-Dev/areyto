@@ -1,0 +1,3 @@
+C:/Users/jose/AppData/Local/Pub/Cache/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/125p5c6t/arm64-v8a/CMakeFiles/jni.dir
+C:/Users/jose/AppData/Local/Pub/Cache/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/125p5c6t/arm64-v8a/CMakeFiles/edit_cache.dir
+C:/Users/jose/AppData/Local/Pub/Cache/hosted/pub.dev/jni-1.3.0/android/.cxx/RelWithDebInfo/125p5c6t/arm64-v8a/CMakeFiles/rebuild_cache.dir
