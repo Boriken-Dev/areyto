@@ -81,6 +81,9 @@ wakes the caller's signal when it passes.
 
 `slice::open(file: impl Read + Seek, at_ms) -> Result<Slice<R>, SliceError>`; `Slice::begins_at_ms()` (the time of its
 first picture, else of its first sound: what `StreamSpec::starts_at_ms` is told) and `Read`.
+`slice::between(file, at_ms, until_ms) -> Result<Slice<R>, SliceError>`: as `open`, ended before the first cluster or
+fragment that begins after `until_ms` (an MP4 made into fragments: once every sample up to it is written), so some
+seconds more than asked may be there and nothing up to `until_ms` in the file's order is missing.
 `slice::moov_last(&mut file) -> Result<bool, SliceError>`: an MP4 whose `moov` comes after its `mdat`, which a
 reader of a stream cannot place until its end, so it is read through `open` at 0.
 `slice::places(file: impl Read + Seek) -> Result<Places, SliceError>`: `Places { duration_ms: Option<u64>, begins_ms:

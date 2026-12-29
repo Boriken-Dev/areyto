@@ -2,7 +2,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use std::io::{self, Cursor, Read, Seek, SeekFrom};
 
-use super::super::{Slice, SliceError, mp4 as slice_mp4, open as open_any, places};
+use super::super::{Slice, SliceError, between, mp4 as slice_mp4, open as open_any, places};
 use super::{be32, be64, boxed, children, full};
 
 /// One sample as written by a test: its size, how long it lasts, how far after its decoding it is shown, whether a
@@ -395,6 +395,35 @@ fn in_the_middle_it_begins_at_the_last_sync_picture_and_the_sound_with_it() {
     for sample in &picture {
         assert!(sample.dts >= last_fragment_end);
         last_fragment_end = sample.dts;
+    }
+}
+
+#[test]
+fn between_two_times_every_sample_up_to_the_second_is_there_and_little_more() {
+    let plain = mp4(&[pictures(500, 25), sound(940)], true);
+    let (_, fragmented) = sliced(plain.clone(), 0);
+    for file in [plain, fragmented] {
+        let whole = sliced(file.clone(), 4_500).1;
+        let mut slice = between(Cursor::new(file.clone()), 4_500, 9_000).expect("sliced");
+        assert_eq!(slice.begins_at_ms(), 4_000);
+        let mut bytes = Vec::new();
+        slice.read_to_end(&mut bytes).expect("read");
+        assert!(whole.starts_with(&bytes) && bytes.len() < whole.len());
+        let (samples, _) = fragments(&bytes, &[1000, 48_000]);
+        for (track, scale) in [(1, 1_000), (2, 48_000)] {
+            let last = of(&samples, track).last().expect("samples").dts * 1_000 / scale;
+            assert!((8_960..11_100).contains(&last), "track {track}: {last}");
+        }
+        // Past the end it is the whole of it, and before its beginning one fragment at least.
+        let mut rest = between(Cursor::new(file.clone()), 4_500, 60_000).expect("sliced");
+        let mut bytes = Vec::new();
+        rest.read_to_end(&mut bytes).expect("read");
+        assert_eq!(bytes, whole);
+        let mut one = between(Cursor::new(file), 4_500, 0).expect("sliced");
+        let mut bytes = Vec::new();
+        one.read_to_end(&mut bytes).expect("read");
+        let (samples, _) = fragments(&bytes, &[1000, 48_000]);
+        assert!(!of(&samples, 1).is_empty());
     }
 }
 

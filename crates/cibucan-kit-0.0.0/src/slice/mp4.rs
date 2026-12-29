@@ -702,6 +702,8 @@ pub(super) struct Fragments<R> {
     sequence: u32,
     /// Where the fragment being made ends, in milliseconds of the tracks' written times.
     until_ms: u64,
+    /// No fragment is begun once every sample up to this time is written.
+    last_ms: Option<u64>,
 }
 
 /// `sample` as it is written after one written at `last`: `dts` its decoding time with the track's edits honoured,
@@ -858,6 +860,7 @@ pub(super) fn places<R: Read + Seek>(file: &mut R) -> Result<super::Places, Slic
 pub(super) fn open<R: Read + Seek>(
     mut file: R,
     at_ms: u64,
+    last_ms: Option<u64>,
 ) -> Result<(u64, super::Body<R>), SliceError> {
     let movie = Movie::of(&mut file)?;
     let mut prologue = match movie.tops.iter().find(|top| &top.kind == b"ftyp") {
@@ -865,7 +868,7 @@ pub(super) fn open<R: Read + Seek>(
         None => Vec::new(),
     };
     if movie.extends.is_some() {
-        return fragmented(file, &movie, prologue, at_ms);
+        return fragmented(file, &movie, prologue, at_ms, last_ms);
     }
     let tracks = movie.tracks()?;
     let Movie {
@@ -948,6 +951,7 @@ pub(super) fn open<R: Read + Seek>(
         out: Cursor::new(prologue),
         sequence: 0,
         until_ms: 0,
+        last_ms,
     };
     // One entry a track, in the tracks' order.
     for (at, text_begins) in text_from.into_iter().enumerate() {
@@ -1058,6 +1062,9 @@ impl<R: Read + Seek> Fragments<R> {
         let Some(earliest) = self.earliest_ms() else {
             return Ok(false);
         };
+        if self.sequence > 0 && self.last_ms.is_some_and(|last| earliest > last) {
+            return Ok(false);
+        }
         // Fragments end every two seconds of the tracks' time; a stretch with nothing in it is passed over at
         // once, however far the next sample is. A fragment cut short by its bytes is followed by the rest of its
         // stretch.
@@ -1292,6 +1299,7 @@ fn fragmented<R: Read + Seek>(
     movie: &Movie,
     mut prologue: Vec<u8>,
     at_ms: u64,
+    last_ms: Option<u64>,
 ) -> Result<(u64, super::Body<R>), SliceError> {
     let leader = Leader::of(movie)?;
     let mut chosen: Option<(u64, u64)> = None;
@@ -1310,13 +1318,24 @@ fn fragmented<R: Read + Seek>(
     let (start, begins_at_ms) =
         chosen.ok_or_else(|| bad("no fragment begins with a picture a decoder can begin at"))?;
     prologue.extend_from_slice(&movie.moov);
-    let length = movie.tops.last().map_or(start, |top| top.end);
+    let mut end = movie.tops.last().map_or(start, |top| top.end);
+    if let Some(last_ms) = last_ms {
+        let after = |top: &&Top| &top.kind == b"moof" && top.start > start;
+        for top in movie.tops.iter().filter(after) {
+            if let Some((shown, _)) = leader.begins(&read_box(&mut file, top)?)
+                && millis(shown, leader.scale) > last_ms
+            {
+                end = top.start;
+                break;
+            }
+        }
+    }
     file.seek(SeekFrom::Start(start))?;
     Ok((
         begins_at_ms,
         super::Body::Copy {
             prologue: Cursor::new(prologue),
-            rest: file.take(length - start),
+            rest: file.take(end - start),
         },
     ))
 }

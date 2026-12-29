@@ -55,7 +55,7 @@ assert!(cutter.push(&[]).is_empty());
 | `Fallback` | a session that goes on on the next candidate |
 | `Tracker`, `Tracked`, `Cut` | an output followed by its format |
 | `segment::{Cutter, Segment, segments_of, segments_at, stretch, GRID_MS}` | the two-second clock |
-| `slice::{open, places, matroska, Places, Slice, SliceError}` | a file from a time on, and the times it can be begun at |
+| `slice::{open, between, places, matroska, Places, Slice, SliceError}` | a file from a time on, or between two, and the times it can be begun at |
 | `mpegts`, `mp4`, `fmp4` | the formats themselves |
 
 The shipped `AGENTS.md` beside this file is the full reference.

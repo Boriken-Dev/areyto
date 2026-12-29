@@ -14,6 +14,8 @@
 //! The samples keep their times on the item's clock, edit lists counted in. A file already fragmented is copied from
 //! the fragment at or before the time.
 //!
+//! [`between`] ends such a stream as well, for a reader of a short stretch: a subtitle track of half a minute, say.
+//!
 //! [`places`] says beforehand every time a stream of the file can begin at exactly with its picture, from its cues or its
 //! tables, without reading the film.
 //!
@@ -141,14 +143,34 @@ impl<R: Read + Seek> Read for Slice<R> {
 /// # Errors
 ///
 /// [`SliceError`].
-pub fn open<R: Read + Seek>(mut file: R, at_ms: u64) -> Result<Slice<R>, SliceError> {
+pub fn open<R: Read + Seek>(file: R, at_ms: u64) -> Result<Slice<R>, SliceError> {
+    whatever(file, at_ms, None)
+}
+
+/// As [`open`], with an end: everything the file holds in order up to `until_ms` is in the stream, and what comes with
+/// it, to the first cluster or fragment that begins after `until_ms`. Never less than the cluster or fragment it
+/// begins with; a file whose clusters cannot be followed that far is given to its end.
+///
+/// # Errors
+///
+/// [`SliceError`].
+pub fn between<R: Read + Seek>(file: R, at_ms: u64, until_ms: u64) -> Result<Slice<R>, SliceError> {
+    whatever(file, at_ms, Some(until_ms))
+}
+
+fn whatever<R: Read + Seek>(
+    mut file: R,
+    at_ms: u64,
+    until_ms: Option<u64>,
+) -> Result<Slice<R>, SliceError> {
     let mut head = [0u8; 12];
     file.seek(SeekFrom::Start(0))?;
     let got = read_up_to(&mut file, &mut head)?;
     if mp4::looks_like(&head[..got]) {
-        return self::mp4(file, at_ms);
+        let (begins_at_ms, body) = mp4::open(file, at_ms, until_ms)?;
+        return Ok(Slice { begins_at_ms, body });
     }
-    matroska(file, at_ms)
+    matroska_until(file, at_ms, until_ms)
 }
 
 /// Whether `file` is an MP4 whose `moov` comes after its media (`mdat`): read as a stream, nothing in it can be
@@ -172,7 +194,7 @@ pub fn moov_last<R: Read + Seek>(file: &mut R) -> Result<bool, SliceError> {
 ///
 /// [`SliceError`].
 pub fn mp4<R: Read + Seek>(file: R, at_ms: u64) -> Result<Slice<R>, SliceError> {
-    let (begins_at_ms, body) = mp4::open(file, at_ms)?;
+    let (begins_at_ms, body) = mp4::open(file, at_ms, None)?;
     Ok(Slice { begins_at_ms, body })
 }
 
@@ -354,7 +376,15 @@ impl Head {
 /// # Errors
 ///
 /// [`SliceError`].
-pub fn matroska<R: Read + Seek>(mut file: R, at_ms: u64) -> Result<Slice<R>, SliceError> {
+pub fn matroska<R: Read + Seek>(file: R, at_ms: u64) -> Result<Slice<R>, SliceError> {
+    matroska_until(file, at_ms, None)
+}
+
+fn matroska_until<R: Read + Seek>(
+    mut file: R,
+    at_ms: u64,
+    until_ms: Option<u64>,
+) -> Result<Slice<R>, SliceError> {
     let mut head = Head::of(&mut file)?;
     let cue = head.cue_at(at_ms);
     let mut walk = Walk {
@@ -412,12 +442,25 @@ pub fn matroska<R: Read + Seek>(mut file: R, at_ms: u64) -> Result<Slice<R>, Sli
         },
     };
     let begins_at_ms = head.millis(time);
+    let end = match until_ms {
+        None => head.end,
+        Some(until_ms) => {
+            // From the last cue by then, so only the clusters after it are walked.
+            let near = head
+                .cues
+                .iter()
+                .rfind(|point| head.millis(point.time) <= until_ms)
+                .map(|point| head.data.saturating_add(point.cluster));
+            let from = near.unwrap_or(chosen).max(chosen);
+            walk.cluster_past(from, chosen, head.end, |time| head.millis(time) > until_ms)?
+        }
+    };
     file.seek(SeekFrom::Start(from))?;
     Ok(Slice {
         begins_at_ms,
         body: Body::Copy {
             prologue: Cursor::new(head.prologue),
-            rest: file.take(head.end.saturating_sub(from)),
+            rest: file.take(end.saturating_sub(from)),
         },
     })
 }
@@ -656,6 +699,38 @@ impl<R: Read + Seek> Walk<'_, R> {
             }
         }
         Ok(None)
+    }
+
+    /// Where the first cluster after `chosen` begins whose time is `past`, walked to from the cluster at `from`; `end`
+    /// when there is none, or none within [`WALKED`] elements.
+    fn cluster_past(
+        &mut self,
+        from: u64,
+        chosen: u64,
+        end: u64,
+        past: impl Fn(u64) -> bool,
+    ) -> Result<u64, SliceError> {
+        let mut at = from;
+        for _ in 0..WALKED {
+            if at >= end {
+                break;
+            }
+            let element = self.element(at)?;
+            if element.id == CLUSTER
+                && at > chosen
+                && self.cluster_time(&element)?.is_some_and(&past)
+            {
+                return Ok(at);
+            }
+            at = match element.size {
+                UNKNOWN_SIZE => match self.cluster_after(element.data, end)? {
+                    Some((next, _)) => next.start,
+                    None => break,
+                },
+                _ => element.end(),
+            };
+        }
+        Ok(end)
     }
 
     /// The block of `element` (a simple block, or a group's): its track, its time after its cluster's, and whether a

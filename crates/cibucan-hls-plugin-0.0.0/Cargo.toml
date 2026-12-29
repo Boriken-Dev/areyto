@@ -1,4 +1,4 @@
-# cibucan/crates/cibucan-hls/plugin at 8d5d72275ca5afbc0ff6b0d400a380153d7d6bec, with what it inherits written out.
+# cibucan/crates/cibucan-hls/plugin at 02de73e771732923b8389bee1e2f34f0d73da4b9, with what it inherits written out.
 [package]
 name = "cibucan-hls-plugin"
 description = "The HLS outlet as a library a host loads"
