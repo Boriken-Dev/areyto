@@ -1,8 +1,9 @@
 import 'package:caney/sign_in.dart';
+import 'package:coqui_access/sign_in.dart';
 import 'package:flutter/foundation.dart';
 
 import 'api/api.dart';
-import 'api/models.dart' as node_api show SignInAnswer, SignInMethods;
+import 'api/models.dart' show Fields;
 import 'strings.dart';
 
 /// Makes the client for a node at [base] sending [token] (a key, or a sign-in's token) as its bearer, or none where the
@@ -28,8 +29,8 @@ class NodeSession {
   bool get signedIn => _signedIn ?? lasts != null;
 }
 
-/// Calls one areyto node's sign-in routes and turns its answers and refusals into caney's [SignInOffer] and
-/// [SignInAnswer].
+/// Signs in to one areyto node through coqui-access's [SignInClient], and hands what it reads to caney's flow: the
+/// reasons are the node's words as they come.
 class NodeSignInBackend extends SignInBackend {
   NodeSignInBackend({
     required this.base,
@@ -37,7 +38,11 @@ class NodeSignInBackend extends SignInBackend {
     required this.onUnauthorized,
     required this.cookie,
     this.keyPrefix = 'ck_',
+    this.after,
   });
+
+  /// The reason given for a node that answers as nodes did before they answered a [SignInReply].
+  static const String olderNode = 'older_node';
 
   final Uri base;
   final ApiFactory makeApi;
@@ -45,7 +50,12 @@ class NodeSignInBackend extends SignInBackend {
   final bool cookie;
   final String keyPrefix;
 
+  /// A sign-out still on its way: until it ends, the browser's cookie still says who signed out.
+  final Future<void>? after;
+
   late final AreytoApi _guest = makeApi(base, null, () {});
+  late final SignInClient _client = SignInClient(send: _send);
+  late bool _cookie = cookie;
 
   /// The session built by the sign-in that succeeded.
   NodeSession? session;
@@ -53,33 +63,36 @@ class NodeSignInBackend extends SignInBackend {
   @override
   Set<SignInMethodKind> get kinds => const {SignInMethodKind.password, SignInMethodKind.certificate};
 
-  static SignInOffer _offer(List<String> methods, {bool? certificate}) =>
-      SignInOffer(methods: methods, certificate: certificate, passwordTab: strings.passwordTab);
+  Future<Object?> _send(SignInRequest request) async {
+    final answer = await _guest.signIn(request, cookie: _cookie);
+    if (answer is Map && !answer.containsKey('kind')) throw const SignInDenied(olderNode);
+    return answer;
+  }
 
   @override
-  Future<SignInOffer> offer() async {
-    final node_api.SignInMethods? offered;
-    try {
-      offered = await _guest.signInMethods();
-    } on ApiRefusal catch (e) {
-      // An older node without GET /api/v1/sign-in answers 404 or 405.
-      if (e.status == 404 || e.status == 405) return _offer(const ['password']);
-      if (e.status == 0) rethrow;
-      throw _refusal(e);
+  Future<SignInOffer?> offer() async {
+    await after;
+    final reply = await _client.offer();
+    switch (reply) {
+      case SignInReplyDone(:final data):
+        _start(data);
+        return null;
+      case SignInReplyMore():
+        return _offer(reply);
+      case SignInReplyRefused():
+        throw _refused(reply);
     }
-    if (offered == null) return _offer(const ['password']);
-    return _offer(offered.methods, certificate: offered.certificate);
   }
 
   @override
   Future<SignInAnswer> password(String account, String password) {
     final key = password.trim();
     if (key.startsWith(keyPrefix)) return _key(key);
-    return _signIn((wantCookie) => _guest.signInWithPassword(account, password, cookie: wantCookie));
+    return _signIn(() => _client.password(account, password));
   }
 
   @override
-  Future<SignInAnswer> certificate() => _signIn((wantCookie) => _guest.signInWithCertificate(cookie: wantCookie));
+  Future<SignInAnswer> certificate() => _signIn(_client.certificate);
 
   Future<SignInAnswer> _key(String key) async {
     // A 401 here is a refused key, not an active session ending.
@@ -90,7 +103,12 @@ class NodeSignInBackend extends SignInBackend {
     try {
       await api.libraries();
     } on ApiRefusal catch (e) {
-      return e.unauthorized ? const SignInDenied('key_refused') : _refusal(e);
+      return SignInDenied(switch (e.status) {
+        401 => 'key_refused',
+        0 => 'unreachable',
+        >= 500 => 'unavailable',
+        _ => 'unknown',
+      });
     } finally {
       checking = false;
     }
@@ -98,48 +116,55 @@ class NodeSignInBackend extends SignInBackend {
     return const SignInDone();
   }
 
-  Future<SignInAnswer> _signIn(Future<node_api.SignInAnswer> Function(bool cookie) submit) async {
-    var wantsCookie = cookie;
-    node_api.SignInAnswer answer;
+  Future<SignInAnswer> _signIn(Future<SignInReply> Function() ask) async {
     try {
-      try {
-        answer = await submit(wantsCookie);
-      } on ApiRefusal catch (e) {
-        // A node with no public URL of its own sets no cookie: keep the token in memory instead.
-        if (!wantsCookie || e.code != 'foreign_origin') rethrow;
-        wantsCookie = false;
-        answer = await submit(false);
+      var reply = await ask();
+      // A node with no public URL of its own sets no cookie: keep the token in memory instead.
+      if (_cookie && reply is SignInReplyRefused && reply.reason == 'foreign_origin') {
+        _cookie = false;
+        reply = await ask();
       }
-    } on ApiRefusal catch (e) {
-      return _refusal(e);
+      switch (reply) {
+        case SignInReplyDone(:final data):
+          _start(data);
+          return const SignInDone();
+        case SignInReplyMore():
+          return SignInMore(_offer(reply));
+        case SignInReplyRefused():
+          return _refused(reply);
+      }
+    } on SignInDenied catch (why) {
+      return why;
     }
-    session = NodeSession(
-      api: makeApi(base, wantsCookie ? null : answer.token, onUnauthorized),
-      base: base,
-      lasts: Duration(seconds: answer.seconds),
-      name: answer.name,
-    );
-    return const SignInDone();
   }
 
-  static SignInAnswer _refusal(ApiRefusal error) {
-    if (error.status == 429 || error.code == 'too_many_tries') {
-      final seconds = error.retryAfter?.inSeconds ?? 0;
-      return seconds > 0 ? SignInHeld(seconds) : const SignInDenied('too_many_attempts');
-    }
-    if (error.code == 'busy' && (error.retryAfter?.inSeconds ?? 0) > 0) {
-      return SignInHeld(error.retryAfter!.inSeconds, reason: 'unavailable');
-    }
-    return SignInDenied(switch (error.code) {
-      'expired' => 'certificate_expired',
-      'unpinned' => 'certificate_not_enrolled',
-      'no_certificate' || 'not_offered' || 'unavailable' || 'disabled' => error.code!,
-      'busy' => 'unavailable',
-      'unauthorized' => 'failed',
-      _ when error.status == 0 => 'unreachable',
-      _ when error.unauthorized => 'failed',
-      _ when error.status >= 500 => 'unavailable',
-      _ => 'unknown',
-    });
+  /// Holds the session [data] tells of. Somebody signed in already is so by the browser's cookie, and gets no token.
+  void _start(Object? data) {
+    final f = Fields.of(data);
+    session = NodeSession(
+      api: makeApi(base, _cookie ? null : f.maybeText('token'), onUnauthorized),
+      base: base,
+      lasts: f.map['seconds'] == null ? null : Duration(seconds: f.integer('seconds')),
+      name: f.maybeText('name'),
+    );
+  }
+
+  static SignInOffer _offer(SignInReplyMore more) => SignInOffer(
+    methods: more.methods,
+    next: more.next,
+    endsIn: more.endsInS == null ? null : Duration(seconds: more.endsInS!),
+    setup: switch (more.setup) {
+      'allowed' => SignInSetup.allowed,
+      'administrator' => SignInSetup.administrator,
+      _ => null,
+    },
+    certificate: more.certificate,
+    passwordTab: strings.passwordTab,
+  );
+
+  /// A [SignInHeld] or a [SignInDenied]: caney takes either as an answer, and thrown by [offer].
+  static SignInAnswer _refused(SignInReplyRefused refused) {
+    final seconds = refused.againInS ?? 0;
+    return seconds > 0 ? SignInHeld(seconds, reason: refused.reason) : SignInDenied(refused.reason);
   }
 }

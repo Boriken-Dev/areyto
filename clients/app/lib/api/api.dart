@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import 'package:coqui_access/sign_in.dart' show SignInRequest;
+
 import 'models.dart';
 
 /// Why the node refused a request: its `Refusal` (`error`, `code`), or why it could not be reached.
@@ -131,14 +133,10 @@ abstract interface class AreytoApi {
   /// longer takes.
   Future<AccountInfo> account();
 
-  /// The methods offered to this caller. A successful response without the offer model means an older node.
-  Future<SignInMethods?> signInMethods();
-
-  /// Exchange a password for a session. [cookie] also asks the node to set the browser's cookie.
-  Future<SignInAnswer> signInWithPassword(String name, String password, {bool cookie = false});
-
-  /// Sign in with the certificate presented by the browser or system.
-  Future<SignInAnswer> signInWithCertificate({bool cookie = false});
+  /// Sends one request of a sign-in, with no bearer, and answers what the node said as plain data, a refusal too
+  /// whatever its status. A node that cannot be reached, and an answer no node writes, throw an [ApiRefusal]. With
+  /// [cookie] the node is asked to keep the sign-in as the browser's cookie.
+  Future<Object?> signIn(SignInRequest request, {bool cookie = false});
 
   /// Ends the sign-in this client holds, for every process of the node, and takes back the browser's cookie. A key is
   /// no sign-in: the node refuses it with 400. With [everywhere], every sign-in of the account ends, wherever it was

@@ -57,6 +57,7 @@ class NodeSignIn extends StatefulWidget {
     this.notice,
     this.onUnauthorized,
     this.cookie = kIsWeb,
+    this.after,
   });
 
   /// What a key starts with, as the node makes them; anything else in the password field is a password.
@@ -85,6 +86,9 @@ class NodeSignIn extends StatefulWidget {
   /// A key is always a bearer, kept in memory only.
   final bool cookie;
 
+  /// A sign-out still on its way, waited for before the node is asked anything.
+  final Future<void>? after;
+
   @override
   State<NodeSignIn> createState() => _NodeSignInState();
 }
@@ -101,6 +105,7 @@ class _NodeSignInState extends State<NodeSignIn> {
     onUnauthorized: widget.onUnauthorized ?? () {},
     cookie: widget.cookie,
     keyPrefix: NodeSignIn.keyPrefix,
+    after: widget.after,
   );
 
   @override
@@ -159,6 +164,7 @@ class _NodeSignInState extends State<NodeSignIn> {
         'key_refused' => strings.keyRefused,
         'certificate_not_enrolled' => strings.certificateNotEnrolled,
         'unreachable' => strings.nodeUnreachable,
+        NodeSignInBackend.olderNode => strings.nodeOlder,
         _ => const SignInStrings().refusal(reason, method) ?? const SignInStrings().unknownReason,
       },
       frame: (context, panel) => Scaffold(

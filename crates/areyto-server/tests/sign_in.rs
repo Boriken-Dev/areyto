@@ -35,7 +35,7 @@ fn a_password_signs_in_for_a_token_the_api_takes_as_its_bearer() {
     let lab = lab("sign-in");
     let signed = sign_in(&lab, "ana", "a long secret phrase");
     assert_eq!(signed.status, 200, "{}", signed.text());
-    let body = signed.json();
+    let body = signed.json()["data"].clone();
     let token = body["token"].as_str().expect("a token").to_string();
     assert_eq!(body["seconds"], 12 * 60 * 60, "{body}");
     assert_eq!(body["name"], "ana");
@@ -85,11 +85,11 @@ fn a_wrong_password_and_an_unknown_name_are_refused_alike() {
 #[test]
 fn signing_out_ends_the_token_and_a_removed_account_signs_in_no_more() {
     let lab = lab("sign-out");
-    let first = sign_in(&lab, "ana", "a long secret phrase").json()["token"]
+    let first = sign_in(&lab, "ana", "a long secret phrase").json()["data"]["token"]
         .as_str()
         .expect("a token")
         .to_string();
-    let second = sign_in(&lab, "ana", "a long secret phrase").json()["token"]
+    let second = sign_in(&lab, "ana", "a long secret phrase").json()["data"]["token"]
         .as_str()
         .expect("a token")
         .to_string();
@@ -136,7 +136,7 @@ fn a_stream_ticket_is_no_sign_in_and_an_altered_token_opens_nothing() {
         lab.get_as("/api/v1/libraries", Some(&ticket), &[]).status,
         401
     );
-    let token = sign_in(&lab, "ana", "a long secret phrase").json()["token"]
+    let token = sign_in(&lab, "ana", "a long secret phrase").json()["data"]["token"]
         .as_str()
         .expect("a token")
         .to_string();
@@ -160,5 +160,5 @@ fn a_sign_in_lasts_as_long_as_the_node_says() {
             idle: None,
         });
     let body = sign_in(&lab, "ana", "a long secret phrase").json();
-    assert_eq!(body["seconds"], 90, "{body}");
+    assert_eq!(body["data"]["seconds"], 90, "{body}");
 }

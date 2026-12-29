@@ -1,17 +1,19 @@
 import 'dart:convert';
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:areyto_app/api/api.dart';
 import 'package:areyto_app/api/http_api.dart';
 import 'package:areyto_app/api/models.dart';
 import 'package:areyto_app/api/wire.dart';
+import 'package:coqui_access/sign_in.dart' show SignInCall, SignInRequest;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 http.Response wire(Object? value, {int status = 200}) =>
     http.Response.bytes(dartToWire(value), status, headers: {'content-type': wireMediaType});
+
+const SignInRequest _password = SignInRequest(SignInCall.password, {'name': 'ana', 'password': 'secret'});
 
 void main() {
   test('asks for the wire encoding with the key, and reads a page of items from it', () async {
@@ -90,40 +92,53 @@ void main() {
     await expectLater(api.item('x'), throwsA(isA<ApiRefusal>().having((r) => r.status, 'status', 404)));
   });
 
-  test('signing in posts the name and password in the wire encoding, with no bearer, for a token', () async {
+  test('signing in posts the name and password in the wire encoding, with no bearer', () async {
     late http.Request seen;
+    final done = {
+      'kind': 'done',
+      'data': {'token': 'tok', 'seconds': 43200, 'name': 'ana'},
+    };
     final answer = await HttpAreytoApi(
       base: Uri.parse('http://node.test'),
-      token: null,
+      token: 'ck_other',
       client: MockClient((request) async {
         seen = request;
-        return wire({
-          'token': 'tok',
-          'seconds': 43200,
-          'name': 'ana',
-          'rights': ['list', 'view', 'play'],
-        });
+        return wire(done);
       }),
-    ).signInWithPassword('ana', 'secret');
+    ).signIn(_password);
     expect(seen.method, 'POST');
     expect(seen.url.path, '/api/v1/sign-in');
     expect(seen.headers.containsKey('Authorization'), isFalse);
     expect(seen.headers['Content-Type'], wireMediaType);
+    expect(seen.headers['Accept'], wireMediaType);
     expect(wireToDart(seen.bodyBytes), {'name': 'ana', 'password': 'secret'});
-    expect(answer.token, 'tok');
-    expect(answer.seconds, 43200);
-    expect(answer.rights, ['list', 'view', 'play']);
+    expect(answer, done);
   });
 
-  test('a refused sign-in is a 401 refusal', () async {
-    await expectLater(
-      HttpAreytoApi(
+  test('a refused sign-in is an answer like any other, whatever its status', () async {
+    for (final status in [401, 403, 429, 503]) {
+      final refused = {'kind': 'refused', 'reason': 'failed', 'ended': false};
+      var told = 0;
+      final api = HttpAreytoApi(
         base: Uri.parse('http://node.test'),
         token: null,
-        client: MockClient((_) async => wire({'error': 'not signed in', 'code': 'unauthorized'}, status: 401)),
-      ).signInWithPassword('ana', 'wrong'),
-      throwsA(isA<ApiRefusal>().having((r) => r.unauthorized, 'unauthorized', true)),
-    );
+        client: MockClient((_) async => wire(refused, status: status)),
+        onUnauthorized: () => told++,
+      );
+      expect(await api.signIn(_password), refused);
+      expect(told, 0, reason: 'no sign-in ended');
+    }
+  });
+
+  test('a sign-in nobody answers, or a page answers, is no answer of a node', () async {
+    for (final answer in <Future<http.Response> Function()>[
+      () async => throw http.ClientException('connection refused'),
+      () async => http.Response('<!doctype html>', 200, headers: {'content-type': 'text/html'}),
+      () async => http.Response('', 502),
+    ]) {
+      final api = HttpAreytoApi(base: Uri.parse('http://node.test'), token: null, client: MockClient((_) => answer()));
+      await expectLater(api.signIn(_password), throwsA(isA<ApiRefusal>()));
+    }
   });
 
   test('signing out deletes the sign-in with its token as the bearer', () async {
@@ -605,134 +620,32 @@ void main() {
     expect((key.signedIn, key.seconds), (false, null));
   });
 
-  test('a sign-in for the browser\'s cookie asks for it, and posts the same body', () async {
-    late http.Request seen;
-    await HttpAreytoApi(
-      base: Uri.parse('http://node.test'),
-      token: null,
-      client: MockClient((request) async {
-        seen = request;
-        return wire({'token': 'tok', 'seconds': 60, 'name': 'ana', 'rights': <String>[]});
-      }),
-    ).signInWithPassword('ana', 'secret', cookie: true);
-    expect(seen.url.path, '/api/v1/sign-in');
-    expect(seen.url.queryParameters, {'cookie': 'true'});
-    expect(wireToDart(seen.bodyBytes), {'name': 'ana', 'password': 'secret'});
-  });
+  test(
+    'a sign-in for the browser\'s cookie asks for it, and posts the same body; the first question never does',
+    () async {
+      late http.Request seen;
+      final api = HttpAreytoApi(
+        base: Uri.parse('http://node.test/prefix'),
+        token: null,
+        client: MockClient((request) async {
+          seen = request;
+          return wire({'kind': 'done'});
+        }),
+      );
+      await api.signIn(_password, cookie: true);
+      expect(seen.url.path, '/prefix/api/v1/sign-in');
+      expect(seen.url.queryParameters, {'cookie': 'true'});
+      expect(wireToDart(seen.bodyBytes), {'name': 'ana', 'password': 'secret'});
 
-  test('the real HTTP client reads the sign-in offer and signs in over 127.0.0.1 for both routes', () async {
-    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    addTearDown(() => server.close(force: true));
+      await api.signIn(const SignInRequest(SignInCall.certificate, {}), cookie: true);
+      expect((seen.method, seen.url.path), ('POST', '/prefix/api/v1/sign-in/certificate'));
+      expect(seen.url.queryParameters, {'cookie': 'true'});
+      expect(seen.bodyBytes, isEmpty, reason: 'a certificate is in the connection');
 
-    final seen = <(String, String, Map<String, String>, String?, Uint8List)>[];
-    var mode = 'ok';
-    server.listen((request) async {
-      final body = Uint8List.fromList(await request.fold<List<int>>(<int>[], (a, b) => a..addAll(b)));
-      seen.add((
-        request.method,
-        request.uri.path,
-        request.uri.queryParameters,
-        request.headers.value('authorization'),
-        body,
-      ));
-      void sendWire(Object? value, {int status = 200, int? retryAfter}) {
-        request.response.statusCode = status;
-        request.response.headers.set('content-type', wireMediaType);
-        if (retryAfter != null) request.response.headers.set('retry-after', '$retryAfter');
-        request.response.add(dartToWire(value));
-      }
+      await api.signIn(const SignInRequest(SignInCall.offer, {}), cookie: true);
+      expect((seen.method, '${seen.url}'), ('GET', 'http://node.test/prefix/api/v1/sign-in'));
 
-      if (request.method == 'GET' && request.uri.path == '/prefix/api/v1/sign-in') {
-        if (mode == 'html') {
-          request.response.statusCode = 200;
-          request.response.headers.set('content-type', 'text/html');
-          request.response.write('<!doctype html>');
-        } else {
-          sendWire({
-            'methods': ['password', 'certificate'],
-            'certificate': true,
-          });
-        }
-      } else if (request.method == 'POST' && request.uri.path == '/prefix/api/v1/sign-in') {
-        if (mode == 'wait') {
-          sendWire({'error': 'too many tries', 'code': 'too_many_tries'}, status: 429, retryAfter: 12);
-        } else {
-          final map = wireToDart(body) as Map;
-          sendWire({
-            'token': 'pw-${map['name']}',
-            'seconds': 3600,
-            'name': map['name'],
-            'rights': ['view'],
-          });
-        }
-      } else if (request.method == 'POST' && request.uri.path == '/prefix/api/v1/sign-in/certificate') {
-        if (mode == 'unpinned') {
-          sendWire({'error': 'not pinned', 'code': 'unpinned'}, status: 401);
-        } else if (mode == 'foreign' && request.uri.queryParameters['cookie'] == 'true') {
-          sendWire({'error': 'foreign origin', 'code': 'foreign_origin'}, status: 403);
-        } else {
-          sendWire({
-            'token': 'cert-tok',
-            'seconds': 1800,
-            'name': 'bea',
-            'rights': ['view', 'play'],
-          });
-        }
-      } else {
-        request.response.statusCode = 404;
-      }
-      await request.response.close();
-    });
-
-    final client = http.Client();
-    addTearDown(client.close);
-    final api = HttpAreytoApi(
-      base: Uri.parse('http://127.0.0.1:${server.port}/prefix'),
-      token: 'ignored-by-sign-in',
-      client: client,
-    );
-
-    final offer = await api.signInMethods();
-    expect(offer, isNotNull);
-    expect(offer!.methods, ['password', 'certificate']);
-    expect(offer.certificate, isTrue);
-    expect(seen.last.$4, isNull, reason: 'sign-in routes send no bearer');
-
-    final pw = await api.signInWithPassword('ana', 'secret', cookie: true);
-    expect((pw.token, pw.seconds, pw.name), ('pw-ana', 3600, 'ana'));
-    expect(seen.last.$3, {'cookie': 'true'});
-    expect(wireToDart(seen.last.$5), {'name': 'ana', 'password': 'secret'});
-
-    final cert = await api.signInWithCertificate(cookie: true);
-    expect((cert.token, cert.seconds, cert.name), ('cert-tok', 1800, 'bea'));
-    expect(cert.rights, ['view', 'play']);
-    expect(seen.last.$3, {'cookie': 'true'});
-    expect(seen.last.$5, isEmpty, reason: 'certificate sign-in sends no body');
-
-    mode = 'unpinned';
-    await expectLater(
-      api.signInWithCertificate(),
-      throwsA(isA<ApiRefusal>().having((e) => e.status, 'status', 401).having((e) => e.code, 'code', 'unpinned')),
-    );
-
-    mode = 'wait';
-    await expectLater(
-      api.signInWithPassword('ana', 'wrong'),
-      throwsA(
-        isA<ApiRefusal>()
-            .having((e) => e.status, 'status', 429)
-            .having((e) => e.code, 'code', 'too_many_tries')
-            .having((e) => e.retryAfter, 'retryAfter', const Duration(seconds: 12)),
-      ),
-    );
-
-    mode = 'foreign';
-    await expectLater(
-      api.signInWithCertificate(cookie: true),
-      throwsA(isA<ApiRefusal>().having((e) => e.status, 'status', 403).having((e) => e.code, 'code', 'foreign_origin')),
-    );
-
-    mode = 'html';
-    expect(await api.signInMethods(), isNull, reason: 'a non-model 200 reads as an older node');
-  });
+      expect(() => api.signIn(const SignInRequest(SignInCall.code, {})), throwsArgumentError);
+    },
+  );
 }

@@ -10,8 +10,9 @@ import 'package:areyto_app/layout_store.dart';
 import 'package:areyto_app/sections/item.dart';
 import 'package:areyto_app/sign_in.dart';
 import 'package:areyto_app/strings.dart';
-import 'package:caney/sign_in.dart' hide SignInAnswer;
+import 'package:caney/sign_in.dart';
 import 'package:caney/testing.dart' show addressRouteInformationProvider;
+import 'package:coqui_access/sign_in.dart' show SignInCall, SignInRequest;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -25,28 +26,58 @@ http.Response wire(Object? value, {int status = 200}) =>
 
 final Uri node = Uri.parse('http://node.test:8650');
 
-/// A node's sign-in as the screen reaches it: what it was asked, and the answer or refusal it gives.
+/// A node's answers, as it sends them.
+Map<String, Object?> offers(List<String> methods, {bool certificate = false}) => {
+  'kind': 'more',
+  'methods': methods,
+  'next': false,
+  'certificate': certificate,
+};
+
+Map<String, Object?> refuses(String reason, {int? again}) => {
+  'kind': 'refused',
+  'reason': reason,
+  'ended': false,
+  'again_in_s': ?again,
+};
+
+Map<String, Object?> signsIn({String? token = 'tok', int? seconds = 3600, String name = 'ana'}) => {
+  'kind': 'done',
+  'data': {'token': ?token, 'seconds': seconds, 'name': name, 'rights': <String>[]},
+};
+
+/// A node's sign-in as the screen reaches it: what it was asked, and what it answers.
 class FakeDoor extends FakeApi {
   FakeDoor({
     super.items,
-    this.answer = const SignInAnswer(token: 'tok', seconds: 3600, name: 'ana'),
+    this.answer,
     this.refusal,
+    this.unreachable = false,
     this.refusesCookie = false,
     this.refusesKey = false,
-    this.offer = const SignInMethods(methods: ['password'], certificate: false),
-    this.offerRefusal,
+    this.offer,
+    this.offerUnreachable = false,
   });
 
-  final SignInAnswer answer;
-  ApiRefusal? refusal;
+  /// What a sign-in that passes answers.
+  Object? answer;
 
-  /// Whether the node sets no cookie, as one with no public URL of its own: 403 `foreign_origin`.
+  /// What every try answers while it is set.
+  Object? refusal;
+
+  /// Whether a try finds no node.
+  bool unreachable;
+
+  /// Whether the node sets no cookie, as one with no public URL of its own: `foreign_origin`.
   bool refusesCookie;
 
   /// Whether checking a bearer key against `/api/v1/libraries` answers 401.
   bool refusesKey;
-  SignInMethods? offer;
-  ApiRefusal? offerRefusal;
+
+  /// What the first question answers; a password alone when unset.
+  Object? offer;
+  bool offerUnreachable;
+  int offered = 0;
   final List<(String, String)> passwords = [];
   final List<String?> tokens = [];
   final List<bool> cookies = [];
@@ -55,23 +86,24 @@ class FakeDoor extends FakeApi {
   void Function()? _lastUnauthorized;
 
   @override
-  Future<SignInMethods?> signInMethods() async {
-    asked.add('sign-in methods');
-    if (offerRefusal != null) throw offerRefusal!;
-    return offer;
-  }
-
-  @override
-  Future<SignInAnswer> signInWithPassword(String name, String password, {bool cookie = false}) async {
-    passwords.add((name, password));
-    cookies.add(cookie);
-    return _answer(cookie);
-  }
-
-  @override
-  Future<SignInAnswer> signInWithCertificate({bool cookie = false}) async {
-    certificates.add(cookie);
-    return _answer(cookie);
+  Future<Object?> signIn(SignInRequest request, {bool cookie = false}) async {
+    switch (request.call) {
+      case SignInCall.offer:
+        offered++;
+        if (offerUnreachable) throw const ApiRefusal(0, 'connection refused');
+        return offer ?? offers(['password']);
+      case SignInCall.password:
+        passwords.add((request.body['name']! as String, request.body['password']! as String));
+        cookies.add(cookie);
+      case SignInCall.certificate:
+        certificates.add(cookie);
+      default:
+        fail('asked for ${request.call}');
+    }
+    if (unreachable) throw const ApiRefusal(0, 'connection refused');
+    if (refusal != null) return refusal;
+    if (cookie && refusesCookie) return refuses('foreign_origin');
+    return answer ?? signsIn();
   }
 
   @override
@@ -84,17 +116,24 @@ class FakeDoor extends FakeApi {
     return super.libraries();
   }
 
-  SignInAnswer _answer(bool cookie) {
-    if (refusal != null) throw refusal!;
-    if (cookie && refusesCookie) throw const ApiRefusal(403, 'not this page', code: 'foreign_origin');
-    return answer;
-  }
-
   AreytoApi makeApi(Uri base, String? token, void Function() onUnauthorized) {
     tokens.add(token);
     addresses.add(base);
     _lastUnauthorized = onUnauthorized;
     return this;
+  }
+}
+
+/// A node whose sign-out takes until [ended].
+class LeavingDoor extends FakeDoor {
+  LeavingDoor(this.ended);
+
+  final Future<void> ended;
+
+  @override
+  Future<void> signOut({bool everywhere = false}) async {
+    await super.signOut(everywhere: everywhere);
+    await ended;
   }
 }
 
@@ -157,8 +196,8 @@ void main() {
 
   testWidgets('certificate alone with one sent signs in over its route', (tester) async {
     final door = FakeDoor(
-      offer: const SignInMethods(methods: ['certificate'], certificate: true),
-      answer: const SignInAnswer(token: 'cert-tok', seconds: 1800, name: 'bea'),
+      offer: offers(['certificate'], certificate: true),
+      answer: signsIn(token: 'cert-tok', seconds: 1800, name: 'bea'),
     );
     NodeSession? session;
     await tester.pumpWidget(screen(door, (s) => session = s));
@@ -180,10 +219,7 @@ void main() {
   });
 
   testWidgets('certificate alone with none sent says what is needed, and Try again retries it', (tester) async {
-    final door = FakeDoor(
-      offer: const SignInMethods(methods: ['certificate'], certificate: false),
-      refusal: const ApiRefusal(401, 'no cert', code: 'no_certificate'),
-    );
+    final door = FakeDoor(offer: offers(['certificate']), refusal: refuses('no_certificate'));
     NodeSession? session;
     await tester.pumpWidget(screen(door, (s) => session = s));
     await tester.pumpAndSettle();
@@ -211,7 +247,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
 
-    final certFirst = FakeDoor(offer: const SignInMethods(methods: ['certificate', 'password'], certificate: true));
+    final certFirst = FakeDoor(offer: offers(['certificate', 'password'], certificate: true));
     NodeSession? session;
     await tester.pumpWidget(screen(certFirst, (s) => session = s));
     await tester.pumpAndSettle();
@@ -251,7 +287,7 @@ void main() {
     expect(session, isNotNull);
 
     // Password first, with no certificate carried: caney drops certificate and shows password alone.
-    final noCert = FakeDoor(offer: const SignInMethods(methods: ['password', 'certificate'], certificate: false));
+    final noCert = FakeDoor(offer: offers(['password', 'certificate']));
     await tester.pumpWidget(const SizedBox());
     await tester.pumpWidget(screen(noCert, (_) {}));
     await tester.pumpAndSettle();
@@ -261,10 +297,11 @@ void main() {
   });
 
   testWidgets('each refusal shows plain words', (tester) async {
-    Future<void> check(ApiRefusal refusal, String expected, {bool certificate = true}) async {
+    Future<void> check(String? reason, String expected, {bool certificate = true}) async {
       final door = FakeDoor(
-        offer: SignInMethods(methods: [certificate ? 'certificate' : 'password'], certificate: certificate),
-        refusal: refusal,
+        offer: offers([certificate ? 'certificate' : 'password'], certificate: certificate),
+        refusal: reason == null ? null : refuses(reason),
+        unreachable: reason == null,
       );
       NodeSession? session;
       await tester.pumpWidget(const SizedBox());
@@ -276,48 +313,23 @@ void main() {
       } else {
         await fill(tester, 'ana', 'wrong');
       }
-      expect(find.text(expected), findsOneWidget, reason: 'for ${refusal.status} ${refusal.code}');
+      expect(find.text(expected), findsOneWidget, reason: 'for $reason');
       expect(session, isNull);
     }
 
-    await check(
-      const ApiRefusal(401, 'unauthorized', code: 'unauthorized'),
-      caneyStrings.refusal('failed', SignInMethodKind.password)!,
-      certificate: false,
-    );
-    await check(const ApiRefusal(401, 'unpinned', code: 'unpinned'), strings.certificateNotEnrolled);
-    await check(
-      const ApiRefusal(401, 'expired', code: 'expired'),
-      caneyStrings.refusal('certificate_expired', SignInMethodKind.certificate)!,
-    );
-    await check(
-      const ApiRefusal(401, 'no cert', code: 'no_certificate'),
-      caneyStrings.refusal('no_certificate', SignInMethodKind.certificate)!,
-    );
-    await check(
-      const ApiRefusal(403, 'not offered', code: 'not_offered'),
-      caneyStrings.refusal('not_offered', SignInMethodKind.certificate)!,
-    );
-    await check(
-      const ApiRefusal(429, 'too many', code: 'too_many_tries'),
-      caneyStrings.refusal('too_many_attempts', SignInMethodKind.certificate)!,
-    );
-    await check(
-      const ApiRefusal(503, 'unavailable', code: 'unavailable'),
-      caneyStrings.refusal('unavailable', SignInMethodKind.certificate)!,
-    );
-    await check(
-      const ApiRefusal(500, 'internal', code: 'internal'),
-      caneyStrings.refusal('unavailable', SignInMethodKind.password)!,
-      certificate: false,
-    );
-    await check(const ApiRefusal(0, 'connection refused'), strings.nodeUnreachable, certificate: false);
+    const password = SignInMethodKind.password, certificate = SignInMethodKind.certificate;
+    await check('failed', caneyStrings.refusal('failed', password)!, certificate: false);
+    await check('certificate_not_enrolled', strings.certificateNotEnrolled);
+    for (final reason in ['certificate_expired', 'no_certificate', 'not_offered', 'too_many_attempts', 'unavailable']) {
+      await check(reason, caneyStrings.refusal(reason, certificate)!);
+    }
+    await check('unavailable', caneyStrings.refusal('unavailable', password)!, certificate: false);
+    await check('a_word_of_a_newer_node', caneyStrings.unknownReason);
+    await check(null, strings.nodeUnreachable, certificate: false);
   });
 
-  testWidgets('too many tries with Retry-After counts down and holds attempts until it ends', (tester) async {
-    final door = FakeDoor(
-      refusal: const ApiRefusal(429, 'wait', code: 'too_many_tries', retryAfter: Duration(seconds: 3)),
-    );
+  testWidgets('a wait the node names counts down and holds attempts until it ends', (tester) async {
+    final door = FakeDoor(refusal: refuses('too_many_attempts', again: 3));
     NodeSession? session;
     await tester.pumpWidget(screen(door, (s) => session = s));
     await fill(tester, 'ana', 'wrong');
@@ -341,20 +353,20 @@ void main() {
   });
 
   testWidgets('unknown methods are left out, and none left says so in words', (tester) async {
-    final mixed = FakeDoor(offer: const SignInMethods(methods: ['tv_code', 'passkey', 'password'], certificate: false));
+    final mixed = FakeDoor(offer: offers(['tv_code', 'passkey', 'password']));
     await tester.pumpWidget(screen(mixed, (_) {}));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('sign-in-account')), findsOneWidget);
     expect(find.byKey(const ValueKey('sign-in-tab-password')), findsNothing);
 
-    final onlyUnknown = FakeDoor(offer: const SignInMethods(methods: ['tv_code'], certificate: false));
+    final onlyUnknown = FakeDoor(offer: offers(['tv_code']));
     await tester.pumpWidget(const SizedBox());
     await tester.pumpWidget(screen(onlyUnknown, (_) {}));
     await tester.pumpAndSettle();
     expect(find.text(caneyStrings.notUsable), findsOneWidget);
     expect(find.byKey(const ValueKey('sign-in-retry')), findsOneWidget);
 
-    final none = FakeDoor(offer: const SignInMethods(methods: [], certificate: false));
+    final none = FakeDoor(offer: offers([]));
     await tester.pumpWidget(const SizedBox());
     await tester.pumpWidget(screen(none, (_) {}));
     await tester.pumpAndSettle();
@@ -362,24 +374,63 @@ void main() {
     expect(find.byKey(const ValueKey('sign-in-retry')), findsOneWidget);
   });
 
-  testWidgets('an older node with 404, 405 or a non-model answer offers password', (tester) async {
-    for (final (offer, refusal) in [
-      (null, const ApiRefusal(404, 'not found', code: 'not_found')),
-      (null, const ApiRefusal(405, 'method not allowed', code: 'method_not_allowed')),
-      (null, null),
+  testWidgets('an older node is said to be older, once, and nothing is asked of whoever signs in', (tester) async {
+    for (final Object old in [
+      {
+        'methods': ['password'],
+        'certificate': false,
+      },
+      {'error': 'no such path', 'code': 'not_found'},
     ]) {
-      final door = FakeDoor(offer: offer, offerRefusal: refusal);
-      NodeSession? session;
+      final door = FakeDoor(offer: old);
       await tester.pumpWidget(const SizedBox());
-      await tester.pumpWidget(screen(door, (s) => session = s));
-      await fill(tester, 'ana', 'secret');
-      expect(session, isNotNull);
-      expect(door.passwords, [('ana', 'secret')]);
+      await tester.pumpWidget(screen(door, (_) => fail('signed in')));
+      await tester.pumpAndSettle();
+      expect(find.text(strings.nodeOlder), findsOneWidget);
+      expect(find.text(strings.nodeUnreachable), findsNothing);
+      expect(find.byKey(const ValueKey('sign-in-account')), findsNothing);
+      expect(door.offered, 1);
+
+      door.offer = null;
+      await tester.tap(find.byKey(const ValueKey('sign-in-retry')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('sign-in-account')), findsOneWidget, reason: 'updated meanwhile');
     }
   });
 
+  testWidgets('a node that went back to an older one while the screen was open says so too', (tester) async {
+    final door = FakeDoor(refusal: {'token': 'tok', 'seconds': 60, 'name': 'ana', 'rights': <String>[]});
+    await tester.pumpWidget(screen(door, (_) => fail('signed in')));
+    await fill(tester, 'ana', 'secret');
+    expect(find.text(strings.nodeOlder), findsOneWidget);
+  });
+
+  testWidgets('a node that cannot offer anything now says why, counting down where it names a wait', (tester) async {
+    final door = FakeDoor(offer: refuses('unavailable', again: 2));
+    await tester.pumpWidget(screen(door, (_) {}));
+    await tester.pump();
+    await tester.pump();
+    expect(find.textContaining(caneyStrings.waitCountdown(2)), findsOneWidget);
+    expect(find.text(strings.nodeUnreachable), findsNothing);
+    door.offer = null;
+    await tester.pump(const Duration(seconds: 3));
+    await tester.tap(find.byKey(const ValueKey('sign-in-retry')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('sign-in-account')), findsOneWidget);
+  });
+
+  testWidgets('signed in already by the browser\'s cookie, the first question is enough', (tester) async {
+    final door = FakeDoor(offer: signsIn(token: null, seconds: 90));
+    NodeSession? session;
+    await tester.pumpWidget(screen(door, (s) => session = s, cookie: true));
+    await tester.pumpAndSettle();
+    expect((session!.name, session!.lasts, session!.signedIn), ('ana', const Duration(seconds: 90), true));
+    expect(door.tokens, [null, null], reason: 'the cookie signs the page in, and no token was sent');
+    expect(door.passwords, isEmpty);
+  });
+
   testWidgets('a node not reached on offer says so, and Try again reaches it once it answers', (tester) async {
-    final door = FakeDoor(offerRefusal: const ApiRefusal(0, 'connection refused'));
+    final door = FakeDoor(offerUnreachable: true);
     await tester.pumpWidget(screen(door, (_) {}));
     await tester.pumpAndSettle();
 
@@ -387,7 +438,7 @@ void main() {
     expect(find.byKey(const ValueKey('sign-in-retry')), findsOneWidget);
     expect(find.byKey(const ValueKey('change-node')), findsOneWidget, reason: 'way back while unreachable');
 
-    door.offerRefusal = null;
+    door.offerUnreachable = false;
     await tester.tap(find.byKey(const ValueKey('sign-in-retry')));
     await tester.pumpAndSettle();
     expect(find.byType(SignInScreen), findsOneWidget);
@@ -395,7 +446,7 @@ void main() {
   });
 
   testWidgets('the address step leads to sign-in, and Change node returns from sign-in or unreachable', (tester) async {
-    final door = FakeDoor(offerRefusal: const ApiRefusal(0, 'connection refused'));
+    final door = FakeDoor(offerUnreachable: true);
     await tester.pumpWidget(screen(door, (_) {}, askAddress: true));
     await tester.pumpAndSettle();
 
@@ -410,7 +461,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text(strings.connect), findsOneWidget);
 
-    door.offerRefusal = null;
+    door.offerUnreachable = false;
     await tester.enterText(find.byType(TextField), 'https://second.test/areyto/');
     await tester.tap(find.text(strings.connect));
     await tester.pumpAndSettle();
@@ -426,14 +477,14 @@ void main() {
     tester,
   ) async {
     final changeNode = find.byKey(const ValueKey('change-node'));
-    final door = FakeDoor(offerRefusal: const ApiRefusal(0, 'connection refused'));
+    final door = FakeDoor(offerUnreachable: true);
     await tester.pumpWidget(screen(door, (_) {}, served: true));
     await tester.pumpAndSettle();
     expect(find.text(strings.nodeUnreachable), findsOneWidget);
     expect(changeNode, findsNothing);
     expect(find.byType(AppBar), findsNothing);
 
-    door.offerRefusal = null;
+    door.offerUnreachable = false;
     await tester.tap(find.byKey(const ValueKey('sign-in-retry')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('sign-in-account')), findsOneWidget);
@@ -610,6 +661,34 @@ void main() {
     expect(find.byType(SignInScreen), findsOneWidget);
   });
 
+  testWidgets('signing out is over before the sign-in screen asks who the browser is', (tester) async {
+    for (final answers in [true, false]) {
+      final ended = Completer<void>();
+      final door = LeavingDoor(ended.future)..offer = signsIn(token: null);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpWidget(
+        opening(door, (base, _, _) async => NodeSession(api: door, base: node, lasts: const Duration(hours: 1))),
+      );
+      await tester.pumpAndSettle();
+      // Not until all is still: the screen that waits draws that it does.
+      await tester.tap(find.byKey(const ValueKey('account')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('sign-out')));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      expect(door.asked, contains('sign-out'));
+      expect(door.offered, 0, reason: 'the cookie still says who signed out');
+
+      // The node took the sign-in back, or never answers: then the screen stops waiting by itself.
+      door.offer = null;
+      if (answers) ended.complete();
+      await tester.pump(const Duration(seconds: 10));
+      await tester.pumpAndSettle();
+      expect(door.offered, 1);
+      expect(find.byKey(const ValueKey('sign-in-account')), findsOneWidget);
+    }
+  });
+
   testWidgets(
     'where the browser keeps the sign-in, password and certificate use its cookie and fall back on foreign_origin',
     (tester) async {
@@ -631,7 +710,7 @@ void main() {
       expect(pwFallback.tokens, [null, 'tok']);
       expect(session!.signedIn, isTrue);
 
-      final certCookie = FakeDoor(offer: const SignInMethods(methods: ['certificate'], certificate: true));
+      final certCookie = FakeDoor(offer: offers(['certificate'], certificate: true));
       session = null;
       await tester.pumpWidget(const SizedBox());
       await tester.pumpWidget(screen(certCookie, (s) => session = s, cookie: true));
@@ -642,10 +721,7 @@ void main() {
       expect(certCookie.tokens, [null, null]);
       expect(session!.signedIn, isTrue);
 
-      final certFallback = FakeDoor(
-        offer: const SignInMethods(methods: ['certificate'], certificate: true),
-        refusesCookie: true,
-      );
+      final certFallback = FakeDoor(offer: offers(['certificate'], certificate: true), refusesCookie: true);
       session = null;
       await tester.pumpWidget(const SizedBox());
       await tester.pumpWidget(screen(certFallback, (s) => session = s, cookie: true));

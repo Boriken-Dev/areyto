@@ -5,7 +5,8 @@
 //! a page of the node's own. A stream also takes the ticket
 //! its URL carries (`?ticket=`), which is all a player or a play target holds. Bytes are proxied:
 //! a client never reaches a source. An item is named in a path by its ref ([`item_ref`]), and
-//! every refusal is a [`Refusal`](crate::error::Refusal), `{"error", "code"}`.
+//! every refusal is a [`Refusal`](crate::error::Refusal), `{"error", "code"}`, but where a person signs in
+//! (`sign_in`): there it is a sign-in's answer.
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::sync::Arc;
@@ -155,6 +156,7 @@ pub fn router_with_site(node: Shared, site: Option<std::path::PathBuf>) -> Route
         .merge(playback::routes())
         .merge(outputs::model_routes())
         .route_layer(axum::middleware::from_fn(crate::negotiate::acceptable))
+        .merge(sign_in::signing_in())
         .route("/api/v1/items/{id}/stream", get(stream))
         .merge(units::routes())
         .merge(outputs::byte_routes())

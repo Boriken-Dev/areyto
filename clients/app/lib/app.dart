@@ -99,6 +99,10 @@ class _AreytoAppState extends State<AreytoApp> {
   bool _startAtAddress = false;
   String? _notice;
   LongTimer? _lapse;
+
+  /// The last sign-out on its way to the node. The sign-in screen waits for it: until the node has ended the sign-in,
+  /// the browser's cookie would sign the same person in again.
+  Future<void>? _leaving;
   late _Door _door;
   late final LayoutStore _layout = widget.layout ?? LayoutStore.lasting();
   late final PlatformRouteInformationProvider _routes = widget.routes ?? pageRouteInformationProvider();
@@ -211,22 +215,24 @@ class _AreytoAppState extends State<AreytoApp> {
     });
   }
 
+  /// How long a sign-out holds the sign-in screen back when the node does not answer.
+  static const Duration _signOutWait = Duration(seconds: 10);
+
   void _signOut({bool everywhere = false}) {
     final session = _session;
     _lapse?.cancel();
     // Who signs in next starts at the home, not at this person's page.
     _pages.showSection(const SectionRoute(SectionRoute.home));
+    // A sign-in is ended on the node for every process, and the browser's cookie taken back; a key is only forgotten
+    // here, unless every sign-in of its account is to end.
+    if (session != null && (everywhere || session.signedIn)) {
+      _leaving = session.api.signOut(everywhere: everywhere).timeout(_signOutWait).catchError((Object _) {});
+    }
     _change(() {
       _session = null;
       _door = _Door.out;
       _notice = null;
     });
-    if (session == null) return;
-    // A sign-in is ended on the node for every process, and the browser's cookie taken back; a key is only forgotten
-    // here, unless every sign-in of its account is to end.
-    if (everywhere || session.signedIn) {
-      session.api.signOut(everywhere: everywhere).catchError((Object _) {});
-    }
   }
 
   /// What the router shows: the catalog's pages once signed in, the door to them until then.
@@ -265,6 +271,7 @@ class _AreytoAppState extends State<AreytoApp> {
         startAtAddress: _startAtAddress,
         servedByNode: widget.servedByNode,
         makeApi: _makeApi,
+        after: _leaving,
       ),
     };
     // The door's own navigator: its fields and dialogs need an overlay, and it has no address of its own. The tab is

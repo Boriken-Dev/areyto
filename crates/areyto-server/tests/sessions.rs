@@ -85,7 +85,8 @@ fn sign_in(lab: &Lab, name: &str, agent: &str) -> String {
         &json!({ "name": name, "password": "a long secret phrase" }),
     );
     assert_eq!(answer.status, 200, "{}", answer.text());
-    answer.json()["token"].as_str().expect("a token").to_owned()
+    let token = answer.json()["data"]["token"].clone();
+    token.as_str().expect("a token").to_owned()
 }
 
 /// Signs `name` in as a page of the node's own: the cookie's value.

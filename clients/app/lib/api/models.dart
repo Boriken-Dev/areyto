@@ -1146,43 +1146,6 @@ class LibraryInfo {
   String get query => 'library:$id';
 }
 
-/// What the node offers to a caller and whether the caller presented a client certificate.
-class SignInMethods {
-  const SignInMethods({required this.methods, required this.certificate});
-
-  static SignInMethods? read(Object? value) {
-    if (value case {'methods': final List methods, 'certificate': final bool certificate}
-        when methods.every((method) => method is String)) {
-      return SignInMethods(methods: List<String>.of(methods.cast<String>()), certificate: certificate);
-    }
-    return null;
-  }
-
-  final List<String> methods;
-  final bool certificate;
-}
-
-/// What signing in answers: the token to send as the bearer, how many seconds it lasts, and the
-/// account's name and rights.
-class SignInAnswer {
-  const SignInAnswer({required this.token, required this.seconds, this.name = '', this.rights = const []});
-
-  factory SignInAnswer.of(Object? value) {
-    final f = Fields.of(value);
-    return SignInAnswer(
-      token: f.text('token'),
-      seconds: f.integer('seconds'),
-      name: f.text('name'),
-      rights: f.texts('rights'),
-    );
-  }
-
-  final String token;
-  final int seconds;
-  final String name;
-  final List<String> rights;
-}
-
 /// Who the node takes a request for (`GET /api/v1/account`): the account's name and rights, what it proved itself with
 /// (`password`, `certificate`, `key`), and the seconds its sign-in has left; none for a key.
 class AccountInfo {

@@ -20,7 +20,7 @@ use coqui_access::{Factor, Person, SignInContext, SignInPolicy as _, methods, pu
 use coqui_access_kit::table::{Table, unix_now};
 use coqui_access_kit::throttle::{Device, Tries};
 use coqui_access_kit::{Devices, Throttle, ThrottleLimits};
-use coqui_access_signin::{RuleDef, SignInRules};
+use coqui_access_signin::{Offered, RuleDef, SignInRules};
 
 use crate::access::Who;
 use crate::caller::{self, Proxies};
@@ -195,20 +195,19 @@ impl Gate {
 
     /// The methods someone at `address` may present for `purpose` (`coqui_access::purposes`), before anyone is named.
     pub fn offers(&self, purpose: &str, address: Option<IpAddr>) -> Vec<String> {
+        self.offered(purpose, address).methods
+    }
+
+    /// [`Gate::offers`], as a sign-in that begins answers it.
+    pub fn offered(&self, purpose: &str, address: Option<IpAddr>) -> Offered {
         let context = SignInContext {
             purpose: purpose.to_owned(),
             address: address.map(|address| address.to_string()),
             ..SignInContext::default()
         };
         // Rules that cannot be asked offer nothing.
-        self.rules
-            .decide(context)
-            .unwrap_or_default()
-            .methods
-            .into_iter()
-            .map(|offer| offer.method)
-            .filter(|method| self.there_is(method))
-            .collect()
+        let decision = self.rules.decide(context).unwrap_or_default();
+        Offered::first(&decision, |offer| self.there_is(&offer.method))
     }
 
     /// Whether `method`, having named `who`, is enough for `purpose` from `address`.

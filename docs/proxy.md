@@ -245,15 +245,42 @@ records_most = 10000    # addresses, networks and accounts remembered
 ```
 
 Past a limit the answer is 429 and nothing else is asked, so set `per_account` below the directory's own lockout
-threshold. An IPv6 client counts by its /64, and clients whose address is unknown count as one. Accounts are
-remembered as digests under a key of the catalog's, never by name. Where several processes share the catalog
+threshold. The answer says how long to wait (`again_in_s`, and the same number in `Retry-After`) where only the
+visitor's own tries were counted: `per_account`, `per_address`, `per_device` and `held_most`. Past `per_network`,
+`per_account_all` or `per_unknown`, and for any visitor whose address is unknown, it names no time, which would tell
+when other people tried. An IPv6 client counts by its /64, and clients whose address is unknown count as one. Accounts
+are remembered as digests under a key of the catalog's, never by name. Where several processes share the catalog
 (PostgreSQL) they count together on a table of it; otherwise the one process counts for itself.
 
-A sign-in answers `device`, a mark of the device it came from (a browser that asked for the cookie keeps it as
-`__Host-areyto-device`). A password presented with it again counts against `per_device` alone: guessers elsewhere
+A sign-in answers `device` in its `data`, a mark of the device it came from (a browser that asked for the cookie keeps
+it as `__Host-areyto-device`). A password presented with it again counts against `per_device` alone: guessers elsewhere
 filling `per_account_all` hold the account from everyone but the devices that signed in before. Signing out everywhere
 (`POST /api/v1/sign-out?everywhere=true`) ends every sign-in of the account and makes every mark nobody's; so does
 removing the account.
+
+## What signing in answers
+
+`GET /api/v1/sign-in`, `POST /api/v1/sign-in` and `POST /api/v1/sign-in/certificate` answer in one shape, coqui-access's
+`SignInReply`, a refusal too:
+
+```json
+{"kind": "more", "methods": ["password", "certificate"], "next": false, "certificate": false}
+{"kind": "done", "data": {"token": "...", "seconds": 43200, "name": "ana", "rights": ["list"], "device": "..."}}
+{"kind": "refused", "reason": "too_many_attempts", "ended": false, "again_in_s": 840}
+```
+
+The first question (`GET`) answers `done` to somebody whose cookie or bearer still stands, with their name, rights and
+the seconds left (`null` for a key) and no token. A refusal has its own status and one of these reasons:
+
+| Status | `reason` | Why |
+| --- | --- | --- |
+| 401 | `failed` | an unknown name, a wrong password, a disabled account, or one the rules want more of: never which |
+| 401 | `no_certificate`, `certificate_expired`, `certificate_not_enrolled` | none came or it cannot be read; past its dates; pinned to no account that may sign in |
+| 403 | `not_offered` | the rules do not offer the method from there |
+| 403 | `foreign_origin` | `?cookie=true` from another page than `public_url`'s |
+| 429 | `too_many_attempts` | past a limit, above |
+| 500, 503 | `unavailable` | the node could not find out: the accounts or the directory do not answer |
+| 400, 406, 415 | `bad_request`, `not_acceptable`, `unsupported_media_type` | the request itself |
 
 ## Browsers
 

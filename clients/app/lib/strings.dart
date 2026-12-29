@@ -54,6 +54,8 @@ class AppStrings {
   String get certificateNotEnrolled =>
       'This certificate is not set up for any account. Ask somebody with the rights to add it to your account, '
       'or sign in another way and add it yourself.';
+  String get nodeOlder =>
+      'This node is older than the app, and the app cannot sign in to it. Update the node, then try again.';
   String get signInLapsed => 'Your sign-in has ended. Sign in again.';
   String unreachable(String why) => 'The node cannot be reached: $why';
   String get signOut => 'Sign out';

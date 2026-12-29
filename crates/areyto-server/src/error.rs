@@ -1,8 +1,9 @@
 //! What the API answers when it refuses: a status and a [`Refusal`], `{"error": "<why>", "code": "<code>"}` in
-//! JSON, in the format the request chose like any answer.
+//! JSON, in the format the request chose like any answer. The routes a person signs in by answer the same status with
+//! a model of their own (`crate::api::sign_in`).
 
 use areyto_api::guatiao::ToValue;
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 
 use crate::negotiate::{Format, answer_with};
@@ -24,8 +25,9 @@ pub enum ApiError {
     NotOffered(String),
     /// 403: a request authorized by the cookie came from a page of another site, or one that does not say.
     ForeignOrigin,
-    /// 429: the caller failed to sign in too often.
-    TooManyTries,
+    /// 429: the caller failed to sign in too often. The argument is the seconds to wait, `None` where telling them
+    /// would tell when other people tried; a sign-in's own answer says it and no other does.
+    TooManyTries(Option<u64>),
     /// 403: the person lacks the right named.
     Forbidden(String),
     /// 404: nothing by that name.
@@ -67,7 +69,7 @@ impl core::fmt::Display for ApiError {
             Self::ForeignOrigin => {
                 f.write_str("the request's `Origin` is not `[server] public_url`'s")
             }
-            Self::TooManyTries => f.write_str("too many tries; wait a while"),
+            Self::TooManyTries(_) => f.write_str("too many tries; wait a while"),
             Self::Forbidden(right) => write!(f, "needs the right `{right}`"),
             Self::NotFound(what) => write!(f, "no {what}"),
             Self::NotAcceptable => write!(
@@ -95,7 +97,7 @@ impl ApiError {
                 StatusCode::UNAUTHORIZED
             }
             Self::Forbidden(_) | Self::NotOffered(_) | Self::ForeignOrigin => StatusCode::FORBIDDEN,
-            Self::TooManyTries => StatusCode::TOO_MANY_REQUESTS,
+            Self::TooManyTries(_) => StatusCode::TOO_MANY_REQUESTS,
             Self::NotFound(_) => StatusCode::NOT_FOUND,
             Self::NotAcceptable => StatusCode::NOT_ACCEPTABLE,
             Self::Conflict(_) => StatusCode::CONFLICT,
@@ -118,7 +120,7 @@ impl ApiError {
             Self::Expired => "expired",
             Self::NotOffered(_) => "not_offered",
             Self::ForeignOrigin => "foreign_origin",
-            Self::TooManyTries => "too_many_tries",
+            Self::TooManyTries(_) => "too_many_tries",
             Self::Forbidden(_) => "forbidden",
             Self::NotFound(_) => "not_found",
             Self::NotAcceptable => "not_acceptable",
@@ -128,6 +130,16 @@ impl ApiError {
             Self::Busy(_) => "busy",
             Self::Unavailable(_) => "unavailable",
             Self::Internal(_) => "internal",
+        }
+    }
+
+    /// Sets the headers it answers with, whatever model says it: how to authenticate, and when to come back.
+    pub(crate) fn head(&self, headers: &mut HeaderMap) {
+        if *self == Self::Unauthorized {
+            headers.insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
+        }
+        if let Self::Busy(seconds) = self {
+            headers.insert(header::RETRY_AFTER, HeaderValue::from(*seconds));
         }
     }
 }
@@ -214,18 +226,7 @@ impl Refusal {
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let mut response = answer_with(self.status(), Refusal::of(&self));
-        if self == Self::Unauthorized {
-            response.headers_mut().insert(
-                axum::http::header::WWW_AUTHENTICATE,
-                axum::http::HeaderValue::from_static("Bearer"),
-            );
-        }
-        if let Self::Busy(seconds) = self {
-            response.headers_mut().insert(
-                axum::http::header::RETRY_AFTER,
-                axum::http::HeaderValue::from(seconds),
-            );
-        }
+        self.head(response.headers_mut());
         response
     }
 }

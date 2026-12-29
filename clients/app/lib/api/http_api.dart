@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:coqui_access/sign_in.dart' show SignInCall, SignInRequest;
 import 'package:http/http.dart' as http;
 
 import 'api.dart';
@@ -43,21 +44,27 @@ Object? _mounted(Uri base, Object? answer) {
 /// Sends [request] asking for the wire encoding, and answers the model it carries; a status outside 2xx throws the
 /// node's refusal, and a node that cannot be reached throws status 0.
 Future<Object?> _exchange(http.Client client, http.Request request, {Object? body}) async {
+  final response = await _answered(client, request, body: body);
+  final answer = _read(response);
+  if (response.statusCode >= 200 && response.statusCode < 300) return answer;
+  throw _refusal(response, answer);
+}
+
+/// Sends [request] asking for the wire encoding, and answers whatever comes back; a node that cannot be reached, or
+/// says nothing [within] that long, throws status 0.
+Future<http.Response> _answered(http.Client client, http.Request request, {Object? body, Duration? within}) async {
   request.headers['Accept'] = wireMediaType;
   if (body != null) {
     request.headers['Content-Type'] = wireMediaType;
     request.bodyBytes = dartToWire(body);
   }
-  final http.Response response;
   try {
     // An aborted request throws here, at the send or while its body comes.
-    response = await http.Response.fromStream(await client.send(request));
+    final response = client.send(request).then(http.Response.fromStream);
+    return await (within == null ? response : response.timeout(within));
   } on Exception catch (e) {
     throw ApiRefusal(0, '$e');
   }
-  final answer = _read(response);
-  if (response.statusCode >= 200 && response.statusCode < 300) return answer;
-  throw _refusal(response, answer);
 }
 
 /// Why the node refused, by its [answer] in a response outside 2xx.
@@ -106,21 +113,25 @@ class HttpAreytoApi implements AreytoApi {
 
   Uri _uri(String path, [Map<String, String>? query]) => _at(base, path, query);
 
-  @override
-  Future<SignInMethods?> signInMethods() async =>
-      SignInMethods.read(await _exchange(_client, http.Request('GET', _uri('/api/v1/sign-in'))));
+  /// How long a sign-in's answer is waited for. A node holds a try back for half a minute at most unless it is told
+  /// otherwise, and then asks the accounts.
+  static const Duration _signInWait = Duration(seconds: 90);
 
   @override
-  Future<SignInAnswer> signInWithPassword(String name, String password, {bool cookie = false}) =>
-      _signIn('/api/v1/sign-in', cookie: cookie, body: {'name': name, 'password': password});
-
-  @override
-  Future<SignInAnswer> signInWithCertificate({bool cookie = false}) =>
-      _signIn('/api/v1/sign-in/certificate', cookie: cookie);
-
-  Future<SignInAnswer> _signIn(String path, {required bool cookie, Object? body}) async {
-    final request = http.Request('POST', _uri(path, cookie ? {'cookie': 'true'} : null));
-    return SignInAnswer.of(await _exchange(_client, request, body: body));
+  Future<Object?> signIn(SignInRequest request, {bool cookie = false}) async {
+    final (method, path) = switch (request.call) {
+      SignInCall.offer => ('GET', '/api/v1/sign-in'),
+      SignInCall.password => ('POST', '/api/v1/sign-in'),
+      SignInCall.certificate => ('POST', '/api/v1/sign-in/certificate'),
+      final other => throw ArgumentError.value(other, 'request', 'a node has no route for it'),
+    };
+    final asked = http.Request(method, _uri(path, cookie && method == 'POST' ? {'cookie': 'true'} : null));
+    final body = request.body.isEmpty ? null : request.body;
+    final response = await _answered(_client, asked, body: body, within: _signInWait);
+    final answer = _read(response);
+    // A page of a proxy's own, or of whatever else is at the address.
+    if (answer == null) throw _refusal(response, null);
+    return answer;
   }
 
   Future<Object?> _send(

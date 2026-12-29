@@ -421,7 +421,7 @@ fn the_ticket_checks_its_item_and_each_request_checks_its_rights() {
         }),
     );
     assert_eq!(signed.status, 200, "{}", signed.text());
-    let token = signed.json()["token"]
+    let token = signed.json()["data"]["token"]
         .as_str()
         .expect("the session's token")
         .to_string();

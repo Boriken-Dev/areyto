@@ -4,6 +4,7 @@ import 'package:areyto_app/api/api.dart';
 import 'package:areyto_app/api/models.dart';
 import 'package:areyto_app/player/control.dart';
 import 'package:areyto_app/targets/platform_viewers.dart';
+import 'package:coqui_access/sign_in.dart' show SignInCall, SignInRequest;
 import 'package:flutter/widgets.dart';
 
 Shape still() => const Shape(temporality: 'static', structure: 'single');
@@ -90,15 +91,14 @@ class FakeApi implements AreytoApi {
   Map<String, String> get headers => const {'Authorization': 'Bearer test'};
 
   @override
-  Future<SignInMethods?> signInMethods() async => const SignInMethods(methods: ['password'], certificate: false);
-
-  @override
-  Future<SignInAnswer> signInWithPassword(String name, String password, {bool cookie = false}) async =>
-      throw const ApiRefusal(401, 'unauthorized', code: 'unauthorized');
-
-  @override
-  Future<SignInAnswer> signInWithCertificate({bool cookie = false}) async =>
-      throw const ApiRefusal(403, 'not offered', code: 'not_offered');
+  Future<Object?> signIn(SignInRequest request, {bool cookie = false}) async => request.call == SignInCall.offer
+      ? {
+          'kind': 'more',
+          'methods': ['password'],
+          'next': false,
+          'certificate': false,
+        }
+      : {'kind': 'refused', 'reason': 'failed', 'ended': false};
 
   /// The person's state of each item, by ref, listed with it as the node's page does.
   final Map<String, UserState> states = {};

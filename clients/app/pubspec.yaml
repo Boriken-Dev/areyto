@@ -20,6 +20,12 @@ dependencies:
     git:
       url: https://github.com/Boriken-Dev/caney.git
       ref: 64fa3b873308356298830c9fa69218dcf8c1cb58
+  # A sign-in's requests and answers, at the commit the node's own coqui-access is pinned to.
+  coqui_access:
+    git:
+      url: https://github.com/Boriken-Dev/coqui-access.git
+      path: bindings/dart/coqui_access
+      ref: b4f64b419fea9aa3fce235a227ec486dd51f9ff8
   # Values and the wire encoding the node answers in, at the commit the node's own guatiao is pinned to.
   guatiao:
     git:

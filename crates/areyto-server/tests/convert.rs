@@ -844,7 +844,8 @@ fn a_ticket_opens_its_own_item_while_it_and_its_session_last() {
         &[],
         &json!({ "name": "ana", "password": "a long secret phrase" }),
     );
-    let token = signed.json()["token"].as_str().expect("a token").to_owned();
+    let token = signed.json()["data"]["token"].clone();
+    let token = token.as_str().expect("a token").to_owned();
     let watching = |key: &str| {
         let path = format!("/api/v1/items/{}/playback", support::item_ref(&ids[0]));
         let answer = lab.send_as("POST", &path, key, &json!({ "takes": browser() }));

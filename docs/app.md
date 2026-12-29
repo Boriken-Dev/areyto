@@ -12,10 +12,11 @@ page loads it shows placeholders shaped like its cards.
 ## Signing in
 
 The app asks for the node's address (where it was not served by a node), then offers every sign-in method the node
-allows from where the caller is (`GET /api/v1/sign-in`, in the node's order; an older node without it falls back to
-password): a name and password (`POST /api/v1/sign-in`) or a client certificate the browser or system presents
-(`POST /api/v1/sign-in/certificate`). When a certificate is the only method offered and none was sent, the screen says
-so with a way to try again. In a browser
+allows from where the caller is (`GET /api/v1/sign-in`, in the node's order): a name and password
+(`POST /api/v1/sign-in`) or a client certificate the browser or system presents (`POST /api/v1/sign-in/certificate`).
+When a certificate is the only method offered and none was sent, the screen says so with a way to try again. A refusal
+is said in words, and a wait the node names counts down. A node older than the app, which answers signing in another
+way, is said to be older: update it, then try again. In a browser
 the node keeps either sign-in as its cookie (`?cookie=true`: `__Host-areyto`, which no script reads), so the page holds no
 token, and opening it again asks the node who it is first (`GET /api/v1/account`): signed in, it goes straight to the
 page asked for; signed in by nobody, to the sign-in and then to that page. A node with no `[server] public_url` sets no

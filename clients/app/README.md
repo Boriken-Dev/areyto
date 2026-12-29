@@ -65,7 +65,7 @@ with a way home. A middle click on a card or a row, or a click with Ctrl or Cmd,
 | `lib/targets/` | the render targets the app hosts (`system`, `picture`, `pages`, `records`), the node's render targets drawn from a session, and the registry that picks one |
 | `lib/shell/` | the adaptive frame (bottom bar, rail, extended rail, by width), knowing nothing of the catalog, standing in for caney's shell |
 | `lib/theme.dart` | the look: dark, every colour from one seed, and the scrim text over a picture sits on |
-| `lib/sign_in.dart`, `lib/sign_in_backend.dart` | the node's address, then caney's `SignInFlow` over the methods the node offers (`password`, or a key in its place, and `certificate`), for the browser's cookie on the web (a token in memory elsewhere), and the cookie's sign-in found again when the page opens |
+| `lib/sign_in.dart`, `lib/sign_in_backend.dart` | the node's address, then caney's `SignInFlow` over coqui-access's `SignInClient`: the methods the node offers (`password`, or a key in its place, and `certificate`), for the browser's cookie on the web (a token in memory elsewhere), and the cookie's sign-in found again when the page opens |
 | `lib/routes.dart`, `lib/navigation.dart` | every page's address, and the pages over the browser's history |
 | `lib/layout_store.dart` | where the layout chosen is kept (a section's view, the filter panel, the rail), in the browser's local storage on the web, standing in for caney's |
 
@@ -74,7 +74,7 @@ with a way home. A middle click on a card or a row, or a click with Ctrl or Cmd,
 | Route | What it drives |
 | --- | --- |
 | `GET /api/v1/account` | asked first when the page opens: whether the browser's cookie still signs it in, whose it is and the seconds it has left; asked again when the app's count of them runs out |
-| `GET /api/v1/sign-in`, `POST /api/v1/sign-in?cookie=true`, `POST /api/v1/sign-in/certificate?cookie=true`, `DELETE /api/v1/sign-in` | what methods the node offers from where the caller is (password fallback on an older node), signing in with a password or the browser's or system's client certificate for the browser's cookie on the web (`?cookie` left out elsewhere, or where the node sets no cookie: a token sent as the bearer and kept in memory); sign-out, which takes the cookie back |
+| `GET /api/v1/sign-in`, `POST /api/v1/sign-in?cookie=true`, `POST /api/v1/sign-in/certificate?cookie=true`, `DELETE /api/v1/sign-in` | in coqui-access's `SignInReply`: what methods the node offers from where the caller is, or that the cookie still signs somebody in (an answer of another shape is an older node, and said to be), signing in with a password or the browser's or system's client certificate for the browser's cookie on the web (`?cookie` left out elsewhere, or where the node sets no cookie: a token sent as the bearer and kept in memory); sign-out, which takes the cookie back |
 | `GET /api/v1/account/sessions`, `DELETE /api/v1/account/sessions/{id}` | the devices page: each sign-in of the account, this one first and marked, the rest latest used first, each signed out by its button (this one's is signing out here) |
 | `POST /api/v1/sign-out?others=true`, `POST /api/v1/sign-out?everywhere=true` | the devices page's Sign out all others, and the menu's Sign out everywhere, each once the person says so again |
 | `GET /api/v1/libraries` | the sections, and the check that a key typed in the password field is accepted |

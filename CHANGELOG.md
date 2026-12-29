@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **Breaking:** `GET` and `POST /api/v1/sign-in` and `POST /api/v1/sign-in/certificate` answer coqui-access's
+  `SignInReply`, refusals included: `{kind: "more", methods, next, certificate}`, `{kind: "done", data}` with the
+  token, seconds, name, rights and device in `data`, or `{kind: "refused", reason, ended, again_in_s}` with the status
+  they had. The reasons are that library's words: `failed` (was `unauthorized`), `certificate_expired` (`expired`),
+  `certificate_not_enrolled` (`unpinned`), `too_many_attempts` (`too_many_tries`). The first question answers `done`,
+  with no token, to somebody whose cookie or bearer still stands. Every other route answers as it did.
+- A sign-in refused for too many tries says how long to wait, in `again_in_s` and in `Retry-After`, where the wait
+  tells nothing of other people's tries.
+- The app signs in through coqui-access's Dart client. To a node older than this one it says that the node is older,
+  and offers no sign-in.
 - A piece of a film or song is made once and served to anyone, after a pause, a seek back or a restart; a piece may be
   up to 256 MiB. A request has 60 seconds in all, and the old `segments` cache is removed at start.
 - `[convert] device` is the default of the video and audio outputs' `device`.
@@ -29,8 +39,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - A new catalog file is readable and writable by its owner alone on Unix. One already there keeps its permissions.
 - The app offers every way to sign in that the node offers from where you are (`GET /api/v1/sign-in`), in the node's
   order: a password (or a key typed in its place) and a client certificate, where it asked for a password even when the
-  node would refuse one. It says why a sign-in was refused, counts down a wait the node names, and offers a password to
-  a node that does not say what it offers. A page its node served offers no way to another node.
+  node would refuse one. It says why a sign-in was refused and counts down a wait the node names. A page its node
+  served offers no way to another node.
 - The app is built on a newer revision of caney: up and down in a text field on a page whose text can be selected move
   the caret, where they raised an error.
 - The app's player is caney's `PictureFrame`. A mouse over its bars keeps them and a move brings them back; OK or an

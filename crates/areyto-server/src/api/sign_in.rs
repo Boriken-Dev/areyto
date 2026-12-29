@@ -10,6 +10,9 @@
 //!
 //! A full sign-in answers a mark of the device it came from (and sets it as a cookie of its own with `?cookie=true`);
 //! presented with a later password, it counts that device's tries apart from everyone else's.
+//!
+//! The routes a person signs in by ([`signing_in`]) answer coqui-access's [`SignInReply`], refusals included
+//! ([`Refused`]), as every host of that library does, so one client reads them all.
 
 extern crate alloc;
 
@@ -18,40 +21,106 @@ use core::net::IpAddr;
 use core::time::Duration;
 
 use areyto_api::guatiao::{FromValue, ToValue};
-use axum::extract::Query as Params;
 use axum::extract::rejection::QueryRejection;
-use axum::http::{HeaderMap, StatusCode, header};
-use axum::response::{IntoResponse as _, Response};
+use axum::extract::{Query as Params, Request};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Response};
 use coqui_access::{methods, purposes};
-use coqui_access_kit::throttle::{Device, Origin, Subject};
+use coqui_access_kit::throttle::{self, Device, Limit, Origin, Subject};
+use coqui_access_signin::{Refusal, SignInReply};
 
-use super::{Answer, ApiError, Asked, Model, Shared, State, answer, blocking, cookie, identified};
+use super::{
+    Answer, ApiError, Asked, Model, Shared, State, answer, answer_with, blocking, cookie,
+    identified, valued,
+};
 use crate::access::{Judged, Who};
 use crate::caller::{Caller, Forwarded, Presented};
 use crate::gate::{DEVICE_LASTS, Gate};
+use crate::negotiate::chosen;
 use crate::node::{Node, Proof, SignIn};
 use crate::signins::Made;
 
-/// The routes, merged into the API's.
+/// The routes that end sign-ins, merged into the API's.
 pub(super) fn routes() -> axum::Router<Shared> {
-    use axum::routing::{get, post};
+    use axum::routing::{delete, post};
     axum::Router::new()
-        .route(
-            "/api/v1/sign-in",
-            get(offered).post(with_password).delete(sign_out),
-        )
-        .route("/api/v1/sign-in/certificate", post(with_certificate))
+        .route("/api/v1/sign-in", delete(sign_out))
         .route("/api/v1/sign-out", post(signing_out))
 }
 
-/// `GET /api/v1/sign-in`: how the caller may sign in.
-#[derive(Debug, ToValue)]
-#[map(crate = ::areyto_api::guatiao)]
-struct Offered {
-    /// `password` and `certificate`, those offered from where the caller is.
-    methods: Vec<String>,
-    /// Whether the caller's request came with a client certificate.
-    certificate: bool,
+/// The routes a person signs in by, which answer a [`SignInReply`] however they answer: they refuse an `Accept` they
+/// cannot meet themselves.
+pub(super) fn signing_in() -> axum::Router<Shared> {
+    use axum::routing::{get, post};
+    axum::Router::new()
+        .route("/api/v1/sign-in", get(offered).post(with_password))
+        .route("/api/v1/sign-in/certificate", post(with_certificate))
+        .route_layer(axum::middleware::from_fn(acceptable))
+}
+
+async fn acceptable(request: Request, next: Next) -> Response {
+    if chosen(request.headers()).is_some() {
+        next.run(request).await
+    } else {
+        Refused(ApiError::NotAcceptable).into_response()
+    }
+}
+
+/// What the routes of [`signing_in`] answer.
+type Reply = Result<Response, Refused>;
+
+/// A refusal to sign somebody in: the error's status and headers, and [`SignInReply::Refused`] in place of its model.
+struct Refused(ApiError);
+
+impl From<ApiError> for Refused {
+    fn from(error: ApiError) -> Self {
+        Refused(error)
+    }
+}
+
+impl Refused {
+    /// The library's word where it has one that means it, which every client knows; else the error's own code.
+    fn reason(&self) -> &'static str {
+        match &self.0 {
+            ApiError::Unauthorized => Refusal::Failed.as_str(),
+            ApiError::NoCertificate => Refusal::NoCertificate.as_str(),
+            ApiError::Expired => Refusal::CertificateExpired.as_str(),
+            ApiError::Unpinned => Refusal::CertificateNotEnrolled.as_str(),
+            ApiError::NotOffered(_) => Refusal::NotOffered.as_str(),
+            ApiError::TooManyTries(_) => Refusal::TooManyAttempts.as_str(),
+            // Whatever kept the node from answering, the person can only try again.
+            ApiError::Unavailable(_) | ApiError::Busy(_) | ApiError::Internal(_) => {
+                Refusal::Unavailable.as_str()
+            }
+            other => other.code(),
+        }
+    }
+
+    /// How long to wait before trying again, where the node knows and may say.
+    fn again_in_s(&self) -> Option<u64> {
+        match self.0 {
+            ApiError::TooManyTries(seconds) => seconds,
+            ApiError::Busy(seconds) => Some(seconds),
+            _ => None,
+        }
+    }
+}
+
+impl IntoResponse for Refused {
+    fn into_response(self) -> Response {
+        let again = self.again_in_s();
+        // No sign-in waits between two steps here, so none ends with a refusal.
+        let reply = SignInReply::refused_with(self.reason(), false, again);
+        let mut response = answer_with(self.0.status(), reply);
+        self.0.head(response.headers_mut());
+        if let Some(seconds) = again {
+            response
+                .headers_mut()
+                .insert(header::RETRY_AFTER, HeaderValue::from(seconds));
+        }
+        response
+    }
 }
 
 /// A name and password, and the mark an earlier sign-in from this device answered (an app keeps it beside its token;
@@ -64,8 +133,8 @@ struct Credentials {
     device: Option<String>,
 }
 
-/// A sign-in's answer: the token, how many seconds it lasts, the account's name and rights, and the mark of the device
-/// it came from. No `Debug`: it holds the token.
+/// What a sign-in answers as its `data`: the token, how many seconds it lasts, the account's name and rights, and the
+/// mark of the device it came from. No `Debug`: it holds the token.
 #[derive(ToValue)]
 #[map(crate = ::areyto_api::guatiao)]
 struct SignedIn {
@@ -74,6 +143,17 @@ struct SignedIn {
     name: String,
     rights: Vec<String>,
     device: Option<String>,
+}
+
+/// What the first question answers as its `data` to somebody signed in already: what [`SignedIn`] says, without what
+/// they hold themselves.
+#[derive(Debug, ToValue)]
+#[map(crate = ::areyto_api::guatiao)]
+struct Standing {
+    /// The seconds the sign-in has left unless used again; none for a key, which lasts until it is removed.
+    seconds: Option<u64>,
+    name: String,
+    rights: Vec<String>,
 }
 
 /// A sign-in's query.
@@ -97,11 +177,36 @@ fn wanted(
     Ok(cookie)
 }
 
-async fn offered(State(node): State<Shared>, caller: Caller) -> Answer {
-    Ok(answer(Offered {
-        methods: node.gate().offers(purposes::SIGN_IN, caller.address),
-        certificate: caller.certificate != Forwarded::Absent,
-    }))
+/// `GET /api/v1/sign-in`: who the request's cookie or bearer signs in already, else how the caller may sign in.
+async fn offered(
+    State(node): State<Shared>,
+    caller: Caller,
+    asked: Result<Asked, ApiError>,
+) -> Reply {
+    if let Ok(asked) = asked
+        && let Some(standing) = standing(node.clone(), asked).await?
+    {
+        return Ok(answer(SignInReply::done_with(valued(&standing)?)));
+    }
+    let carried = caller.certificate != Forwarded::Absent;
+    let offered = node.gate().offered(purposes::SIGN_IN, caller.address);
+    Ok(answer(SignInReply::more(
+        offered.certificate(Some(carried)),
+    )))
+}
+
+/// Who `asked` carries a key or a sign-in of; `None` for nobody, as one that ended.
+async fn standing(node: Shared, asked: Asked) -> Result<Option<Standing>, ApiError> {
+    blocking(move || match identified(&node, &asked) {
+        Ok((person, signed)) => Ok(Some(Standing {
+            seconds: signed.map(|signed| signed.left.as_secs()),
+            name: person.who.name,
+            rights: person.rights,
+        })),
+        Err(ApiError::Unauthorized) => Ok(None),
+        Err(why) => Err(why),
+    })
+    .await
 }
 
 /// Refuses `method` when the rules do not offer it for `purpose` to someone at `address`.
@@ -131,6 +236,19 @@ fn now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
+}
+
+/// The seconds a visitor `refused` past a limit is told to wait: those of a limit their own tries alone reached. One
+/// that counts other people's tries too would tell when they made them: an account's from everywhere, a network's, and
+/// any limit of a visitor whose address is not known, who is counted with every other such one.
+fn told(refused: &throttle::Refused, address: Option<IpAddr>) -> Option<u64> {
+    let own = match refused.limit {
+        Limit::Account | Limit::Address => address.is_some(),
+        // `Held` counts nobody's tries: the node has too many waiting.
+        Limit::Device | Limit::Held => true,
+        _ => false,
+    };
+    own.then_some(refused.clears_in.as_secs())
 }
 
 /// Runs `judge` as one try from `address` (and the known `device`, when it is one) at `account` with a password, or with
@@ -165,7 +283,7 @@ pub(super) async fn tried<T: Send + 'static>(
         Ok(attempt) => attempt,
         Err(refusal) => {
             tokio::time::sleep(refusal.answer_in).await;
-            return Err(ApiError::TooManyTries);
+            return Err(ApiError::TooManyTries(told(&refusal, address)));
         }
     };
     let refusal = Duration::from_secs(gate.throttle().limits().refusal_s);
@@ -271,13 +389,14 @@ fn signed_in(
             set.push(cookie::set_device(device, DEVICE_LASTS)?);
         }
     }
-    let mut response = answer(SignedIn {
+    let signed_in = SignedIn {
         token,
         seconds: signed.left.as_secs(),
         rights: node.access.rights(&who),
         name: who.name,
         device,
-    });
+    };
+    let mut response = answer(SignInReply::done_with(valued(&signed_in)?));
     for set in set {
         response.headers_mut().append(header::SET_COOKIE, set);
     }
@@ -290,7 +409,7 @@ async fn with_password(
     param: Result<Params<CookieParam>, QueryRejection>,
     headers: HeaderMap,
     body: Result<Model<Credentials>, ApiError>,
-) -> Answer {
+) -> Reply {
     let gate = node.gate();
     offers(&gate, purposes::SIGN_IN, methods::PASSWORD, caller.address)?;
     let cookie = wanted(&node, param, &headers)?;
@@ -324,7 +443,7 @@ async fn with_password(
         judge,
     )
     .await?;
-    blocking(move || signed_in(&node, who, &Proof::Password, None, cookie, asked)).await
+    Ok(blocking(move || signed_in(&node, who, &Proof::Password, None, cookie, asked)).await?)
 }
 
 async fn with_certificate(
@@ -332,7 +451,7 @@ async fn with_certificate(
     caller: Caller,
     param: Result<Params<CookieParam>, QueryRejection>,
     headers: HeaderMap,
-) -> Answer {
+) -> Reply {
     let gate = node.gate();
     let address = caller.address;
     offers(&gate, purposes::SIGN_IN, methods::CERTIFICATE, address)?;
@@ -356,7 +475,7 @@ async fn with_certificate(
         }
     };
     let who = tried(&gate, address, None, None, ApiError::Unpinned, judge).await?;
-    blocking(move || signed_in(&node, who, &proof, Some(until), cookie, asked)).await
+    Ok(blocking(move || signed_in(&node, who, &proof, Some(until), cookie, asked)).await?)
 }
 
 /// Who a sign-in's token is, and the sign-in, asked of the accounts and the rules as they stand; one they no longer
@@ -541,4 +660,61 @@ async fn signed_out(node: Shared, asked: Asked, ending: Ending) -> Answer {
         Ok(response)
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use tower::ServiceExt as _;
+
+    use super::*;
+
+    /// The status, `Retry-After` and body `error` answers a sign-in with, in JSON.
+    async fn answered(error: ApiError) -> (StatusCode, Option<String>, String) {
+        let refused = move || async move { Refused(error) };
+        let routes = axum::Router::<()>::new()
+            .route("/", axum::routing::get(refused))
+            .layer(axum::middleware::from_fn(crate::negotiate::render));
+        let request = Request::new(axum::body::Body::empty());
+        let Ok(response) = routes.oneshot(request).await;
+        let after = response.headers().get(header::RETRY_AFTER);
+        let after = after.map(|value| value.to_str().expect("digits").to_owned());
+        let status = response.status();
+        let body = axum::body::to_bytes(response.into_body(), 1024).await;
+        let body = String::from_utf8(body.expect("a body").to_vec()).expect("text");
+        (status, after, body)
+    }
+
+    #[tokio::test]
+    async fn a_busy_node_says_the_same_seconds_in_the_header_and_in_the_answer() {
+        let (status, after, body) = answered(ApiError::Busy(7)).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(after.as_deref(), Some("7"));
+        assert!(body.contains(r#""reason":"unavailable""#), "{body}");
+        assert!(body.contains(r#""again_in_s":7"#), "{body}");
+    }
+
+    #[tokio::test]
+    async fn a_failure_of_the_nodes_own_is_no_refusal_of_the_person() {
+        let (status, after, body) = answered(ApiError::Internal("why".to_owned())).await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(after, None);
+        assert!(body.contains(r#""reason":"unavailable""#), "{body}");
+        assert!(!body.contains("why"), "{body}");
+    }
+
+    #[test]
+    fn a_sign_in_printed_for_a_log_shows_neither_its_token_nor_its_device() {
+        let signed_in = SignedIn {
+            token: "the-token".to_owned(),
+            seconds: 60,
+            name: "ana".to_owned(),
+            rights: Vec::new(),
+            device: Some("the-mark".to_owned()),
+        };
+        let reply = SignInReply::done_with(valued(&signed_in).expect("a value"));
+        let printed = format!("{reply:?}");
+        for secret in ["the-token", "the-mark"] {
+            assert!(!printed.contains(secret), "{printed}");
+        }
+    }
 }

@@ -108,9 +108,19 @@ impl<'a> Client<'a> {
 
 fn token(answer: &Answer) -> String {
     assert_eq!(answer.status, 200, "{}", answer.text());
-    answer.json()["token"].as_str().expect("a token").to_owned()
+    let token = answer.json()["data"]["token"].clone();
+    token.as_str().expect("a token").to_owned()
 }
 
+/// A sign-in refused.
+#[track_caller]
+fn denied(answer: &Answer, status: u16, reason: &str) {
+    assert_eq!(answer.status, status, "{}", answer.text());
+    assert_eq!(answer.json()["kind"], "refused", "{}", answer.text());
+    assert_eq!(answer.json()["reason"], reason, "{}", answer.text());
+}
+
+/// Any other route's refusal.
 #[track_caller]
 fn refused(answer: &Answer, status: u16, code: &str) {
     assert_eq!(answer.status, status, "{}", answer.text());
@@ -122,13 +132,14 @@ fn the_methods_offered_are_those_of_where_the_caller_is() {
     let lab = lab("remote-offers");
     let identity = certificate();
     let offered = |client: Client| client.get("/api/v1/sign-in").json();
+    let first = |methods: &[&str], certificate: bool| json!({ "kind": "more", "methods": methods, "next": false, "certificate": certificate });
     assert_eq!(
         offered(Client::at(&lab, INSIDE)),
-        json!({ "methods": ["password", "certificate"], "certificate": false })
+        first(&["password", "certificate"], false)
     );
     assert_eq!(
         offered(Client::at(&lab, OUTSIDE).with(&identity)),
-        json!({ "methods": ["certificate"], "certificate": true })
+        first(&["certificate"], true)
     );
     for unknown in ["", "127.0.0.1", "nowhere"] {
         assert_eq!(
@@ -141,7 +152,7 @@ fn the_methods_offered_are_those_of_where_the_caller_is() {
     behind(&lab, &config::Access::default());
     assert_eq!(
         offered(Client::at(&lab, OUTSIDE).with(&identity)),
-        json!({ "methods": ["password"], "certificate": false })
+        first(&["password"], false)
     );
 }
 
@@ -161,21 +172,21 @@ fn a_password_from_outside_is_refused_and_no_directory_is_asked() {
     behind(&lab, &access());
     let (inside, outside) = (Client::at(&lab, INSIDE), Client::at(&lab, OUTSIDE));
 
-    refused(&outside.password("bea", PASSWORD), 403, "not_offered");
+    denied(&outside.password("bea", PASSWORD), 403, "not_offered");
     let shapeless = outside.send("POST", "/api/v1/sign-in", &json!({}));
-    refused(&shapeless, 403, "not_offered");
+    denied(&shapeless, 403, "not_offered");
     assert_eq!(directory.people_bound(), 0, "nobody was asked");
 
     let signed = token(&inside.password("bea", PASSWORD));
     assert_eq!(inside.by(&signed).get("/api/v1/sign-in").status, 200);
     let before = directory.binds_as(&bea.dn());
     for _ in 0..3 {
-        refused(&inside.password("bea", "wrong"), 401, "unauthorized");
+        denied(&inside.password("bea", "wrong"), 401, "failed");
     }
     assert_eq!(directory.binds_as(&bea.dn()), before + 3);
     for password in ["wrong", PASSWORD] {
-        refused(&inside.password("bea", password), 429, "too_many_tries");
-        refused(&inside.password("BEA", password), 429, "too_many_tries");
+        denied(&inside.password("bea", password), 429, "too_many_attempts");
+        denied(&inside.password("BEA", password), 429, "too_many_attempts");
     }
     assert_eq!(
         directory.binds_as(&bea.dn()),
@@ -196,7 +207,7 @@ fn a_directory_that_does_not_answer_is_no_refusal_and_counts_no_try() {
     drop(directory);
     let inside = Client::at(&lab, INSIDE);
     for _ in 0..12 {
-        refused(&inside.password("bea", PASSWORD), 503, "unavailable");
+        denied(&inside.password("bea", PASSWORD), 503, "unavailable");
     }
 }
 
@@ -233,7 +244,7 @@ fn a_certificate_pinned_inside_signs_in_from_outside() {
         Client::at(&lab, INSIDE).with(&identity),
         Client::at(&lab, OUTSIDE).with(&identity),
     );
-    refused(&outside.by_certificate(), 401, "unpinned");
+    denied(&outside.by_certificate(), 401, "certificate_not_enrolled");
     let admin = lab.admin.clone();
     let waiting = inside.by(&admin).get("/api/v1/certificates/waiting").json();
     assert_eq!(
@@ -269,7 +280,7 @@ fn a_certificate_pinned_inside_signs_in_from_outside() {
     assert_eq!(waiting, json!({ "waiting": [] }));
 
     let answer = outside.by_certificate();
-    assert_eq!(answer.json()["name"], "ana", "{}", answer.text());
+    assert_eq!(answer.json()["data"]["name"], "ana", "{}", answer.text());
     let far = token(&answer);
     assert_eq!(outside.by(&far).get("/api/v1/libraries").status, 200);
     assert_eq!(inside.by(&far).get("/api/v1/libraries").status, 200);
@@ -289,7 +300,7 @@ fn a_certificate_pinned_inside_signs_in_from_outside() {
         401,
         "unauthorized",
     );
-    refused(&outside.by_certificate(), 401, "unpinned");
+    denied(&outside.by_certificate(), 401, "certificate_not_enrolled");
     let missing = Client::at(&lab, INSIDE)
         .by(&admin)
         .send("DELETE", &path, &Value::Null);
@@ -300,10 +311,10 @@ fn a_certificate_pinned_inside_signs_in_from_outside() {
 fn a_certificate_missing_or_expired_is_told_apart() {
     let lab = lab("remote-certificates");
     let outside = Client::at(&lab, OUTSIDE);
-    refused(&outside.by_certificate(), 401, "no_certificate");
+    denied(&outside.by_certificate(), 401, "no_certificate");
     let garbage = [("X-Forwarded-For", OUTSIDE), ("X-Client-Cert", "garbage")];
     let route = "/api/v1/sign-in/certificate";
-    refused(
+    denied(
         &lab.request("POST", route, None, &garbage, &Value::Null),
         401,
         "no_certificate",
@@ -319,7 +330,11 @@ fn a_certificate_missing_or_expired_is_told_apart() {
     people
         .pin("ana", &old.fingerprint().canonical())
         .expect("pinned");
-    refused(&outside.with(&old).by_certificate(), 401, "expired");
+    denied(
+        &outside.with(&old).by_certificate(),
+        401,
+        "certificate_expired",
+    );
 
     let short = Identity::builder()
         .not_before(now - hour)
@@ -330,7 +345,7 @@ fn a_certificate_missing_or_expired_is_told_apart() {
         .pin("ana", &short.fingerprint().canonical())
         .expect("pinned");
     let signed = outside.with(&short).by_certificate();
-    let seconds = signed.json()["seconds"].as_u64().expect("seconds");
+    let seconds = signed.json()["data"]["seconds"].as_u64().expect("seconds");
     assert!(
         (3000..=3600).contains(&seconds),
         "no longer than the certificate: {seconds}"
@@ -355,7 +370,7 @@ fn an_account_made_again_ends_the_sign_ins_and_pins_of_the_first() {
         401,
         "unauthorized",
     );
-    refused(&outside.by_certificate(), 401, "unpinned");
+    denied(&outside.by_certificate(), 401, "certificate_not_enrolled");
 }
 
 #[test]
@@ -363,10 +378,10 @@ fn certificates_and_enrolment_are_throttled_too() {
     let lab = lab("remote-throttle");
     let outside = Client::at(&lab, OUTSIDE);
     for _ in 0..10 {
-        refused(
+        denied(
             &outside.with(&certificate()).by_certificate(),
             401,
-            "unpinned",
+            "certificate_not_enrolled",
         );
     }
     let known = certificate();
@@ -374,10 +389,10 @@ fn certificates_and_enrolment_are_throttled_too() {
     people
         .pin("ana", &known.fingerprint().canonical())
         .expect("pinned");
-    refused(
+    denied(
         &outside.with(&known).by_certificate(),
         429,
-        "too_many_tries",
+        "too_many_attempts",
     );
     let elsewhere = Client::at(&lab, "198.51.100.7").with(&known);
     assert_eq!(elsewhere.by_certificate().status, 200);
@@ -421,9 +436,9 @@ fn a_bearer_key_is_no_sign_in_and_is_never_held_by_the_limits() {
     let held = Client::at(&lab, INSIDE);
     for at in 0..10 {
         let name = format!("nobody-{at}");
-        refused(&held.password(&name, "wrong"), 401, "unauthorized");
+        denied(&held.password(&name, "wrong"), 401, "failed");
     }
-    refused(&held.password("ana", PASSWORD), 429, "too_many_tries");
+    denied(&held.password("ana", PASSWORD), 429, "too_many_attempts");
     assert_eq!(held.by(&key).get(LIBRARIES).status, 200);
 
     let guessing = Client::at(&lab, "10.9.8.7");
@@ -511,10 +526,10 @@ fn a_cookie_is_set_for_a_page_of_the_nodes_own_and_holds_no_key() {
         headers.extend(origin.map(|origin| ("Origin", origin)));
         lab.request("POST", route, None, &headers, &Value::Null)
     };
-    refused(&ask(Some(SITE)), 403, "foreign_origin");
+    denied(&ask(Some(SITE)), 403, "foreign_origin");
     lab.node.set_public_url(SITE);
-    refused(&ask(None), 403, "foreign_origin");
-    refused(
+    denied(&ask(None), 403, "foreign_origin");
+    denied(
         &ask(Some("https://evil.example.org")),
         403,
         "foreign_origin",
@@ -601,7 +616,7 @@ fn a_known_device_signs_in_while_guessers_elsewhere_hold_the_account_until_it_si
     let page = [("X-Forwarded-For", INSIDE), ("Origin", SITE)];
     let body = json!({ "name": "ana", "password": PASSWORD });
     let signed = lab.request("POST", "/api/v1/sign-in?cookie=true", None, &page, &body);
-    let mark = signed.json()["device"]
+    let mark = signed.json()["data"]["device"]
         .as_str()
         .expect("a device's mark")
         .to_owned();
@@ -615,18 +630,18 @@ fn a_known_device_signs_in_while_guessers_elsewhere_hold_the_account_until_it_si
     }
 
     for guesser in ["10.9.0.1", "10.9.0.2"] {
-        refused(
+        denied(
             &Client::at(&lab, guesser).password("ana", "wrong"),
             401,
-            "unauthorized",
+            "failed",
         );
     }
-    refused(
+    denied(
         &Client::at(&lab, "10.9.0.3").password("ana", PASSWORD),
         429,
-        "too_many_tries",
+        "too_many_attempts",
     );
-    refused(&home.password("ana", PASSWORD), 429, "too_many_tries");
+    denied(&home.password("ana", PASSWORD), 429, "too_many_attempts");
     let with_mark = || {
         let body = json!({ "name": "ana", "password": PASSWORD, "device": mark });
         home.send("POST", "/api/v1/sign-in", &body)
@@ -648,7 +663,7 @@ fn a_known_device_signs_in_while_guessers_elsewhere_hold_the_account_until_it_si
     assert_eq!(out.status, 204, "{}", out.text());
     refused(&home.by(&first).get(LIBRARIES), 401, "unauthorized");
     refused(&home.by(&second).get(LIBRARIES), 401, "unauthorized");
-    refused(&with_mark(), 429, "too_many_tries");
+    denied(&with_mark(), 429, "too_many_attempts");
     assert_eq!(elsewhere.get(LIBRARIES).status, 200, "keys are untouched");
 }
 
