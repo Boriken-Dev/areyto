@@ -56,6 +56,7 @@ with a way home. A middle click on a card or a row, or a click with Ctrl or Cmd,
 | `lib/sections/` | the home (a hero and rows), a section of the catalog (its views, sort and filters), search, an item's page (chapters, parts, facets, an entry made from chapters), and the devices signed in |
 | `lib/views/` | cards and their pictures, rows and the hero, the list, map, timeline and graph views, the facet filters and the item icon |
 | `lib/player/` | the full-screen player and the controls it drives a platform player with; the chrome by shape: the reader, the transport and live bars, the still view, the parts browser, the keeper of the person's place |
+| `lib/players/` | what only some media have, which the rest of the app does not name: a link's sizes, the sound and quality picks, a picture's enhancement, subtitles |
 | `lib/targets/` | the render targets the app hosts (`system`, `picture`, `pages`, `records`), the node's render targets drawn from a session, and the registry that picks one |
 | `lib/shell/` | the adaptive frame (bottom bar, rail, extended rail, by width), knowing nothing of the catalog, standing in for caney's shell |
 | `lib/theme.dart` | the look: dark, every colour from one seed, and the scrim text over a picture sits on |
@@ -79,6 +80,8 @@ with a way home. A middle click on a card or a row, or a click with Ctrl or Cmd,
 | `POST /api/v1/items/{ref}/parts` | an entry made from a run of chapters (`title`, `first`, `last`) |
 | `POST /api/v1/items/{ref}/playback` | how the node can give the item to this browser, by what `canPlayType` says it plays, the sound track and quality picked: the browser's player takes the first choice it can play |
 | `POST /api/v1/items/{ref}/ticket` | the stream the picture target reads |
+| `GET /api/v1/items/{ref}/outputs` | what accompanies the item, asked once its playing is under way: the player takes the offers in `application/vnd.areyto.cues` as subtitle tracks |
+| an offer's `path`, `unit=N` | 30 seconds of the track showing, the unit for the time now and then the next; `503` is asked again after its `Retry-After` |
 | `PUT /api/v1/items/{ref}/visibility` | hiding an item for everyone, or showing it again, from its menu |
 | `PUT /api/v1/items/{ref}/state` | the person's place and when it was last played: 2 s after it settles, on pause, when the page is hidden, on close and every 30 s while it moves; at the end, played once more and no place |
 | `PUT /api/v1/items/{ref}/state/hidden` | hiding an item for the person alone, or showing it again, from its menu; the rest of their state is left as it is |
@@ -114,3 +117,15 @@ from beside the page the first time it is needed: `web/hls.js` is its release 1.
 `web/hls.js.LICENSE` says. Only a browser hls.js does not run in, as on an iPhone, is left to play one itself: others
 say they may and then fail on the segments. Of a choice of several sizes it begins with one the link carried last (kept
 in the browser's local storage under `areyto.link`) and moves by itself; the menu holds one through `MediaControl.hold`.
+
+## Subtitles
+
+The player of an item with subtitle tracks has a button beside the full screen one. Its list is Off and each track by
+its language, name and marks (forced, for the hard of hearing, a file beside the item). The key `c` turns them off,
+and on again as last chosen. They are off until chosen, but that a forced track in the language of the sound shows by
+itself. What a person chose is kept in the browser (`LayoutStore`, `captions`): Off, or a language with its marks,
+taken again for the next item that has it.
+
+The app draws them over the picture: text in its lower part, pictures where their canvas puts them on the film's own
+picture, both moved up while the player's bars show. They never take a tap, a screen reader does not read them by
+itself, and choosing one does not touch the player.

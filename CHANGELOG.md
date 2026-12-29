@@ -28,6 +28,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- The app shows subtitles: a button in the player lists a film's tracks, `c` turns them off and on, they are drawn
+  over the picture in every way it is played, and the choice is kept for the next film. A forced track in the
+  language of the sound shows by itself.
 - A film's subtitle tracks, and the subtitle files beside it, are given 30 seconds at a time as what shows on the
   screen, text or pictures (`application/vnd.areyto.cues`), by the video library's second output,
   `areyto_output_video_cues`, listed by `/outputs`. It needs a converter engine that reads subtitles.
