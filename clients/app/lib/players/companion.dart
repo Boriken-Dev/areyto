@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 
 import '../api/api.dart';
 import '../api/models.dart';
@@ -12,6 +13,6 @@ Companion companionFor({
   required Item item,
   required AreytoApi api,
   required MediaControl control,
-  required ValueListenable<double> covered,
+  required ValueListenable<EdgeInsets> covered,
   required LayoutStore layout,
 }) => Subtitles(item: item, api: api, control: control, covered: covered, layout: layout);

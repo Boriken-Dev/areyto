@@ -287,6 +287,12 @@ void main() {
     final (browser, _) = await open(tester, const Playback(choices: [original], why: 'this node has no converter'));
     expect(browser.made, isEmpty);
     expect(find.text('this node has no converter'), findsOneWidget);
+
+    // Over words with a button the bars are held: no tap takes them off.
+    final back = find.byTooltip(strings.back).hitTestable();
+    await tester.tapAt(const Offset(195, 300));
+    await tester.pumpAndSettle();
+    expect(back, findsOneWidget);
   });
 
   testWidgets('an item whose codecs nobody knows plays as it is where the browser plays its container', (tester) async {

@@ -11,6 +11,7 @@ import 'package:areyto_app/players/cues.dart';
 import 'package:areyto_app/players/subtitle_overlay.dart';
 import 'package:areyto_app/players/subtitle_tracks.dart';
 import 'package:areyto_app/players/subtitle_words.dart';
+import 'package:areyto_app/strings.dart';
 import 'package:areyto_app/targets/platform_viewers.dart';
 import 'package:areyto_app/targets/registry.dart';
 import 'package:areyto_app/targets/system.dart';
@@ -284,6 +285,17 @@ Finder row(int i) => find.byKey(ValueKey('subtitles-track:$i'));
 
 bool marked(WidgetTester tester, String key) => tester.widget<ListTile>(find.byKey(ValueKey(key))).selected;
 
+/// Whether the keyboard is on the row keyed [key].
+bool focused(WidgetTester tester, String key) =>
+    Focus.of(tester.element(find.descendant(of: find.byKey(ValueKey(key)), matching: find.byType(Text)).first))
+        .hasPrimaryFocus;
+
+/// Whether the player's bars are there to be pressed.
+bool barsShown() => find.byKey(const ValueKey('player-play')).hitTestable().evaluate().isNotEmpty;
+
+/// Where the bar at the foot begins: the padding over its first row, which is the scrubber with no chapter to name.
+double barsTop(WidgetTester tester) => tester.getRect(find.byKey(const ValueKey('scrubber'))).top - 4;
+
 String tooltip(WidgetTester tester) => tester.widget<IconButton>(button).tooltip!;
 
 /// Each line is drawn twice, its outline and itself.
@@ -369,6 +381,7 @@ void main() {
     await openList(tester);
     expect(marked(tester, 'subtitles-off'), isFalse);
     expect(marked(tester, 'subtitles-track:3'), isTrue);
+    expect(focused(tester, 'subtitles-track:3'), isTrue);
   });
 
   testWidgets('no offers, and a node that cannot say, give no button and no error', (tester) async {
@@ -760,6 +773,34 @@ void main() {
     expect(tooltip(tester), subtitleWords.button('Spanish'));
   });
 
+  testWidgets('c works with the keyboard on the picture, on a button and in a list', (tester) async {
+    await open(tester, sounds: const []);
+    Future<void> c() async {
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+      await frames(tester);
+    }
+
+    await c();
+    expect(tooltip(tester), subtitleWords.button('English'), reason: 'on the picture');
+
+    // OK brings the keyboard to the bar, to play.
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await frames(tester);
+    expect(
+      Focus.of(tester.element(find.byIcon(Icons.pause_rounded))).hasPrimaryFocus,
+      isTrue,
+      reason: 'the keyboard is on a button',
+    );
+    await c();
+    expect(tooltip(tester), subtitleWords.button('Off'));
+
+    await openList(tester);
+    expect(focused(tester, 'subtitles-off'), isTrue);
+    await c();
+    expect(tooltip(tester), subtitleWords.button('English'));
+    expect(marked(tester, 'subtitles-track:0'), isTrue, reason: 'the open list follows');
+  });
+
   testWidgets('c gives back a forced track that showed by itself, which still follows the sound', (tester) async {
     final offers = [
       offer('en-forced', language: 'eng', forced: true),
@@ -889,16 +930,15 @@ void main() {
     final opened = await open(tester, units: units);
     await choose(tester, 'subtitles-track:0');
     await decoded(tester);
-    final bars = tester.getRect(find.byKey(const ValueKey('scrubber'))).top - 24;
-    expect(tester.getRect(picture0).bottom, moreOrLessEquals(bars, epsilon: 0.1));
+    expect(tester.getRect(picture0).bottom, moreOrLessEquals(barsTop(tester), epsilon: 0.1));
     await tester.tapAt(const Offset(400, 200));
     await frames(tester);
-    expect(tester.widget<AnimatedOpacity>(find.byKey(const ValueKey('player-controls'))).opacity, 0);
+    expect(barsShown(), isFalse);
     expect(tester.getRect(picture0).bottom, moreOrLessEquals(450, epsilon: 0.1));
     // A tap on the picture is the film's.
     await tester.tapAt(tester.getCenter(picture0));
     await frames(tester);
-    expect(tester.widget<AnimatedOpacity>(find.byKey(const ValueKey('player-controls'))).opacity, 1);
+    expect(barsShown(), isTrue);
 
     final image = tester.widget<RawImage>(picture0).image!;
     expect(image.debugDisposed, isFalse);
@@ -915,8 +955,7 @@ void main() {
     final semantics = tester.ensureSemantics();
     await open(tester, units: units);
     await choose(tester, 'subtitles-track:0');
-    final bars = tester.getRect(find.byKey(const ValueKey('scrubber'))).top - 24;
-    expect(tester.getRect(lines).bottom, moreOrLessEquals(bars, epsilon: 0.1));
+    expect(tester.getRect(lines).bottom, moreOrLessEquals(barsTop(tester), epsilon: 0.1));
     expect(tester.getRect(lines).width, moreOrLessEquals(720, epsilon: 0.1), reason: '90% of the picture');
     expect(tester.getCenter(lines).dx, moreOrLessEquals(400, epsilon: 0.1));
     await tester.tapAt(const Offset(400, 100));
@@ -929,6 +968,48 @@ void main() {
     expect(find.bySemanticsLabel(RegExp('one|two')), findsNothing, reason: 'not read by itself');
     expect(find.bySemanticsLabel(RegExp('Choose subtitles')), findsNothing, reason: 'the bars are hidden');
     semantics.dispose();
+  });
+
+  testWidgets('what is drawn high on the picture stands under the bar at the top, and goes back with it', (
+    tester,
+  ) async {
+    final bytes = await pictureBytes(tester);
+    const hd = Size(1920, 1080);
+    final units = Units()..screens['en/0'] = [drawn(0, hd, const Rect.fromLTWH(480, 0, 960, 120), bytes)];
+    await open(tester, units: units);
+    await choose(tester, 'subtitles-track:0');
+    await decoded(tester);
+    final top = tester.getRect(find.byTooltip(strings.back)).bottom + 4;
+    expect(tester.getRect(picture0).top, moreOrLessEquals(top, epsilon: 0.1));
+    await tester.tapAt(const Offset(400, 200));
+    await frames(tester);
+    expect(tester.getRect(picture0).top, moreOrLessEquals(0, epsilon: 0.1));
+  });
+
+  testWidgets('a list from the foot of a phone moves the captions up, one at the side of a wide window does not', (
+    tester,
+  ) async {
+    final units = Units()
+      ..screens['en/0'] = [
+        said(0, ['one']),
+      ];
+    await open(tester, units: units, view: const Size(390, 500));
+    await choose(tester, 'subtitles-track:0');
+    final before = tester.getRect(lines).bottom;
+    await openList(tester);
+    final list = tester.getRect(find.byKey(const ValueKey('subtitles-off'))).top;
+    expect(before, greaterThan(list), reason: 'the list lies over where they stood');
+    expect(tester.getRect(lines).bottom, lessThan(list));
+    await tester.tapAt(const Offset(195, 40));
+    await frames(tester);
+    expect(tester.getRect(lines).bottom, moreOrLessEquals(before, epsilon: 0.1));
+
+    await tester.pumpWidget(const SizedBox());
+    await open(tester, units: units);
+    await choose(tester, 'subtitles-track:0');
+    final wide = tester.getRect(lines);
+    await openList(tester);
+    expect(tester.getRect(lines), wide);
   });
 
   testWidgets('a small picture still has lines of 16, italics as said, broken to fit', (tester) async {

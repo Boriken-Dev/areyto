@@ -82,8 +82,8 @@ class SubtitleOverlay extends StatelessWidget {
   final ValueListenable<ShownScreen?> screen;
   final ValueListenable<PictureShape> shape;
 
-  /// How much of the space's foot the player's bars lie over.
-  final ValueListenable<double> covered;
+  /// How far the player's bars, or a list, reach into the space from its top and its foot.
+  final ValueListenable<EdgeInsets> covered;
 
   @override
   Widget build(BuildContext context) => ExcludeSemantics(
@@ -102,7 +102,7 @@ class _Screen extends StatefulWidget {
 
   final CueScreen screen;
   final ValueListenable<PictureShape> shape;
-  final ValueListenable<double> covered;
+  final ValueListenable<EdgeInsets> covered;
 
   @override
   State<_Screen> createState() => _ScreenState();
@@ -152,18 +152,23 @@ class _ScreenState extends State<_Screen> {
     final space = box.biggest;
     final shown = shape.shown ?? shape.coded ?? canvas ?? space;
     final picture = pictureRect(shown, space);
-    final free = Size(space.width, max(0.0, space.height - widget.covered.value));
+    // What is left between the bars.
+    final covered = widget.covered.value;
+    final free = Size(space.width, max(0.0, space.height - covered.top - covered.bottom));
     var places = const <Rect>[];
     if (canvas != null) {
       final over = canvasRect(picture, canvas, coded: shape.coded);
       final sx = over.width / canvas.width, sy = over.height / canvas.height;
-      places = movedInside([
-        for (final p in screen.pictures)
-          Rect.fromLTWH(over.left + p.x * sx, over.top + p.y * sy, p.width * sx, p.height * sy),
-      ], free);
+      places = [
+        for (final place in movedInside([
+          for (final p in screen.pictures)
+            Rect.fromLTWH(over.left + p.x * sx, over.top + p.y * sy - covered.top, p.width * sx, p.height * sy),
+        ], free))
+          place.translate(0, covered.top),
+      ];
     }
     final width = picture.width * 0.9;
-    final foot = min(picture.bottom - picture.height * 0.05, free.height);
+    final foot = min(picture.bottom - picture.height * 0.05, space.height - covered.bottom);
     return Stack(
       children: [
         for (final (i, place) in places.indexed)

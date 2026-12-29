@@ -27,7 +27,7 @@ struct Held {
 const HELD: &[Held] = &[
     Held {
         part: "clients/app",
-        names: 327,
+        names: 325,
         dependencies: 0,
     },
     Held {

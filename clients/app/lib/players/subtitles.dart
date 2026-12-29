@@ -48,7 +48,7 @@ class Subtitles extends Companion {
   final Item item;
   final AreytoApi api;
   final MediaControl control;
-  final ValueListenable<double> covered;
+  final ValueListenable<EdgeInsets> covered;
   final LayoutStore layout;
 
   bool _gone = false;
@@ -294,14 +294,14 @@ class Subtitles extends Companion {
   }
 
   @override
-  Widget? button(BuildContext context, VoidCallback used) {
+  Widget? button(BuildContext context, VoidCallback open) {
     if (_tracks.isEmpty) return null;
     final at = _place(showing);
     return IconButton(
       key: const ValueKey('player-subtitles'),
       tooltip: subtitleWords.button(at == null ? subtitleWords.off : _names[at]),
       icon: Icon(at == null ? Icons.subtitles_off_outlined : Icons.subtitles),
-      onPressed: () => _list(context, used),
+      onPressed: open,
     );
   }
 
@@ -310,27 +310,21 @@ class Subtitles extends Companion {
     return at < 0 ? null : at;
   }
 
-  Future<void> _list(BuildContext context, VoidCallback used) async {
-    used();
-    await showModalBottomSheet<void>(
-      context: context,
-      useSafeArea: true,
-      isScrollControlled: true,
-      builder: (sheet) => ListenableBuilder(
-        listenable: this,
-        builder: (_, _) => SubtitleList(
-          names: _names,
-          showing: _place(showing),
-          unreadable: unreadable,
-          onPick: (at) {
-            Navigator.of(sheet).pop();
-            choose(at == null ? null : _tracks[at]);
-          },
-        ),
-      ),
-    );
-    if (!_gone) used();
-  }
+  @override
+  CompanionList? list(VoidCallback close) => _tracks.isEmpty
+      ? null
+      : (
+          id: 'subtitles',
+          builder: (_) => SubtitleList(
+            names: _names,
+            showing: _place(showing),
+            unreadable: unreadable,
+            onPick: (at) {
+              close();
+              choose(at == null ? null : _tracks[at]);
+            },
+          ),
+        );
 
   @override
   Widget overlay(BuildContext context) => SubtitleOverlay(screen: _screen, shape: _shape, covered: covered);

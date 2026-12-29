@@ -2,13 +2,17 @@ import 'package:areyto_app/api/models.dart';
 import 'package:areyto_app/player/control.dart';
 import 'package:areyto_app/player/outside.dart';
 import 'package:areyto_app/player/player_page.dart';
+import 'package:areyto_app/player/reader.dart';
 import 'package:areyto_app/strings.dart';
+import 'package:areyto_app/targets/pages.dart';
 import 'package:areyto_app/targets/picture.dart';
 import 'package:areyto_app/targets/platform_viewers.dart';
 import 'package:areyto_app/targets/registry.dart';
 import 'package:areyto_app/targets/system.dart';
 import 'package:areyto_app/theme.dart';
 import 'package:caney/caney.dart' show PlayingInfo, PlayingKeys, WindowFullscreen;
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -110,6 +114,12 @@ class FakeSystem implements PlayerSystem {
   }
 }
 
+/// Pages that say their number.
+class NumberedPages implements PageSource {
+  @override
+  Widget page(BuildContext context, int index) => ColoredBox(color: Colors.white, child: Text('p$index'));
+}
+
 const List<Chapter> chapters = [
   Chapter(
     title: 'Opening',
@@ -125,16 +135,78 @@ const List<Chapter> chapters = [
   ),
 ];
 
+/// Forty chapters of a minute each: more than a list shows at once.
+final List<Chapter> manyChapters = [
+  for (var i = 0; i < 40; i++)
+    Chapter(
+      title: 'Part ${i + 1}',
+      selector: Selector(kind: 'time', value: '${i * 60000}-${(i + 1) * 60000}'),
+    ),
+];
+
+Finder byKey(String key) => find.byKey(ValueKey(key));
+
+/// Whether the bars are there to be pressed: the arrow back comes and goes with them.
+bool barsShown() => find.byTooltip(strings.back).hitTestable().evaluate().isNotEmpty;
+
+/// Whether the keyboard is on the widget keyed [key].
+bool focused(WidgetTester tester, String key) {
+  final inside = find.descendant(of: byKey(key), matching: find.byWidgetPredicate((w) => w is Text || w is Icon));
+  return Focus.of(tester.element(inside.first)).hasPrimaryFocus;
+}
+
+/// Lets the bars' time over a moving picture pass.
+Future<void> waitOut(WidgetTester tester) async {
+  await tester.pump(const Duration(seconds: 4));
+  await tester.pumpAndSettle();
+}
+
+Future<void> key(WidgetTester tester, LogicalKeyboardKey key) async {
+  await tester.sendKeyEvent(key);
+  await tester.pumpAndSettle();
+}
+
+/// The app's Back: the system's, or a remote's where it is the system's.
+Future<void> systemBack(WidgetTester tester) async {
+  await tester.binding.handlePopRoute();
+  await tester.pumpAndSettle();
+}
+
+void sized(WidgetTester tester, Size size) {
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+}
+
+/// Shows [page], over a page to go back to when [pushed].
+Future<void> show(WidgetTester tester, Widget page, {bool pushed = false}) async {
+  await tester.pumpWidget(
+    MaterialApp(
+      theme: mediaTheme(),
+      home: !pushed
+          ? page
+          : Builder(
+              builder: (context) => TextButton(
+                onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page)),
+                child: const Text('under'),
+              ),
+            ),
+    ),
+  );
+  if (pushed) await tester.tap(find.text('under'));
+  await tester.pumpAndSettle();
+}
+
 Future<FakeViewers> play(
   WidgetTester tester, {
   Size size = const Size(390, 844),
   WindowFullscreen? window,
   FakeSystem? system,
   String format = 'x/moving',
+  List<Chapter>? marks,
+  bool pushed = false,
 }) async {
-  tester.view.physicalSize = size;
-  tester.view.devicePixelRatio = 1;
-  addTearDown(tester.view.reset);
+  sized(tester, size);
   final viewers = FakeViewers();
   final item = fakeItem(
     'v',
@@ -142,25 +214,44 @@ Future<FakeViewers> play(
     format: format,
     shape: const Shape(temporality: 'recorded', structure: 'stream', stream: StreamShape(durationMs: 6000000)),
   );
-  await tester.pumpWidget(
-    MaterialApp(
-      theme: mediaTheme(),
-      home: PlayerPage(
-        item: item,
-        api: FakeApi(items: [item]),
-        registry: TargetRegistry([SystemTarget(viewers: viewers)]),
-        chapters: chapters,
-        fullscreenOf: (_) => window,
-        system: system ?? FakeSystem(),
-      ),
+  await show(
+    tester,
+    PlayerPage(
+      item: item,
+      api: FakeApi(items: [item]),
+      registry: TargetRegistry([SystemTarget(viewers: viewers)]),
+      chapters: marks ?? chapters,
+      fullscreenOf: (_) => window,
+      system: system ?? FakeSystem(),
     ),
+    pushed: pushed,
   );
-  await tester.pumpAndSettle();
   return viewers;
 }
 
-double controlsOpacity(WidgetTester tester) =>
-    tester.widget<AnimatedOpacity>(find.byKey(const ValueKey('player-controls'))).opacity;
+/// The player on a sequence of six pages.
+Future<void> read(WidgetTester tester) async {
+  sized(tester, const Size(800, 600));
+  final item = fakeItem(
+    'b',
+    'even',
+    shape: const Shape(
+      temporality: 'static',
+      structure: 'sequence',
+      sequence: SequenceShape(count: 6, spreads: 'none'),
+    ),
+  );
+  await show(
+    tester,
+    PlayerPage(
+      item: item,
+      api: FakeApi(items: [item]),
+      registry: TargetRegistry([
+        PagesTarget([(_) => NumberedPages()]),
+      ]),
+    ),
+  );
+}
 
 void main() {
   test('the chapter a time falls in, by the chapters\' starts', () {
@@ -170,26 +261,84 @@ void main() {
     expect(chapterMarks(chapters), [Duration.zero, const Duration(minutes: 10), const Duration(minutes: 50)]);
   });
 
-  testWidgets('the page\'s controls drive the player, hide while it plays and come back on a tap', (tester) async {
-    final viewers = await play(tester);
-    expect(find.byKey(const ValueKey('fake-player')), findsOneWidget);
+  testWidgets('the bars go after their time while a film plays, stay while it is paused, and a tap brings them back', (
+    tester,
+  ) async {
+    final system = FakeSystem();
+    final viewers = await play(tester, system: system);
+    expect(byKey('fake-player'), findsOneWidget);
     expect(viewers.control, isNotNull, reason: 'the page handed the player its control');
-    expect(controlsOpacity(tester), 1);
-
-    await tester.pump(const Duration(seconds: 4));
+    expect(barsShown(), isTrue);
+    await tester.pump(const Duration(seconds: 2));
+    expect(barsShown(), isTrue, reason: 'not before their time');
+    await tester.pump(const Duration(seconds: 2));
     await tester.pumpAndSettle();
-    expect(controlsOpacity(tester), 0, reason: 'hidden while it plays');
+    expect(barsShown(), isFalse);
+    expect(byKey('player-play').hitTestable(), findsNothing);
 
-    await tester.tap(find.byKey(const ValueKey('player-surface')));
+    await tester.tap(byKey('player-surface'));
     await tester.pumpAndSettle();
-    expect(controlsOpacity(tester), 1);
-
-    await tester.tap(find.byKey(const ValueKey('player-play')));
+    expect(barsShown(), isTrue);
+    await tester.tap(byKey('player-play'));
     await tester.pump();
     expect(viewers.told, ['pause']);
-    await tester.pump(const Duration(seconds: 4));
+    await tester.pump(const Duration(seconds: 10));
     await tester.pumpAndSettle();
-    expect(controlsOpacity(tester), 1, reason: 'paused, they stay');
+    expect(barsShown(), isTrue, reason: 'paused, they stay');
+
+    system.keys!.play!();
+    await waitOut(tester);
+    expect(barsShown(), isFalse);
+    system.keys!.pause!();
+    await tester.pumpAndSettle();
+    expect(barsShown(), isTrue, reason: 'paused by the system\'s key, they come back');
+  });
+
+  testWidgets('the bars are dark over a picture', (tester) async {
+    await play(tester);
+    final ground = tester.widget<Material>(
+      find.ancestor(of: byKey('player-play'), matching: find.byType(Material)).first,
+    );
+    expect(ground.color!.computeLuminance(), lessThan(0.1));
+    expect(ground.color!.a, lessThan(1), reason: 'the picture shows through');
+  });
+
+  testWidgets('over a sound and a page the bars go only by a tap', (tester) async {
+    await play(tester, format: 'audio/x-any');
+    expect(byKey('sound-picture'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pumpAndSettle();
+    expect(barsShown(), isTrue, reason: 'a sound');
+    await tester.tapAt(const Offset(195, 300));
+    await tester.pumpAndSettle();
+    expect(barsShown(), isFalse);
+
+    await tester.pumpWidget(const SizedBox());
+    await read(tester);
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pumpAndSettle();
+    expect(barsShown(), isTrue, reason: 'a page');
+    await tester.tapAt(const Offset(400, 300));
+    await tester.pumpAndSettle();
+    expect(barsShown(), isFalse);
+  });
+
+  testWidgets('a mouse at rest over the bars keeps them, and a move brings them back', (tester) async {
+    await play(tester, size: const Size(1440, 900));
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    addTearDown(mouse.removePointer);
+    await mouse.addPointer(location: const Offset(700, 450));
+    await mouse.moveTo(tester.getCenter(byKey('player-play')));
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pumpAndSettle();
+    expect(barsShown(), isTrue, reason: 'the mouse is over them');
+
+    await mouse.moveTo(const Offset(700, 450));
+    await waitOut(tester);
+    expect(barsShown(), isFalse);
+    await mouse.moveTo(const Offset(720, 450));
+    await tester.pumpAndSettle();
+    expect(barsShown(), isTrue);
   });
 
   testWidgets('the system is told what plays, its keys drive it, and the screen stays on while a picture moves', (
@@ -254,18 +403,168 @@ void main() {
     expect(system.awake, 0);
   });
 
-  testWidgets('the scrubber marks each chapter, and the list jumps to one', (tester) async {
+  testWidgets('the scrubber marks each chapter, and the list from the foot of a phone jumps to one', (tester) async {
     final viewers = await play(tester);
     final scrubber = tester.widget<ChapterScrubber>(find.byType(ChapterScrubber));
     expect(scrubber.marks, hasLength(3));
     expect(find.text('Opening'), findsOneWidget, reason: 'the chapter playing is named over the scrubber');
 
-    await tester.tap(find.byKey(const ValueKey('player-chapters')));
+    await tester.tap(byKey('player-chapters'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('chapter-row:2')));
+    expect(tester.getRect(byKey('chapter-row:0')).width, 390);
+    expect(tester.getRect(byKey('chapter-row:2')).bottom, greaterThan(700), reason: 'from the foot');
+    await tester.tap(byKey('chapter-row:2'));
     await tester.pumpAndSettle();
     expect(viewers.told, ['seek 3000']);
+    expect(byKey('chapter-row:2'), findsNothing);
     expect(find.text('End'), findsOneWidget);
+  });
+
+  testWidgets('a list lies at the side of a wide window, the row that is on marked, focused and in sight', (
+    tester,
+  ) async {
+    final viewers = await play(tester, size: const Size(1440, 900), marks: manyChapters);
+    final film = tester.element(byKey('fake-player'));
+    viewers.control!.report(position: const Duration(minutes: 30, seconds: 5), playing: true);
+    await tester.tap(byKey('player-chapters'));
+    await tester.pumpAndSettle();
+    expect(tester.element(byKey('fake-player')), same(film), reason: 'a list builds no player again');
+    final on = byKey('chapter-row:30');
+    expect(on.hitTestable(), findsOneWidget, reason: 'in sight');
+    expect(tester.widget<ListTile>(on).selected, isTrue);
+    expect(focused(tester, 'chapter-row:30'), isTrue);
+    expect(tester.getRect(on).left, greaterThanOrEqualTo(1440 - 360));
+
+    // Narrowed, the list goes to the foot, and the player stays what it was.
+    tester.view.physicalSize = const Size(500, 900);
+    await tester.pumpAndSettle();
+    expect(tester.getRect(on).left, 0);
+    expect(tester.element(byKey('fake-player')), same(film), reason: 'a resize builds no player again');
+    tester.view.physicalSize = const Size(1440, 900);
+    await tester.pumpAndSettle();
+
+    // Under a list the bars stay, however long.
+    await tester.pump(const Duration(seconds: 10));
+    await tester.tapAt(const Offset(200, 450));
+    await tester.pumpAndSettle();
+    expect(on, findsNothing, reason: 'a tap outside closes it');
+    expect(barsShown(), isTrue);
+    expect(tester.element(byKey('fake-player')), same(film));
+    await waitOut(tester);
+    expect(barsShown(), isFalse);
+    expect(tester.element(byKey('fake-player')), same(film));
+  });
+
+  testWidgets('how it plays is a list with what is on focused, gone when there is nothing to pick any more', (
+    tester,
+  ) async {
+    final viewers = await play(tester, size: const Size(1440, 900));
+    final film = tester.element(byKey('fake-player'));
+    final picked = <PlayPick>[];
+    PlayOptions options(PlayPick on) => PlayOptions(picked: on, onPick: picked.add, heights: const [720, 480]);
+    viewers.control!.options = options(const PlayPick(height: 480));
+    await tester.pumpAndSettle();
+
+    await tester.tap(byKey('player-options'));
+    await tester.pumpAndSettle();
+    expect(tester.element(byKey('fake-player')), same(film), reason: 'a list builds no player again');
+    expect(tester.widget<ListTile>(byKey('play-height:480')).selected, isTrue);
+    expect(focused(tester, 'play-height:480'), isTrue);
+    await tester.tap(byKey('play-height:720'));
+    await tester.pumpAndSettle();
+    expect(picked.single.height, 720);
+    expect(byKey('play-height:720'), findsNothing);
+    expect(tester.element(byKey('fake-player')), same(film));
+
+    await tester.tap(byKey('player-options'));
+    await tester.pumpAndSettle();
+    viewers.control!.options = null;
+    await tester.pumpAndSettle();
+    expect(byKey('play-height:720'), findsNothing);
+    expect(byKey('player-options'), findsNothing);
+    expect(barsShown(), isTrue);
+    expect(tester.element(byKey('fake-player')), same(film));
+  });
+
+  testWidgets('a remote alone: OK brings the bars with the focus on play, arrows reach a list, and Back closes it, '
+      'then the bars, then leaves', (tester) async {
+    final viewers = await play(tester, size: const Size(960, 540), pushed: true);
+    viewers.control!.report(position: const Duration(minutes: 20), playing: true);
+    await waitOut(tester);
+    expect(barsShown(), isFalse);
+
+    await key(tester, LogicalKeyboardKey.select);
+    expect(barsShown(), isTrue);
+    expect(focused(tester, 'player-play'), isTrue);
+    expect(viewers.told, isEmpty, reason: 'the press that brings them presses nothing');
+    await tester.pump(const Duration(seconds: 10));
+    expect(barsShown(), isTrue, reason: 'the keyboard is on them');
+
+    await key(tester, LogicalKeyboardKey.arrowUp);
+    for (var i = 0; i < 4 && !focused(tester, 'player-chapters'); i++) {
+      await key(tester, LogicalKeyboardKey.arrowRight);
+    }
+    expect(focused(tester, 'player-chapters'), isTrue);
+    await key(tester, LogicalKeyboardKey.select);
+    expect(focused(tester, 'chapter-row:1'), isTrue);
+
+    await systemBack(tester);
+    expect(byKey('chapter-row:1'), findsNothing);
+    expect(barsShown(), isTrue);
+    expect(focused(tester, 'player-chapters'), isTrue);
+    await systemBack(tester);
+    expect(barsShown(), isFalse);
+    expect(find.byType(PlayerPage), findsOneWidget);
+    await systemBack(tester);
+    expect(find.byType(PlayerPage), findsNothing);
+  });
+
+  testWidgets('a remote whose OK types Enter has the bars with the focus on play too', (tester) async {
+    final viewers = await play(tester, size: const Size(960, 540));
+    await waitOut(tester);
+    await key(tester, LogicalKeyboardKey.enter);
+    expect(focused(tester, 'player-play'), isTrue);
+    await key(tester, LogicalKeyboardKey.enter);
+    expect(viewers.told, ['pause']);
+  });
+
+  testWidgets('a reader turns its pages by the arrows, with the bars or without, and OK brings the bars', (
+    tester,
+  ) async {
+    await read(tester);
+    expect(byKey('page:0'), findsOneWidget);
+    await key(tester, LogicalKeyboardKey.arrowRight);
+    expect(byKey('page:1'), findsOneWidget);
+    await key(tester, LogicalKeyboardKey.arrowLeft);
+    expect(byKey('page:0'), findsOneWidget);
+
+    await tester.tapAt(const Offset(400, 300));
+    await tester.pumpAndSettle();
+    expect(barsShown(), isFalse);
+    await key(tester, LogicalKeyboardKey.arrowRight);
+    expect(byKey('page:1'), findsOneWidget);
+    expect(barsShown(), isFalse, reason: 'the arrow was the reader\'s');
+
+    await key(tester, LogicalKeyboardKey.select);
+    expect(barsShown(), isTrue);
+    expect(byKey('page:1'), findsOneWidget);
+  });
+
+  testWidgets('the arrow at the top leaves at once', (tester) async {
+    await play(tester, pushed: true);
+    await key(tester, LogicalKeyboardKey.select);
+    await tester.tap(find.byTooltip(strings.back));
+    await tester.pumpAndSettle();
+    expect(find.byType(PlayerPage), findsNothing);
+  });
+
+  testWidgets('a player closed with a list open leaves no timer or frame behind', (tester) async {
+    await play(tester);
+    await tester.tap(byKey('player-chapters'));
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+    expect(tester.binding.transientCallbackCount, 0);
   });
 
   testWidgets('the full screen button fills the screen and gives it back, and leaving the player does too', (
@@ -273,12 +572,14 @@ void main() {
   ) async {
     final window = FakeFullscreen();
     await play(tester, window: window);
-    final button = find.byKey(const ValueKey('player-fullscreen'));
+    final film = tester.element(byKey('fake-player'));
+    final button = byKey('player-fullscreen');
     expect(find.descendant(of: button, matching: find.byIcon(Icons.fullscreen)), findsOneWidget);
 
     await tester.tap(button);
     await tester.pumpAndSettle();
     expect(window.asked, [true]);
+    expect(tester.element(byKey('fake-player')), same(film), reason: 'full screen builds no player again');
     expect(find.descendant(of: button, matching: find.byIcon(Icons.fullscreen_exit)), findsOneWidget);
     await tester.tap(button);
     await tester.pumpAndSettle();
@@ -306,18 +607,18 @@ void main() {
   testWidgets('a window that refuses keeps the button as it was, and one that has none shows none', (tester) async {
     final window = FakeFullscreen(refuses: true);
     await play(tester, window: window);
-    await tester.tap(find.byKey(const ValueKey('player-fullscreen')));
+    await tester.tap(byKey('player-fullscreen'));
     await tester.pumpAndSettle();
     expect(find.byIcon(Icons.fullscreen), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox());
     await play(tester);
-    expect(find.byKey(const ValueKey('player-fullscreen')), findsNothing);
+    expect(byKey('player-fullscreen'), findsNothing);
   });
 
   testWidgets('a tap on the scrubber seeks to where it falls', (tester) async {
     final viewers = await play(tester, size: const Size(1440, 900));
-    final box = tester.getRect(find.byKey(const ValueKey('scrubber')));
+    final box = tester.getRect(byKey('scrubber'));
     await tester.tapAt(Offset(box.left + 16 + (box.width - 32) / 2, box.center.dy));
     await tester.pump();
     expect(viewers.told, ['seek 3000'], reason: 'half of 100 minutes');
@@ -326,37 +627,48 @@ void main() {
   testWidgets('over a still the bars stay until a tap in the middle, which shows them again; the set steps on', (
     tester,
   ) async {
-    tester.view.physicalSize = const Size(390, 844);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
+    sized(tester, const Size(390, 844));
     final set = [
       for (final n in ['one', 'two', 'three']) fakeItem(n, 'even', title: 'Still $n', format: 'image/png'),
     ];
     final still = FakeFullscreen();
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: mediaTheme(),
-        home: PlayerPage(
-          item: set[1],
-          api: FakeApi(items: set),
-          registry: const TargetRegistry([PictureTarget()]),
-          set: set,
-          fullscreenOf: (_) => still,
-        ),
+    await show(
+      tester,
+      PlayerPage(
+        item: set[1],
+        api: FakeApi(items: set),
+        registry: const TargetRegistry([PictureTarget()]),
+        set: set,
+        fullscreenOf: (_) => still,
       ),
     );
-    await tester.pumpAndSettle();
     await tester.pump(const Duration(seconds: 10));
     await tester.pumpAndSettle();
-    expect(controlsOpacity(tester), 1, reason: 'no timer hides them over a still');
-    expect(find.byKey(const ValueKey('still-retry')), findsOneWidget, reason: 'a picture that fails says so');
+    expect(barsShown(), isTrue, reason: 'no time takes them off a still');
+    expect(byKey('still-retry'), findsOneWidget, reason: 'a picture that fails says so');
 
-    await tester.tap(find.byKey(const ValueKey('player-surface')));
+    // Two fingers moving apart are the still's zoom, and no tap.
+    final left = await tester.startGesture(const Offset(150, 250));
+    final right = await tester.startGesture(const Offset(240, 250));
+    await left.moveBy(const Offset(-80, 0));
+    await right.moveBy(const Offset(80, 0));
+    await left.up();
+    await right.up();
     await tester.pumpAndSettle();
-    expect(controlsOpacity(tester), 0);
-    await tester.tap(find.byKey(const ValueKey('player-surface')));
+    final viewer = tester.widget<InteractiveViewer>(find.byType(InteractiveViewer));
+    expect(viewer.transformationController!.value.getMaxScaleOnAxis(), greaterThan(1));
+    expect(barsShown(), isTrue);
+
+    // Beside the middle a tap is the picture's own.
+    await tester.tapAt(const Offset(20, 200));
     await tester.pumpAndSettle();
-    expect(controlsOpacity(tester), 1, reason: 'Back is never lost');
+    expect(barsShown(), isTrue);
+    await tester.tapAt(const Offset(195, 300));
+    await tester.pumpAndSettle();
+    expect(barsShown(), isFalse);
+    await tester.tapAt(const Offset(195, 300));
+    await tester.pumpAndSettle();
+    expect(barsShown(), isTrue, reason: 'Back is never lost');
 
     expect(find.text('Still two'), findsOneWidget);
     await tester.tap(find.byTooltip(strings.next));

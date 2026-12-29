@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../api/models.dart';
 import '../strings.dart';
+import 'picture_keys.dart';
 
 /// Draws one unit of a sequence (a page), however the target that reads it gets its pixels.
 abstract interface class PageSource {
@@ -58,6 +59,21 @@ class _PageReaderState extends State<PageReader> {
   late List<List<int>> _spreads;
   late int _at;
 
+  /// Where the arrows are asked for while what holds the reader keeps the keyboard; null where nothing does.
+  PictureKeys? _held;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _held = PictureKeysScope.maybeOf(context)?..use = _key;
+  }
+
+  @override
+  void dispose() {
+    if (_held?.use == _key) _held!.use = null;
+    super.dispose();
+  }
+
   @override
   void initState() {
     super.initState();
@@ -111,7 +127,8 @@ class _PageReaderState extends State<PageReader> {
       onPressed: _at > 0 ? () => _turn(-1) : null,
     );
     return Focus(
-      autofocus: true,
+      // Held in a player, the keyboard stays there, and the arrows are asked of this by [PictureKeys].
+      autofocus: _held == null,
       onKeyEvent: _key,
       child: Column(
         children: [
