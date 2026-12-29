@@ -448,7 +448,7 @@ pub fn head<R: Read + Seek>(file: &mut R) -> io::Result<Head> {
                         entries.get_or_insert_with(|| (found.id, Entries::new(h264)));
                     if *picture == found.id {
                         head.picture = entries
-                            .packet(0, found.time, found.bytes)
+                            .packet((0, 0), found.time, found.bytes)
                             .map(|(_, time)| time);
                     }
                 }
@@ -635,9 +635,12 @@ fn reference(bytes: &[u8], at: usize) -> Option<i64> {
     Some(i64::from(b[0]) << 2 | i64::from(b[1] >> 6))
 }
 
+/// Where a picture packet lies: the offset of its pack, and its own.
+type At = (u64, u64);
+
 /// A sequence header whose picture's time is still to be read.
 struct Waiting {
-    at: u64,
+    at: At,
     /// The picture's temporal reference; none until it has begun.
     reference: Option<i64>,
     rate: (i64, i64),
@@ -661,9 +664,9 @@ impl Entries {
         }
     }
 
-    /// Takes the `bytes` of a picture packet in the pack at `at`, stamped `time`: the pack and time of a picture a
-    /// decoder can begin at, when this packet settles one.
-    fn packet(&mut self, at: u64, time: Option<u64>, bytes: &[u8]) -> Option<(u64, u64)> {
+    /// Takes the `bytes` of the picture packet at `at`, stamped `time`: the packet and time of a picture a decoder
+    /// can begin at, when this packet settles one.
+    fn packet(&mut self, at: At, time: Option<u64>, bytes: &[u8]) -> Option<(At, u64)> {
         let settled = match self.waiting.take() {
             Some(waiting) => self.follow(waiting, time, bytes),
             None => None,
@@ -704,7 +707,7 @@ impl Entries {
         mut waiting: Waiting,
         time: Option<u64>,
         mut bytes: &[u8],
-    ) -> Option<(u64, u64)> {
+    ) -> Option<(At, u64)> {
         let picture = |bytes: &[u8]| start_code(bytes, |c| c == 0);
         let wanted = match waiting.reference {
             Some(wanted) => wanted,
@@ -768,13 +771,56 @@ fn pack_before<R: Read + Seek>(file: &mut R, size: u64, clock: u64) -> io::Resul
     Ok(low)
 }
 
-/// Where a decoder can begin at or before `target`, and the time shown there.
+/// `time` over five bytes, as [`stamp`] reads it, saying that no decoding time follows.
+fn written(time: u64) -> [u8; 5] {
+    let bits = |from: u32, mask: u64| ((time >> from) & mask) as u8;
+    [
+        0x21 | bits(30, 7) << 1,
+        bits(22, 0xff),
+        bits(15, 0x7f) << 1 | 1,
+        bits(7, 0xff),
+        bits(0, 0x7f) << 1 | 1,
+    ]
+}
+
+/// The picture packet `bytes` written anew: it begins where a decoder does and is stamped `time`. A demuxer gives a
+/// packet's time to what is first in it, which may be the end of the picture before. `None` for a packet that holds
+/// no such beginning.
+fn begun_at(bytes: &[u8], h264: bool, time: u64) -> Option<Vec<u8>> {
+    let body = bytes.get(6..)?;
+    let (_, at) = packet_header(body);
+    let payload = body.get(at..)?;
+    let rest = payload.get(picture_begins(payload, h264)?..)?;
+    let mut header = match body.first() {
+        Some(&flags) if flags & 0xc0 == 0x80 => vec![flags, 0x80, 5],
+        _ => Vec::new(),
+    };
+    header.extend(written(time));
+    let length = u16::try_from(header.len() + rest.len()).ok()?;
+    let mut packet = bytes.get(..4)?.to_vec();
+    packet.extend(length.to_be_bytes());
+    packet.extend(header);
+    packet.extend_from_slice(rest);
+    Some(packet)
+}
+
+/// Where a reading begins.
+struct Place {
+    /// The offset of its pack.
+    pack: u64,
+    /// The offset of the picture packet a decoder begins at; none for a file with no picture.
+    picture: Option<u64>,
+    /// The time shown there, in ticks.
+    time: u64,
+}
+
+/// Where a decoder can begin at or before `target`.
 fn place<R: Read + Seek>(
     file: &mut R,
     size: u64,
     timing: &Timing,
     target: u64,
-) -> io::Result<Option<(u64, u64)>> {
+) -> io::Result<Option<Place>> {
     for back in BACK_MS {
         let from = pack_before(file, size, target.saturating_sub(back * TICKS_PER_MS))?;
         let mut units = Units::new(file, from, from.saturating_add(LOOK_BYTES))?;
@@ -788,19 +834,27 @@ fn place<R: Read + Seek>(
                     }
                     pack_at = Some(at);
                 }
-                Unit::Packet { id, body, .. } => {
+                Unit::Packet { at, id, body, .. } => {
                     let Some(part) = payload(id, body) else {
                         continue;
                     };
-                    let Some(at) = pack_at else { continue };
+                    let Some(pack) = pack_at else { continue };
                     let here = match timing.picture {
-                        Some(picture) if part.id == picture => {
-                            entries.packet(at, part.time, part.bytes)
-                        }
-                        None if part.kind == Kind::Audio => part.time.map(|time| (at, time)),
+                        Some(picture) if part.id == picture => entries
+                            .packet((pack, at), part.time, part.bytes)
+                            .map(|((pack, at), time)| Place {
+                                pack,
+                                picture: Some(at),
+                                time,
+                            }),
+                        None if part.kind == Kind::Audio => part.time.map(|time| Place {
+                            pack,
+                            picture: None,
+                            time,
+                        }),
                         _ => None,
                     };
-                    found = here.filter(|(_, time)| *time <= target).or(found);
+                    found = here.filter(|here| here.time <= target).or(found);
                 }
             }
         }
@@ -830,6 +884,9 @@ impl<R: Read> Read for Begun<R> {
 /// Reads `file` from a place a decoder can begin at, at or a little before `at_ms` on the item's clock, and says the
 /// time on that clock of what is shown first. The whole file, at 0, when no such place is found.
 ///
+/// The first picture packet of a reading begun in the middle begins where a decoder does and carries the time of the
+/// picture there, and the picture packets before it are left out.
+///
 /// A demuxer numbers sound tracks as they appear, so in the first bytes of a reading begun in the middle a track's
 /// packets are left out until every track before it has appeared. That holds for the first [`ORDER_BYTES`] bytes
 /// alone: a track with no packet in them leaves the later ones silent until there, and after them they may be numbered
@@ -852,18 +909,19 @@ pub fn begin<R: Read + Seek>(
         true => place(&mut file, size, timing, target)?,
         false => None,
     };
-    let (mut from, begins_ms) = match found {
-        Some((at, time)) if at > 0 => (at, time.saturating_sub(timing.origin) / TICKS_PER_MS),
-        _ => (0, 0),
+    let (mut from, mut picture, time) = match found {
+        Some(place) if place.pack > 0 => (place.pack, place.picture, place.time),
+        _ => (0, None, timing.origin),
     };
+    let begins_ms = time.saturating_sub(timing.origin) / TICKS_PER_MS;
     let mut first = Vec::new();
-    if from > 0 && timing.sounds.len() > 1 {
+    if from > 0 {
         let mut seen = vec![false; timing.sounds.len()];
         let mut units = Units::new(&mut file, from, from.saturating_add(ORDER_BYTES))?;
-        while !seen.iter().all(|seen| *seen)
+        while (picture.is_some() || seen.len() > 1 && seen.contains(&false))
             && let Some(unit) = units.next()?
         {
-            let (at, bytes, sound) = match unit {
+            let (at, bytes, part) = match unit {
                 Unit::Pack { at, bytes, .. } => (at, bytes, None),
                 Unit::Packet {
                     at,
@@ -871,18 +929,31 @@ pub fn begin<R: Read + Seek>(
                     body,
                     bytes,
                 } => {
-                    let sound = payload(id, body)
-                        .filter(|p| p.kind == Kind::Audio)
-                        .and_then(|p| timing.sounds.iter().position(|s| *s == (p.id, p.sub)));
-                    (at, bytes, sound)
+                    let part = payload(id, body).map(|p| (p.kind, p.id, p.sub));
+                    (at, bytes, part)
                 }
             };
             from = at + bytes.len() as u64;
-            if let Some(track) = sound {
-                if !seen[..track].iter().all(|seen| *seen) {
+            match part {
+                Some((Kind::Audio, id, sub)) => {
+                    if let Some(track) = timing.sounds.iter().position(|s| *s == (id, sub)) {
+                        if !seen[..track].iter().all(|seen| *seen) {
+                            continue;
+                        }
+                        seen[track] = true;
+                    }
+                }
+                Some((Kind::Video, id, _)) if picture.is_some() && timing.picture == Some(id) => {
+                    if picture == Some(at) {
+                        picture = None;
+                        match begun_at(bytes, timing.h264, time) {
+                            Some(packet) => first.extend(packet),
+                            None => first.extend_from_slice(bytes),
+                        }
+                    }
                     continue;
                 }
-                seen[track] = true;
+                _ => {}
             }
             first.extend_from_slice(bytes);
         }

@@ -209,16 +209,27 @@ const MPEG1_START: [u8; 24] = [
 const FRAME: u64 = 3_003;
 const FIRST: u64 = 45_000;
 
+/// What a key picture's packet holds before the sequence header.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Before {
+    Nothing,
+    /// The end of the picture before.
+    End,
+    /// A whole picture: the packet's time is that one's.
+    Picture,
+}
+
 /// [`disc`] with every key picture beginning its packet, as a disc's do.
 fn dvd(frames: u64, padding: usize) -> Vec<u8> {
-    disc(frames, padding, false, false)
+    disc(frames, padding, Before::Nothing, false)
 }
 
 /// `frames` pictures at 29.97 of a DVD, a key picture every twelfth, with AC-3, DTS, LPCM and MP2 sound and one
 /// subpicture, each picture's pack padded by `padding` bytes. After the start, the sound of a key picture comes in the
-/// reverse of the tracks' order. With `shared`, the picture before a key picture begins in the same packet, so the
-/// packet's time is that one's. With `split`, the key picture itself begins in the next packet, after its headers.
-fn disc(frames: u64, padding: usize, shared: bool, split: bool) -> Vec<u8> {
+/// reverse of the tracks' order. A key picture's packet holds `before` ahead of its sequence header. With `split`, the
+/// key picture itself begins in the next packet, after its headers.
+fn disc(frames: u64, padding: usize, before: Before, split: bool) -> Vec<u8> {
+    let shared = before == Before::Picture;
     let mut ps = Ps::default();
     for at in 0..frames {
         let time = FIRST + at * FRAME;
@@ -229,11 +240,12 @@ fn disc(frames: u64, padding: usize, shared: bool, split: bool) -> Vec<u8> {
         let (headers, own) = MPEG2_START.split_at(30);
         match key {
             true => {
-                let before = match shared && at > 0 {
-                    true => picture(11).to_vec(),
-                    false => Vec::new(),
+                let stamped = time - if shared && at > 0 { FRAME } else { 0 };
+                let before = match before {
+                    Before::End if at > 0 => vec![0x5a; 40],
+                    Before::Picture if at > 0 => picture(11).to_vec(),
+                    _ => Vec::new(),
                 };
-                let stamped = time - if before.is_empty() { 0 } else { FRAME };
                 match split {
                     false => ps.packet(0xe0, Some(stamped), &[&before, &MPEG2_START[..]].concat()),
                     true => {
@@ -456,32 +468,50 @@ fn a_clock_that_begins_again_gives_no_length() {
     assert_eq!(length(&found), None);
 }
 
-/// Each sound packet's stream and sub-stream, and the first picture's payload, of what a reading gives.
-fn packets(bytes: &[u8]) -> (Vec<(u8, u8)>, Vec<u8>) {
-    let (mut sounds, mut picture) = (Vec::new(), Vec::new());
+/// The five bytes of a time stamp, read.
+fn read_stamp(b: &[u8]) -> u64 {
+    let [a, b, c, d, e] = <[u8; 5]>::try_from(&b[..5])
+        .expect("a stamp")
+        .map(u64::from);
+    ((a >> 1) & 7) << 30 | b << 22 | (c >> 1) << 15 | d << 7 | e >> 1
+}
+
+/// Each sound packet's stream and sub-stream, and the first picture packet's time and payload, of what a reading gives.
+fn packets(bytes: &[u8]) -> (Vec<(u8, u8)>, Option<u64>, Vec<u8>) {
+    let (mut sounds, mut time, mut picture) = (Vec::new(), None, Vec::new());
     let mut at = 0;
     while at + 6 <= bytes.len() {
         assert_eq!(&bytes[at..at + 3], [0, 0, 1], "a unit at {at}");
         let id = bytes[at + 3];
         if id == 0xba {
-            at += 14;
+            at += if bytes[at + 4] >> 4 == 2 { 12 } else { 14 };
             continue;
         }
         let length = usize::from(u16::from_be_bytes([bytes[at + 4], bytes[at + 5]]));
         let body = &bytes[at + 6..at + 6 + length];
         // Padding has no header of its own.
         if id != 0xbe {
-            let payload = &body[3 + usize::from(body[2])..];
+            // MPEG-2's header says how long it is; MPEG-1's is stuffing and then a time.
+            let (stamped, payload) = if body[0] & 0xc0 == 0x80 {
+                let stamped = (body[1] & 0x80 != 0).then(|| read_stamp(&body[3..]));
+                (stamped, &body[3 + usize::from(body[2])..])
+            } else {
+                let from = body.iter().take_while(|&&b| b == 0xff).count();
+                match body[from] >> 4 {
+                    2 => (Some(read_stamp(&body[from..])), &body[from + 5..]),
+                    _ => (None, &body[from + 1..]),
+                }
+            };
             match id {
                 0xbd => sounds.push((id, payload[0])),
                 0xc0 => sounds.push((id, 0)),
-                0xe0 if picture.is_empty() => picture = payload.to_vec(),
+                0xe0 if picture.is_empty() => (time, picture) = (stamped, payload.to_vec()),
                 _ => {}
             }
         }
         at += 6 + length;
     }
-    (sounds, picture)
+    (sounds, time, picture)
 }
 
 #[test]
@@ -489,16 +519,80 @@ fn a_key_picture_that_shares_its_packet_is_timed_by_the_pictures_after_it() {
     // The key picture's own time, not that of the picture before it, which its packet is stamped with; and where the
     // picture itself begins only in the packet after its headers'.
     let key = (29_000 * 90 / FRAME) / 12 * 12;
-    for (shared, split) in [(true, false), (false, true), (true, true)] {
-        let bytes = disc(1_800, 4_000, shared, split);
+    for (before, split) in [
+        (Before::Picture, false),
+        (Before::Nothing, true),
+        (Before::Picture, true),
+    ] {
+        let bytes = disc(1_800, 4_000, before, split);
         let timing = program::head(&mut Cursor::new(&bytes))
             .expect("read")
             .timing();
-        assert_eq!(timing.origin, FIRST, "{shared} {split}");
+        assert_eq!(timing.origin, FIRST, "{before:?} {split}");
         let (_, begins) = program::begin(Cursor::new(&bytes), bytes.len() as u64, &timing, 30_000)
             .expect("begun");
-        assert_eq!(begins, key * FRAME / 90, "{shared} {split}");
+        assert_eq!(begins, key * FRAME / 90, "{before:?} {split}");
     }
+}
+
+#[test]
+fn a_reading_s_first_picture_packet_begins_at_the_sequence_header_with_its_own_time() {
+    // A demuxer gives a packet's time to what is first in it: the end of the picture before would take the key
+    // picture's.
+    let key = (29_000 * 90 / FRAME) / 12 * 12;
+    for (before, split) in [
+        (Before::Nothing, false),
+        (Before::End, false),
+        (Before::Picture, false),
+        (Before::Picture, true),
+    ] {
+        let bytes = disc(1_800, 4_000, before, split);
+        let timing = program::head(&mut Cursor::new(&bytes))
+            .expect("read")
+            .timing();
+        let (mut reading, _) =
+            program::begin(Cursor::new(&bytes), bytes.len() as u64, &timing, 30_000)
+                .expect("begun");
+        let mut read = Vec::new();
+        reading.read_to_end(&mut read).expect("read");
+        let (_, time, picture) = packets(&read);
+        assert_eq!(time, Some(FIRST + key * FRAME), "{before:?} {split}");
+        assert_eq!(picture[..30], MPEG2_START[..30], "{before:?} {split}");
+    }
+}
+
+#[test]
+fn an_mpeg1_stream_begun_in_the_middle_has_its_first_picture_stamped_too() {
+    let mut ps = Ps {
+        mpeg1: true,
+        ..Ps::default()
+    };
+    for at in 0..1_800 {
+        let time = FIRST + at * FRAME;
+        ps.pack(at * FRAME);
+        match at % 12 {
+            0 => ps.packet(0xe0, Some(time), &[&[0x5a; 40][..], &MPEG1_START].concat()),
+            reference => ps.packet(0xe0, Some(time), &picture(reference as u16)),
+        }
+        ps.padding(1_000);
+    }
+    let timing = program::head(&mut Cursor::new(&ps.bytes))
+        .expect("read")
+        .timing();
+    let (mut reading, begins) = program::begin(
+        Cursor::new(&ps.bytes),
+        ps.bytes.len() as u64,
+        &timing,
+        30_000,
+    )
+    .expect("begun");
+    let mut read = Vec::new();
+    reading.read_to_end(&mut read).expect("read");
+    let (_, time, picture) = packets(&read);
+    let time = time.expect("stamped");
+    assert_eq!(begins, (time - timing.origin) / 90);
+    assert!((27_000..=29_000).contains(&begins), "{begins}");
+    assert_eq!(picture, MPEG1_START);
 }
 
 #[test]
@@ -529,7 +623,7 @@ fn a_program_stream_is_read_from_a_key_picture_before_the_time_asked() {
     let key = (29_000 * 90 / FRAME) / 12 * 12;
     assert_eq!(begins, key * FRAME / 90);
     assert_eq!(&read[..4], [0, 0, 1, 0xba]);
-    let (sounds, picture) = packets(&read);
+    let (sounds, _, picture) = packets(&read);
     assert_eq!(picture, MPEG2_START);
     // The tracks appear in the file's own order, whatever came first where the reading begins.
     let mut order = sounds.clone();

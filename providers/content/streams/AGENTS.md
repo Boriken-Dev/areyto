@@ -117,7 +117,8 @@ pub fn begin<R: Read + Seek>(file: R, avi: &Avi, at_ms: u64) -> io::Result<(Begu
   the end of the group before is timed from the next stamped one of its own group, by their temporal references; the
   item's clock begins with the file's first such picture. In a reading's first bytes a sound track's packets wait until
   the tracks before it have appeared, since a demuxer numbers tracks as they appear (for its first `ORDER_BYTES`
-  alone). An AVI's is a key frame its index (`idx1`, or OpenDML's) names; the reading is a header list of the file's
+  alone). The reading's first picture packet is written anew to begin at that sequence header and carry that
+  picture's time, and the picture packets before it are left out. An AVI's is a key frame its index (`idx1`, or OpenDML's) names; the reading is a header list of the file's
   own followed by the chunks from there, with the sound chunks of that moment.
 - `length_ms` answers none for a clock that goes back: it looks at the first and the last bytes and at places between,
   so a restart inside a part shorter than the way between two places may not be seen.
