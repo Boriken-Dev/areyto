@@ -10,3 +10,6 @@ Playback planning for areyto's video and audio providers. It compares selected t
 client limits with loaded engines, lists multiplexed MPEG transport stream renditions,
 and makes their pieces as the node asks for them. Install the `cibucan-hls-plugin` library
 alongside the conversion engine to get HLS playback.
+
+Its `cues` module reads a film's subtitle tracks, and the subtitle files beside it, 30 seconds at a time, as what
+shows on the screen.

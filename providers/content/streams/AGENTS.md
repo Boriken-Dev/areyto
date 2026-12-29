@@ -5,7 +5,8 @@ gotchas, so the crate can be used without reading its source. It ships inside th
 Development documentation lives with the source at <https://github.com/Boriken-Dev/areyto>.
 
 What the video and audio providers plan and make in pieces: the body of their `areyto_output` and the page of their
-content types. It is a library only; the providers that depend on it are what a node loads.
+content types; and, in `cues`, the body of the video provider's subtitle output. It is a library only; the providers
+that depend on it are what a node loads.
 
 | Flag | Adds | Default |
 | --- | --- | --- |
@@ -69,6 +70,46 @@ pub fn page(item: PageItem) -> Page;
 - `page`: badges (resolution, codec, HDR, sound and channels, bit depth and rate of sound alone), then sections File,
   `Picture N`, `Sound N`, `Subtitles N` and `External subtitles` from the files beside the item.
 
+## Subtitles a stretch at a time (`cues`)
+
+```rust
+pub const FORMAT: &str = "application/vnd.areyto.cues";   // a unit's bytes
+pub const UNIT_MS: u64 = 30_000;                           // a unit's length; the last is shorter
+pub struct Shown { pub at_ms: u64, pub end_ms: Option<u64>, pub screen: cibucan_media::cues::CueScreen }
+pub struct Stretch { pub from_ms: u64, pub to_ms: u64, pub screens: Vec<Shown> }   // ToValue, FromValue, Schema
+impl Stretch { pub fn of(bytes: &[u8]) -> Option<Stretch>; }
+pub fn describe(id: &str, title: &str, takes: &str) -> OutputInfo;   // accompanies, gives FORMAT
+pub fn offers(content_type: &str, item: OutputItem, ask: OutputAsk, lent: Object<dyn Lent>)
+    -> Result<Offers, ProviderError>;
+pub fn open(content_type: &str, item: OutputItem, wanted: Wanted, lent: Object<dyn Lent>)
+    -> Result<Object<dyn ByteStream>, ProviderError>;
+```
+
+- **The bytes** of `FORMAT` are a `Stretch` as a map in guatiao's wire encoding. It holds what shows from `from_ms` to
+  `to_ms` of the film's clock and stands alone: before its first screen nothing shows, and from a screen's `at_ms` on
+  that screen does, until the next one or its `end_ms`. The first may begin before `from_ms` (it was showing already),
+  and is then in the stretch before as well. A screen with no line and no picture clears. No screens: nothing is said.
+  A `screen` is `{canvas?: {width, height}, lines: [{spans: [{text, italic}]}], pictures: [{x, y, width, height,
+  forced, png}]}`; `canvas` is what the pictures' places are of. Texts are data, never markup.
+- **Offers**: one for each subtitle track of an item that is a stream, those inside the film first, then those in files
+  beside it (`Offer::beside`), each `given` by unit, `seek` `units`, with `units` = its length over `UNIT_MS`, rounded
+  up. `played` when a take matches `FORMAT`. Measures: `track` (from 0 among the film's subtitle tracks; none for a
+  file), `language`, `name`, `forced`, `hearing_impaired`, `default` (each only when so), `content` (`text` or
+  `pictures`, where the codec tells). A file's language and marks are read from its name, as `page` reads them.
+- **No offer**, said in `why`: a codec the engine does not list, VobSub in files of its own, a film that cannot be
+  read part of the way through (tracks inside it), an unknown length, no engine with the edges `split` and `cues`.
+- **A key** is `t<track>.<16 hex>` or `f.<16 hex>`, over the item, the track or file name and the codec. `open` answers
+  `not_found` for a key that is no offer of the item and for a unit it does not have, `bad_value` without a unit.
+- **How a unit is read**: `cibucan_kit::slice::between` from 10 s before the stretch to 5 s after it, into the edges
+  `split`, `cues` with `text_track`, until a screen past the stretch comes. A screen shown more than 10 s before a
+  stretch and not said again may be missing from it. A file beside the film is read whole.
+- **Bounds**, each a refusal in words: 16 MiB a file beside the film; 32 MiB and 10000 screens a unit; 100000 screens
+  read for one; an engine silent for 40 s, or 120 s in all; a time more than 60 s outside the film. A line holds at
+  most 2000 characters, a screen 100 lines of 100 spans.
+- A packet the engine cannot decode is passed over, so a track of nothing it can read gives units with no screens.
+- A unit is remembered (`Lent::remember`) under `cues-1/<key>/<unit>`, a file's with its digest, and recalled before
+  any engine is asked for. A node's refusal of a run (`busy`) is passed on as it is.
+
 ## What is remembered
 
 The index of the item's file, through `Lent::remember` under `stream-index-1`: its container, size, duration and the
@@ -80,7 +121,11 @@ not be read is not remembered.
 ```rust
 pub const APART_MS: u64 = 500;
 pub struct Film { pub picture: Option<&'static str> /* Matroska codec */, pub sounds: Vec<(&'static str, u64)>,
-                  pub keys_ms: Vec<u64>, pub duration_ms: u64, pub past_ms: u64, pub mark: u8, pub avc_profile: u8 }
+                  pub keys_ms: Vec<u64>, pub duration_ms: u64, pub past_ms: u64, pub mark: u8, pub avc_profile: u8,
+                  pub said: Vec<Said> /* subtitle tracks */ }
+pub struct Said { pub codec: &'static str /* Matroska codec */, pub cues: Vec<(u64 /* at */, u64 /* lasts */, String)> }
+pub enum Fault { None, Silent, Endless, Absurd }
+pub struct Cued(pub Fault);                                    // `cibucan::Step`, provider id `test_cues`
 impl Film { pub fn common(duration_ms: u64) -> Film;           // H.264 1080p with 5.1 AC-3
             pub fn on_the_grid(picture: Option<&'static str>, sound: &'static str, duration_ms: u64) -> Film;
             pub fn times(&self) -> Vec<u64>; pub fn matroska(&self) -> Vec<u8>; }
@@ -89,4 +134,5 @@ pub struct Films;                                             // `cibucan::Step`
 ```
 
 `Films` hands on the blocks of a film `Film::matroska` made, whatever it is asked to encode, and refuses one not said
-to be whole.
+to be whole. `Cued` has the edges `split` and `cues` and gives the screens of such a film's text tracks; its faults are
+an engine that answers nothing, one that gives screens without end and one whose times are nonsense.

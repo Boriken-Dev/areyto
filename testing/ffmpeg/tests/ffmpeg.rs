@@ -21,6 +21,8 @@ use serde_json::{Value as Json, json};
 
 #[path = "support/browser.rs"]
 mod browser;
+#[path = "support/subtitles.rs"]
+mod subtitles;
 
 areyto_api::guatiao::local_providers!(
     id = "areyto-ffmpeg-tests",
@@ -28,6 +30,7 @@ areyto_api::guatiao::local_providers!(
     providers = [
         areyto_content_video::Video,
         areyto_content_video::StreamOutput,
+        areyto_content_video::CueOutput,
         areyto_source_fs::Fs
     ]
 );
@@ -73,7 +76,7 @@ impl Folder {
 impl Drop for Folder {
     fn drop(&mut self) {
         // Each on its own: one that cannot go keeps none of the others.
-        for made in ["media", "segments", "plugins"] {
+        for made in ["media", "segments", "plugins", "worker"] {
             let _ = std::fs::remove_dir_all(self.0.join(made));
         }
         let _ = std::fs::remove_dir(&self.0);
@@ -119,6 +122,11 @@ impl Lab {
 
     /// One that offers films in each of `sizes` too: lines, and kilobits a second.
     fn of_sizes(films: &[(&str, &[u8])], sizes: &[(u32, u64)]) -> Lab {
+        Lab::engine(films, sizes, false)
+    }
+
+    /// One whose engine runs in the tests' worker program when `worker`, and on threads of this process otherwise.
+    fn engine(films: &[(&str, &[u8])], sizes: &[(u32, u64)], worker: bool) -> Lab {
         let folder = Folder::new();
         let plugins = folder.0.join("plugins");
         let media = folder.0.join("media");
@@ -171,7 +179,12 @@ impl Lab {
             _folder: folder,
         };
         // On the processor alone, so every machine makes the same.
-        let settings = json!({ "hardware": "off", "mode": "library" });
+        let settings = if worker {
+            let program = subtitles::worker_in(&lab.folder().join("worker"));
+            json!({ "hardware": "off", "mode": "worker", "worker": program.to_string_lossy() })
+        } else {
+            json!({ "hardware": "off", "mode": "library" })
+        };
         lab.put("/api/v1/providers/cibucan_ffmpeg/settings", &settings);
         let named: Vec<_> = sizes
             .iter()

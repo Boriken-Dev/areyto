@@ -19,6 +19,7 @@ mp4-atom = { workspace = true }
 
 [dev-dependencies]
 areyto-api = { workspace = true, features = ["testing"] }
+areyto-content-streams = { path = "../streams", features = ["testing"] }
 serde_json = { workspace = true }
 
 [lints]

@@ -13,8 +13,11 @@ export FFMPEG_DIR=/opt/ffmpeg LD_LIBRARY_PATH=/opt/ffmpeg/lib
 cargo test --manifest-path testing/ffmpeg/Cargo.toml
 ```
 
-How long the first segment takes and how much processor time a minute of film costs is printed by a test asked for by
-name, in a release build:
+The subtitle tracks of films made the same way, inside them and beside them, are read a stretch at a time and held
+against the times of the films' pictures, with the engine in a worker program this package builds.
+
+How long the first segment takes, how much processor time a minute of film costs and what a stretch of subtitles reads
+is printed by tests asked for by name, in a release build:
 
 ```sh
 cargo test --release --manifest-path testing/ffmpeg/Cargo.toml -- --ignored --nocapture measure

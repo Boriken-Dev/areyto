@@ -88,6 +88,40 @@ fn track_lines(track: &Track) -> Vec<PageLine> {
     lines
 }
 
+/// What a subtitle file's name says of it.
+pub(crate) enum Tag {
+    Forced,
+    Default,
+    /// For the hard of hearing.
+    Hearing,
+    Language(String),
+}
+
+/// The tags at the end of a subtitle file's name, without its extension, the last first.
+pub(crate) fn tags(stem: &str) -> Vec<Tag> {
+    // What follows the name's first part, so a film called `Up` is not read as a language.
+    let tags = stem.split_once('.').map_or("", |(_, tags)| tags);
+    let mut found = Vec::new();
+    let mut language = false;
+    for tag in tags.rsplit('.') {
+        let tag = tag.to_ascii_lowercase();
+        found.push(match tag.as_str() {
+            "forced" => Tag::Forced,
+            "default" => Tag::Default,
+            "sdh" | "cc" => Tag::Hearing,
+            lang if (2..=3).contains(&lang.len())
+                && lang.bytes().all(|b| b.is_ascii_alphabetic())
+                && !language =>
+            {
+                language = true;
+                Tag::Language(tag.clone())
+            }
+            _ => break,
+        });
+    }
+    found
+}
+
 /// Lays out the file, its tracks and the files beside it in words.
 pub fn page(item: PageItem) -> Page {
     let mut page = Page::default();
@@ -171,21 +205,12 @@ pub fn page(item: PageItem) -> Page {
                 line("File", filename),
                 line("Codec", codecs::shown(codec).unwrap_or(codec)),
             ];
-            // What follows the name's first part, so a film called `Up` is not read as a language.
-            let tags = stem.split_once('.').map_or("", |(_, tags)| tags);
-            for tag in tags.rsplit('.') {
-                let tag = tag.to_ascii_lowercase();
-                match tag.as_str() {
-                    "forced" => lines.push(line("Forced", "Yes")),
-                    "default" => lines.push(line("Default", "Yes")),
-                    "sdh" | "cc" => {}
-                    lang if (2..=3).contains(&lang.len())
-                        && lang.bytes().all(|b| b.is_ascii_alphabetic())
-                        && !lines.iter().any(|line| line.label == "Language") =>
-                    {
-                        lines.push(line("Language", lang));
-                    }
-                    _ => break,
+            for tag in tags(stem) {
+                match tag {
+                    Tag::Forced => lines.push(line("Forced", "Yes")),
+                    Tag::Default => lines.push(line("Default", "Yes")),
+                    Tag::Hearing => {}
+                    Tag::Language(language) => lines.push(line("Language", language)),
                 }
             }
             page.sections.push(PageSection {

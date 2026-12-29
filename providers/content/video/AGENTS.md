@@ -7,7 +7,8 @@ Development documentation lives with the source at <https://github.com/Boriken-D
 No Cargo features. MSRV: Rust 1.100. Depends on `areyto-api`, `areyto-kit`, `hunch` 2.1 (without its command line),
 `matroska-demuxer` 0.8 and `mp4-atom` 0.17. No `unsafe`. `plugin/` beside it is the `cdylib` areyto loads:
 `areyto_api::guatiao::providers!(areyto_content_video::Video,
-areyto_content_video::StreamOutput)`. It also depends on `areyto-content-streams`, which plans and makes pieces.
+areyto_content_video::StreamOutput, areyto_content_video::CueOutput)`. It also depends on `areyto-content-streams`,
+which plans and makes pieces and reads subtitles.
 
 ## Constants
 
@@ -157,7 +158,7 @@ pub struct Streams { pub tracks: Vec<Track>, pub duration_ms: Option<u64>, pub s
   `Probe::siblings`.
 - No embedded metadata provider yet: Matroska tags and MP4 `udta` titles are not read as records.
 
-## The output (`StreamOutput`)
+## The outputs (`StreamOutput`, `CueOutput`)
 
 ```rust
 #[derive(Debug, Default, Provider)]   // Guatiao provider id `areyto_output_video`, kind Output, config = Settings
@@ -169,4 +170,14 @@ impl TryFrom<areyto_content_streams::Settings> for StreamOutput { type Error = P
   `cibucan_hls`. It implements `describe`, `offers`, `listing` and `make`, never `open`, by
   `areyto-content-streams`, whose header says what is offered and what the settings are.
 - `Video::page` of the content type lay out the file, its tracks and its badges.
+
+```rust
+#[derive(Debug, Default, Provider)]   // Guatiao provider id `areyto_output_video_cues`, kind Output, no settings
+pub struct CueOutput;
+```
+
+- "Video subtitles": takes `video/*` items of this type and gives each subtitle track a unit of 30 s at a time, as
+  `application/vnd.areyto.cues`. It accompanies the film and is no way to play it. It implements `describe`, `offers`
+  and `open`, by `areyto_content_streams::cues`, whose header says what a unit holds and what is offered. It needs a
+  converter engine with the edges `split` and `cues`.
 
