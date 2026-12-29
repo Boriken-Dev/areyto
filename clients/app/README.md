@@ -31,6 +31,11 @@ engine in multi-view mode where caney measured it, so a window the app opens in 
 app, and draws the splash until the app's first frame. No desktop runner is committed: generate one with `flutter create --platforms=windows
 .` (or `linux`, `macos`) in a copy before `flutter build windows`.
 
+The app's own font has Latin, Greek and Cyrillic. For other scripts, `♪` and emoji the engine asks for Noto files under
+`assets/fonts/fallback/`, which `flutter build web` does not put there; without them those letters are boxes. With the
+files in a folder under the engine's own paths (`notosansjp/v<n>/…`), caney's tool places them: `dart
+<caney>/tool/web/fallback_fonts.dart --from <folder> --to build/web --strict`.
+
 The web build loads the map and the player when first opened (`deferred as` imports through `lib/deferred.dart`), so
 the first paint rides a smaller `main.dart.js`; the parts are served beside it and need no policy of their own. A node
 updated under an open page serves other part names: the placeholder then offers a reload. A node mounted under a
