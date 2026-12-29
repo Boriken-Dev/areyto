@@ -776,6 +776,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A trailer or another extra named after its film (`Film (2010)-trailer.mov`) is an extra, no second film.
 - A film or a sound whose file says it runs more than 30 days is offered as it is only: planning its conversion listed
   a piece for every two seconds it claimed, which a damaged or made-up file could turn into more memory than there is.
 - The player's menu names each sound by its language and its name. It showed the name in place of the language, and

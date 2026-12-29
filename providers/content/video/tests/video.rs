@@ -500,6 +500,16 @@ fn what_came_with_a_film_is_neither_a_film_nor_an_episode() {
             "Show (2008)/Specials/Show S05 - Gag Reel.mkv",
             "Show S05 - Gag Reel",
         ),
+        ("Heat (1995)/Heat (1995)-trailer.mov", "Heat (1995)-trailer"),
+        (
+            "Heat (1995) [720p]-Trailer.mp4",
+            "Heat (1995) [720p]-Trailer",
+        ),
+        ("Heat (1995)/trailer.mp4", "trailer"),
+        (
+            "Show/Season 1/Show S01E02-behindthescenes.mkv",
+            "Show S01E02-behindthescenes",
+        ),
     ] {
         let name = parse(path);
         assert_eq!(name.kind, "video", "{path}");
@@ -515,6 +525,9 @@ fn what_came_with_a_film_is_neither_a_film_nor_an_episode() {
         ("Show/Specials/Show The Film (2010).mkv", "movie"),
         ("Specials/Heat (1995).mkv", "movie"),
         ("Show/Extras/Show S00E02.mkv", "episode"),
+        ("Trailer Park (2006).mkv", "movie"),
+        ("The Interview (2014)/The Interview (2014).mkv", "movie"),
+        ("Show/Season 1/Show S01E02 - Trailer.mkv", "episode"),
     ] {
         assert_eq!(parse(path).kind, kind, "{path}");
     }
@@ -1067,7 +1080,7 @@ fn a_matroska_probe_names_each_track_s_codec_and_an_interlaced_picture() {
         detail_text(&tracks[2].detail, "tag").as_deref(),
         Some("WVC1")
     );
-    assert_eq!(Video.describe().unwrap().reader_version, Some(9));
+    assert_eq!(Video.describe().unwrap().reader_version, Some(10));
 }
 
 #[test]

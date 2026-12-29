@@ -25,6 +25,30 @@ const EXTRAS_FOLDERS: &[&str] = &[
     "samples",
 ];
 
+/// What a file's name ends in, after a hyphen, when it came with the film or the episode of the name before it, as Kodi,
+/// Jellyfin and Plex name one: `Film (2010)-trailer.mov`.
+const EXTRAS_ENDINGS: &[&str] = &[
+    "trailer",
+    "sample",
+    "featurette",
+    "behindthescenes",
+    "deleted",
+    "deletedscene",
+    "interview",
+    "scene",
+    "short",
+];
+
+/// Whether a file's name says that it came with something else: by its ending, or, in a folder, `trailer` alone.
+fn ends_as_extra(path: &str, stem: &str) -> bool {
+    match stem.rsplit_once('-') {
+        Some((before, word)) => {
+            !before.trim().is_empty() && EXTRAS_ENDINGS.iter().any(|e| word.eq_ignore_ascii_case(e))
+        }
+        None => path.contains('/') && stem.eq_ignore_ascii_case("trailer"),
+    }
+}
+
 /// The folder a series' season 0 is often kept in, beside clips that are no episode.
 const SPECIALS_FOLDERS: &[&str] = &["specials"];
 
@@ -155,7 +179,7 @@ pub fn parse(path: &str) -> Name {
         disc: split.map(|(_, _, n)| n),
         ..Name::default()
     };
-    if inside(path, EXTRAS_FOLDERS) && !marks_episode(stem) {
+    if ends_as_extra(path, stem) || inside(path, EXTRAS_FOLDERS) && !marks_episode(stem) {
         return by_its_name();
     }
     let found = hunch::hunch(path);
