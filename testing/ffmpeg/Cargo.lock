@@ -127,11 +127,17 @@ dependencies = [
 [[package]]
 name = "anycfg"
 version = "0.1.0-alpha.0"
-source = "git+https://github.com/jose-pr/anycfg-rs?rev=bf71f7097a550037972a0651e8bd35747b8dcd11#bf71f7097a550037972a0651e8bd35747b8dcd11"
+source = "git+https://github.com/jose-pr/anycfg-rs?rev=8e4475ad25d6224e6f3ef8a7595d1c3de484c840#8e4475ad25d6224e6f3ef8a7595d1c3de484c840"
 dependencies = [
  "serde",
  "serde_path_to_error",
 ]
+
+[[package]]
+name = "anyhow"
+version = "1.0.105"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
 name = "areyto-api"
@@ -420,6 +426,26 @@ checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 
 [[package]]
 name = "bindgen"
+version = "0.71.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5f58bf3d7db68cfbac37cfc485a8d711e87e064c3d0fe0435b92f7a407f9d6b3"
+dependencies = [
+ "bitflags",
+ "cexpr",
+ "clang-sys",
+ "itertools",
+ "log",
+ "prettyplease",
+ "proc-macro2",
+ "quote",
+ "regex",
+ "rustc-hash",
+ "shlex 1.3.0",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "bindgen"
 version = "0.72.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "993776b509cfb49c750f11b8f07a46fa23e0a1386ffc01fb1e7d343efc387895"
@@ -548,7 +574,7 @@ dependencies = [
 [[package]]
 name = "cibucan"
 version = "0.0.0"
-source = "git+https://github.com/Boriken-Dev/cibucan?rev=02de73e771732923b8389bee1e2f34f0d73da4b9#02de73e771732923b8389bee1e2f34f0d73da4b9"
+source = "git+https://github.com/Boriken-Dev/cibucan?rev=0e2186615737d9427ca0c77391cff4d8ddf651be#0e2186615737d9427ca0c77391cff4d8ddf651be"
 dependencies = [
  "guatiao",
 ]
@@ -556,7 +582,7 @@ dependencies = [
 [[package]]
 name = "cibucan-ffmpeg"
 version = "0.0.0"
-source = "git+https://github.com/Boriken-Dev/cibucan?rev=02de73e771732923b8389bee1e2f34f0d73da4b9#02de73e771732923b8389bee1e2f34f0d73da4b9"
+source = "git+https://github.com/Boriken-Dev/cibucan?rev=0e2186615737d9427ca0c77391cff4d8ddf651be#0e2186615737d9427ca0c77391cff4d8ddf651be"
 dependencies = [
  "cibucan",
  "cibucan-kit",
@@ -567,7 +593,7 @@ dependencies = [
 [[package]]
 name = "cibucan-ffmpeg-plugin"
 version = "0.0.0"
-source = "git+https://github.com/Boriken-Dev/cibucan?rev=02de73e771732923b8389bee1e2f34f0d73da4b9#02de73e771732923b8389bee1e2f34f0d73da4b9"
+source = "git+https://github.com/Boriken-Dev/cibucan?rev=0e2186615737d9427ca0c77391cff4d8ddf651be#0e2186615737d9427ca0c77391cff4d8ddf651be"
 dependencies = [
  "cibucan",
  "cibucan-ffmpeg",
@@ -576,7 +602,7 @@ dependencies = [
 [[package]]
 name = "cibucan-hls"
 version = "0.0.0"
-source = "git+https://github.com/Boriken-Dev/cibucan?rev=02de73e771732923b8389bee1e2f34f0d73da4b9#02de73e771732923b8389bee1e2f34f0d73da4b9"
+source = "git+https://github.com/Boriken-Dev/cibucan?rev=0e2186615737d9427ca0c77391cff4d8ddf651be#0e2186615737d9427ca0c77391cff4d8ddf651be"
 dependencies = [
  "cibucan",
  "cibucan-media",
@@ -585,7 +611,7 @@ dependencies = [
 [[package]]
 name = "cibucan-hls-plugin"
 version = "0.0.0"
-source = "git+https://github.com/Boriken-Dev/cibucan?rev=02de73e771732923b8389bee1e2f34f0d73da4b9#02de73e771732923b8389bee1e2f34f0d73da4b9"
+source = "git+https://github.com/Boriken-Dev/cibucan?rev=0e2186615737d9427ca0c77391cff4d8ddf651be#0e2186615737d9427ca0c77391cff4d8ddf651be"
 dependencies = [
  "cibucan",
  "cibucan-hls",
@@ -594,7 +620,7 @@ dependencies = [
 [[package]]
 name = "cibucan-kit"
 version = "0.0.0"
-source = "git+https://github.com/Boriken-Dev/cibucan?rev=02de73e771732923b8389bee1e2f34f0d73da4b9#02de73e771732923b8389bee1e2f34f0d73da4b9"
+source = "git+https://github.com/Boriken-Dev/cibucan?rev=0e2186615737d9427ca0c77391cff4d8ddf651be#0e2186615737d9427ca0c77391cff4d8ddf651be"
 dependencies = [
  "cibucan",
  "cibucan-media",
@@ -604,7 +630,7 @@ dependencies = [
 [[package]]
 name = "cibucan-media"
 version = "0.0.0"
-source = "git+https://github.com/Boriken-Dev/cibucan?rev=02de73e771732923b8389bee1e2f34f0d73da4b9#02de73e771732923b8389bee1e2f34f0d73da4b9"
+source = "git+https://github.com/Boriken-Dev/cibucan?rev=0e2186615737d9427ca0c77391cff4d8ddf651be#0e2186615737d9427ca0c77391cff4d8ddf651be"
 dependencies = [
  "cibucan",
  "guatiao",
@@ -716,7 +742,7 @@ checksum = "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a"
 [[package]]
 name = "coqui-access"
 version = "0.1.0"
-source = "git+https://github.com/Boriken-Dev/coqui-access?rev=a6aded0e30090f36f854e8456c96ee172179100c#a6aded0e30090f36f854e8456c96ee172179100c"
+source = "git+https://github.com/Boriken-Dev/coqui-access?rev=b4f64b419fea9aa3fce235a227ec486dd51f9ff8#b4f64b419fea9aa3fce235a227ec486dd51f9ff8"
 dependencies = [
  "coqui-builder",
  "guatiao",
@@ -725,7 +751,7 @@ dependencies = [
 [[package]]
 name = "coqui-access-acl"
 version = "0.1.0"
-source = "git+https://github.com/Boriken-Dev/coqui-access?rev=a6aded0e30090f36f854e8456c96ee172179100c#a6aded0e30090f36f854e8456c96ee172179100c"
+source = "git+https://github.com/Boriken-Dev/coqui-access?rev=b4f64b419fea9aa3fce235a227ec486dd51f9ff8#b4f64b419fea9aa3fce235a227ec486dd51f9ff8"
 dependencies = [
  "coqui-access",
  "coqui-builder",
@@ -734,7 +760,7 @@ dependencies = [
 [[package]]
 name = "coqui-access-claims"
 version = "0.1.0"
-source = "git+https://github.com/Boriken-Dev/coqui-access?rev=a6aded0e30090f36f854e8456c96ee172179100c#a6aded0e30090f36f854e8456c96ee172179100c"
+source = "git+https://github.com/Boriken-Dev/coqui-access?rev=b4f64b419fea9aa3fce235a227ec486dd51f9ff8#b4f64b419fea9aa3fce235a227ec486dd51f9ff8"
 dependencies = [
  "coqui-access",
  "coqui-builder",
@@ -751,7 +777,7 @@ dependencies = [
 [[package]]
 name = "coqui-access-key"
 version = "0.1.0"
-source = "git+https://github.com/Boriken-Dev/coqui-access?rev=a6aded0e30090f36f854e8456c96ee172179100c#a6aded0e30090f36f854e8456c96ee172179100c"
+source = "git+https://github.com/Boriken-Dev/coqui-access?rev=b4f64b419fea9aa3fce235a227ec486dd51f9ff8#b4f64b419fea9aa3fce235a227ec486dd51f9ff8"
 dependencies = [
  "coqui-access",
  "coqui-access-kit",
@@ -760,7 +786,7 @@ dependencies = [
 [[package]]
 name = "coqui-access-kit"
 version = "0.1.0"
-source = "git+https://github.com/Boriken-Dev/coqui-access?rev=a6aded0e30090f36f854e8456c96ee172179100c#a6aded0e30090f36f854e8456c96ee172179100c"
+source = "git+https://github.com/Boriken-Dev/coqui-access?rev=b4f64b419fea9aa3fce235a227ec486dd51f9ff8#b4f64b419fea9aa3fce235a227ec486dd51f9ff8"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -781,7 +807,7 @@ dependencies = [
 [[package]]
 name = "coqui-access-ldap"
 version = "0.1.0"
-source = "git+https://github.com/Boriken-Dev/coqui-access?rev=a6aded0e30090f36f854e8456c96ee172179100c#a6aded0e30090f36f854e8456c96ee172179100c"
+source = "git+https://github.com/Boriken-Dev/coqui-access?rev=b4f64b419fea9aa3fce235a227ec486dd51f9ff8#b4f64b419fea9aa3fce235a227ec486dd51f9ff8"
 dependencies = [
  "coqui-access",
  "coqui-access-kit",
@@ -795,7 +821,7 @@ dependencies = [
 [[package]]
 name = "coqui-access-mtls"
 version = "0.1.0"
-source = "git+https://github.com/Boriken-Dev/coqui-access?rev=a6aded0e30090f36f854e8456c96ee172179100c#a6aded0e30090f36f854e8456c96ee172179100c"
+source = "git+https://github.com/Boriken-Dev/coqui-access?rev=b4f64b419fea9aa3fce235a227ec486dd51f9ff8#b4f64b419fea9aa3fce235a227ec486dd51f9ff8"
 dependencies = [
  "coqui-access",
  "coqui-access-claims",
@@ -808,7 +834,7 @@ dependencies = [
 [[package]]
 name = "coqui-access-password"
 version = "0.1.0"
-source = "git+https://github.com/Boriken-Dev/coqui-access?rev=a6aded0e30090f36f854e8456c96ee172179100c#a6aded0e30090f36f854e8456c96ee172179100c"
+source = "git+https://github.com/Boriken-Dev/coqui-access?rev=b4f64b419fea9aa3fce235a227ec486dd51f9ff8#b4f64b419fea9aa3fce235a227ec486dd51f9ff8"
 dependencies = [
  "coqui-access",
  "coqui-access-kit",
@@ -817,7 +843,7 @@ dependencies = [
 [[package]]
 name = "coqui-access-signin"
 version = "0.1.0"
-source = "git+https://github.com/Boriken-Dev/coqui-access?rev=a6aded0e30090f36f854e8456c96ee172179100c#a6aded0e30090f36f854e8456c96ee172179100c"
+source = "git+https://github.com/Boriken-Dev/coqui-access?rev=b4f64b419fea9aa3fce235a227ec486dd51f9ff8#b4f64b419fea9aa3fce235a227ec486dd51f9ff8"
 dependencies = [
  "coqui-access",
  "coqui-builder",
@@ -847,9 +873,10 @@ dependencies = [
 [[package]]
 name = "coqui-db"
 version = "0.0.0-alpha.0"
-source = "git+https://github.com/Boriken-Dev/coqui-db?rev=24b390bb873edba91b6ddb335ad8573215bf8c41#24b390bb873edba91b6ddb335ad8573215bf8c41"
+source = "git+https://github.com/Boriken-Dev/coqui-db?rev=3df085defc81597c36165dbdfddd05f723248583#3df085defc81597c36165dbdfddd05f723248583"
 dependencies = [
  "coqui-builder",
+ "futures-core",
  "guatiao",
  "rusqlite",
  "rustls",
@@ -869,7 +896,7 @@ source = "git+https://github.com/Boriken-Dev/coqui-net-acl?rev=c8e7f7c1c566ba050
 [[package]]
 name = "coqui-peer"
 version = "0.0.0-alpha.1"
-source = "git+https://github.com/Boriken-Dev/coqui-peer?rev=51447094f485bf2a715939d76c6d8c3d1cddaa9b#51447094f485bf2a715939d76c6d8c3d1cddaa9b"
+source = "git+https://github.com/Boriken-Dev/coqui-peer?rev=9e9f20669ce15b90265617901d583bc831ad446d#9e9f20669ce15b90265617901d583bc831ad446d"
 dependencies = [
  "coqui-builder",
  "data-encoding",
@@ -883,7 +910,7 @@ dependencies = [
 [[package]]
 name = "coqui-peer-tls"
 version = "0.0.0-alpha.1"
-source = "git+https://github.com/Boriken-Dev/coqui-peer-tls?rev=c3d665a5821a415fb6d83a488282bab2baca1e9a#c3d665a5821a415fb6d83a488282bab2baca1e9a"
+source = "git+https://github.com/Boriken-Dev/coqui-peer-tls?rev=e00885ec1f05eeec7f9b7ddceaefa9070b15f76f#e00885ec1f05eeec7f9b7ddceaefa9070b15f76f"
 dependencies = [
  "coqui-builder",
  "coqui-peer",
@@ -998,6 +1025,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fd9ae8fcb3ea71b0b26338b4ffb13006bb175de8fd07921089a906ce7e5e6945"
 dependencies = [
  "cfg-if",
+]
+
+[[package]]
+name = "cross-krb5"
+version = "0.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9d4ddf7139e64dc916b11d434421031bcc5ba02e521a49a011652a0f68775188"
+dependencies = [
+ "anyhow",
+ "bitflags",
+ "bytes",
+ "libgssapi",
+ "windows 0.61.3",
 ]
 
 [[package]]
@@ -1253,7 +1293,7 @@ version = "8.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a314bc0e022a33a99567ed4bd2576bd58ffd8fcff7891c29194cfecc26a62547"
 dependencies = [
- "bindgen",
+ "bindgen 0.72.1",
  "cc",
  "libc",
  "num_cpus",
@@ -1483,7 +1523,7 @@ dependencies = [
 [[package]]
 name = "guatiao"
 version = "0.0.0-alpha.1"
-source = "git+https://github.com/Boriken-Dev/guatiao?rev=846de4a43e17be6b7e3c146279be2c799d2128c2#846de4a43e17be6b7e3c146279be2c799d2128c2"
+source = "git+https://github.com/Boriken-Dev/guatiao?rev=66e2cbd98226135d48e1f5af10fb2950e689efd2#66e2cbd98226135d48e1f5af10fb2950e689efd2"
 dependencies = [
  "guatiao-derive",
  "libloading",
@@ -1495,7 +1535,7 @@ dependencies = [
 [[package]]
 name = "guatiao-builder"
 version = "0.0.0-alpha.1"
-source = "git+https://github.com/Boriken-Dev/guatiao?rev=846de4a43e17be6b7e3c146279be2c799d2128c2#846de4a43e17be6b7e3c146279be2c799d2128c2"
+source = "git+https://github.com/Boriken-Dev/guatiao?rev=66e2cbd98226135d48e1f5af10fb2950e689efd2#66e2cbd98226135d48e1f5af10fb2950e689efd2"
 dependencies = [
  "coqui-builder",
  "guatiao",
@@ -1505,7 +1545,7 @@ dependencies = [
 [[package]]
 name = "guatiao-derive"
 version = "0.0.0-alpha.1"
-source = "git+https://github.com/Boriken-Dev/guatiao?rev=846de4a43e17be6b7e3c146279be2c799d2128c2#846de4a43e17be6b7e3c146279be2c799d2128c2"
+source = "git+https://github.com/Boriken-Dev/guatiao?rev=66e2cbd98226135d48e1f5af10fb2950e689efd2#66e2cbd98226135d48e1f5af10fb2950e689efd2"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1515,7 +1555,7 @@ dependencies = [
 [[package]]
 name = "guatiao-intake"
 version = "0.0.0-alpha.1"
-source = "git+https://github.com/Boriken-Dev/guatiao?rev=846de4a43e17be6b7e3c146279be2c799d2128c2#846de4a43e17be6b7e3c146279be2c799d2128c2"
+source = "git+https://github.com/Boriken-Dev/guatiao?rev=66e2cbd98226135d48e1f5af10fb2950e689efd2#66e2cbd98226135d48e1f5af10fb2950e689efd2"
 dependencies = [
  "guatiao",
 ]
@@ -1523,7 +1563,7 @@ dependencies = [
 [[package]]
 name = "guatiao-serde"
 version = "0.0.0-alpha.1"
-source = "git+https://github.com/Boriken-Dev/guatiao?rev=846de4a43e17be6b7e3c146279be2c799d2128c2#846de4a43e17be6b7e3c146279be2c799d2128c2"
+source = "git+https://github.com/Boriken-Dev/guatiao?rev=66e2cbd98226135d48e1f5af10fb2950e689efd2#66e2cbd98226135d48e1f5af10fb2950e689efd2"
 dependencies = [
  "guatiao",
  "serde",
@@ -1953,12 +1993,15 @@ checksum = "01fe89f5e7cfb7e4701e3a38ff9f00358e026a9aee940355d88ee9d81e5c7503"
 dependencies = [
  "async-trait",
  "bytes",
+ "cross-krb5",
+ "either",
  "futures",
  "futures-util",
  "lber",
  "log",
  "nom",
  "percent-encoding",
+ "ring",
  "rustls",
  "rustls-native-certs",
  "thiserror 2.0.24",
@@ -1975,6 +2018,28 @@ name = "libc"
 version = "0.2.192"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
+
+[[package]]
+name = "libgssapi"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "834339e86b2561169d45d3b01741967fee3e5716c7d0b6e33cd4e3b34c9558cd"
+dependencies = [
+ "bitflags",
+ "bytes",
+ "lazy_static",
+ "libgssapi-sys",
+]
+
+[[package]]
+name = "libgssapi-sys"
+version = "0.3.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5103ac4557eacd36ff678b654b943f8966d3db9688fbd180a0b4c5464759ce17"
+dependencies = [
+ "bindgen 0.71.1",
+ "pkg-config",
+]
 
 [[package]]
 name = "libloading"
@@ -2519,6 +2584,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "85eae3c4ed2f50dcfe72643da4befc30deadb458a9b590d720cde2f2b1e97da9"
 dependencies = [
  "zerocopy",
+]
+
+[[package]]
+name = "prettyplease"
+version = "0.2.37"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "479ca8adacdd7ce8f1fb39ce9ecccbfe93a3f1344b3d0d97f20bc0196208f62b"
+dependencies = [
+ "proc-macro2",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -3166,7 +3241,7 @@ dependencies = [
  "ntapi",
  "objc2-core-foundation",
  "objc2-io-kit",
- "windows",
+ "windows 0.62.2",
 ]
 
 [[package]]
@@ -3814,14 +3889,36 @@ checksum = "712e227841d057c1ee1cd2fb22fa7e5a5461ae8e48fa2ca79ec42cfc1931183f"
 
 [[package]]
 name = "windows"
+version = "0.61.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9babd3a767a4c1aef6900409f85f5d53ce2544ccdfaa86dad48c91782c6d6893"
+dependencies = [
+ "windows-collections 0.2.0",
+ "windows-core 0.61.2",
+ "windows-future 0.2.1",
+ "windows-link 0.1.3",
+ "windows-numerics 0.2.0",
+]
+
+[[package]]
+name = "windows"
 version = "0.62.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "527fadee13e0c05939a6a05d5bd6eec6cd2e3dbd648b9f8e447c6518133d8580"
 dependencies = [
- "windows-collections",
- "windows-core",
- "windows-future",
- "windows-numerics",
+ "windows-collections 0.3.2",
+ "windows-core 0.62.2",
+ "windows-future 0.3.2",
+ "windows-numerics 0.3.1",
+]
+
+[[package]]
+name = "windows-collections"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3beeceb5e5cfd9eb1d76b381630e82c4241ccd0d27f1a39ed41b2760b255c5e8"
+dependencies = [
+ "windows-core 0.61.2",
 ]
 
 [[package]]
@@ -3830,7 +3927,20 @@ version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "23b2d95af1a8a14a3c7367e1ed4fc9c20e0a26e79551b1454d72583c97cc6610"
 dependencies = [
- "windows-core",
+ "windows-core 0.62.2",
+]
+
+[[package]]
+name = "windows-core"
+version = "0.61.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c0fdd3ddb90610c7638aa2b3a3ab2904fb9e5cdbecc643ddb3647212781c4ae3"
+dependencies = [
+ "windows-implement",
+ "windows-interface",
+ "windows-link 0.1.3",
+ "windows-result 0.3.4",
+ "windows-strings 0.4.2",
 ]
 
 [[package]]
@@ -3842,8 +3952,19 @@ dependencies = [
  "windows-implement",
  "windows-interface",
  "windows-link 0.2.1",
- "windows-result",
- "windows-strings",
+ "windows-result 0.4.1",
+ "windows-strings 0.5.1",
+]
+
+[[package]]
+name = "windows-future"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fc6a41e98427b19fe4b73c550f060b59fa592d7d686537eebf9385621bfbad8e"
+dependencies = [
+ "windows-core 0.61.2",
+ "windows-link 0.1.3",
+ "windows-threading 0.1.0",
 ]
 
 [[package]]
@@ -3852,9 +3973,9 @@ version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e1d6f90251fe18a279739e78025bd6ddc52a7e22f921070ccdc67dde84c605cb"
 dependencies = [
- "windows-core",
+ "windows-core 0.62.2",
  "windows-link 0.2.1",
- "windows-threading",
+ "windows-threading 0.2.1",
 ]
 
 [[package]]
@@ -3881,6 +4002,12 @@ dependencies = [
 
 [[package]]
 name = "windows-link"
+version = "0.1.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5e6ad25900d524eaabdbbb96d20b4311e1e7ae1699af4fb28c17ae66c80d798a"
+
+[[package]]
+name = "windows-link"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5"
@@ -3899,11 +4026,21 @@ checksum = "f4e57b2aae53a240c62b65069a63eaf8d5fa747f5d0d8e670c5210a98847bce4"
 
 [[package]]
 name = "windows-numerics"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9150af68066c4c5c07ddc0ce30421554771e528bde427614c61038bc2c92c2b1"
+dependencies = [
+ "windows-core 0.61.2",
+ "windows-link 0.1.3",
+]
+
+[[package]]
+name = "windows-numerics"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6e2e40844ac143cdb44aead537bbf727de9b044e107a0f1220392177d15b0f26"
 dependencies = [
- "windows-core",
+ "windows-core 0.62.2",
  "windows-link 0.2.1",
 ]
 
@@ -3914,8 +4051,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "02752bf7fbdcce7f2a27a742f798510f3e5ad88dbe84871e5168e2120c3d5720"
 dependencies = [
  "windows-link 0.2.1",
- "windows-result",
- "windows-strings",
+ "windows-result 0.4.1",
+ "windows-strings 0.5.1",
+]
+
+[[package]]
+name = "windows-result"
+version = "0.3.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "56f42bd332cc6c8eac5af113fc0c1fd6a8fd2aa08a0119358686e5160d0586c6"
+dependencies = [
+ "windows-link 0.1.3",
 ]
 
 [[package]]
@@ -3925,6 +4071,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7781fa89eaf60850ac3d2da7af8e5242a5ea78d1a11c49bf2910bb5a73853eb5"
 dependencies = [
  "windows-link 0.2.1",
+]
+
+[[package]]
+name = "windows-strings"
+version = "0.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "56e6c93f3a0c3b36176cb1327a4958a0353d5d166c2a35cb268ace15e91d3b57"
+dependencies = [
+ "windows-link 0.1.3",
 ]
 
 [[package]]
@@ -3977,6 +4132,15 @@ dependencies = [
  "windows_x86_64_gnu",
  "windows_x86_64_gnullvm",
  "windows_x86_64_msvc",
+]
+
+[[package]]
+name = "windows-threading"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b66463ad2e0ea3bbf808b7f1d371311c80e115c0b71d60efc142cafbcfb057a6"
+dependencies = [
+ "windows-link 0.1.3",
 ]
 
 [[package]]

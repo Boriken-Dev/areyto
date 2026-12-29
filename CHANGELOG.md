@@ -17,8 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   again can stand in for the first.
 - `Cargo.lock` names what a build with the documented `--features coqui-access-ldap/gssapi` needs, so such a build works
   from the vendored crates with no network. No other build takes more.
-- Built on newer revisions of Guatiao, coqui-access, coqui-db, coqui-peer-tls, coqui-syshttp and cibucan. Sign-ins
-  already given out stand.
+- Built on newer revisions of Guatiao, coqui-access, coqui-db, coqui-peer-tls, coqui-syshttp, anycfg and cibucan.
+  Sign-ins already given out stand.
 - An account that cannot be used is closed: one whose record is damaged, and every one that shares a name, an id, a
   key or a certificate pin with another, a key and a password account included.
 - A hop in a trusted proxy's address header may carry a port, which is left out (the address was unknown, and so held
