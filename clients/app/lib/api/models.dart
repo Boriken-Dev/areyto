@@ -895,6 +895,51 @@ class Offer {
   final String? output;
 }
 
+/// Something the node gives of an item besides playing it, or instead (`GET /api/v1/items/{ref}/outputs`): its
+/// format, where it is read and what the node says of it.
+class OutputOffer {
+  const OutputOffer({
+    required this.provider,
+    required this.key,
+    required this.format,
+    required this.path,
+    this.units,
+    this.beside,
+    this.measures = const {},
+  });
+
+  factory OutputOffer.of(Object? value) {
+    final f = Fields.of(value);
+    return OutputOffer(
+      provider: f.text('provider'),
+      key: f.text('key'),
+      format: f.text('format'),
+      path: f.text('path'),
+      units: f.maybeInteger('units'),
+      beside: f.maybeText('beside'),
+      measures: f.maybe('measures')?.map ?? const {},
+    );
+  }
+
+  final String provider;
+
+  /// The provider's own name for it, of this item.
+  final String key;
+  final String format;
+
+  /// Where it is read ([AreytoApi.read]); for one given by unit, the first unit's, `unit=0`.
+  final String path;
+
+  /// How many units it has, when it is given by unit.
+  final int? units;
+
+  /// The name of the file it is, when it is one that lies with the item's.
+  final String? beside;
+
+  /// What the node says of it, by the provider's own measures.
+  final Map<String, Object?> measures;
+}
+
 /// A ticket to read one item's bytes, and the URL that carries it.
 class Ticket {
   const Ticket({required this.ticket, required this.url, this.seconds = 0});
@@ -1009,7 +1054,7 @@ class PlaybackChoice {
 
 /// What the node answers a [PlaybackAsk]: its choices, best first, the original always among them.
 class Playback {
-  const Playback({this.choices = const [], this.sounds = const [], this.height, this.why});
+  const Playback({this.choices = const [], this.sounds = const [], this.width, this.height, this.why});
 
   factory Playback.of(Object? value) {
     final f = Fields.of(value);
@@ -1019,10 +1064,12 @@ class Playback {
         if (t.text('kind') == kind)
           MediaTrack.of({...Fields.of(t.map['detail']).map, 'codec': t.maybeText('codec')}, kind: as),
     ];
+    final coded = of('video', MediaTrack.picture).firstOrNull;
     return Playback(
       choices: f.list('choices', PlaybackChoice.of),
       sounds: of('audio', MediaTrack.sound),
-      height: of('video', MediaTrack.picture).firstOrNull?.height,
+      width: coded?.width,
+      height: coded?.height,
       why: f.maybeText('why'),
     );
   }
@@ -1032,7 +1079,8 @@ class Playback {
   /// The item's sound tracks, in the order [PlaybackAsk.sound] counts them.
   final List<MediaTrack> sounds;
 
-  /// The lines of its picture, when known.
+  /// The size its picture is coded in, when known.
+  final int? width;
   final int? height;
 
   /// Why none of the choices is one the client plays.

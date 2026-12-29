@@ -1,12 +1,17 @@
+import 'dart:typed_data';
+
 import 'models.dart';
 
 /// Why the node refused a request: its `Refusal` (`error`, `code`), or why it could not be reached.
 class ApiRefusal implements Exception {
-  const ApiRefusal(this.status, this.message, {this.code});
+  const ApiRefusal(this.status, this.message, {this.code, this.retryAfter});
 
   final int status;
   final String message;
   final String? code;
+
+  /// How long a node too busy to answer asks to be left before it is asked again.
+  final Duration? retryAfter;
 
   bool get unauthorized => status == 401;
 
@@ -56,6 +61,14 @@ abstract interface class AreytoApi {
 
   /// The node's targets that can take an item.
   Future<List<Offer>> targets(String ref);
+
+  /// What the node gives of an item besides its playback choices, what goes along with it among them (`GET
+  /// /api/v1/items/{ref}/outputs`). Dropped when [cancel] completes first, where the client can; the call then throws.
+  Future<List<OutputOffer>> outputs(String ref, {Future<void>? cancel});
+
+  /// The bytes at [path], an address of the node's that one of its answers named, of the media type [accept]. Dropped
+  /// as [outputs] is.
+  Future<Uint8List> read(String path, {required String accept, Future<void>? cancel});
 
   /// An item's parts (a container's members, a whole's slices) that [query] (the text form) answers too, each an item
   /// of its own: those in view unless it says otherwise (`visibility:any`).

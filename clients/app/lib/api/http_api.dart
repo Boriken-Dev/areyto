@@ -57,11 +57,18 @@ Future<Object?> _exchange(http.Client client, http.Request request, {Object? bod
   }
   final answer = _read(response);
   if (response.statusCode >= 200 && response.statusCode < 300) return answer;
+  throw _refusal(response, answer);
+}
+
+/// Why the node refused, by its [answer] in a response outside 2xx.
+ApiRefusal _refusal(http.Response response, Object? answer) {
   final f = Fields.of(answer);
-  throw ApiRefusal(
+  final wait = int.tryParse(response.headers['retry-after'] ?? '');
+  return ApiRefusal(
     response.statusCode,
     f.text('error', response.reasonPhrase ?? '${response.statusCode}'),
     code: f.maybeText('code'),
+    retryAfter: wait == null ? null : Duration(seconds: wait),
   );
 }
 
@@ -192,6 +199,29 @@ class HttpAreytoApi implements AreytoApi {
   @override
   Future<List<Offer>> targets(String ref) async =>
       Fields.of(await _send('GET', '/api/v1/items/$ref/targets')).list('targets', Offer.of);
+
+  @override
+  Future<List<OutputOffer>> outputs(String ref, {Future<void>? cancel}) async =>
+      Fields.of(await _send('GET', '/api/v1/items/$ref/outputs', cancel: cancel)).list('offers', OutputOffer.of);
+
+  @override
+  Future<Uint8List> read(String path, {required String accept, Future<void>? cancel}) async {
+    // The path is under the prefix already, as every address of an answer is.
+    final uri = base.resolve(path);
+    final request =
+        (cancel == null ? http.Request('GET', uri) : http.AbortableRequest('GET', uri, abortTrigger: cancel))
+          ..headers.addAll(headers)
+          ..headers['Accept'] = '$accept, $wireMediaType';
+    final http.Response response;
+    try {
+      response = await http.Response.fromStream(await _client.send(request));
+    } on Exception catch (e) {
+      throw ApiRefusal(0, '$e');
+    }
+    if (response.statusCode >= 200 && response.statusCode < 300) return response.bodyBytes;
+    if (response.statusCode == 401) onUnauthorized?.call();
+    throw _refusal(response, _read(response));
+  }
 
   @override
   Future<List<Item>> parts(String ref, {String query = ''}) async =>

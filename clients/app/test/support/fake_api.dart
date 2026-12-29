@@ -225,6 +225,26 @@ class FakeApi implements AreytoApi {
   @override
   Future<List<Offer>> targets(String ref) async => offers;
 
+  /// What each item comes with besides its playback choices, by ref; a node that cannot say throws what is here.
+  final Map<String, List<OutputOffer>> outputLists = {};
+  Exception? refuseOutputs;
+
+  @override
+  Future<List<OutputOffer>> outputs(String ref, {Future<void>? cancel}) async {
+    asked.add('outputs $ref');
+    if (refuseOutputs case final Exception refusal) throw refusal;
+    return outputLists[ref] ?? const [];
+  }
+
+  /// Answers a [read]; without it nothing is there.
+  Future<Uint8List> Function(String path, Future<void>? cancel)? reader;
+
+  @override
+  Future<Uint8List> read(String path, {required String accept, Future<void>? cancel}) {
+    asked.add('read $path');
+    return reader?.call(path, cancel) ?? Future.error(ApiRefusal(404, 'no route for $path', code: 'not_found'));
+  }
+
   /// The parts each item has, by ref.
   final Map<String, List<Item>> partLists = {};
 
