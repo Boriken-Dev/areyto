@@ -794,6 +794,13 @@ void main() {
     // A DVD's 720 by 480 shown at 16:9: its lines are the coded ones.
     const dvd = Size(720, 480);
     expectRect(on(const Size(854, 480), dvd, dvd), const Rect.fromLTWH(0, 218.97, 1000, 562.06));
+    // As many lines and another width: a disc's narrow pixels, or a DVD made anew with square ones.
+    expectRect(on(hd, hd, const Size(1440, 1080)), const Rect.fromLTWH(0, 218.75, 1000, 562.5));
+    expectRect(on(const Size(854, 480), dvd, const Size(854, 480)), const Rect.fromLTWH(0, 218.97, 1000, 562.06));
+    // A DVD's bars cut away: with its own narrow pixels, and made anew with square ones, wide and not.
+    expectRect(on(const Size(854, 360), dvd, const Size(720, 360)), const Rect.fromLTWH(0, 218.97, 1000, 562.06));
+    expectRect(on(const Size(720, 304), dvd, const Size(720, 304)), const Rect.fromLTWH(0, 218.75, 1000, 562.5));
+    expectRect(on(const Size(640, 448), dvd, const Size(640, 448)), const Rect.fromLTWH(0, 125, 1000, 750));
     // Shown smaller than coded, the places are the same.
     expectRect(on(const Size(1280, 720), hd, hd), const Rect.fromLTWH(0, 218.75, 1000, 562.5));
     // Within 2% is stretched to the picture.

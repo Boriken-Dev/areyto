@@ -32,11 +32,22 @@ Rect pictureRect(Size shown, Size space) {
   return Rect.fromLTWH((space.width - width) / 2, (space.height - height) / 2, width, height);
 }
 
+/// Whether a picture shown in [shown]'s shape and coded at [coded] has square pixels.
+bool _square(Size shown, Size coded) => (shown.aspectRatio / coded.aspectRatio - 1).abs() <= 0.02;
+
 /// Where [canvas] lies over the picture at [picture]: as wide as it, and as high as its lines come to. [coded] is the
 /// size the picture is coded in, when known.
 Rect canvasRect(Rect picture, Size canvas, {Size? coded}) {
   double height;
-  if (coded != null) {
+  final disc = canvas.width == 720 && (canvas.height == 480 || canvas.height == 576);
+  if (canvas.height == coded?.height) {
+    // As many lines: the same picture, made wider or narrower.
+    height = picture.height;
+  } else if (coded != null && disc && _square(picture.size, coded)) {
+    // A disc's canvas was shown at 16:9 or 4:3. The picture was made anew from it with square pixels, so its coded
+    // size no longer tells which: a wide one comes from the wide shape.
+    height = picture.width / (picture.width / picture.height > 1.5 ? 16 / 9 : 4 / 3);
+  } else if (coded != null) {
     // A line of the canvas is a coded line where both are as wide, else in the same proportion.
     height = canvas.height * (coded.width / canvas.width) * picture.height / coded.height;
   } else {
