@@ -208,6 +208,8 @@ class _MediaViewState extends State<_MediaView> {
   web.HTMLMediaElement _make() {
     final sound = widget.format.toLowerCase().startsWith('audio/');
     final web.HTMLMediaElement element = sound ? web.HTMLAudioElement() : web.HTMLVideoElement();
+    // Else Chrome lays a cast button of its own over the picture, where the player's Back is.
+    element.disableRemotePlayback = true;
     final start = widget.start, control = widget.control, onPosition = widget.onPosition;
     void on(String event, void Function() then) => element.addEventListener(
       event,
