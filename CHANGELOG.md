@@ -778,6 +778,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Fixed
 
 - Chrome no longer lays its own cast button over a film in the app.
+- A probe may give notices beside what it read, and a scan reports them under the entry's name.
 - A trailer or another extra named after its film (`Film (2010)-trailer.mov`) is an extra, no second film.
 - A film or a sound whose file says it runs more than 30 days is offered as it is only: planning its conversion listed
   a piece for every two seconds it claimed, which a damaged or made-up file could turn into more memory than there is.

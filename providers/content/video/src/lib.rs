@@ -370,6 +370,7 @@ impl ContentType for Video {
             .map_err(|e| error::bad_value(&format!("a file row: {e:?}")))?;
         Ok(Probed {
             facts,
+            notices: Vec::new(),
             shape: Some(stream_shape(streams)),
             times: Vec::new(),
             facets: Vec::new(),

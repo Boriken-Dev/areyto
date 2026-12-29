@@ -80,7 +80,8 @@ pub trait ContentType: Send + Sync {
   `title` there names the item before one read in the bytes; for any other facet what `probe` reads stands.
 - `icon` reads the item as an `ItemRecord` map (`ItemRecord::from_map`).
 - `probe` reads technical facts: `Probed { facts: Map, shape: Option<Shape>, times: Vec<TimeValue>, facets:
-  Vec<FacetValue>, parts: Vec<Part>, own: Vec<OwnRows> }` (parts: entries of the catalog for separate works the file
+  Vec<FacetValue>, parts: Vec<Part>, own: Vec<OwnRows>, notices: Vec<Notice> }` (notices: what the bytes would not
+  give, beside what was read, a file cut short; the core reports them under the entry's key; parts: entries of the catalog for separate works the file
   holds, a cue sheet's tracks or a capture's flows, never chapters, which are the shape's `toc`; `own`: rows of the
   type's declared tables). `facts` are the type's record fields, each a value of its layer. `thumbnail` answers an `Image`
   no larger than `edge` on its longer side; an item it cannot draw (no cover, a format it does not decode) is an

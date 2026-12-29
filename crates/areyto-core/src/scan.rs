@@ -588,6 +588,12 @@ fn index(
             probed.parts = p.parts;
             facts.fields = p.facts;
             facts.own = p.own;
+            report
+                .notices
+                .extend(p.notices.into_iter().map(|notice| Notice {
+                    subject: Some(entry.key.clone()),
+                    ..notice
+                }));
         }
         Err(e) if error::is_unsupported(&e) => {}
         Err(e) => {

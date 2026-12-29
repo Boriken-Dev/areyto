@@ -487,7 +487,7 @@ Vec<String>, notices: Vec<Notice> }`.
 - The item kind's shape, refined by the recognition's and then by `probe`'s (`refine(&Shape, Option<&Shape>)`:
   nested detail merges, lists are replaced). A `group` makes its container the first time (its title the group's).
   `probe`'s facets and times are the layer `type:<id>`, its parts that layer's parts; an unsupported `probe` is
-  skipped. `ScanReport::new` also holds the parts of every new or changed item, for their enrichers.
+  skipped. A probe's `notices` are the report's, each under the entry's key. `ScanReport::new` also holds the parts of every new or changed item, for their enrichers.
 - An item's `title` is its name's (`Recognition::hints`), else the one its type read in the bytes, else the file name
   less its extension; a paired record's or a person's then stands over it. Its `format` is `Recognition::format`, else
   the source's `mime`, else the type's only format; a type of several leaves it unset. The other hints are values of

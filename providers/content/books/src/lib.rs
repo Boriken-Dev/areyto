@@ -889,6 +889,7 @@ impl ContentType for Books {
             shape: Some(shape_of(&book)),
             times: published(&book, &source).into_iter().collect(),
             facets: Vec::new(),
+            notices: Vec::new(),
         })
     }
 

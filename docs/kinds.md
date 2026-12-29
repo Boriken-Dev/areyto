@@ -134,6 +134,8 @@ nothing is said. It needs a converter engine that reads subtitles (FFmpeg's).
 - **No extension opens a path.** A metadata provider reads and writes beside an item through what the core lends it;
   an enricher reads the item through its input.
 - **What leaves the machine is declared**: `sends_content` and `sends_coordinates` in a provider's description.
+- **A probe says what it could not read.** It gives what stands whole and names the rest in `notices`, which the scan
+  reports under the entry's name.
 - **A change in how entries are read raises `reader_version`.** A content type or metadata provider that now
   recognises, probes, finds or reads a file differently raises the version in its description, and the next scan
   reads again the entries it covers, those it failed on or declined included. An unchanged version reads nothing

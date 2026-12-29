@@ -9,7 +9,7 @@ use guatiao::{Bytes, FromValue, Map, Schema, ToValue};
 
 use crate::facets::{FacetDef, FacetValue, Part, Selector};
 use crate::kinds::source::ByteStream;
-use crate::models::{GroupKey, IconRef, Image, ItemRecord, OwnRows, RecordDecl};
+use crate::models::{GroupKey, IconRef, Image, ItemRecord, Notice, OwnRows, RecordDecl};
 use crate::shape::{Position, Shape};
 use crate::time::TimeValue;
 
@@ -299,6 +299,10 @@ pub struct Probed {
     /// Rows of its own tables, each declared in `ContentTypeInfo::records`.
     #[map(default)]
     pub own: Vec<OwnRows>,
+    /// What the bytes would not give, in words, beside what was read: a file cut short, a part of it damaged. The
+    /// node names the entry itself, whatever `subject` says.
+    #[map(default)]
+    pub notices: Vec<Notice>,
 }
 
 /// What [`ContentType::unit`] is asked for.

@@ -13,7 +13,7 @@ use areyto_api::guatiao::library::ProviderError;
 use areyto_api::kinds::content_type::{ContentTypeInfo, Probe, Probed, Recognition};
 use areyto_api::kinds::metadata::{Candidate, Metadata, MetadataInfo};
 use areyto_api::kinds::source::{Source, SourceAccess};
-use areyto_api::models::{IconRef, ItemRef, Record};
+use areyto_api::models::{IconRef, ItemRef, Notice, Record};
 use areyto_api::shape::{direction, structure};
 use areyto_api::testing::mocks::{MemorySource, MockContentType, MockMetadata, MockStream};
 use areyto_api::{ByteStream, names};
@@ -728,4 +728,60 @@ fn a_set_whose_items_leave_it_goes_with_the_set_it_was_in() {
         .expect("read")
         .expect("the item stays");
     assert_eq!(alone.parent, None);
+}
+
+/// The mock type, whose probe of a file holding `#cut` says so beside what it read.
+struct Noticing;
+
+impl areyto_api::ContentType for Noticing {
+    fn describe(&self) -> Result<ContentTypeInfo, ProviderError> {
+        MockContentType.describe()
+    }
+
+    fn recognise(&self, probe: Probe) -> Result<Recognition, ProviderError> {
+        MockContentType.recognise(probe)
+    }
+
+    fn icon(&self, item: &areyto_api::guatiao::Map) -> Result<IconRef, ProviderError> {
+        MockContentType.icon(item)
+    }
+
+    fn probe(&self, stream: &mut dyn ByteStream) -> Result<Probed, ProviderError> {
+        let bytes = areyto_core::access::read_up_to(stream, 1 << 20)?;
+        let cut = bytes.windows(4).any(|w| w == b"#cut");
+        let mut probed = MockContentType.probe(&mut MockStream::new(bytes))?;
+        if cut {
+            let warning = Notice {
+                level: names::level::WARNING.to_string(),
+                subject: None,
+                text: "it is cut short".to_string(),
+            };
+            probed.notices.push(warning);
+        }
+        Ok(probed)
+    }
+}
+
+#[test]
+fn what_a_probe_says_it_would_not_give_is_in_the_report_under_its_entry() {
+    let src = source(&[("a.mock", "#title A"), ("b.mock", "#title B\n#cut")]);
+    let mut providers = Providers::default();
+    providers
+        .add_source(SOURCE, Arc::new(src))
+        .expect("the source");
+    providers
+        .add_content_type(Arc::new(Noticing), 0)
+        .expect("the type");
+    let mut s = store();
+    let report = run_scan(&mut s, &providers, &library());
+    assert_eq!(report.new.len(), 2, "both are items: {report:?}");
+    let said: Vec<_> = report
+        .notices
+        .iter()
+        .map(|n| (n.level.as_str(), n.subject.as_deref(), n.text.as_str()))
+        .collect();
+    assert_eq!(said, [("warning", Some("b.mock"), "it is cut short")]);
+    // An entry that has not changed is not read, so says nothing again.
+    let again = run_scan(&mut s, &providers, &library());
+    assert!(again.notices.is_empty(), "{:?}", again.notices);
 }
