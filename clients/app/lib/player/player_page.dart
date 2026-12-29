@@ -326,6 +326,7 @@ class _PlayerPageState extends State<PlayerPage> {
       ),
       mayHide: _moves,
       hideAfter: widget.hideAfter,
+      hideWhileFocused: true,
       // Over the reader and the still view, whose edges and corners hold their own buttons, only a tap in the middle.
       tapArea: drives ? null : _middle,
       top: _top(context),

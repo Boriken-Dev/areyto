@@ -193,7 +193,8 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('sign-in-submit')));
     await tester.pumpAndSettle();
-    expect(find.text(caneyStrings.refusal('no_certificate', SignInMethodKind.certificate)!), findsOneWidget);
+    expect(find.text(strings.certificateRequired), findsOneWidget, reason: 'asked again, the node still saw none');
+    expect(find.text(caneyStrings.certificateRetry), findsOneWidget);
     expect(session, isNull);
 
     door.refusal = null;
@@ -233,9 +234,14 @@ void main() {
     );
     expect(find.byKey(const ValueKey('sign-in-account')), findsNothing, reason: 'certificate is selected first');
 
+    expect(find.descendant(of: passTab, matching: find.text(strings.passwordTab)), findsOneWidget);
+    expect(find.text(caneyStrings.certificateButton), findsOneWidget, reason: 'nothing was tried yet');
+    expect(find.text(caneyStrings.certificateRetry), findsNothing);
+
     await tester.tap(passTab);
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('sign-in-account')), findsOneWidget);
+    expect(find.text(strings.passwordOrKey), findsOneWidget, reason: 'the field says that a key does too');
 
     await tester.tap(certTab);
     await tester.pumpAndSettle();

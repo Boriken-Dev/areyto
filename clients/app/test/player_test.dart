@@ -500,8 +500,12 @@ void main() {
     expect(barsShown(), isTrue);
     expect(focused(tester, 'player-play'), isTrue);
     expect(viewers.told, isEmpty, reason: 'the press that brings them presses nothing');
-    await tester.pump(const Duration(seconds: 10));
-    expect(barsShown(), isTrue, reason: 'the keyboard is on them');
+    await waitOut(tester);
+    expect(barsShown(), isFalse, reason: 'they go by themselves with the focus in them');
+    await key(tester, LogicalKeyboardKey.select);
+    expect(barsShown(), isTrue);
+    expect(focused(tester, 'player-play'), isTrue);
+    expect(viewers.told, isEmpty);
 
     await key(tester, LogicalKeyboardKey.arrowUp);
     for (var i = 0; i < 4 && !focused(tester, 'player-chapters'); i++) {

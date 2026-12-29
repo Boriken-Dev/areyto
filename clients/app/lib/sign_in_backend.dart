@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 
 import 'api/api.dart';
 import 'api/models.dart' as node_api show SignInAnswer, SignInMethods;
+import 'strings.dart';
 
 /// Makes the client for a node at [base] sending [token] (a key, or a sign-in's token) as its bearer, or none where the
 /// browser's cookie signs the page in; it calls [onUnauthorized] when the node stops accepting either.
@@ -49,7 +50,11 @@ class NodeSignInBackend extends SignInBackend {
   /// The session built by the sign-in that succeeded.
   NodeSession? session;
 
-  static const Set<String> _supported = {'password', 'certificate'};
+  @override
+  Set<SignInMethodKind> get kinds => const {SignInMethodKind.password, SignInMethodKind.certificate};
+
+  static SignInOffer _offer(List<String> methods, {bool? certificate}) =>
+      SignInOffer(methods: methods, certificate: certificate, passwordTab: strings.passwordTab);
 
   @override
   Future<SignInOffer> offer() async {
@@ -58,19 +63,12 @@ class NodeSignInBackend extends SignInBackend {
       offered = await _guest.signInMethods();
     } on ApiRefusal catch (e) {
       // An older node without GET /api/v1/sign-in answers 404 or 405.
-      if (e.status == 404 || e.status == 405) return const SignInOffer(methods: ['password']);
+      if (e.status == 404 || e.status == 405) return _offer(const ['password']);
       if (e.status == 0) rethrow;
       throw _refusal(e);
     }
-    if (offered == null) return const SignInOffer(methods: ['password']);
-    if (offered.methods.isEmpty) return const SignInOffer(methods: []);
-    final methods = [
-      for (final method in offered.methods)
-        if (_supported.contains(method)) method,
-    ];
-    // Keep "node offers only methods this app does not know" apart from "node offers nothing".
-    if (methods.isEmpty) return const SignInOffer(methods: ['unsupported']);
-    return SignInOffer(methods: methods, certificate: offered.certificate);
+    if (offered == null) return _offer(const ['password']);
+    return _offer(offered.methods, certificate: offered.certificate);
   }
 
   @override
@@ -138,7 +136,7 @@ class NodeSignInBackend extends SignInBackend {
       'no_certificate' || 'not_offered' || 'unavailable' || 'disabled' => error.code!,
       'busy' => 'unavailable',
       'unauthorized' => 'failed',
-      _ when error.status == 0 => 'node_unreachable',
+      _ when error.status == 0 => 'unreachable',
       _ when error.unauthorized => 'failed',
       _ when error.status >= 500 => 'unavailable',
       _ => 'unknown',

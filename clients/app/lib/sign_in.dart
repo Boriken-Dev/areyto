@@ -158,7 +158,7 @@ class _NodeSignInState extends State<NodeSignIn> {
       reasonText: (reason, method) => switch (reason) {
         'key_refused' => strings.keyRefused,
         'certificate_not_enrolled' => strings.certificateNotEnrolled,
-        'node_unreachable' => strings.nodeUnreachable,
+        'unreachable' => strings.nodeUnreachable,
         _ => const SignInStrings().refusal(reason, method) ?? const SignInStrings().unknownReason,
       },
       frame: (context, panel) => Scaffold(

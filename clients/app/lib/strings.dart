@@ -46,6 +46,7 @@ class AppStrings {
   String get connect => 'Continue';
   String get changeNode => 'Change node';
   String get passwordOrKey => 'Password or key';
+  String get passwordTab => 'Password';
   String get keyRefused => 'This node does not accept that key.';
   String get certificateRequired =>
       'A certificate is needed to sign in from here, and none was sent. '

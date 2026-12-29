@@ -36,7 +36,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - The app's player is caney's `PictureFrame`. A mouse over its bars keeps them and a move brings them back; OK or an
   arrow reaches them, with the keyboard on play, and with a remote Back closes a list, then the bars, then leaves. The
   chapters, how it plays and the subtitles are lists over the picture, at the side of a wide window. Captions keep
-  clear of the top bar too, and Escape leaves the player.
+  clear of the top bar too, and Escape leaves the player. The bars go by themselves while a remote or a keyboard is in
+  them too; the next key brings them back.
 
 ### Added
 
