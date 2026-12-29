@@ -131,6 +131,15 @@ abstract interface class AreytoApi {
   /// longer takes.
   Future<AccountInfo> account();
 
+  /// The methods offered to this caller. A successful response without the offer model means an older node.
+  Future<SignInMethods?> signInMethods();
+
+  /// Exchange a password for a session. [cookie] also asks the node to set the browser's cookie.
+  Future<SignInAnswer> signInWithPassword(String name, String password, {bool cookie = false});
+
+  /// Sign in with the certificate presented by the browser or system.
+  Future<SignInAnswer> signInWithCertificate({bool cookie = false});
+
   /// Ends the sign-in this client holds, for every process of the node, and takes back the browser's cookie. A key is
   /// no sign-in: the node refuses it with 400. With [everywhere], every sign-in of the account ends, wherever it was
   /// made (`POST /api/v1/sign-out?everywhere=true`); a key may ask that, and stays.

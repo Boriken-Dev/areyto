@@ -1146,7 +1146,23 @@ class LibraryInfo {
   String get query => 'library:$id';
 }
 
-/// What signing in with a password answers: the token to send as the bearer, how many seconds it lasts, and the
+/// What the node offers to a caller and whether the caller presented a client certificate.
+class SignInMethods {
+  const SignInMethods({required this.methods, required this.certificate});
+
+  static SignInMethods? read(Object? value) {
+    if (value case {'methods': final List methods, 'certificate': final bool certificate}
+        when methods.every((method) => method is String)) {
+      return SignInMethods(methods: List<String>.of(methods.cast<String>()), certificate: certificate);
+    }
+    return null;
+  }
+
+  final List<String> methods;
+  final bool certificate;
+}
+
+/// What signing in answers: the token to send as the bearer, how many seconds it lasts, and the
 /// account's name and rights.
 class SignInAnswer {
   const SignInAnswer({required this.token, required this.seconds, this.name = '', this.rights = const []});

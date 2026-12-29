@@ -7,7 +7,6 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'api/api.dart';
-import 'api/http_api.dart';
 import 'api/models.dart';
 import 'deferred.dart';
 import 'history.dart';
@@ -56,9 +55,9 @@ class AreytoApp extends StatefulWidget {
     this.session,
     this.registry,
     this.makeApi,
-    this.signIn,
     this.resume,
     this.node,
+    this.servedByNode,
     this.routes,
     this.historyBack,
     this.layout,
@@ -68,9 +67,8 @@ class AreytoApp extends StatefulWidget {
   final NodeSession? session;
   final TargetRegistry? registry;
 
-  /// How the sign-in screen makes a client and signs in; the node's HTTP API when unset.
+  /// How the app makes a client; the node's HTTP API when unset.
   final ApiFactory? makeApi;
-  final PasswordSignIn? signIn;
 
   /// How a sign-in the client already holds is found when the app opens: the browser's cookie on the web, none
   /// elsewhere.
@@ -78,6 +76,9 @@ class AreytoApp extends StatefulWidget {
 
   /// The node's address; on the web the page's own base when unset.
   final Uri? node;
+
+  /// Whether the node served the app, as [NodeSignIn.servedByNode].
+  final bool? servedByNode;
 
   /// The page's address and history; caney's [pageRouteInformationProvider] when unset.
   final PlatformRouteInformationProvider? routes;
@@ -95,6 +96,7 @@ class AreytoApp extends StatefulWidget {
 class _AreytoAppState extends State<AreytoApp> {
   NodeSession? _session;
   late Uri? _base = widget.node ?? (kIsWeb ? documentNode() : null);
+  bool _startAtAddress = false;
   String? _notice;
   LongTimer? _lapse;
   late _Door _door;
@@ -156,6 +158,7 @@ class _AreytoAppState extends State<AreytoApp> {
     _lapse?.cancel();
     _session = session;
     _base = session.base;
+    _startAtAddress = false;
     _notice = null;
     _door = _Door.signedIn;
     final lasts = session.lasts;
@@ -244,15 +247,24 @@ class _AreytoAppState extends State<AreytoApp> {
     }
     final Widget door = switch (_door) {
       _Door.asking || _Door.signedIn => const Scaffold(key: ValueKey('asking')),
-      _Door.unreachable => _Unreachable(onRetry: _resume),
+      _Door.unreachable => _Unreachable(
+        onRetry: _resume,
+        onChangeNode: widget.servedByNode ?? appServedByNode()
+            ? null
+            : () => _change(() {
+                _startAtAddress = true;
+                _door = _Door.out;
+              }),
+      ),
       _Door.out => NodeSignIn(
         key: ValueKey(_notice),
         onSignedIn: _signedIn,
         onUnauthorized: _ended,
         notice: _notice,
         node: _base,
+        startAtAddress: _startAtAddress,
+        servedByNode: widget.servedByNode,
         makeApi: _makeApi,
-        signIn: widget.signIn ?? signInWithPassword,
       ),
     };
     // The door's own navigator: its fields and dialogs need an overlay, and it has no address of its own. The tab is
@@ -287,9 +299,12 @@ class _AreytoAppState extends State<AreytoApp> {
 
 /// The node could not be asked whether the browser is signed in: it says so, and asks again when told.
 class _Unreachable extends StatelessWidget {
-  const _Unreachable({required this.onRetry});
+  const _Unreachable({required this.onRetry, required this.onChangeNode});
 
   final VoidCallback onRetry;
+
+  /// The way to another node's address; none where the node served the app.
+  final VoidCallback? onChangeNode;
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -302,6 +317,7 @@ class _Unreachable extends StatelessWidget {
             Semantics(liveRegion: true, child: Text(strings.nodeUnreachable, textAlign: TextAlign.center)),
             const SizedBox(height: 16),
             FilledButton(key: const ValueKey('try-again'), onPressed: onRetry, child: Text(strings.tryAgain)),
+            if (onChangeNode != null) TextButton(onPressed: onChangeNode, child: Text(strings.changeNode)),
           ],
         ),
       ),

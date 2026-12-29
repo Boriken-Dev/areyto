@@ -83,26 +83,6 @@ Object? _read(http.Response response) {
   }
 }
 
-/// Signs in to the node at [base] with an account's [name] and [password], for a token to send as the bearer; with
-/// [cookie], the node also sets it as the browser's cookie, which a page of the node's own then signs in with. A wrong
-/// password, an unknown name and a disabled account are all refused with 401; a cookie asked for by a page that is not
-/// the node's own (no `[server] public_url`, or another) with 403 `foreign_origin`.
-Future<SignInAnswer> signInWithPassword(
-  Uri base,
-  String name,
-  String password, {
-  bool cookie = false,
-  http.Client? client,
-}) async {
-  final c = client ?? http.Client();
-  try {
-    final request = http.Request('POST', _at(base, '/api/v1/sign-in', cookie ? {'cookie': 'true'} : null));
-    return SignInAnswer.of(await _exchange(c, request, body: {'name': name, 'password': password}));
-  } finally {
-    if (client == null) c.close();
-  }
-}
-
 /// [AreytoApi] over the node's HTTP API, every answer in Guatiao's wire encoding.
 class HttpAreytoApi implements AreytoApi {
   /// The token is a key, or a sign-in's token; none where the browser's cookie signs the page in. [onUnauthorized] is
@@ -125,6 +105,23 @@ class HttpAreytoApi implements AreytoApi {
   };
 
   Uri _uri(String path, [Map<String, String>? query]) => _at(base, path, query);
+
+  @override
+  Future<SignInMethods?> signInMethods() async =>
+      SignInMethods.read(await _exchange(_client, http.Request('GET', _uri('/api/v1/sign-in'))));
+
+  @override
+  Future<SignInAnswer> signInWithPassword(String name, String password, {bool cookie = false}) =>
+      _signIn('/api/v1/sign-in', cookie: cookie, body: {'name': name, 'password': password});
+
+  @override
+  Future<SignInAnswer> signInWithCertificate({bool cookie = false}) =>
+      _signIn('/api/v1/sign-in/certificate', cookie: cookie);
+
+  Future<SignInAnswer> _signIn(String path, {required bool cookie, Object? body}) async {
+    final request = http.Request('POST', _uri(path, cookie ? {'cookie': 'true'} : null));
+    return SignInAnswer.of(await _exchange(_client, request, body: body));
+  }
 
   Future<Object?> _send(
     String method,

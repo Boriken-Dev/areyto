@@ -1,19 +1,14 @@
-import 'package:caney/sign_in.dart' hide SignInAnswer;
+import 'package:caney/sign_in.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'api/api.dart';
 import 'api/http_api.dart';
-import 'api/models.dart';
 import 'node_address.dart';
+import 'sign_in_backend.dart';
 import 'strings.dart';
 
-/// Makes the client for a node at [base] sending [token] (a key, or a sign-in's token) as its bearer, or none where the
-/// browser's cookie signs the page in; it calls [onUnauthorized] when the node stops accepting either.
-typedef ApiFactory = AreytoApi Function(Uri base, String? token, void Function() onUnauthorized);
-
-/// Signs in to a node at [base] with an account's name and password; with [cookie], the browser keeps the sign-in.
-typedef PasswordSignIn = Future<SignInAnswer> Function(Uri base, String name, String password, {bool cookie});
+export 'sign_in_backend.dart' show ApiFactory, NodeSession, NodeSignInBackend;
 
 /// Finds out whether a node at [base] already takes this client for someone: the browser's cookie, on the web. `null`
 /// when it takes it for nobody; a node that cannot be reached throws.
@@ -50,33 +45,15 @@ Future<NodeSession?> resumeByCookie(Uri base, ApiFactory makeApi, void Function(
   }
 }
 
-/// A node signed in to: the client, where the node is, and how long the sign-in lasts (none for a key).
-class NodeSession {
-  const NodeSession({required this.api, required this.base, this.lasts, this.name, this._signedIn});
-
-  final AreytoApi api;
-  final Uri base;
-
-  /// How long the sign-in lasts from when it was answered; `null` for a key, which lasts until it is removed.
-  final Duration? lasts;
-
-  /// The account's name, as the node answered it.
-  final String? name;
-
-  final bool? _signedIn;
-
-  /// Whether this is a sign-in the node can end, as opposed to a key.
-  bool get signedIn => _signedIn ?? lasts != null;
-}
-
-/// Signs in to a node: its address first, then caney's sign-in screen.
+/// Signs in to a node: its address first, then caney's [SignInFlow] over the methods the node offers.
 class NodeSignIn extends StatefulWidget {
   const NodeSignIn({
     super.key,
     required this.onSignedIn,
     this.makeApi = httpApi,
-    this.signIn = signInWithPassword,
     this.node,
+    this.startAtAddress = false,
+    this.servedByNode,
     this.notice,
     this.onUnauthorized,
     this.cookie = kIsWeb,
@@ -90,15 +67,21 @@ class NodeSignIn extends StatefulWidget {
   /// Called when the node stops accepting the session's token: a key removed, a sign-in lapsed or ended.
   final VoidCallback? onUnauthorized;
   final ApiFactory makeApi;
-  final PasswordSignIn signIn;
 
-  /// The node's address; the screen starts at the sign-in when given. On the web the document's base is taken (the origin and the prefix the app is mounted under).
+  /// The node's address; the screen starts at the sign-in when given. On the web the document's base is taken (the
+  /// origin and the prefix the app is mounted under).
   final Uri? node;
+
+  /// Opens the address step with [node] filled in.
+  final bool startAtAddress;
+
+  /// Whether the node served the app, which then offers no way to another node; [appServedByNode] when unset.
+  final bool? servedByNode;
 
   /// Why sign-in is asked again (a sign-in that lapsed), shown above the button.
   final String? notice;
 
-  /// Whether a password's sign-in is kept by the browser, as its cookie, rather than in the app's memory: on the web.
+  /// Whether to ask for the browser's cookie on sign-in: on the web.
   /// A key is always a bearer, kept in memory only.
   final bool cookie;
 
@@ -110,8 +93,15 @@ class _NodeSignInState extends State<NodeSignIn> {
   // A web build is served by its node, so its base is that node.
   late final Uri? _given = widget.node ?? (kIsWeb ? documentNode() : null);
   late final TextEditingController _address = TextEditingController(text: _given?.toString() ?? '');
-  late Uri? _base = _given;
-  NodeSession? _signedIn;
+  late NodeSignInBackend? _backend = widget.startAtAddress || _given == null ? null : _at(_given);
+
+  NodeSignInBackend _at(Uri base) => NodeSignInBackend(
+    base: base,
+    makeApi: widget.makeApi,
+    onUnauthorized: widget.onUnauthorized ?? () {},
+    cookie: widget.cookie,
+    keyPrefix: NodeSignIn.keyPrefix,
+  );
 
   @override
   void dispose() {
@@ -121,56 +111,15 @@ class _NodeSignInState extends State<NodeSignIn> {
 
   void _continue() {
     final text = _address.text.trim().replaceAll(RegExp(r'/+$'), '');
-    final uri = Uri.tryParse(text.contains('://') ? text : 'http://$text');
-    if (uri == null || uri.host.isEmpty) return;
-    setState(() => _base = uri.replace(query: null, fragment: null));
-  }
-
-  /// A key is taken as the bearer once the node accepts it; a password is exchanged for a sign-in's token. A 401 is
-  /// a refusal; any other failure is thrown, for the screen's own failure notice.
-  Future<SignInResult> _password(String account, String secret) async {
-    final base = _base!;
-    final refused = widget.onUnauthorized ?? () {};
-    final key = secret.trim();
-    if (key.startsWith(NodeSignIn.keyPrefix)) {
-      final api = widget.makeApi(base, key, refused);
-      try {
-        await api.libraries();
-      } on ApiRefusal catch (e) {
-        if (e.unauthorized) return SignInRefused(strings.keyRefused);
-        rethrow;
-      }
-      _signedIn = NodeSession(api: api, base: base);
-      return const SignedIn();
-    }
-    SignInAnswer answer;
-    var cookie = widget.cookie;
-    try {
-      try {
-        answer = await widget.signIn(base, account, secret, cookie: cookie);
-      } on ApiRefusal catch (e) {
-        // A node with no public URL of its own sets no cookie: its sign-in stays in the app's memory, as off the web.
-        if (!cookie || e.code != 'foreign_origin') rethrow;
-        cookie = false;
-        answer = await widget.signIn(base, account, secret);
-      }
-    } on ApiRefusal catch (e) {
-      if (e.unauthorized) return SignInRefused(strings.passwordRefused);
-      rethrow;
-    }
-    _signedIn = NodeSession(
-      // With the cookie the browser holds the token, and the app keeps none.
-      api: widget.makeApi(base, cookie ? null : answer.token, refused),
-      base: base,
-      lasts: Duration(seconds: answer.seconds),
-      name: answer.name,
-    );
-    return const SignedIn();
+    final base = nodeAt(Uri.tryParse(text.contains('://') ? text : 'http://$text'));
+    if (base == null) return;
+    setState(() => _backend = _at(base));
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_base == null) {
+    final backend = _backend;
+    if (backend == null) {
       return Scaffold(
         body: Center(
           child: ConstrainedBox(
@@ -197,14 +146,36 @@ class _NodeSignInState extends State<NodeSignIn> {
         ),
       );
     }
-    return SignInScreen(
-      methods: [SignInMethod(SignInMethodKind.password, strings.passwordMethod)],
-      callbacks: SignInCallbacks(password: _password, startAgain: () => setState(() => _base = null)),
+    final served = widget.servedByNode ?? appServedByNode();
+    return SignInFlow(
+      backend: backend,
       brand: SignInBrand(name: strings.appName),
-      strings: SignInStrings(password: strings.passwordOrKey),
+      strings: SignInStrings(
+        password: strings.passwordOrKey,
+        unreachable: strings.nodeUnreachable,
+        certificateMissing: strings.certificateRequired,
+      ),
+      reasonText: (reason, method) => switch (reason) {
+        'key_refused' => strings.keyRefused,
+        'certificate_not_enrolled' => strings.certificateNotEnrolled,
+        'node_unreachable' => strings.nodeUnreachable,
+        _ => const SignInStrings().refusal(reason, method) ?? const SignInStrings().unknownReason,
+      },
+      frame: (context, panel) => Scaffold(
+        appBar: served
+            ? null
+            : AppBar(
+                title: TextButton(
+                  key: const ValueKey('change-node'),
+                  onPressed: () => setState(() => _backend = null),
+                  child: Text(strings.changeNode),
+                ),
+              ),
+        body: panel,
+      ),
       notice: widget.notice == null ? null : SignInNotice(message: widget.notice!, error: false),
       onSignedIn: () {
-        final session = _signedIn;
+        final session = backend.session;
         if (session != null) widget.onSignedIn(session);
       },
     );
