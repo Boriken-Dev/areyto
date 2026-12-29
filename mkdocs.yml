@@ -11,9 +11,13 @@ docs_dir: docs
 # The workspace's rustdoc index, copied under /rust/ by the docs workflow, is not a page.
 exclude_docs: |
   rust-index.html
+  overrides/
 
 theme:
   name: material
+  custom_dir: docs/overrides
+  logo: assets/logo.svg
+  favicon: assets/favicon.svg
   # The system font stack: the site asks Google Fonts for nothing.
   font: false
   palette:
