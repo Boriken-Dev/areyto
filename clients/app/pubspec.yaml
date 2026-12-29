@@ -19,7 +19,7 @@ dependencies:
   caney:
     git:
       url: https://github.com/Boriken-Dev/caney.git
-      ref: 888aed32702cc7fe5c2a97ead5a00a36630513d2
+      ref: 40206d7dfe81560ad8bcf1b9f426ac3eb7db90cf
   # Values and the wire encoding the node answers in; the commit caney's links pin.
   guatiao:
     git:

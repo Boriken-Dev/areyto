@@ -2,7 +2,7 @@ import 'dart:math' show max;
 
 import 'package:caney/caney.dart' show PlayingInfo, PlayingPicture, WindowFullscreen;
 import 'package:caney/shell.dart'
-    show PictureEdge, PictureFrame, PictureLayers, PictureList, ShellReach, ShellReachScope, Steering, isOk;
+    show PictureEdge, PictureFrame, PictureLayers, PictureList, ShellReach, ShellReachScope, Steering;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -17,7 +17,6 @@ import '../targets/registry.dart';
 import '../views/artwork.dart';
 import 'companion.dart';
 import 'control.dart';
-import 'list_row.dart';
 import 'outside.dart';
 import 'picture_keys.dart';
 import 'sizes.dart';
@@ -42,18 +41,6 @@ int? chapterAt(List<Chapter> chapters, Duration at) {
 /// The lists the page's own buttons open over the picture.
 const String _chapterListId = 'chapters';
 const String _optionListId = 'options';
-
-/// How far the ground of a bar fades out over the picture past the bar, in logical pixels: caney's, which its `covered`
-/// leaves out.
-const double _fade = 48;
-
-/// The arrows, which with OK are what brings the bars from the picture.
-final Set<LogicalKeyboardKey> _arrows = {
-  LogicalKeyboardKey.arrowUp,
-  LogicalKeyboardKey.arrowDown,
-  LogicalKeyboardKey.arrowLeft,
-  LogicalKeyboardKey.arrowRight,
-};
 
 /// The middle of the window: where a tap shows or hides the bars over a picture with buttons of its own.
 Rect _middle(Size size) =>
@@ -127,9 +114,8 @@ class _PlayerPageState extends State<PlayerPage> {
   final ValueNotifier<EdgeInsets> _covered = ValueNotifier(EdgeInsets.zero);
   EdgeInsets _safe = EdgeInsets.zero;
 
-  /// The keys the picture has a use for, and where the keyboard goes among the bars.
+  /// The keys the picture has a use for.
   final PictureKeys _pictureKeys = PictureKeys();
-  final FocusNode _playFocus = FocusNode(debugLabel: 'player play');
 
   /// What goes along with the item open.
   late Companion _companion;
@@ -177,13 +163,13 @@ class _PlayerPageState extends State<PlayerPage> {
     _control.over = _companion.overlay;
   }
 
-  /// What the frame says is covered, and a bar's fade past it, less the safe area, which the picture's space is already
-  /// inside.
+  /// What the frame says is covered (the bars and their fade, or a list), less the safe area, which the picture's space
+  /// is already inside.
   void _cover() {
     final covered = _layers.covered.value;
     _covered.value = EdgeInsets.only(
-      top: covered.top > 0 ? max(0, covered.top + _fade - _safe.top) : 0,
-      bottom: covered.bottom > 0 ? max(0, covered.bottom + _fade - _safe.bottom) : 0,
+      top: max(0, covered.top - _safe.top),
+      bottom: max(0, covered.bottom - _safe.bottom),
     );
   }
 
@@ -236,7 +222,6 @@ class _PlayerPageState extends State<PlayerPage> {
     _layers.dispose();
     _moves.dispose();
     _covered.dispose();
-    _playFocus.dispose();
     if (widget.layout == null) _layout.dispose();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     super.dispose();
@@ -250,28 +235,7 @@ class _PlayerPageState extends State<PlayerPage> {
         return KeyEventResult.handled;
       }
     }
-    final answer = _pictureKeys.use?.call(node, event) ?? KeyEventResult.ignored;
-    if (answer == KeyEventResult.ignored && event is KeyDownEvent) {
-      final key = event.logicalKey;
-      if (isOk(key) || _arrows.contains(key)) _toPlay();
-    }
-    return answer;
-  }
-
-  /// OK or an arrow on the picture: the frame shows the bars and gives the keyboard to the first control of the foot,
-  /// and it is to be on play.
-  void _toPlay() {
-    final picture = FocusManager.instance.primaryFocus;
-    final binding = WidgetsBinding.instance;
-    // The frame moves the keyboard at the end of the next frame: it is moved on at the end of the one after.
-    binding.addPostFrameCallback((_) {
-      binding
-        ..addPostFrameCallback((_) {
-          if (!mounted || _playFocus.context == null) return;
-          if (FocusManager.instance.primaryFocus != picture) _playFocus.requestFocus();
-        })
-        ..ensureVisualUpdate();
-    });
+    return _pictureKeys.use?.call(node, event) ?? KeyEventResult.ignored;
   }
 
   /// Fills the screen or gives it back. A browser grants it only straight from the click.
@@ -358,11 +322,7 @@ class _PlayerPageState extends State<PlayerPage> {
       picture: Stack(
         key: const ValueKey('player-surface'),
         fit: StackFit.expand,
-        children: [
-          if (_sound) _art(),
-          // A platform's player can take the focus over the whole picture, where the bars' arrows would end.
-          ExcludeFocus(excluding: drives, child: player),
-        ],
+        children: [if (_sound) _art(), player],
       ),
       mayHide: _moves,
       hideAfter: widget.hideAfter,
@@ -476,7 +436,7 @@ class _PlayerPageState extends State<PlayerPage> {
                 ),
                 IconButton.filled(
                   key: const ValueKey('player-play'),
-                  focusNode: _playFocus,
+                  autofocus: true,
                   tooltip: c.playing ? strings.pause : strings.play,
                   iconSize: 32,
                   icon: Icon(c.playing ? Icons.pause_rounded : Icons.play_arrow_rounded),
@@ -642,7 +602,7 @@ class PlayOptionList extends StatelessWidget {
       child: Text(text, style: theme.textTheme.titleMedium),
     );
     Widget row(String key, String title, bool selected, PlayPick pick, {String? subtitle, bool focused = false}) {
-      final tile = ListTile(
+      return ListTile(
         key: ValueKey(key),
         minTileHeight: 56,
         selected: selected,
@@ -652,7 +612,6 @@ class PlayOptionList extends StatelessWidget {
         trailing: selected ? const Icon(Icons.check) : null,
         onTap: () => onPick(pick),
       );
-      return focused ? InSight(child: tile) : tile;
     }
 
     return Column(
@@ -720,7 +679,7 @@ class ChapterList extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     Widget row(int i) {
-      final tile = ListTile(
+      return ListTile(
         key: ValueKey('chapter-row:$i'),
         minTileHeight: 56,
         selected: i == current,
@@ -733,7 +692,6 @@ class ChapterList extends StatelessWidget {
         },
         onTap: () => onPick(chapters[i]),
       );
-      return i == current ? InSight(child: tile) : tile;
     }
 
     return Column(

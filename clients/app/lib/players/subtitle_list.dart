@@ -1,6 +1,5 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../player/list_row.dart';
 import 'subtitle_words.dart';
 
 /// Off and each subtitle track, the one showing marked. [onPick] is told the track's place in [names], or null for Off.
@@ -20,7 +19,7 @@ class SubtitleList extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     Widget row(String key, String title, bool selected, int? pick) {
-      final tile = ListTile(
+      return ListTile(
         key: ValueKey(key),
         minTileHeight: 56,
         selected: selected,
@@ -29,7 +28,6 @@ class SubtitleList extends StatelessWidget {
         trailing: selected ? const Icon(Icons.check) : null,
         onTap: () => onPick(pick),
       );
-      return selected ? InSight(child: tile) : tile;
     }
 
     return Column(
