@@ -1,0 +1,1 @@
+C:\Users\jose\devel\batey-gateway\app\build\jni\intermediates\cxx\RelWithDebInfo\4f71m496\obj\x86
