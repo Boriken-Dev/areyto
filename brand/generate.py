@@ -45,8 +45,9 @@ def group(transform, body):
 
 
 def figure(colour, width, head, hand, *, small=False):
-    # Joining the limbs at a shared point keeps the silhouette round when enlarged.
-    legs = "L20 88L10 140" if small else "L12 84L4 134M-46 100L34 100L30 148"
+    # Joining the limbs at a shared point keeps the silhouette round when enlarged, and one shared thigh
+    # stroke avoids a thin sliver between the knees at large sizes.
+    legs = "L20 88L10 140" if small else "L34 100L30 148M12 100L4 138"
     body = f"M0 0L-17 37L-46 100{legs}M-17 37L22 44L{hand[0]} {hand[1]:.2f}"
     return path(body, colour, width) + f'\n<circle r="{head:g}" fill="{colour}"/>'
 
@@ -182,7 +183,10 @@ def screenshot(chrome, scratch, size, source):
         try:
             while time.monotonic() < deadline:
                 if png.is_file():
-                    data = png.read_bytes()
+                    try:
+                        data = png.read_bytes()
+                    except OSError:
+                        data = b""
                     # Chrome may leave its process alive after writing the last chunk.
                     if data.endswith(b"IEND\xaeB\x60\x82"):
                         return data

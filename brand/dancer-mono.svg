@@ -2,7 +2,7 @@
 <g transform="translate(-12 0)">
 <path d="M78 126Q268 170 458 78" fill="none" stroke="currentColor" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"/>
 <g transform="translate(268 136.0) scale(2.35)">
-<path d="M0 0L-17 37L-46 100L12 84L4 134M-46 100L34 100L30 148M-17 37L22 44L33 -6.58" fill="none" stroke="currentColor" stroke-width="10.2128" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M0 0L-17 37L-46 100L34 100L30 148M12 100L4 138M-17 37L22 44L33 -6.58" fill="none" stroke="currentColor" stroke-width="10.2128" stroke-linecap="round" stroke-linejoin="round"/>
 <circle r="20" fill="currentColor"/>
 </g>
 </g>
