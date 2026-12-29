@@ -70,6 +70,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - `GET /api/v1/items/{ref}/content` answers an output's offer of one unit without `unit`, with an `ETag`.
 - `areyto-kit`: `picture::Picture`, `Header`, `header`, `fitted` and `check_edge`, `thumbnail::written`; a picture made
   smaller is turned as its file says and keeps its RGB colour profile; TIFF is read.
+- areyto has a mark of its own, a ring of dancers (`brand/`): on the app's tab and home-screen icons, its loading and
+  sign-in pages, this repository's README and the documentation site.
 - A film in AVI (OpenDML's too) or in an MPEG program stream (`.mpg`, `.mpeg`, `.vob`, MPEG-1's system streams
   among them) has its tracks and length read, and is converted as it is watched, from any place. Before, such a file
   had no tracks and no length, a `.mpg` was never converted, and a `.vob` was not catalogued at all. A scan reads
