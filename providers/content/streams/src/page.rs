@@ -158,7 +158,11 @@ pub fn page(item: PageItem) -> Page {
     }
     let mut file = Vec::new();
     if let Some(format) = item.item.format.as_deref() {
-        let name = codecs::format(format).unwrap_or(format);
+        // What the node's table of formats has no name for.
+        let name = codecs::format(format).unwrap_or(match format {
+            "video/mpeg" => "MPEG-PS",
+            other => other,
+        });
         file.push(line("Format", name));
         if page.badges.is_empty() {
             page.badges.push(name.to_string());

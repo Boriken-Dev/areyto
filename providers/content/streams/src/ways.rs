@@ -18,7 +18,7 @@ use cibucan_media::limits::{self, Limits, property};
 use cibucan_media::plan::{self, Accept, Request, change};
 use cibucan_media::{Abilities, Media, Spec, StreamSpec};
 
-use crate::Size;
+use crate::{Size, program};
 
 /// The format of a playlist.
 pub(crate) const PLAYLIST: &str = "application/vnd.apple.mpegurl";
@@ -65,6 +65,18 @@ const LIMITS: [(char, &str); 6] = [
     ('c', limits::MAX_CHANNELS),
 ];
 
+/// How a reading of a file is begun in the middle.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) enum Own {
+    /// Matroska and MP4, sliced: a stream of the same container from a picture on.
+    #[default]
+    Sliced,
+    /// A program stream, from a pack on.
+    Program(program::Timing),
+    /// An AVI, from a key frame on.
+    Avi,
+}
+
 /// What is known of an item's file beyond what the catalog holds, read from its index alone.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Facts {
@@ -74,6 +86,8 @@ pub(crate) struct Facts {
     pub places: Places,
     /// Its size in bytes.
     pub size: u64,
+    /// How it is begun in the middle.
+    pub own: Own,
 }
 
 /// What is done with one track.
@@ -168,6 +182,8 @@ pub(crate) struct Made {
     pub handed_on: bool,
     /// Every listed picture piece begins at a point that can be decoded by itself.
     pub whole_start: bool,
+    /// How the file is begun in the middle.
+    pub own: Own,
 }
 
 fn number(track: &Track, key: &str) -> Option<f64> {
@@ -187,6 +203,8 @@ fn family(track: &Track) -> Option<String> {
         "mpeg1" => codec::MPEG1.to_string(),
         "mpeg2" => codec::MPEG2.to_string(),
         "wmv3" => codec::VC1.to_string(),
+        // Microsoft's MPEG-4 is none of the planner's: it is converted as MPEG-4 is, the engine seeing which it is.
+        "msmpeg4v2" | "msmpeg4v3" => codec::MPEG4.to_string(),
         "pcm_float" => codec::PCM.to_string(),
         "" => track
             .detail
@@ -341,7 +359,14 @@ pub(crate) fn make(
         {
             properties.set(property::INTERLACED, u64::from(interlaced));
         }
-        have.push(tag_of(&is));
+        // Told it encodes H.264 from H.264, an engine puts key frames where the input has them, not on the grid
+        // the pieces are listed at. A file it looks into itself is told of another codec, and it decodes what it
+        // finds.
+        let told = match facts.own != Own::Sliced && is == codec::H264 {
+            true => codec::MPEG4,
+            false => &is,
+        };
+        have.push(tag_of(told));
         want.push(tag_of(if taken.encoded { codec::H264 } else { &is }));
     }
     if let (Some(track), Some(taken)) = (sound, recipe.sound) {
@@ -463,6 +488,7 @@ pub(crate) fn make(
         },
         handed_on,
         whole_start: !handed_on || facts.places.begins_ms.first() == Some(&0),
+        own: facts.own.clone(),
     })
 }
 

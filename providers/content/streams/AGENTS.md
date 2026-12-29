@@ -57,6 +57,9 @@ pub fn page(item: PageItem) -> Page;
 - Every offer is given in pieces through the outlet `cibucan_hls`, in MPEG transport streams with their codecs
   stated, sound inside each rendition. One whose size and rate are the item's own also lists the smaller `sizes` the
   client plays, as `variants`, the smallest first. `seek` is `time`; `varies` is false. A piece can stand in for the same numbered piece from another making.
+- A program stream or an AVI is read into the engine as `video/*`, which the engine looks into: its picture is always
+  encoded, on the two-second grid (the engine is told of an H.264 one as of MPEG-4, or it would take key frames where
+  the file has them), and its sound handed on where a segment carries it. An AVI with no index is not offered.
 - An item said to run more than 30 days has no length to plan by: nothing is converted from it, and its subtitles
   take no length from its file either.
 - `why` says in words why there is none: nothing known of its tracks, a codec not converted here, no converter, the
@@ -71,6 +74,53 @@ pub fn page(item: PageItem) -> Page;
   begun a segment early, so the sound of the first one is read.
 - `page`: badges (resolution, codec, HDR, sound and channels, bit depth and rate of sound alone), then sections File,
   `Picture N`, `Sound N`, `Subtitles N` and `External subtitles` from the files beside the item.
+
+## Program streams and AVI (`program`, `avi`)
+
+The readers the video provider's probe and these outputs share, each bounded and reading a file's ends, never the
+whole of it.
+
+```rust
+// program
+pub const PROBE_BYTES: u64 = 4 * 1024 * 1024;  pub const HEAD_BYTES: usize = 4 * 1024;
+pub const MAX_STREAMS: usize = 64;             pub const TICKS_PER_MS: u64 = 90;    pub const H264_TYPE: u8 = 0x1b;
+pub const ORDER_BYTES: u64 = 4 * 1024 * 1024;  // how far `begin` keeps sound tracks in the file's order
+pub enum Kind { Video, Audio, Subtitle }
+pub struct Lpcm { pub channels: u32, pub rate: u32, pub bits: u32 }
+pub struct Elementary { pub id: u8, pub sub: Option<u8>, pub kind: Kind, pub stream_type: Option<u8>,
+                        pub lpcm: Option<Lpcm>, pub head: Vec<u8> }
+pub struct Head { pub mpeg1: bool, pub streams: Vec<Elementary>, pub clock: u64, pub first: Option<u64>,
+                  pub picture: Option<u64>, pub steady: bool }
+pub struct Timing { pub origin: u64, pub picture: Option<u8>, pub h264: bool, pub sounds: Vec<(u8, Option<u8>)> }
+pub fn sniff(head: &[u8]) -> bool;
+pub fn head<R: Read + Seek>(file: &mut R) -> io::Result<Head>;   // Head::timing(&self) -> Timing
+pub fn length_ms<R: Read + Seek>(file: &mut R, size: u64, head: &Head, picture_ticks: u64) -> io::Result<Option<u64>>;
+pub fn begin<R: Read + Seek>(file: R, size: u64, timing: &Timing, at_ms: u64) -> io::Result<(Begun<R>, u64)>;
+// avi
+pub const MAX_HEADER: u64 = 4 * 1024 * 1024;   pub const MAX_CHUNKS: usize = 4096;  pub const MAX_STREAMS: usize = 64;
+pub const MAX_INDEX: u64 = 64 * 1024 * 1024;   pub const MAX_PARTS: usize = 4096;
+pub struct Stream { pub kind: [u8; 4], pub handler: [u8; 4], pub format: Vec<u8>, pub scale: u32, pub rate: u32,
+                    pub start: u32, pub length: u32, pub sample_size: u32, pub name: Option<String>, .. }
+impl Stream { pub fn millis(&self, units: u64) -> u64; }
+pub struct Avi { pub streams: Vec<Stream>, pub frame_us: u32, pub frames: u32, pub size: (u32, u32),
+                 pub all_frames: Option<u32>, pub title: Option<String>, .. }
+impl Avi { pub fn duration_ms(&self) -> Option<u64>; }
+pub fn header<R: Read + Seek>(file: &mut R) -> Result<Avi, ProviderError>;      // nothing past where the media begin
+pub fn indexed<R: Read + Seek>(file: &mut R, avi: &Avi) -> io::Result<bool>;
+pub fn begin<R: Read + Seek>(file: R, avi: &Avi, at_ms: u64) -> io::Result<(Begun<R>, u64)>;
+```
+
+- `begin` of either reads from a place a decoder can begin at, about a second before `at_ms` or earlier, and answers
+  the time on the item's clock of what is shown first; the whole file, at 0, when there is no such place. A program
+  stream's is a pack whose picture has a sequence header (H.264: a sequence parameter set), found by the packs' clock
+  by halving. A packet's time is that of the first picture beginning in it, so a picture that shares its packet with
+  the end of the group before is timed from the next stamped one of its own group, by their temporal references; the
+  item's clock begins with the file's first such picture. In a reading's first bytes a sound track's packets wait until
+  the tracks before it have appeared, since a demuxer numbers tracks as they appear (for its first `ORDER_BYTES`
+  alone). An AVI's is a key frame its index (`idx1`, or OpenDML's) names; the reading is a header list of the file's
+  own followed by the chunks from there, with the sound chunks of that moment.
+- `length_ms` answers none for a clock that goes back: it looks at the first and the last bytes and at places between,
+  so a restart inside a part shorter than the way between two places may not be seen.
 
 ## Subtitles a stretch at a time (`cues`)
 
@@ -99,7 +149,8 @@ pub fn open(content_type: &str, item: OutputItem, wanted: Wanted, lent: Object<d
   file), `language`, `name`, `forced`, `hearing_impaired`, `default` (each only when so), `content` (`text` or
   `pictures`, where the codec tells). A file's language and marks are read from its name, as `page` reads them.
 - **No offer**, said in `why`: a codec the engine does not list, VobSub in files of its own, a film that cannot be
-  read part of the way through (tracks inside it), an unknown length, no engine with the edges `split` and `cues`.
+  read part of the way through (tracks inside it, AVI's and program streams' among them), an unknown length, no engine
+  with the edges `split` and `cues`.
 - **A key** is `t<track>.<16 hex>` or `f.<16 hex>`, over the item, the track or file name and the codec. `open` answers
   `not_found` for a key that is no offer of the item and for a unit it does not have, `bad_value` without a unit.
 - **How a unit is read**: `cibucan_kit::slice::between` from 10 s before the stretch to 5 s after it, into the edges

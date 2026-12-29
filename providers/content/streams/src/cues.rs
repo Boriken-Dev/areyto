@@ -28,7 +28,7 @@ use sha2::{Digest as _, Sha256};
 
 use crate::file::{self, File};
 use crate::page::{Tag, tags};
-use crate::ways::LONGEST_MS;
+use crate::ways::{LONGEST_MS, Own};
 
 extern crate alloc;
 
@@ -377,12 +377,15 @@ fn offer(item: &OutputItem, subtitle: &Subtitle, units: u64, played: bool) -> Of
 
 /// Why the film's own tracks cannot be read a stretch at a time, or how long the film is as its file says.
 fn readable(lent: &mut dyn Lent) -> Result<Option<u64>, String> {
+    let cannot = || {
+        "its file cannot be read part of the way through, so the subtitles in it are not given"
+            .to_string()
+    };
     match file::facts(lent) {
+        // A stretch of a film is read through the kit's slicer, which reads Matroska and MP4.
+        Ok(facts) if facts.own != Own::Sliced => Err(cannot()),
         Ok(facts) => Ok(facts.places.duration_ms.filter(|ms| *ms <= LONGEST_MS)),
-        Err(why) if error::is_unsupported(&why) => Err(
-            "its file cannot be read part of the way through, so the subtitles in it are not given"
-                .to_string(),
-        ),
+        Err(why) if error::is_unsupported(&why) => Err(cannot()),
         Err(why) => Err(why.message().to_string()),
     }
 }

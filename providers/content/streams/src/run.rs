@@ -12,7 +12,8 @@ use cibucan_kit::{Cutter, Segment, slice};
 use cibucan_media::edges;
 
 use crate::file::File;
-use crate::ways::{Made, SEGMENT};
+use crate::ways::{Made, Own, SEGMENT};
+use crate::{avi, program};
 
 extern crate alloc;
 
@@ -22,6 +23,48 @@ const EMPTY_END_MS: u64 = 30_000;
 const UNIT: usize = 64 * 1024;
 /// Units offered, and taken, at a time.
 const UNITS: usize = 4;
+
+/// The item read from a place on.
+enum Input {
+    Sliced(slice::Slice<File>),
+    Program(program::Begun<File>),
+    Avi(avi::Begun<File>),
+}
+
+impl std::io::Read for Input {
+    fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
+        match self {
+            Input::Sliced(input) => input.read(bytes),
+            Input::Program(input) => input.read(bytes),
+            Input::Avi(input) => input.read(bytes),
+        }
+    }
+}
+
+/// The lent file read from `at_ms` on as `own` says, and the time on the item's clock of what it shows first.
+fn opened(own: &Own, at_ms: u64, lent: &mut dyn Lent) -> Result<(Input, u64), ProviderError> {
+    let unread =
+        |why: &dyn core::fmt::Display| error::internal(&format!("not begun at {at_ms} ms: {why}"));
+    let mut file = File::open(lent)?;
+    Ok(match own {
+        Own::Sliced => {
+            let input = slice::open(file, at_ms).map_err(|why| unread(&why))?;
+            let begins = input.begins_at_ms();
+            (Input::Sliced(input), begins)
+        }
+        Own::Program(timing) => {
+            let size = file.size()?;
+            let (input, begins) =
+                program::begin(file, size, timing, at_ms).map_err(|why| unread(&why))?;
+            (Input::Program(input), begins)
+        }
+        Own::Avi => {
+            let header = avi::header(&mut file)?;
+            let (input, begins) = avi::begin(file, &header, at_ms).map_err(|why| unread(&why))?;
+            (Input::Avi(input), begins)
+        }
+    })
+}
 
 pub(crate) fn begin(
     mut made: Made,
@@ -42,12 +85,11 @@ pub(crate) fn begin(
         .get(begins)
         .copied()
         .ok_or_else(|| error::not_found("no such piece"))?;
-    let input = slice::open(File::open(lent)?, at_ms)
-        .map_err(|why| error::internal(&format!("not begun at {at_ms} ms: {why}")))?;
+    let (input, begins_at_ms) = opened(&made.own, at_ms, lent)?;
     if !made.handed_on
         && let Some(stream) = &mut made.spec.stream
     {
-        stream.starts_at_ms = Some(input.begins_at_ms());
+        stream.starts_at_ms = Some(begins_at_ms);
     }
     let cutter =
         Cutter::for_format(SEGMENT).ok_or_else(|| error::internal("no cutter of segments"))?;
@@ -79,7 +121,7 @@ pub(crate) fn begin(
 }
 
 struct Conversion {
-    input: slice::Slice<File>,
+    input: Input,
     run: RunHandle,
     cutter: Cutter,
     segments: Vec<(u64, u64)>,

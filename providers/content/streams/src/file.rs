@@ -5,11 +5,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use areyto_api::ByteStream;
 use areyto_api::error;
+use areyto_api::guatiao::Status;
 use areyto_api::guatiao::library::{Object, ProviderError};
 use areyto_api::kinds::output::Lent;
 use cibucan_kit::slice::{self, Places, SliceError};
 
-use crate::ways::Facts;
+use crate::ways::{Facts, Own};
+use crate::{avi, program};
 
 /// Owns the loan while a slice of it is being read by a making.
 pub(crate) struct File {
@@ -25,7 +27,7 @@ impl File {
         })
     }
 
-    fn size(&mut self) -> Result<u64, ProviderError> {
+    pub(crate) fn size(&mut self) -> Result<u64, ProviderError> {
         u64::try_from(ByteStream::size(&mut *self.stream)?)
             .map_err(|_| error::unsupported("the source does not say how large it is"))
     }
@@ -51,6 +53,8 @@ impl Seek for File {
 const INDEX: &str = "stream-index-1";
 const MATROSKA: &str = "video/x-matroska";
 const MP4: &str = "video/mp4";
+/// A container the engine is left to see for itself.
+const PROBED: &str = "video/*";
 /// Kept in place of an index, for a file that has none to read.
 const CANNOT: u8 = 2;
 const DAY_S: u64 = 86_400;
@@ -78,19 +82,72 @@ fn cannot() -> ProviderError {
     )
 }
 
+/// What is kept of a program stream and of an AVI, after their kind.
+const PROGRAM: u8 = 3;
+const AVI: u8 = 4;
+
+/// A sound track of a program stream as one number: its stream id, and its sub-stream id when it has one.
+fn sound_number((id, sub): (u8, Option<u8>)) -> u64 {
+    u64::from(id) << 16 | sub.map_or(0, |sub| 0x100 | u64::from(sub))
+}
+
+fn sound_of(number: u64) -> Option<(u8, Option<u8>)> {
+    let sub = (number & 0x100 != 0).then_some((number & 0xff) as u8);
+    Some((u8::try_from(number >> 16).ok()?, sub))
+}
+
+fn encode(kind: u8, numbers: impl IntoIterator<Item = u64>) -> Vec<u8> {
+    let mut bytes = vec![kind];
+    for n in numbers {
+        bytes.extend_from_slice(&n.to_le_bytes());
+    }
+    bytes
+}
+
+fn program_index(size: u64, timing: &program::Timing) -> Vec<u8> {
+    let first = [
+        size,
+        timing.origin,
+        u64::from(timing.picture.unwrap_or(0)),
+        u64::from(timing.h264),
+    ];
+    let sounds = timing.sounds.iter().copied().map(sound_number);
+    encode(PROGRAM, first.into_iter().chain(sounds))
+}
+
+/// A file the engine looks into itself, begun by this library's own reader.
+fn probed(size: u64, own: Own) -> Facts {
+    Facts {
+        container: PROBED,
+        size,
+        places: Places::default(),
+        own,
+    }
+}
+
 fn decode(bytes: &[u8]) -> Option<Facts> {
-    let (kind, numbers) = bytes.split_first()?;
-    let container = match kind {
-        0 => MATROSKA,
-        1 => MP4,
-        _ => return None,
-    };
+    let (&kind, numbers) = bytes.split_first()?;
     let (values, rest) = numbers.as_chunks::<8>();
     if !rest.is_empty() {
         return None;
     }
     let mut numbers = values.iter().map(|n| u64::from_le_bytes(*n));
     let size = numbers.next()?;
+    let container = match kind {
+        0 => MATROSKA,
+        1 => MP4,
+        PROGRAM => {
+            let timing = program::Timing {
+                origin: numbers.next()?,
+                picture: u8::try_from(numbers.next()?).ok().filter(|id| *id > 0),
+                h264: numbers.next()? != 0,
+                sounds: numbers.map(sound_of).collect::<Option<_>>()?,
+            };
+            return Some(probed(size, Own::Program(timing)));
+        }
+        AVI => return Some(probed(size, Own::Avi)),
+        _ => return None,
+    };
     let duration_ms = match numbers.next()? {
         0 => None,
         n => Some(n),
@@ -106,7 +163,16 @@ fn decode(bytes: &[u8]) -> Option<Facts> {
             begins_ms,
             duration_ms,
         },
+        own: Own::Sliced,
     })
+}
+
+/// Keeps that the file has no way in, and says so.
+fn refused(lent: &mut dyn Lent) -> ProviderError {
+    let mut mark = [CANNOT; 9];
+    mark[1..].copy_from_slice(&unix_s().to_le_bytes());
+    let _ = lent.remember(INDEX, &mark);
+    cannot()
 }
 
 pub(crate) fn facts(lent: &mut dyn Lent) -> Result<Facts, ProviderError> {
@@ -121,9 +187,36 @@ pub(crate) fn facts(lent: &mut dyn Lent) -> Result<Facts, ProviderError> {
     let mut file = File::open(lent)?;
     let size = file.size()?;
     let failed = |why: io::Error| error::internal(&format!("its file could not be read: {why}"));
-    let mut head = [0; 4];
-    file.read_exact(&mut head).map_err(failed)?;
+    let mut head = Vec::new();
+    Read::by_ref(&mut file)
+        .take(12)
+        .read_to_end(&mut head)
+        .map_err(failed)?;
+    if head.len() < 4 {
+        return Err(failed(io::ErrorKind::UnexpectedEof.into()));
+    }
     file.rewind().map_err(failed)?;
+    if program::sniff(&head) {
+        let found = program::head(&mut file).map_err(failed)?;
+        if found.streams.is_empty() {
+            return Err(refused(lent));
+        }
+        let timing = found.timing();
+        let _ = lent.remember(INDEX, &program_index(size, &timing));
+        return Ok(probed(size, Own::Program(timing)));
+    }
+    if head.starts_with(b"RIFF") && head.get(8..12) == Some(b"AVI ") {
+        let header = match avi::header(&mut file) {
+            Ok(header) => header,
+            Err(why) if why.status == Status::GUATIAO_ERR_BAD_VALUE => return Err(refused(lent)),
+            Err(why) => return Err(why),
+        };
+        if !avi::indexed(&mut file, &header).map_err(failed)? {
+            return Err(refused(lent));
+        }
+        let _ = lent.remember(INDEX, &encode(AVI, [size]));
+        return Ok(probed(size, Own::Avi));
+    }
     // An EBML header; whatever else a slice is made of is an MP4.
     let is_matroska = head == [0x1a, 0x45, 0xdf, 0xa3];
     let container = if is_matroska { MATROSKA } else { MP4 };
@@ -131,12 +224,7 @@ pub(crate) fn facts(lent: &mut dyn Lent) -> Result<Facts, ProviderError> {
         Ok(places) => places,
         // A source that cannot be read now may be in a moment.
         Err(SliceError::Io(why)) => return Err(failed(why)),
-        Err(_) => {
-            let mut mark = [CANNOT; 9];
-            mark[1..].copy_from_slice(&unix_s().to_le_bytes());
-            let _ = lent.remember(INDEX, &mark);
-            return Err(cannot());
-        }
+        Err(_) => return Err(refused(lent)),
     };
     let mut bytes = vec![u8::from(!is_matroska)];
     for n in [size, places.duration_ms.unwrap_or_default()]
@@ -151,6 +239,7 @@ pub(crate) fn facts(lent: &mut dyn Lent) -> Result<Facts, ProviderError> {
         container,
         places,
         size,
+        own: Own::Sliced,
     })
 }
 
@@ -181,5 +270,21 @@ mod tests {
         assert!(decode(&index(&[5_000, 10_000, 4_000, 0])).is_none());
         assert!(decode(&index(&[5_000])).is_none());
         assert!(decode(&[0, 1, 2]).is_none());
+    }
+
+    #[test]
+    fn what_is_kept_of_a_program_stream_and_an_avi_reads_back() {
+        let timing = program::Timing {
+            origin: 48_600,
+            picture: Some(0xe0),
+            h264: false,
+            sounds: vec![(0xbd, Some(0x80)), (0xc0, None), (0xbd, Some(0))],
+        };
+        let facts = decode(&program_index(7_000, &timing)).expect("a program stream");
+        assert_eq!((facts.container, facts.size), (PROBED, 7_000));
+        assert_eq!(facts.own, Own::Program(timing));
+        let facts = decode(&encode(AVI, [9])).expect("an AVI");
+        assert_eq!((facts.own, facts.size), (Own::Avi, 9));
+        assert!(decode(&encode(PROGRAM, [1, 2])).is_none());
     }
 }

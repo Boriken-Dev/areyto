@@ -11,5 +11,8 @@ client limits with loaded engines, lists multiplexed MPEG transport stream rendi
 and makes their pieces as the node asks for them. Install the `cibucan-hls-plugin` library
 alongside the conversion engine to get HLS playback.
 
+Matroska and MP4 are begun in the middle by cibucan's slicer. Its `program` and `avi` modules read MPEG program
+streams and AVI for their tracks, and begin them in the middle for the same making.
+
 Its `cues` module reads a film's subtitle tracks, and the subtitle files beside it, 30 seconds at a time, as what
 shows on the screen.
