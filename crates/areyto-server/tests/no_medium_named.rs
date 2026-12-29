@@ -585,6 +585,14 @@ fn hits(source: &str, lang: Lang) -> Vec<Hit> {
     let mut found = Vec::new();
     for (from, to) in strings {
         let whole = String::from_utf8_lossy(&text[from..to]).into_owned();
+        // A bundled asset of the app's own (its mark, an icon) carries `.png` without knowing a catalog medium.
+        if lang == Lang::Dart
+            && whole.starts_with("assets/")
+            && whole.ends_with(".png")
+            && !whole.contains(char::is_whitespace)
+        {
+            blank(&mut text, to - 4, to);
+        }
         if KEYS.contains(&whole.as_str()) {
             found.push(Hit {
                 line: line_of(&text, from),
@@ -1026,6 +1034,20 @@ fn a_widget_subtitle_is_no_medium() {
     assert_eq!(names(widget, Lang::Dart), Vec::<String>::new());
     assert_eq!(names("final subtitles = [];", Lang::Dart), ["subtitles"]);
     assert_eq!(names("subtitle: u32,", Lang::Rust), ["subtitle"]);
+}
+
+#[test]
+fn an_app_asset_png_is_no_medium() {
+    assert_eq!(
+        names("const AssetImage('assets/sign-in-ring.png');", Lang::Dart),
+        Vec::<String>::new()
+    );
+    assert_eq!(names("const s = 'other.png';", Lang::Dart), ["png"]);
+    assert_eq!(
+        names("const s = 'assets/movie.png';", Lang::Dart),
+        ["movie"]
+    );
+    assert_eq!(names("let s = \"assets/mark.png\";", Lang::Rust), ["png"]);
 }
 
 #[test]
