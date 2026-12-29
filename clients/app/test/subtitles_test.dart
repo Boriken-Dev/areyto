@@ -293,8 +293,12 @@ bool focused(WidgetTester tester, String key) =>
 /// Whether the player's bars are there to be pressed.
 bool barsShown() => find.byKey(const ValueKey('player-play')).hitTestable().evaluate().isNotEmpty;
 
-/// Where the bar at the foot begins: the padding over its first row, which is the scrubber with no chapter to name.
-double barsTop(WidgetTester tester) => tester.getRect(find.byKey(const ValueKey('scrubber'))).top - 4;
+/// Where the bar at the foot, its fade included, begins: over the padding of its first row, which is the scrubber with no
+/// chapter to name.
+double barsTop(WidgetTester tester) => tester.getRect(find.byKey(const ValueKey('scrubber'))).top - 4 - fade;
+
+/// How far a bar's ground fades out over the picture past the bar.
+const double fade = 48;
 
 String tooltip(WidgetTester tester) => tester.widget<IconButton>(button).tooltip!;
 
@@ -979,7 +983,7 @@ void main() {
     await open(tester, units: units);
     await choose(tester, 'subtitles-track:0');
     await decoded(tester);
-    final top = tester.getRect(find.byTooltip(strings.back)).bottom + 4;
+    final top = tester.getRect(find.byTooltip(strings.back)).bottom + 4 + fade;
     expect(tester.getRect(picture0).top, moreOrLessEquals(top, epsilon: 0.1));
     await tester.tapAt(const Offset(400, 200));
     await frames(tester);

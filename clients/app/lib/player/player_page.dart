@@ -43,6 +43,10 @@ int? chapterAt(List<Chapter> chapters, Duration at) {
 const String _chapterListId = 'chapters';
 const String _optionListId = 'options';
 
+/// How far the ground of a bar fades out over the picture past the bar, in logical pixels: caney's, which its `covered`
+/// leaves out.
+const double _fade = 48;
+
 /// The arrows, which with OK are what brings the bars from the picture.
 final Set<LogicalKeyboardKey> _arrows = {
   LogicalKeyboardKey.arrowUp,
@@ -173,12 +177,13 @@ class _PlayerPageState extends State<PlayerPage> {
     _control.over = _companion.overlay;
   }
 
-  /// Takes the safe area, which the picture's space is already inside, off what the frame says is covered.
+  /// What the frame says is covered, and a bar's fade past it, less the safe area, which the picture's space is already
+  /// inside.
   void _cover() {
     final covered = _layers.covered.value;
     _covered.value = EdgeInsets.only(
-      top: max(0, covered.top - _safe.top),
-      bottom: max(0, covered.bottom - _safe.bottom),
+      top: covered.top > 0 ? max(0, covered.top + _fade - _safe.top) : 0,
+      bottom: covered.bottom > 0 ? max(0, covered.bottom + _fade - _safe.bottom) : 0,
     );
   }
 
@@ -353,7 +358,11 @@ class _PlayerPageState extends State<PlayerPage> {
       picture: Stack(
         key: const ValueKey('player-surface'),
         fit: StackFit.expand,
-        children: [if (_sound) _art(), player],
+        children: [
+          if (_sound) _art(),
+          // A platform's player can take the focus over the whole picture, where the bars' arrows would end.
+          ExcludeFocus(excluding: drives, child: player),
+        ],
       ),
       mayHide: _moves,
       hideAfter: widget.hideAfter,

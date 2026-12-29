@@ -65,7 +65,10 @@ class FakeViewers implements PlatformViewers {
         control.report(position: start ?? Duration.zero, duration: const Duration(minutes: 100), playing: true);
       });
     }
-    return const ColoredBox(key: ValueKey('fake-player'), color: Colors.black);
+    // A browser's element is a platform view, which can take the keyboard's focus over the whole picture.
+    return const Focus(
+      child: ColoredBox(key: ValueKey('fake-player'), color: Colors.black),
+    );
   }
 }
 
@@ -517,6 +520,18 @@ void main() {
     expect(find.byType(PlayerPage), findsOneWidget);
     await systemBack(tester);
     expect(find.byType(PlayerPage), findsNothing);
+  });
+
+  testWidgets('arrows walk the bar at the foot from end to end, never onto the player behind it', (tester) async {
+    await play(tester, size: const Size(1280, 720), window: FakeFullscreen());
+    await waitOut(tester);
+    await key(tester, LogicalKeyboardKey.select);
+    await key(tester, LogicalKeyboardKey.arrowRight);
+    await key(tester, LogicalKeyboardKey.arrowRight);
+    expect(focused(tester, 'player-fullscreen'), isTrue);
+    await key(tester, LogicalKeyboardKey.arrowLeft);
+    await key(tester, LogicalKeyboardKey.arrowLeft);
+    expect(focused(tester, 'player-play'), isTrue);
   });
 
   testWidgets('a remote whose OK types Enter has the bars with the focus on play too', (tester) async {
