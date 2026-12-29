@@ -27,6 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - On a Unix machine with no certificate authority, plain `http` requests are now sent; an `https` one fails naming
   the system's certificate store.
 - A new catalog file is readable and writable by its owner alone on Unix. One already there keeps its permissions.
+- The app is built on a newer revision of caney: up and down in a text field on a page whose text can be selected move
+  the caret, where they raised an error.
 
 ### Added
 

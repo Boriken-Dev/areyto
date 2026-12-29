@@ -87,4 +87,23 @@ void main() {
     expect(find.descendant(of: find.byType(PlayerPage), matching: find.byType(SelectableRegion)), findsNothing);
     expect(find.ancestor(of: find.byType(PlayerPage), matching: find.byType(SelectableRegion)), findsNothing);
   });
+
+  testWidgets('up and down arrows move the caret in a text field on a page whose text is selectable', (tester) async {
+    wide(tester);
+    await tester.pumpWidget(catalogApp(api: one(), address: TestAddress('/search')));
+    await tester.pumpAndSettle();
+    final field = find.byKey(const ValueKey('search-field'));
+    await tester.enterText(field, 'north star');
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pumpAndSettle();
+    final controller = tester.widget<TextField>(field).controller!;
+    controller.selection = const TextSelection.collapsed(offset: 5);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump();
+    expect(controller.selection.extentOffset, 10);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pump();
+    expect(controller.selection.extentOffset, 0);
+  });
 }
