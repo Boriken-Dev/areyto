@@ -108,3 +108,8 @@ workspace = true
 [package.metadata.docs.rs]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
+
+# Built for no target: it puts what the documented `--features coqui-access-ldap/gssapi` needs into Cargo.lock, and so
+# among the vendored crates, where a feature of this crate would have `--all-features` ask for Kerberos everywhere.
+[target.'cfg(any())'.dependencies]
+coqui-access-ldap = { workspace = true, features = ["gssapi"] }

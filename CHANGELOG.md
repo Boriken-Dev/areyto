@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - `areyto-api`: `Choice::limits` and `Size::limits` are maps by measure name, so a measure of any medium reaches the
   client; `OutputInfo::pieces` says an output needs an outlet; `Offer::varies`, for pieces, says whether one made
   again can stand in for the first.
+- `Cargo.lock` names what a build with the documented `--features coqui-access-ldap/gssapi` needs, so such a build works
+  from the vendored crates with no network. No other build takes more.
 - Built on newer revisions of Guatiao, coqui-access, coqui-db, coqui-peer-tls, coqui-syshttp and cibucan. Sign-ins
   already given out stand.
 - An account that cannot be used is closed: one whose record is damaged, and every one that shares a name, an id, a
