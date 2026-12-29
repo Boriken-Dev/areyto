@@ -158,7 +158,7 @@ class _NodeSignInState extends State<NodeSignIn> {
       brand: SignInBrand(name: strings.appName, mark: const AssetImage('assets/sign-in-ring.png')),
       background: SignInBackground.svgAsset(
         'assets/sign-in-row.svg',
-        fit: BoxFit.contain,
+        fit: BoxFit.fitWidth,
         alignment: Alignment.bottomCenter,
         scrim: 0,
         colours: {

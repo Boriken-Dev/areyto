@@ -1,15 +1,35 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="602" height="405" viewBox="-45 90 602 405">
-<path d="M44 176Q259 214 474 112" fill="none" stroke="#a00001" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
-<g transform="translate(94 182.94) scale(1.5)">
-<path d="M0 0L-17 37L-46 100L34 100L30 148M12 100L4 138M-17 37L22 44L33 2.10" fill="none" stroke="#a00001" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="208" viewBox="0 0 1280 208">
+<path d="M-60 42Q170 68 400 42T860 42T1320 42" fill="none" stroke="#a00001" stroke-width="11.5" stroke-linecap="round" stroke-linejoin="round"/>
+<g transform="translate(80 53.01) scale(0.94)">
+<path d="M0 0L-17 37L-46 100L34 100L30 148M12 100L4 138M-17 37L22 44L33 1.21" fill="none" stroke="#a00001" stroke-width="12.234" stroke-linecap="round" stroke-linejoin="round"/>
 <circle r="18" fill="#a00001"/>
 </g>
-<g transform="translate(238 181.79) scale(1.5)">
-<path d="M0 0L-17 37L-46 100L34 100L30 148M12 100L4 138M-17 37L22 44L33 -5.10" fill="none" stroke="#a00001" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+<g transform="translate(240 53.80) scale(0.94)">
+<path d="M0 0L-17 37L-46 100L34 100L30 148M12 100L4 138M-17 37L22 44L33 -1.39" fill="none" stroke="#a00001" stroke-width="12.234" stroke-linecap="round" stroke-linejoin="round"/>
 <circle r="18" fill="#a00001"/>
 </g>
-<g transform="translate(382 149.24) scale(1.5)">
-<path d="M0 0L-17 37L-46 100L34 100L30 148M12 100L4 138M-17 37L22 44L33 -12.30" fill="none" stroke="#a00002" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+<g transform="translate(400 42.00) scale(0.94)">
+<path d="M0 0L-17 37L-46 100L34 100L30 148M12 100L4 138M-17 37L22 44L33 -3.48" fill="none" stroke="#a00001" stroke-width="12.234" stroke-linecap="round" stroke-linejoin="round"/>
+<circle r="18" fill="#a00001"/>
+</g>
+<g transform="translate(560 30.20) scale(0.94)">
+<path d="M0 0L-17 37L-46 100L34 100L30 148M12 100L4 138M-17 37L22 44L33 -0.88" fill="none" stroke="#a00001" stroke-width="12.234" stroke-linecap="round" stroke-linejoin="round"/>
+<circle r="18" fill="#a00001"/>
+</g>
+<g transform="translate(720 30.99) scale(0.94)">
+<path d="M0 0L-17 37L-46 100L34 100L30 148M12 100L4 138M-17 37L22 44L33 1.71" fill="none" stroke="#a00001" stroke-width="12.234" stroke-linecap="round" stroke-linejoin="round"/>
+<circle r="18" fill="#a00001"/>
+</g>
+<g transform="translate(880 44.16) scale(0.94)">
+<path d="M0 0L-17 37L-46 100L34 100L30 148M12 100L4 138M-17 37L22 44L33 3.15" fill="none" stroke="#a00001" stroke-width="12.234" stroke-linecap="round" stroke-linejoin="round"/>
+<circle r="18" fill="#a00001"/>
+</g>
+<g transform="translate(1040 54.39) scale(0.94)">
+<path d="M0 0L-17 37L-46 100L34 100L30 148M12 100L4 138M-17 37L22 44L33 0.56" fill="none" stroke="#a00002" stroke-width="12.234" stroke-linecap="round" stroke-linejoin="round"/>
 <circle r="18" fill="#a00002"/>
+</g>
+<g transform="translate(1200 52.03) scale(0.94)">
+<path d="M0 0L-17 37L-46 100L34 100L30 148M12 100L4 138M-17 37L22 44L33 -2.04" fill="none" stroke="#a00001" stroke-width="12.234" stroke-linecap="round" stroke-linejoin="round"/>
+<circle r="18" fill="#a00001"/>
 </g>
 </svg>

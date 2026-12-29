@@ -84,6 +84,29 @@ def row(main, lead):
     return "\n".join(dancers)
 
 
+def sign_in_row(main, lead):
+    """Eight dancers on a gently waving line that runs past both edges; the last but one leads."""
+    scale, width, y_mid, amp, start, step = 0.94, 11.5, 42, 26, -60, 460
+
+    def wave_y(x):
+        span = int((x - start) // step)
+        t = (x - (start + span * step)) / step
+        sign = 1 if span % 2 == 0 else -1
+        return y_mid + 2 * t * (1 - t) * sign * amp
+
+    curve = (f"M{start} {y_mid}Q{start + step // 2} {y_mid + amp} {start + step} {y_mid}"
+             f"T{start + 2 * step} {y_mid}T{start + 3 * step} {y_mid}")
+    dancers = [path(curve, main, width)]
+    positions = tuple(80 + index * 160 for index in range(8))
+    for index, x in enumerate(positions):
+        y = wave_y(x)
+        dancers.append(group(
+            f"translate({x} {y:.2f}) scale({scale})",
+            figure(lead if index == 6 else main, width / scale, 18, (33, (wave_y(x + 33 * scale) - y) / scale)),
+        ))
+    return "\n".join(dancers)
+
+
 def dancer(main, lead, *, small=False):
     scale, width = 2.35, 46 if small else 24
     # The middle of the quadratic lies directly under the head.
@@ -136,7 +159,7 @@ def artwork():
     favicon = tile(104, 0.98, small=True)
     yield APP / "web/favicon.svg", svg(favicon, (0, 0, 512, 512), (32, 32))
     yield APP / "web/brand-ring.svg", svg(ring("#000000", "#000000"), (0, 0, 512, 512))
-    yield APP / "assets/sign-in-row.svg", svg(row("#a00001", "#a00002"), (-45, 90, 602, 405))
+    yield APP / "assets/sign-in-row.svg", svg(sign_in_row("#a00001", "#a00002"), (0, 0, 1280, 208))
     yield DOCS / "logo.svg", svg(tile(104, 0.98, small=True), (0, 0, 512, 512))
     yield DOCS / "favicon.svg", svg(favicon, (0, 0, 512, 512), (32, 32))
 
