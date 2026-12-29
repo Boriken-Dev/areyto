@@ -228,7 +228,7 @@ fn scratch() -> (Folder, PathBuf) {
 }
 
 /// `bytes`, a container, written again as `muxer` with every track it has.
-fn whole(bytes: &[u8], muxer: &str) -> Vec<u8> {
+pub fn whole(bytes: &[u8], muxer: &str) -> Vec<u8> {
     let (_folder, inside) = scratch();
     let (from, to) = (inside.join("from"), inside.join("to"));
     std::fs::write(&from, bytes).expect("written");

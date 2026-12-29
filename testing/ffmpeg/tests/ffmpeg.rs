@@ -517,6 +517,218 @@ fn sound_alone_is_converted() {
     );
 }
 
+/// Which picture of a sample the first one of `segment` is, of every 128: a sample's pictures are grey slopes that move
+/// two levels each.
+fn shown(segment: &[u8]) -> u32 {
+    let folder = Folder::new();
+    let path = folder.0.join("media");
+    std::fs::create_dir_all(&path).expect("a folder");
+    let path = path.join("segment.ts");
+    std::fs::write(&path, segment).expect("written");
+    let mut input = ffmpeg_next::format::input(&path).expect("read back");
+    let stream = input
+        .streams()
+        .best(ffmpeg_next::media::Type::Video)
+        .expect("a picture");
+    let at = stream.index();
+    let mut decoder = ffmpeg_next::codec::context::Context::from_parameters(stream.parameters())
+        .and_then(|context| context.decoder().video())
+        .expect("a decoder");
+    let mut picture = ffmpeg_next::frame::Video::empty();
+    let mut found = false;
+    for (stream, packet) in input.packets() {
+        if stream.index() != at {
+            continue;
+        }
+        decoder.send_packet(&packet).expect("decoded");
+        found = decoder.receive_frame(&mut picture).is_ok();
+        if found {
+            break;
+        }
+    }
+    if !found {
+        decoder.send_eof().expect("ended");
+        decoder.receive_frame(&mut picture).expect("a picture");
+    }
+    // Each pixel less its place is the same level all over, but for what coding lost: the levels' mean on a circle.
+    let (stride, luma) = (picture.stride(0), picture.data(0));
+    let turn = core::f64::consts::TAU / 256.0;
+    let (mut sine, mut cosine) = (0.0, 0.0);
+    for y in 0..picture.height() as usize {
+        for x in 0..picture.width() as usize {
+            let level = (usize::from(luma[y * stride + x]) + 512 - (x + y) % 256) % 256;
+            let angle = level as f64 * turn;
+            sine += angle.sin();
+            cosine += angle.cos();
+        }
+    }
+    let level = sine.atan2(cosine).rem_euclid(core::f64::consts::TAU) / turn;
+    (level / 2.0).round() as u32 % 128
+}
+
+/// How many pictures after the one of its moment segment `number` begins: a film of 25 pictures a second, in segments
+/// of two seconds.
+fn late(segment: &[u8], number: usize) -> i32 {
+    let wanted = (number as u32 * 50) % 128;
+    // Of the 128 pictures that differ, the nearer way round.
+    ((shown(segment) + 192 - wanted) % 128) as i32 - 64
+}
+
+/// The H.264 and AC-3 of a transport stream as an AVI, a chunk a packet. FFmpeg's own writer refuses them in a copy:
+/// it keeps the transport stream's tags for their codecs, and nothing safe clears those.
+fn avi_of(stream: &[u8]) -> Vec<u8> {
+    let folder = Folder::new();
+    let path = folder.0.join("media");
+    std::fs::create_dir_all(&path).expect("a folder");
+    let path = path.join("from.ts");
+    std::fs::write(&path, stream).expect("written");
+    let mut input = ffmpeg_next::format::input(&path).expect("read back");
+    let video = input
+        .streams()
+        .best(ffmpeg_next::media::Type::Video)
+        .expect("a picture")
+        .index();
+
+    fn chunk(id: &[u8; 4], body: &[u8]) -> Vec<u8> {
+        let mut out = id.to_vec();
+        out.extend(u32::try_from(body.len()).expect("a chunk").to_le_bytes());
+        out.extend(body);
+        out.resize(out.len() + body.len() % 2, 0);
+        out
+    }
+    fn list(form: &[u8; 4], body: &[u8]) -> Vec<u8> {
+        chunk(b"LIST", &[&form[..], body].concat())
+    }
+    fn words(values: &[u32]) -> Vec<u8> {
+        values.iter().flat_map(|v| v.to_le_bytes()).collect()
+    }
+    let (mut media, mut index, mut frames, mut sounds) = (Vec::new(), Vec::new(), 0, 0);
+    for (stream, packet) in input.packets() {
+        let picture = stream.index() == video;
+        let data = packet.data().expect("a packet's bytes");
+        let (id, key): (&[u8; 4], bool) = if picture {
+            frames += 1;
+            (b"00dc", packet.is_key())
+        } else {
+            sounds += 1;
+            (b"01wb", true)
+        };
+        // Offsets count from the list's type, four bytes before its first chunk.
+        index.extend(id);
+        index.extend(words(&[
+            if key { 0x10 } else { 0 },
+            u32::try_from(media.len() + 4).expect("an offset"),
+            u32::try_from(data.len()).expect("a size"),
+        ]));
+        media.extend(chunk(id, data));
+    }
+    let strh = |kind: &[u8; 4], code: &[u8; 4], scale, rate, length| {
+        let rest = words(&[0, 0, 0, scale, rate, 0, length, 0, 0, 0, 0, 0]);
+        chunk(b"strh", &[&kind[..], code, &rest].concat())
+    };
+    let picture = [
+        &words(&[40, 320, 180, 0x0018_0001])[..],
+        b"H264",
+        &words(&[0; 5]),
+    ]
+    .concat();
+    // AC-3 (0x2000), six channels at 48 kHz, one frame of 1536 samples a chunk.
+    let sound = [&[0x00, 0x20, 6, 0][..], &words(&[48_000, 56_000]), &[0; 6]].concat();
+    let header = [
+        chunk(
+            b"avih",
+            &words(&[40_000, 0, 0, 0x10, frames, 0, 2, 0, 320, 180, 0, 0, 0, 0]),
+        ),
+        list(
+            b"strl",
+            &[
+                strh(b"vids", b"H264", 1, 25, frames),
+                chunk(b"strf", &picture),
+            ]
+            .concat(),
+        ),
+        list(
+            b"strl",
+            &[
+                strh(b"auds", &[0; 4], 1_536, 48_000, sounds),
+                chunk(b"strf", &sound),
+            ]
+            .concat(),
+        ),
+    ]
+    .concat();
+    let body = [
+        list(b"hdrl", &header),
+        list(b"movi", &media),
+        chunk(b"idx1", &index),
+    ]
+    .concat();
+    chunk(b"RIFF", &[&b"AVI "[..], &body].concat())
+}
+
+#[test]
+fn a_program_stream_and_an_avi_are_converted_from_the_start_and_from_the_middle() {
+    let disc = Sample {
+        encoder: Some("mpeg2video".to_string()),
+        sound_encoder: "ac3".to_string(),
+        channels: 6,
+        ..film(40)
+    };
+    let rip = Sample {
+        encoder: Some("mpeg4".to_string()),
+        sound_encoder: "mp2".to_string(),
+        ..film(40)
+    };
+    // A transport stream's H.264 is in the form AVI takes it, with start codes.
+    let copy = Sample {
+        container: "video/mp2t".to_string(),
+        sound_encoder: "ac3".to_string(),
+        channels: 6,
+        b_frames: Some(0),
+        ..film(40)
+    };
+    let mut wrong = Vec::new();
+    for (name, muxer, sample, from) in [
+        ("Disc (2007).vob", "vob", disc, "MPEG-2"),
+        ("Rip (2008).avi", "avi", rip, "MPEG-4"),
+        ("Copy (2009).avi", "avi", copy, "H.264"),
+    ] {
+        let film = sample::make(&library_of(), &sample).expect("a film");
+        let file = match from {
+            "H.264" => avi_of(&film),
+            _ => subtitles::whole(&film, muxer),
+        };
+        let lab = Lab::with(&[(name, &file)]);
+        let choice = lab.choice(name, PLAYED);
+        let changes = choice["changes"].to_string();
+        assert!(
+            changes.contains(&format!("picture converted from {from} to H.264")),
+            "{name}: {changes}"
+        );
+        let lengths = lab.lengths(&choice);
+        let ends: u64 = lengths.iter().sum();
+        assert!((39_900..=40_200).contains(&ends), "{name}: {ends} ms");
+
+        // A jump first, so its conversion begins in the middle of the file.
+        let middle = lengths.len() / 2;
+        let jumped = late(&lab.segment(&choice, middle), middle);
+        let segments = whole(&lab, &choice, &shuffled(lengths.len()), 1_000);
+        let each: Vec<i32> = segments
+            .iter()
+            .enumerate()
+            .map(|(number, segment)| late(segment, number))
+            .collect();
+        println!("{name}: the jump {jumped} late, each segment {each:?}");
+        if jumped != 0 || each.iter().any(|late| *late != 0) {
+            wrong.push(name);
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "segments of another moment than their own: {wrong:?}"
+    );
+}
+
 /// When the picture of each segment begins and ends, in seconds, and what the playlist says it does.
 fn times(lab: &Lab, size: &Json) -> (Vec<(f64, f64)>, Vec<f64>) {
     let lengths = lab.lengths(size);
