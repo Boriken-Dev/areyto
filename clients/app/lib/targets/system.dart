@@ -190,7 +190,7 @@ class _SystemPlayerState extends State<SystemPlayer> {
   void _offer(PlaybackChoice? choice) {
     final control = widget.control, answer = _answer;
     if (control == null) return;
-    final height = answer?.height ?? 0;
+    final height = answer?.height ?? 0, width = answer?.width ?? 0;
     // A size held may be asked of the node alone: the others are still there to pick.
     if (answer != null && _pick.size == null && _pick.height == null) {
       _sizes = answer.choices.where((c) => c.takes && c.sizes.isNotEmpty).firstOrNull?.sizes ?? const [];
@@ -200,6 +200,7 @@ class _SystemPlayerState extends State<SystemPlayer> {
       onPick: _picked,
       asItIs: choice?.original ?? false,
       sounds: answer?.sounds ?? const [],
+      coded: width > 0 && height > 0 ? Size(width.toDouble(), height.toDouble()) : null,
       sizes: _sizes,
       heights: [
         if (_sizes.isEmpty)
@@ -223,7 +224,18 @@ class _SystemPlayerState extends State<SystemPlayer> {
   @override
   Widget build(BuildContext context) {
     final failed = _failed;
-    if (_player case final Widget player) return player;
+    if (_player case final Widget player) {
+      final over = widget.control?.over;
+      if (over == null) return player;
+      // The player stays where it is in the tree, whatever comes and goes over it.
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          player,
+          IgnorePointer(child: Builder(builder: over)),
+        ],
+      );
+    }
     if (failed == null) return Center(child: Text(strings.loading));
     return Center(
       child: Column(

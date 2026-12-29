@@ -2,8 +2,8 @@ import 'package:flutter/foundation.dart';
 
 import 'layout_store_none.dart' if (dart.library.js_interop) 'layout_store_web.dart' as here;
 
-/// Where the app keeps a person's layout choices (the view each section shows, whether a panel is open), by key. Only
-/// layout: never a credential.
+/// Where the app keeps a person's layout choices (the view each section shows, whether a panel is open, how an item is
+/// shown as it plays), by key. Only such choices: never a credential.
 ///
 /// Stands in for caney's `LayoutStore` (the shell primitives), which replaces it when caney ships them.
 abstract class LayoutStore extends ChangeNotifier {

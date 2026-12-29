@@ -10,6 +10,7 @@ import 'package:web/web.dart' as web;
 import '../api/models.dart';
 import '../player/control.dart';
 import '../player/sizes.dart';
+import '../players/shown_size.dart';
 import '../strings.dart';
 import 'platform_viewers.dart';
 
@@ -229,10 +230,16 @@ class _MediaViewState extends State<_MediaView> {
       for (final event in ['timeupdate', 'play', 'pause', 'ended', 'durationchange', 'loadedmetadata']) {
         on(event, tell);
       }
+      // `resize` follows the picture's size, as when a player moves between several.
+      for (final event in ['loadedmetadata', 'resize']) {
+        on(event, () => control.reportPicture(shownSize(element)));
+      }
       control.attach(
         play: () => element.play(),
         pause: () => element.pause(),
         seek: (to) => element.currentTime = to.inMilliseconds / 1000,
+        // Before the element has read its stream it stands at no place of the item's.
+        now: () => _over || element.readyState == 0 ? null : at(),
       );
     }
     if (onPosition != null) {

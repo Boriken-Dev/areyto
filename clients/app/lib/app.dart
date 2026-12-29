@@ -606,6 +606,7 @@ class _CatalogHomeState extends State<CatalogHome> {
             registry: widget.registry,
             chapters: entry.chapters,
             set: entry.among,
+            layout: widget.layout,
           ),
         ),
       ),

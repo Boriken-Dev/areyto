@@ -12,6 +12,7 @@ class PlayOptions {
     this.sizes = const [],
     this.heights = const [],
     this.note,
+    this.coded,
   });
 
   final PlayPick picked;
@@ -31,6 +32,9 @@ class PlayOptions {
 
   /// What is being converted and why, in a line; null when nothing is.
   final String? note;
+
+  /// The size the item's own picture is coded in, when known; what plays may show it smaller or wider.
+  final Size? coded;
 }
 
 /// How a person wants an item played.
@@ -99,6 +103,27 @@ class MediaControl extends ChangeNotifier {
   Duration? get duration => _duration;
   bool get playing => _playing;
 
+  Duration? Function()? _now;
+
+  /// Where the player is at this instant, for what follows it more closely than it tells: [position] is told only a
+  /// few times a second.
+  Duration get now => _now?.call() ?? _position;
+
+  Size? _picture;
+
+  /// The size of the picture the player shows, in its own pixels, once it knows it.
+  Size? get picture => _picture;
+
+  /// The player now shows a picture of [size].
+  void reportPicture(Size? size) {
+    if (size == _picture) return;
+    _picture = size;
+    notifyListeners();
+  }
+
+  /// What is drawn over the picture, in the space the picture is shown in; set before the player is made.
+  WidgetBuilder? over;
+
   /// Whether a player took this control: before one does, commands do nothing.
   bool get attached => _seek != null;
 
@@ -113,16 +138,25 @@ class MediaControl extends ChangeNotifier {
     _seek = null;
     _hold = null;
     _size = null;
+    _now = null;
+    _picture = null;
     _playing = false;
     _stopped = true;
     notifyListeners();
   }
 
-  /// A player takes this control, with how it plays, pauses and seeks.
-  void attach({required VoidCallback play, required VoidCallback pause, required ValueChanged<Duration> seek}) {
+  /// A player takes this control, with how it plays, pauses and seeks, and where it can, where it is [now] (null
+  /// while it cannot say).
+  void attach({
+    required VoidCallback play,
+    required VoidCallback pause,
+    required ValueChanged<Duration> seek,
+    Duration? Function()? now,
+  }) {
     _play = play;
     _pause = pause;
     _seek = seek;
+    _now = now;
     _hold = null;
     _size = null;
     _stopped = false;

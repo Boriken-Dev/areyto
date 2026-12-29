@@ -1,16 +1,20 @@
 import 'dart:async';
 
 import 'package:caney/caney.dart' show PlayingInfo, PlayingPicture, WindowFullscreen;
+import 'package:flutter/rendering.dart' show RenderProxyBox;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api/api.dart';
 import '../api/models.dart';
+import '../layout_store.dart';
+import '../players/companion.dart';
 import '../players/track_label.dart';
 import '../strings.dart';
 import '../targets/picture.dart';
 import '../targets/registry.dart';
 import '../views/artwork.dart';
+import 'companion.dart';
 import 'control.dart';
 import 'outside.dart';
 import 'sizes.dart';
@@ -34,8 +38,8 @@ int? chapterAt(List<Chapter> chapters, Duration at) {
 
 /// Plays an item over the whole window: what plays it edge to edge, and the page's bars over it. A tap in the middle
 /// shows or hides the bars over anything; over a moving picture that plays they also hide by themselves. A stream the
-/// app's controls drive has a scrubber with the chapters marked on it. A still opened from a [set] steps through the
-/// set's stills.
+/// app's controls drive has a scrubber with the chapters marked on it, and beside the full screen button that of what
+/// goes along with it ([accompany]). A still opened from a [set] steps through the set's stills.
 class PlayerPage extends StatefulWidget {
   const PlayerPage({
     super.key,
@@ -47,6 +51,8 @@ class PlayerPage extends StatefulWidget {
     this.hideAfter = const Duration(seconds: 3),
     this.fullscreenOf = WindowFullscreen.of,
     this.system = const PlayerSystem(),
+    this.layout,
+    this.accompany = companionFor,
   });
 
   final Item item;
@@ -67,6 +73,12 @@ class PlayerPage extends StatefulWidget {
   /// Where the media keys and a screen that stays on are asked for.
   final PlayerSystem system;
 
+  /// Where a person's choices about playing are kept; the browser's storage, or memory, when unset.
+  final LayoutStore? layout;
+
+  /// What goes along with each opening of an item.
+  final CompanionMaker accompany;
+
   @override
   State<PlayerPage> createState() => _PlayerPageState();
 }
@@ -82,6 +94,17 @@ class _PlayerPageState extends State<PlayerPage> {
 
   /// Whether this page asked for the full screen, and so gives it back when it goes.
   bool _filled = false;
+
+  late final LayoutStore _layout = widget.layout ?? LayoutStore.lasting();
+
+  /// How high the bars at the foot stand, and how much of the picture's space they lie over now.
+  double _bars = 0;
+  final ValueNotifier<double> _covered = ValueNotifier(0);
+
+  /// What goes along with the item open, and where the keyboard goes for its keys.
+  late Companion _companion;
+  final FocusNode _keys = FocusNode(skipTraversal: true);
+  bool _keyed = false;
 
   /// What plays the item, made once per opening: built again, a browser's player would be a new element.
   late Widget _player = _makePlayer();
@@ -111,10 +134,40 @@ class _PlayerPageState extends State<PlayerPage> {
   }
 
   void _open(Item item) => setState(() {
+    _companion.dispose();
     _item = item;
     _opened++;
+    _accompany();
     _player = _makePlayer();
   });
+
+  void _accompany() {
+    _keyed = false;
+    _companion = widget.accompany(item: _item, api: widget.api, control: _control, covered: _covered, layout: _layout)
+      ..addListener(_takeKeys);
+    _control.over = _companion.overlay;
+  }
+
+  /// Takes the keyboard, once, when what goes along has keys to answer.
+  void _takeKeys() {
+    if (_keyed || _companion.keys.isEmpty) return;
+    _keyed = true;
+    _keys.requestFocus();
+  }
+
+  /// Tells how much of the picture's space the bars at the foot lie over.
+  void _cover() => _covered.value = _shown && _control.attached ? _bars : 0;
+
+  void _show(bool shown) {
+    setState(() => _shown = shown);
+    _cover();
+  }
+
+  void _measured(double height) {
+    if (!mounted) return;
+    _bars = height;
+    _cover();
+  }
 
   /// Whether a picture moves under the bars: a stream the page drives, playing, that is not sound alone.
   bool get _moving => _control.attached && _control.playing && !_sound;
@@ -126,6 +179,7 @@ class _PlayerPageState extends State<PlayerPage> {
     if (_shown && _moving && _hide == null) _soon();
     // With nothing to tap to bring them back, the bars stay over the words that say why nothing plays.
     if (!_shown && _control.stopped) setState(() => _shown = true);
+    _cover();
     _outside.tell(opened: _opened, info: _info, awake: _moving, why: strings.keepAwakeReason);
   }
 
@@ -143,6 +197,7 @@ class _PlayerPageState extends State<PlayerPage> {
     super.initState();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     _control.addListener(_changed);
+    _accompany();
   }
 
   @override
@@ -156,9 +211,13 @@ class _PlayerPageState extends State<PlayerPage> {
     _hide?.cancel();
     if (_filled) _fullscreen?.request(false);
     _outside.dispose();
+    _companion.dispose();
     _control
       ..removeListener(_changed)
       ..dispose();
+    _covered.dispose();
+    _keys.dispose();
+    if (widget.layout == null) _layout.dispose();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     super.dispose();
   }
@@ -168,17 +227,17 @@ class _PlayerPageState extends State<PlayerPage> {
     _hide?.cancel();
     _hide = Timer(widget.hideAfter, () {
       _hide = null;
-      if (mounted && _moving) setState(() => _shown = false);
+      if (mounted && _moving) _show(false);
     });
   }
 
   void _tap() {
-    setState(() => _shown = !_shown);
+    _show(!_shown);
     if (_shown) _soon();
   }
 
   void _touched() {
-    if (!_shown) setState(() => _shown = true);
+    if (!_shown) _show(true);
     _soon();
   }
 
@@ -248,7 +307,14 @@ class _PlayerPageState extends State<PlayerPage> {
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(listenable: _control, builder: _page, child: _player);
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([_control, _companion]),
+    builder: (context, player) => CallbackShortcuts(
+      bindings: _companion.keys,
+      child: Focus(focusNode: _keys, child: _page(context, player)),
+    ),
+    child: _player,
+  );
 
   Widget _page(BuildContext context, Widget? player) {
     final theme = Theme.of(context);
@@ -353,7 +419,12 @@ class _PlayerPageState extends State<PlayerPage> {
                     ),
                   ),
                   if (drives)
-                    Positioned(left: 0, right: 0, bottom: 0, child: _Shade(top: false, child: _transport(theme))),
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      child: _Shade(top: false, onHeight: _measured, child: _transport(theme)),
+                    ),
                 ],
               ),
             ),
@@ -433,16 +504,20 @@ class _PlayerPageState extends State<PlayerPage> {
                 },
               ),
               const SizedBox(width: 8),
+              // Drawn smaller, not cut short, where the buttons leave it too little room.
               Expanded(
-                child: Text(
-                  length == null ? clockText(c.position) : '${clockText(c.position)} / ${clockText(length)}',
-                  textAlign: TextAlign.end,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodyMedium,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: Text(
+                    length == null ? clockText(c.position) : '${clockText(c.position)} / ${clockText(length)}',
+                    maxLines: 1,
+                    style: theme.textTheme.bodyMedium,
+                  ),
                 ),
               ),
               const SizedBox(width: 8),
+              ?_companion.button(context, _touched),
               ?_fillButton(),
             ],
           ),
@@ -454,10 +529,13 @@ class _PlayerPageState extends State<PlayerPage> {
 
 /// A dark fade behind the controls at the top or the foot, inside the window's safe area.
 class _Shade extends StatelessWidget {
-  const _Shade({required this.top, required this.child});
+  const _Shade({required this.top, required this.child, this.onHeight});
 
   final bool top;
   final Widget child;
+
+  /// Told how high what is shaded stands inside the safe area, after each layout that changes it.
+  final ValueChanged<double>? onHeight;
 
   @override
   Widget build(BuildContext context) => DecoratedBox(
@@ -471,12 +549,44 @@ class _Shade extends StatelessWidget {
     child: SafeArea(
       top: top,
       bottom: !top,
-      child: Padding(
-        padding: EdgeInsets.only(top: top ? 4 : 24, bottom: top ? 24 : 4),
-        child: child,
+      child: _Measured(
+        onHeight: onHeight,
+        child: Padding(
+          padding: EdgeInsets.only(top: top ? 4 : 24, bottom: top ? 24 : 4),
+          child: child,
+        ),
       ),
     ),
   );
+}
+
+/// Tells [onHeight] how high its child is, after the frame, whenever that changes.
+class _Measured extends SingleChildRenderObjectWidget {
+  const _Measured({this.onHeight, required super.child});
+
+  final ValueChanged<double>? onHeight;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderMeasured(onHeight);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderMeasured renderObject) => renderObject.onHeight = onHeight;
+}
+
+class _RenderMeasured extends RenderProxyBox {
+  _RenderMeasured(this.onHeight);
+
+  ValueChanged<double>? onHeight;
+  double? _told;
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    final height = size.height;
+    if (height == _told) return;
+    _told = height;
+    WidgetsBinding.instance.addPostFrameCallback((_) => onHeight?.call(height));
+  }
 }
 
 /// A seek bar with a tick where each chapter starts; dragged or tapped to seek.
