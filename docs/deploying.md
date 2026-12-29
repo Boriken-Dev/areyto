@@ -193,6 +193,10 @@ the default for both outputs, and either output's own `device` setting takes pre
 setting has moved. A `[[convert.sizes]]` table is ignored with a notice.
 Changing the video output settings restarts what viewers are watching when their players ask for playback again.
 
+A film's subtitle tracks, and the subtitle files beside it, are read 30 seconds at a time as a viewer reaches them
+([Subtitles](kinds.md#subtitles-a-stretch-at-a-time)). The engine reads them as it is set, in its worker program where
+it has one; `[convert] at_once` bounds how many stretches are read at once, a count apart from the conversions'.
+
 With `sizes`, the one playlist of a film lists its own size and each of these smaller than it, and the player moves
 between them as its link allows. A size as tall as the film is offered when it takes at most three quarters of what the
 film does. None is larger than the film, and with nothing to list beside its own size, or no `sizes`, the playlist holds

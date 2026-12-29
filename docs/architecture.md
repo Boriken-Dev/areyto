@@ -56,6 +56,8 @@ records in its catalog.
 - **Outputs.** A provider says what an item can be given in and gives it (the [`areyto_output` kind](kinds.md)); the
   server knows no medium. It judges rights and tickets on every request, lends the provider the item's bytes, the
   engines and outlets loaded and a small store, and keeps the pieces made under the item's bytes and the offer's key.
+  What only accompanies an item is never one of its playback choices. Units that need an engine are bounded like the
+  makings, `[convert] at_once` of them, in a count of their own.
   One place starts, joins and ends every making: it runs 30 s ahead of who watches, at most `[convert] at_once` at a
   time (at least 2 by default), ends unasked, and follows a viewer who jumps or moves to another item. With no place
   free the answer is `503`, code `busy`, with `Retry-After`; a provider that fails, stops answering or gives pieces

@@ -102,8 +102,28 @@ beside it, the engines and outlets it has loaded, and a place to keep what it wo
 keeps the pieces and stops asking once far enough ahead. A content type can also lay out its items' page, as badges and
 sections of titled lines.
 
-The node does not serve outputs or pages from these yet: an extension can implement both and test them against the
-contract suites.
+An output may say it `accompanies`: what it offers goes with an item and is no way to play it. The node lists its
+offers with the others and gives one when the output is named, and never puts one among an item's playback choices.
+
+### Subtitles, a stretch at a time
+
+The video provider's `areyto_output_video_cues` gives each subtitle track of a film, inside it or in a file beside it,
+30 seconds at a time. A client finds the tracks in `GET /api/v1/items/{ref}/outputs`, each an offer with its `units`,
+its measures (`track`, `language`, `name`, `forced`, `hearing_impaired`, `default`, `content`) and a `path` ending in
+`&unit=0`, and asks for unit `n` of one by putting its number there, with the sign-in it already has.
+
+The answer is `application/vnd.areyto.cues`: a map in guatiao's wire encoding.
+
+| field | |
+| --- | --- |
+| `from_ms`, `to_ms` | the stretch, on the film's clock |
+| `screens[].at_ms` | when a screen begins to show, on the same clock |
+| `screens[].end_ms` | when it stops, where known |
+| `screens[].screen` | `lines` of `spans` (`text`, `italic`), or `pictures` (`x`, `y`, `width`, `height`, `forced`, `png`) on a `canvas`; neither clears the screen |
+
+A unit stands alone: before its first screen nothing shows, and from a screen's time on that screen does, until the
+next one or its end. So the first screen may begin before the stretch, and a unit with none is a stretch in which
+nothing is said. It needs a converter engine that reads subtitles (FFmpeg's).
 
 ## Rules every extension keeps
 

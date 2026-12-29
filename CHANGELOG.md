@@ -28,6 +28,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- A film's subtitle tracks, and the subtitle files beside it, are given 30 seconds at a time as what shows on the
+  screen, text or pictures (`application/vnd.areyto.cues`), by the video library's second output,
+  `areyto_output_video_cues`, listed by `/outputs`. It needs a converter engine that reads subtitles.
+- `areyto-api`: `OutputInfo::accompanies`, for an output whose offers go with an item and are no way to play it.
+- Units that an output reads with an engine are bounded to `[convert] at_once` at once, apart from the makings: a
+  request waits for a place, then is answered `503` with `Retry-After`.
 - `areyto accounts` and `GET /api/v1/accounts` [manage]: the catalog's key and password accounts, and why any of
   them, or a certificate pin, cannot be used.
 - The settings that decide who receives a stored secret are marked in their schemas (`x-destination`,
