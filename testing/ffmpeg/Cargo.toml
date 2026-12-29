@@ -18,10 +18,10 @@ areyto-content-video = { path = "../../providers/content/video" }
 areyto-server = { path = "../../crates/areyto-server" }
 areyto-source-fs = { path = "../../providers/sources/fs" }
 # Makes the films and reads the segments back. At the revision areyto-server's cibucan is pinned to, and the plugin too.
-cibucan-ffmpeg = { git = "https://github.com/Boriken-Dev/cibucan", rev = "8d5d72275ca5afbc0ff6b0d400a380153d7d6bec" }
+cibucan-ffmpeg = { git = "https://github.com/Boriken-Dev/cibucan", rev = "02de73e771732923b8389bee1e2f34f0d73da4b9" }
 # So Cargo builds the engine's library beside the tests that load it.
-cibucan-ffmpeg-plugin = { git = "https://github.com/Boriken-Dev/cibucan", rev = "8d5d72275ca5afbc0ff6b0d400a380153d7d6bec" }
-cibucan-hls-plugin = { git = "https://github.com/Boriken-Dev/cibucan", rev = "8d5d72275ca5afbc0ff6b0d400a380153d7d6bec" }
+cibucan-ffmpeg-plugin = { git = "https://github.com/Boriken-Dev/cibucan", rev = "02de73e771732923b8389bee1e2f34f0d73da4b9" }
+cibucan-hls-plugin = { git = "https://github.com/Boriken-Dev/cibucan", rev = "02de73e771732923b8389bee1e2f34f0d73da4b9" }
 serde_json = { version = "1", default-features = false, features = ["std"] }
 # The processor time a conversion takes.
 sysinfo = { version = "=0.38.4", default-features = false, features = ["system"] }
