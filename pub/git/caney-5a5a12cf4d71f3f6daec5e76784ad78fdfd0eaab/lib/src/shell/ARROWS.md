@@ -20,7 +20,7 @@ For a television reached by a cable, or a desktop with a remote: `ShellReach(ste
 - **Where the app or a terminal has a use for a key** (at a `Focus(onKeyEvent:)` of the app's that itself has focus, a terminal, a text field, a divider of a `SplitPane`), a key that only a remote
   or a pad has turns it and is theirs, down, repeats and up: nothing is taken. So an app that draws its home itself opens dialogs from it that come up marked, where the first arrow moves and the first
   OK presses. When such an OK has moved the focus, as by opening a dialog, the rest of that press (its repeats and its up) is heard by nobody.
-  An arrow turns nothing there, since a keyboard has it too.
+  An arrow turns nothing there, since a keyboard has it too. A `PictureList` with `walk: false` claims these keys throughout its focus scope.
 - An unmodified arrow bound by `ShortcutTable.handler` acts; where its action moves the focus, it turns the steering to arrows and marks what has the focus, so the OK after it presses. One whose
   action answers false does the same where the focus has a way to go. Where the focus does not move it turns nothing (a player's volume on a desktop). Arrows an app handles without `handler`, or
   with a modifier, turn nothing.
@@ -124,6 +124,8 @@ The channel notice leaves on its own. Arrows and Tab pass by it, and presses go 
   to the first thing in it. The arrow to a line's end goes from the rail into the section or the open panel beside it, whichever had the focus last, and in a `ListDetail` from the list to the detail
   beside it; the one to its start goes back to the row, then to what of the rail is beside it. Up from a section comes to what is over it. A held arrow stays within its part, and where nothing lies
   that way the focus stays.
+- caney puts the focus on nothing as a page opens, so OK does nothing there until an arrow has been pressed. Give the control a person wants first `autofocus`: a button or a row, not a text
+  field, which opens the keyboard.
 - A divider takes no focus, so a size stays as it is there.
 - Where the focus is left on what is no longer seen (a kept panel behind another section, a panel the app closed), the next arrow begins in the section that is seen. OK,
   Enter and the space bar do the same and press nothing, with a pointer too; where no frame is around, the next one is for the app's own shortcuts.

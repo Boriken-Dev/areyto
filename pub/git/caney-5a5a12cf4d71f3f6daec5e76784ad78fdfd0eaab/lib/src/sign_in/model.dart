@@ -282,6 +282,7 @@ class SignInStrings {
     this.waitOver = 'You can try again.',
     this.failed = 'Sign in failed. Try again.',
     this.certificateNote = 'This connection is signed in with a certificate your browser or system chooses when it connects.',
+    this.certificateButton = 'Use the certificate',
     this.certificateRetry = 'Try again',
     this.passkeyButton = 'Use a passkey',
     this.passkeyUnavailable = 'Passkeys are not available in this app yet.',
@@ -335,6 +336,9 @@ class SignInStrings {
 
   final String failed;
   final String certificateNote;
+
+  /// The button of a [SignInMethodKind.certificate] panel, before a try and once one was refused or none was sent.
+  final String certificateButton;
   final String certificateRetry;
   final String passkeyButton;
   final String passkeyUnavailable;
@@ -393,6 +397,7 @@ class SignInStrings {
 
   SignInStrings copyWith({
     String? password,
+    String? certificateButton,
     String? accessKey,
     String? loading,
     String? Function(String reason, SignInMethodKind? method)? refusal,
@@ -413,6 +418,7 @@ class SignInStrings {
     waitOver: waitOver,
     failed: failed,
     certificateNote: certificateNote,
+    certificateButton: certificateButton ?? this.certificateButton,
     certificateRetry: certificateRetry,
     passkeyButton: passkeyButton,
     passkeyUnavailable: passkeyUnavailable,

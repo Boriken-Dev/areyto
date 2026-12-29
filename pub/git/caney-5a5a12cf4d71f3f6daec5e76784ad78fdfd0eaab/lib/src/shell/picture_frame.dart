@@ -189,6 +189,7 @@ class PictureFrame extends StatefulWidget {
     this.ground,
     this.mayHide,
     this.hideAfter = const Duration(seconds: 4),
+    this.hideWhileFocused = false,
     this.top,
     this.bottom,
     this.lists = const {},
@@ -213,6 +214,10 @@ class PictureFrame extends StatefulWidget {
 
   /// How long the controls stay, counted anew at each key, tap or move of the mouse.
   final Duration hideAfter;
+
+  /// Lets the controls time out while a remote or keyboard has focus in them.
+  /// A focused text field still keeps them shown.
+  final bool hideWhileFocused;
 
   /// The controls, which come and go together; either may be null.
   final Widget? top, bottom;
@@ -289,7 +294,7 @@ class _PictureFrameState extends State<PictureFrame> implements OpenMenu {
   final _top = _group('top'),
       _bottom = _group('bottom'),
       _ground = _group('ground');
-  final _lists = FocusScopeNode(debugLabel: 'PictureFrame list');
+  final _lists = OwnKeysScopeNode(debugLabel: 'PictureFrame list');
 
   static FocusNode _group(String name) => FocusNode(
     debugLabel: 'PictureFrame $name',
@@ -606,8 +611,9 @@ class _PictureFrameState extends State<PictureFrame> implements OpenMenu {
       _over.isEmpty &&
       _down.isEmpty &&
       !(kIsWeb && widget.webPointer == WebPointer.picture) &&
-      !(_inControls &&
-          (_byKeys || fieldOf(FocusManager.instance.primaryFocus) != null));
+      (!_inControls ||
+          (widget.hideWhileFocused || !_byKeys) &&
+              fieldOf(FocusManager.instance.primaryFocus) == null);
 
   /// Counts the controls' time anew: at something the person did, or a change of what holds them.
   void _count() {
@@ -677,6 +683,8 @@ class _PictureFrameState extends State<PictureFrame> implements OpenMenu {
   // As a menu of caney's, so that the system's Back is had before any `PopScope` hears of it. First in the list: a menu
   // is over what is here, and closes before it.
   void _sync() {
+    final list = _list;
+    _lists.ownsKeys = list != null && !list.walk && list.takesKeys;
     if (!_takes) {
       openMenus.remove(this);
     } else if (!openMenus.contains(this)) {
@@ -724,8 +732,15 @@ class _PictureFrameState extends State<PictureFrame> implements OpenMenu {
   }
 
   KeyEventResult _key(FocusNode node, KeyEvent event) {
-    if (_fieldHas(event)) return KeyEventResult.ignored;
     final key = event.logicalKey;
+    // Android's Back key: the frame hears the system's Back that follows it, where it has a use for one, and then
+    // nothing above takes the key. See [androidBackKey].
+    if (androidBackKey(key)) {
+      return _takes
+          ? KeyEventResult.skipRemainingHandlers
+          : KeyEventResult.ignored;
+    }
+    if (_fieldHas(event)) return KeyEventResult.ignored;
     final onKey = widget.onKey;
     if (onKey != null &&
         (_picture.hasPrimaryFocus ||

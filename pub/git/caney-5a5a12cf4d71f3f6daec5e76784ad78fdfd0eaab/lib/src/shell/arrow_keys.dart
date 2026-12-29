@@ -161,12 +161,17 @@ class ArrowKeysState extends State<ArrowKeys> with WidgetsBindingObserver {
 
   /// Whether keys at [node] have a use of their own there: a terminal's, those of an app's own `Focus`. Not those of
   /// caney's controls.
-  static bool hasOwnKeys(FocusNode? node) =>
-      node != null &&
-      node is! FocusScopeNode &&
-      node.onKeyEvent != null &&
-      (node.context?.mounted ?? false) &&
-      node.context!.widget is! ControlFocus;
+  static bool hasOwnKeys(FocusNode? node) {
+    if (node == null || !(node.context?.mounted ?? false)) return false;
+    return (node is! FocusScopeNode &&
+            node.onKeyEvent != null &&
+            node.context!.widget is! ControlFocus) ||
+        _ownsKeys(node) ||
+        node.ancestors.any(_ownsKeys);
+  }
+
+  static bool _ownsKeys(FocusNode node) =>
+      node is OwnKeysScopeNode && node.ownsKeys;
 
   /// Marks the focus from now on, as arrows alone do, also before there is a state of arrows to.
   static void light() {

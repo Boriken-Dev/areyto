@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `SignInBackend.kinds`: the methods a backend can do; what else a server offers is left out. `SignInOffer.passwordTab` names the password's tab apart from its
+  field. `SignInStrings.certificateButton`: the certificate's button says "Try again" only once something was tried or none was sent.
 - `package:caney_core/links.dart` (plain Dart, no Flutter): `LinkMeasure`, `PlayerLink`, `PieceLength` (`PieceOf`, `NoLengthKeepsUp`,
   `LagUnknown`) and `pieceLength` to measure a server link's speed (bytes over the union of overlapping transfer stretches, excluding
   stretches under 20 ms) and median lag (skipping `serverWaited` pieces), and to choose the shortest whole-fragment piece length that
@@ -17,10 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - `PictureFrame` (`package:caney/shell.dart`): a picture that fills the window, edge to edge, with the app's controls that go by themselves, lists over it, a ground where there is no picture
   and one Back, for a pointer, touch and a remote. Over a picture a dark bar fades into it; where there is no picture the controls are always shown. With `PictureLayers`, `PictureList`, `PictureEdge`, `PictureStart`, `PictureSide`, `WebPointer` and the new word `ShellWords.showControls`.
   See `lib/src/shell/PICTURE.md`.
-  What its `picture` holds, a platform view's focus node too, is no stop for arrows or Tab; a control with `autofocus` in a bar (`ToolButton` takes one) has the focus each time the start or a key shows the bars; `PictureLayers.covered` counts the fade beyond a dark bar; under `Steering.automatic` Back after an OK that entered them hides them first.
+  What its `picture` holds, a platform view's focus node too, is no stop for arrows or Tab; a control with `autofocus` in a bar (`ToolButton` takes one) has the focus each time the start or a key shows the bars; `PictureLayers.covered` counts the fade beyond a dark bar; under `Steering.automatic` Back after an OK that entered them hides them first. One press of Android's Back takes one step, though the system tells of it twice. A list with `walk: false` has its arrows and OK from the first press.
+- `PictureFrame.hideWhileFocused` lets the controls time out with keyboard or remote focus. Focus returns to the picture, and a key of `opens` shows the controls and restores focus.
 - `ShortcutSpec.also` adds fixed unmodified keys alongside the editable chord, or on their own. `ShortcutSpec.repeats` can make a held key act once. `ShortcutTable.handler` takes boolean
   actions for `Focus.onKeyEvent` so that a shortcut can leave a key to the next focus handler. `ShortcutSettings` names the owner of a fixed key when an edit conflicts, with the new word
-  `ShellWords.shortcutKept`.
+  `ShellWords.shortcutKept`. A shortcut on Android's Back key acts once a press and takes all of it, and that key only ends the wait of `ShortcutSettings` for new keys.
 - `ShellNotices.show(replace: true)` replaces the current notice and starts its timer again while the queue waits; a replaced notice that stays until dismissed, or has an action, comes back in
   front of the queue. `NoticeView.plain` shows live-region text in the app's style over a picture, with no controls or focus. See the television example in `lib/src/shell/ARROWS.md` and in the
   gallery.
@@ -491,6 +494,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Fixed
 
 - On Windows a native window draws a frame while it is made and at every change of its size: a window was not in `AppWindows.windows` until it was, so an app that asked there opened a second and lost the first, and `AppWindows.open`, `ShellFrame.openWindow` or `QuickWindow.open` called while a frame was drawn broke that frame ("Null check operator used on a null value"). The window is now listed first; one asked for during a frame, or in an app's first build, is made after it, and `setSize`, `activate`, full screen and `QuickWindow.setSize` asked for in a frame are done after it. A `ShellFrame` that goes while its panel's window is made closes that window. `TestWindowOpening` (`package:caney/testing.dart`) makes a test's windows draw those frames.
+- `SignInFlow`: a call that throws says that the server was not reached (the reason `unreachable`) and no longer that the sign-in failed; and where a
+  certificate is the only way and none was presented, the offer is asked again.
+- `WindowPlaces` on a Linux display of scale 2 opens a kept window up to the size of the screen; it held it to half of that.
 - The icon of a `SegmentedChoice`'s option reads while that has the focus of a remote: it kept the accent on the focus colour.
 - `package:caney/windows.dart` exports `WindowFullscreen`, as its page says; only `caney.dart` did.
 - With `Steering.arrows` a held OK that the app's own keys answered by opening a dialog pressed its button too.

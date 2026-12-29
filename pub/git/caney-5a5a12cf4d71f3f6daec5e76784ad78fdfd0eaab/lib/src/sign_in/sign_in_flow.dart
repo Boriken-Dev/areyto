@@ -104,6 +104,9 @@ class _SignInFlowState extends State<SignInFlow> {
   SignInOffer? _first;
   SignInOffer? _latest;
   bool _later = false;
+
+  /// The server said that the last certificate asked for was not presented.
+  bool _noCertificate = false;
   SignInStep _step = const SignInStep.first();
   SignInNotice? _transient;
   Timer? _ends;
@@ -141,7 +144,10 @@ class _SignInFlowState extends State<SignInFlow> {
   @override
   void didUpdateWidget(SignInFlow old) {
     super.didUpdateWidget(old);
-    if (!identical(old.backend, widget.backend)) _restart();
+    if (!identical(old.backend, widget.backend)) {
+      _noCertificate = false;
+      _restart();
+    }
   }
 
   @override
@@ -254,7 +260,7 @@ class _SignInFlowState extends State<SignInFlow> {
     }
     final known = <SignInMethodKind>{
       for (final id in offer.methods) ?SignInMethodKind.fromId(id),
-    }.toList();
+    }.where(widget.backend.kinds.contains).toList();
     if (known.isEmpty) {
       return (mode: _Mode.notUsable, methods: const [], why: null);
     }
@@ -282,7 +288,9 @@ class _SignInFlowState extends State<SignInFlow> {
   SignInMethod _method(SignInMethodKind kind, SignInOffer offer) {
     final strings = widget.strings;
     final label =
-        (kind == SignInMethodKind.password ? offer.passwordLabel : null) ??
+        (kind == SignInMethodKind.password
+            ? offer.passwordTab ?? offer.passwordLabel
+            : null) ??
         widget.labels[kind] ??
         switch (kind) {
           SignInMethodKind.password => strings.password,
@@ -306,6 +314,9 @@ class _SignInFlowState extends State<SignInFlow> {
           offer.passwordLabel ??
           widget.labels[SignInMethodKind.password] ??
           strings.password,
+      certificateButton: _noCertificate || offer.certificate == false
+          ? strings.certificateRetry
+          : null,
       accessKey: widget.labels[SignInMethodKind.accessKey] ?? strings.accessKey,
       signingInAs: (account) =>
           account.isEmpty ? strings.continuing : strings.signingInAs(account),
@@ -336,14 +347,29 @@ class _SignInFlowState extends State<SignInFlow> {
   String _text(String reason, SignInMethodKind? method) =>
       widget.reasonText?.call(reason, method) ??
       widget.strings.refusal(reason, method) ??
-      widget.strings.unknownReason;
+      (reason == 'unreachable'
+          ? widget.strings.unreachable
+          : widget.strings.unknownReason);
 
   Future<SignInResult> _call(
     SignInMethodKind method,
     Future<SignInAnswer> Function(SignInBackend backend) call,
   ) async {
     final epoch = _epoch;
-    final answer = await call(widget.backend);
+    final SignInAnswer answer;
+    try {
+      answer = await call(widget.backend);
+    } on PasskeyCancelled {
+      rethrow;
+    } on Error {
+      // A fault of the program, which says nothing about the server.
+      rethrow;
+    } on Object {
+      if (!_current(epoch)) throw const _Superseded();
+      // The person's device may have failed as well as the server.
+      if (method == SignInMethodKind.passkey) rethrow;
+      return SignInRefused(_text('unreachable', method));
+    }
     if (!_current(epoch)) throw const _Superseded();
     return _result(answer, method, epoch);
   }
@@ -364,6 +390,14 @@ class _SignInFlowState extends State<SignInFlow> {
         final text = _text(reason, method);
         // The sign-in is gone: begin again, saying so. Any other refusal leaves the screen as it is.
         if (reason == 'ended') _restart(transient: SignInNotice(message: text));
+        if (method == SignInMethodKind.certificate &&
+            reason == 'no_certificate') {
+          _noCertificate = true;
+          // Nothing else to try here: more may be offered by now, on another network for one.
+          if (!_later && _shape(_first!).methods.length == 1) {
+            _restart(transient: SignInNotice(message: text));
+          }
+        }
         return SignInRefused(text);
       case SignInHeld(:final seconds, :final reason):
         return SignInWait(

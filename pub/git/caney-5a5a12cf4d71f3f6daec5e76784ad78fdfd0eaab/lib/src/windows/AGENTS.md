@@ -112,11 +112,9 @@ abstract interface class WindowFullscreen implements ValueListenable<bool> {   /
 - On Linux the stock runner serves both: the engine starts when the runner's `FlView` is realized, and with `run(mainWindow:)` that
   view draws no frame, so the runner's window, shown at the first frame, is never shown and the main window is the one Dart made
   (closing it ends the app with exit code 0). No change to the runner is needed. Seen in `tool/desktop_test/check_linux.sh`.
-- **On X11 with Flutter 3.51, its engine drawing with OpenGL ended the app as a second window opened** (`BadAccess` from GLX) on each virtual X server
-  tried: 5 of 5 starts under Xvnc on x86-64 (Mesa 25.2, software drawing), and under Xwayland in a headless sway. One window ran there,
-  and two ran with the engine's software renderer (`FLUTTER_LINUX_RENDERER=software`, with Impeller off in a release runner, as
-  `tool/desktop_test/app/linux/runner/my_application.cc` does). With 3.52 two windows ran
-  under Xwayland in the same sway. Not tried: an X server with a graphics card. On Wayland two windows run.
+- On X11 two windows run, drawing with OpenGL: seen under Xwayland in a headless sway. Not tried: an X server with a graphics card. A Flutter older than
+  3.52 ends the app there as the second window opens (`BadAccess` from GLX). With `FLUTTER_LINUX_RENDERER=software` a release runner needs Impeller off, as
+  `tool/desktop_test/app/linux/runner/my_application.cc` does.
 - **On Linux with the runner's main window (`wrap`), the first press in a second window may lose the focus it gave**: Flutter's engine watches the runner's window alone and calls the app
   inactive as that one is left, so Flutter takes the focus out of what was pressed. A second press gives it back. Not with a main window made in Dart (`run(mainWindow:)`): take that one
   for an app of several windows.

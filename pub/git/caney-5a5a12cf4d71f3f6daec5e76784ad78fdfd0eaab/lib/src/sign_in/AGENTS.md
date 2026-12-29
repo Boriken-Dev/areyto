@@ -74,7 +74,7 @@ final class SignInNextStep { const SignInNextStep(List<SignInMethod> methods, {S
   Ctrl+Z does not bring back the cleared secret.
 - The submit button is off while a field the current method needs is empty (the account where asked, the password or code); it follows
   the controllers, so typing and a password manager's fill both enable it. Nothing says "enter it": the empty case cannot be pressed.
-- **In a browser, a password manager fills both fields only on a Flutter with flutter/flutter#190126** (open; an app builds with it from a fork).
+- **In a browser, a password manager fills both fields only on a Flutter with flutter/flutter#190126**: the one `tool/flutter.lock` names has it, flutter/flutter itself not yet.
   Without it the engine gives the `<input>` of the field that is not focused no size, so a manager that fills only what it can see leaves it
   empty; and a field filled while the window has no focus is emptied as the window gets it back. Measured in Chrome with a manager's events
   replayed, not with a real manager.
@@ -156,11 +156,12 @@ double contrastRatio(Color a, Color b);
 `SignInScreen` and the panels around it (loading, cannot reach the server, nothing set up, this app cannot use it) in one look.
 
 ```dart
-class SignInOffer { const SignInOffer({required List<String> methods, bool next = false, Duration? endsIn, SignInSetup? setup, bool? certificate, String? passwordLabel}); }
+class SignInOffer { const SignInOffer({required List<String> methods, bool next = false, Duration? endsIn, SignInSetup? setup, bool? certificate, String? passwordLabel, String? passwordTab}); }
 enum SignInSetup { allowed, administrator }
 
 abstract class SignInBackend {        // what fails throws; only `offer` must be written, the rest answer SignInDenied('not_offered')
   const SignInBackend();
+  Set<SignInMethodKind> get kinds;   // what this backend can do, all unless overridden; the rest of an offer is left out
   Future<SignInOffer?> offer();       // null: somebody is signed in already; throws SignInDenied or SignInHeld when the server refuses one now
   Future<SignInAnswer> password(String account, String password);
   Future<SignInAnswer> code(String code, {required bool recovery});   // no account: it belongs to the sign-in that waits
@@ -188,9 +189,14 @@ class SignInFlow extends StatefulWidget {
 - A server that answers but offers nothing now (busy, closed for the night) is a `SignInDenied` or `SignInHeld` that `offer()`, or
   `startAgain()`, throws: a panel says the reason's words (`reasonText` is given no method) with the retry button, which for a `SignInHeld`
   comes when its count is over. Anything else thrown shows `unreachable`, and never the error.
-- Methods: ids the app does not know are dropped; an offer with none left for that reason shows `notUsable`, an offer with none at all
+- A method's call that throws is the reason `unreachable`, worded as any other (`strings.unreachable` unless `reasonText` or `refusal` has it),
+  and keeps the step. An `Error`, and whatever a passkey's call throws but `PasskeyCancelled`, reads `strings.failed`: there the device may have
+  failed as well, so a backend that knows the server did not answer returns `SignInDenied('unreachable')`.
+- The certificate's button reads `certificateButton`, and `certificateRetry` once one was tried or the offer says none was sent. `no_certificate` where
+  the certificate is the only method of a first step asks `offer()` again and keeps the reason as the notice: more may be offered by now.
+- Methods: ids the app does not know, and kinds not in the backend's `kinds`, are dropped; an offer with none left for that reason shows `notUsable`, an offer with none at all
   `nothingSetUp`. A passkey this device cannot use, and a certificate when `certificate` is false, are left out unless nothing else
-  remains, when they are shown and the screen says why. The password tab and field take `passwordLabel`, else `labels`, else
+  remains, when they are shown and the screen says why. The password tab takes `passwordTab`; tab and field take `passwordLabel`, else `labels`, else
   `strings.password`; the other tabs take `labels`, else `strings`' method words (`accessKey`, `accountMethod`; the key's field takes `labels` too).
   `proxy` is shown as `certificate` is. What was typed in the app's `fields` is kept from one screen of the flow to the next.
 - A later step (`next`) opens at it, the account not asked, under `strings.continuing`; `SignInMore` after a password moves on with the

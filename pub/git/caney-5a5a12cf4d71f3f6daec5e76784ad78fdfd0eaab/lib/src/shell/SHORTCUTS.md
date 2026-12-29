@@ -33,7 +33,7 @@ final class BoundShortcuts { Map<ShortcutActivator, VoidCallback> get bindings; 
 - `overrides` map an id to chord text or to `ShortcutTable.none`; a blank one is the default. One that is not a chord, names no spec or names a note is skipped, its id is in `rejected`, and the default stays. `keys` shows
   `Mod` written as `Ctrl`, and the rest of an override as the person wrote it; on a Mac both in Apple's symbols and order (`⌃⌥⇧⌘` before the key: `⌃⌘I`), a chord
   inside a note's text too. A `note` is a line for the help sheet with no binding.
-- `ShortcutSettings` gives `onChanged` all the person's keys; keep them and give a new table with them. Keys another shortcut has are refused and it says which; Escape or leaving changes nothing. Keys the
+- `ShortcutSettings` gives `onChanged` all the person's keys; keep them and give a new table with them. Keys another shortcut has are refused and it says which; Escape or leaving changes nothing, and Android's Back only ends the wait. Keys the
   system or the browser keeps (Ctrl+W, Alt+F4) never reach the app, so they cannot be pressed there; say so where that matters. A `ShortcutSpec.anywhere` may have no keys: "None", until the person
   presses some; one with standard keys has a button that takes them away. What the system says of them stands under it.
 - `also` adds logical keys pressed alone, without Ctrl, Cmd, Alt or Shift. These keys stay fixed when `keys` is changed or removed. `keys(id)` and `activator(id)` describe the editable chord only.
@@ -43,6 +43,8 @@ final class BoundShortcuts { Map<ShortcutActivator, VoidCallback> get bindings; 
 - `bindings` is for a `CallbackShortcuts` and uses only specs with an action. If two specs have the same editable chord, the later action takes it. By default a held key repeats. With `repeats: false`
   the press acts once, and until the key comes up its repeats reach nothing: not another shortcut that the key is with the modifiers held by then, not what the action gave the focus to (the
   button of a dialog it opened), and not a remote's arrows. This holds for `also` too. A key let go in another program is not heard, so the app forgets the keys it holds as spent when it is resumed.
+- **Android's Back key** (`goBack` in `also`) acts once a press whatever `repeats` says, and a press that is taken is taken whole, its release too: Android would run its own Back for a release left to
+  it. Android gives an app this key only where predictive back is off, so what is to happen at every Back is a `PopScope`'s.
 - A key without Ctrl, Cmd or Alt is left to a focused text field if its logical key types, edits, moves the caret, or belongs to an input method. That includes letters, punctuation, arrows, Tab,
   Enter, Page Up, End and a remote's OK. Chords, `Esc`, function keys, and non-editing keys such as Channel Up and Guide can fire in a field. The rule uses the logical key, not whether this event
   carries a character. A chord with Ctrl and Alt does not

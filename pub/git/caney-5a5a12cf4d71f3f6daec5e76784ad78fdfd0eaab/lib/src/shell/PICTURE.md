@@ -6,7 +6,7 @@ because the picture is any widget; a film's is a `PictureSurface` ([../playback/
 ```dart
 class PictureFrame extends StatefulWidget {
   const PictureFrame({required PictureLayers layers, required Widget? picture, WidgetBuilder? ground,
-      ValueListenable<bool>? mayHide, Duration hideAfter = const Duration(seconds: 4), Widget? top, bottom,
+      ValueListenable<bool>? mayHide, Duration hideAfter = const Duration(seconds: 4), bool hideWhileFocused = false, Widget? top, bottom,
       Map<String, PictureList> lists = const {}, FocusOnKeyEventCallback? onKey, Set<LogicalKeyboardKey>? opens,
       Widget? child, Rect Function(Size size)? tapArea, PictureStart? start, WebPointer webPointer = WebPointer.flutter});
 }
@@ -54,7 +54,8 @@ look's), and under a list always.
   - while held, while a list is open, under a dialog or a menu, and while a screen reader is on, which also brings them back. A menu is caney's anywhere over the frame, or Flutter's own
     (`MenuAnchor`, `DropdownMenu`) in the controls or a list, with the focus in it or not; one of Flutter's own on `picture` or `child` is not seen;
   - while a mouse is over them or a finger down on them;
-  - while the focus of a keyboard or a remote is in them, or of a text field.
+  - while the focus of a keyboard or a remote is in them, unless `hideWhileFocused` is true. A focused text field always keeps them shown.
+- When the controls time out with focus in them, focus goes to the picture. The next key of `opens` shows the controls and gives focus to the one with `autofocus`, else to the one used last.
 - A tap on the picture shows or hides them, a move of the mouse shows them. A tap, drag or double tap that the picture has a use for (its own button, a page turned at its edge) is the picture's
   and does nothing here. `tapArea` gives the part of the frame whose tap counts.
 - A tap or `hideControls()` takes them off at any time, unless held.
@@ -64,7 +65,7 @@ look's), and under a list always.
 
 - `start` is where the focus begins each time a picture appears: `controls` (shown) where arrows steer (`ShellReach.steering`), else `picture`. Controls shown by the start or a key give the focus
   to the one with `autofocus`, else to the one used last, else to the first at the bottom, else at the top.
-  With a remote the controls then stay until Back, since the focus is in them. **A picture that is to begin bare** takes `start: PictureStart.picture` and `layers.hideControls()` before the frame
+  With a remote the controls then stay until Back, unless `hideWhileFocused` lets them time out. **A picture that is to begin bare** takes `start: PictureStart.picture` and `layers.hideControls()` before the frame
   is built.
 - While the picture has the focus, the keys of `opens` show the controls and put the focus in them: OK (Enter, the remote's, a pad's A) and the four arrows where `opens` is null, none for `{}`.
   The rest of that press is nobody's: a held OK presses nothing.
@@ -87,7 +88,7 @@ open closes.
 - Its ground is the theme's `raised` and reaches the edges it comes from; what it holds keeps clear of the safe area.
 - `scrolls`: the frame scrolls what `builder` gives. False for a body that scrolls itself (a `ListView`, a grid), which then has the height that there is.
 - `onBack`: asked first by Back; true where the list took a step of its own.
-- `walk: false`: the focus takes the list as one thing. No arrow is moved by the walk, and what the list leaves goes to `onKey`.
+- `walk: false`: the list's arrows and OK are its own, from the first press under `Steering.automatic` too. No arrow is moved by the walk, and what the list leaves goes to `onKey`.
 - `takesKeys: false`: a panel that stands while the keys go on to the app. No focus, by Tab and arrows neither (a mouse or a finger still presses its buttons), a tap outside goes to the
   picture, and it goes by Back or `close()`.
 - A long list on a phone closes by the handle at its top: a pull on a row scrolls it. A list that is `all` has no outside to tap: where there is no Back (by touch, in a browser) give it a close
@@ -101,10 +102,13 @@ The system's Back, a remote's key and Escape do one thing each press: the open l
 `Steering.automatic` not yet turned once a key of `opens` put the focus in them; else the app's or the route's turn, as anywhere. With a pointer or touch the controls are not taken off first. A dialog or a menu over the frame closes before any of it, and so does a menu of Flutter's own in the
 controls or a list, where arrows steer or a list is open; else the system's Back passes such a menu by, as Flutter's does anywhere, and `layers.back()` closes it.
 
+- **Android's Back key** (`goBack`, given to an app only where predictive back is off) is followed by the system's Back, and that is the one the frame takes. Where the frame has a use for it nothing
+  above the frame is given the key, and where it has none the key goes on. `onKey` is not asked for it. A handler of the app's that takes this key takes its release too, or Android runs its own
+  Back as well; `ShortcutTable`'s do.
 - Of two frames on one route each Back serves one, in no order to count on: a list of one may wait while Back takes the controls of the other.
 - A route's `PopScope` hears the Back that the frame leaves. In an app not started by `WindowsHost.run`, it is also told of one the frame takes (`didPop` false), as for caney's menus.
 - **An arrow in a title bar leaves by itself and does not ask the frame**: call `Navigator.pop`. `maybePop` is a Back, and would close the list or hide the controls first.
-- In a browser's full screen Escape is the browser's, and a browser's own Back changes the address and is not asked.
+- In a browser's full screen Escape is the browser's. The browser's own Back follows its history: Flutter can deliver it as a route pop with single-entry history, or read the new address with a router.
 
 ## A platform view in a browser
 
@@ -127,6 +131,7 @@ PictureFrame(
   layers: layers,
   picture: PictureSurface(host: player.picture),
   mayHide: player.playing,
+  hideWhileFocused: true,
   start: PictureStart.picture,
   opens: const {LogicalKeyboardKey.select, LogicalKeyboardKey.enter, LogicalKeyboardKey.gameButtonA},   // OK alone
   onKey: (node, event) {

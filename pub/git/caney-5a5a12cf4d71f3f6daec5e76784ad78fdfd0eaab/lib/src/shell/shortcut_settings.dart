@@ -5,6 +5,7 @@ import '../../look.dart';
 import 'anywhere_key.dart';
 import 'chord_id.dart';
 import 'focus_mark.dart';
+import 'key_claims.dart';
 import 'reach.dart';
 import 'settings_rows.dart';
 import 'shell_words.dart';
@@ -216,6 +217,12 @@ class _RecorderState extends State<_Recorder> {
   // Every key is taken while it waits, so that none does what it does elsewhere; Tab alone goes on as anywhere.
   KeyEventResult _key(FocusNode _, KeyEvent event) {
     if (!_waits) return KeyEventResult.ignored;
+    // Android's Back ends the wait, as Escape does. All of it is taken, or the system would leave the page too.
+    if (event is KeyDownEvent && androidBackKey(event.logicalKey)) {
+      _wait(false);
+      spendKey(event.physicalKey);
+      return KeyEventResult.handled;
+    }
     final chord = ShortcutTable.chordOf(event);
     if (chord == 'Tab' || chord == 'Shift+Tab') return KeyEventResult.ignored;
     if (event is! KeyDownEvent || modifierKeys.contains(event.logicalKey)) {

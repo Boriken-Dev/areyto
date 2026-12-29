@@ -33,7 +33,7 @@ for a program without Flutter.
 | `shell.dart` | `TabStrip`, `ToolButton`, `ToolMenu`, `MenuArea`, `SplitPane`, `SidePane`, `ListDetail`, `showShellDialog`, `SegmentedChoice`, `ItemTable`, `SettingsGroup`, `EmptyState`, `EscapeLeaves`, `CommandPalette`, `EdgeBar`, `ShellNotices`, `NoticeView` | `lib/src/shell/PIECES.md` |
 | `shell.dart` | `ShortcutTable`, `ShortcutSpec`, `ShortcutSettings`, `BoundShortcuts`, `chord`: the app's keys in one table | `lib/src/shell/SHORTCUTS.md` |
 | `shell.dart` | `ItemTree`, `TreeRow`, `TreeController` | `lib/src/shell/TREE.md` |
-| `shell.dart` | `PictureFrame`, `PictureLayers`, `PictureList`: a picture that fills the window, controls that go by themselves, lists over it, one Back | `lib/src/shell/PICTURE.md` |
+| `shell.dart` | `PictureFrame`, `PictureLayers`, `PictureList`: a picture that fills the window, controls that go by themselves (also with focus by `hideWhileFocused`), lists over it, one Back | `lib/src/shell/PICTURE.md` |
 | `shell.dart` | text is selected and copied wherever caney shows it: `SelectableTextArea` for the rest, `selectableText: false` for where not | `lib/src/shell/TEXT.md` |
 | `anywhere_keys.dart` | `AnywhereKeys`: shortcuts that work while the person is in another program | `lib/src/anywhere_keys/AGENTS.md` |
 | `quick_window.dart` | `QuickWindow`: a small window over the others for a moment, with the keyboard | `lib/src/quick_window/AGENTS.md` |

@@ -252,9 +252,13 @@ class ShortcutTable {
   }
 
   // A shortcut without repeats spends the key of the press it takes: as its action runs, not as it is asked about.
+  // Android's Back acts once a press whatever the spec says, and is spent so that its release is taken too.
   static List<_Bound<VoidCallback>> _pressed(
     List<_Bound<VoidCallback>> bound,
-  ) => [for (final one in bound) one.spec.repeats ? one : _once(one)];
+  ) => [
+    for (final one in bound)
+      one.spec.repeats && !androidBackKey(one.chord.trigger) ? one : _once(one),
+  ];
 
   static _Bound<VoidCallback> _once(_Bound<VoidCallback> bound) {
     final once = _Once(bound.activator);
@@ -289,16 +293,17 @@ class ShortcutTable {
       if (event is KeyUpEvent) return KeyEventResult.ignored;
       for (final (:activator, chord: _, :action, :spec) in bound) {
         // A repeat that comes here is of a press that was not taken.
-        if (event is KeyRepeatEvent && !spec.repeats) continue;
+        final once = !spec.repeats || androidBackKey(event.logicalKey);
+        if (event is KeyRepeatEvent && once) continue;
         if (!activator.accepts(event, HardwareKeyboard.instance)) continue;
         final before = ArrowKeysState.nextFocus();
         // Spent before the action, which may throw.
-        if (!spec.repeats) spendKey(event.physicalKey);
+        if (once) spendKey(event.physicalKey);
         if (action()) {
           noteHandledArrow(node, before, event);
           return KeyEventResult.handled;
         }
-        if (!spec.repeats) unspendKey(event.physicalKey);
+        if (once) unspendKey(event.physicalKey);
         break;
       }
       return KeyEventResult.ignored;

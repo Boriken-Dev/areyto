@@ -1220,14 +1220,14 @@
         "mode": "checkout",
         "package": "caney",
         "path": ".",
-        "ref": "40206d7dfe81560ad8bcf1b9f426ac3eb7db90cf",
+        "ref": "5a5a12cf4d71f3f6daec5e76784ad78fdfd0eaab",
         "url": "https://github.com/Boriken-Dev/caney.git"
       },
       {
         "mode": "checkout",
         "package": "caney_core",
         "path": "packages/caney_core",
-        "ref": "40206d7dfe81560ad8bcf1b9f426ac3eb7db90cf",
+        "ref": "5a5a12cf4d71f3f6daec5e76784ad78fdfd0eaab",
         "url": "https://github.com/Boriken-Dev/caney.git"
       },
       {
@@ -1416,5 +1416,5 @@
     "require": [],
     "systemPackages": []
   },
-  "sourceCommit": "0698b5f69424f1c8e66cd57779056efe63e68f15"
+  "sourceCommit": "bd4bd0bfb8910287266be74508aea4514997c2f0"
 }

@@ -1,7 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
-import 'dart:ui' show AppExitResponse, Offset, PlatformDispatcher, Size;
+import 'dart:ui'
+    show AppExitResponse, Display, Offset, PlatformDispatcher, Size;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart'
@@ -65,11 +66,15 @@ Size _atLeast(Size size) => Size(
   math.max(_least.height, size.height),
 );
 
-// The greatest width and height of the displays, in logical pixels.
-Size? _largestDisplay() {
+/// The greatest width and height of the displays, in logical pixels.
+@visibleForTesting
+Size? largestDisplay([Iterable<Display>? displays]) {
   Size? most;
-  for (final display in PlatformDispatcher.instance.displays) {
-    final size = display.size / display.devicePixelRatio;
+  for (final display in displays ?? PlatformDispatcher.instance.displays) {
+    // On Linux the engine passes on what GDK says, which is logical already.
+    final size = !kIsWeb && defaultTargetPlatform == TargetPlatform.linux
+        ? display.size
+        : display.size / display.devicePixelRatio;
     if (size.isEmpty) continue;
     most = Size(
       math.max(most?.width ?? 0, size.width),
@@ -94,7 +99,7 @@ final class PlaceKeeper with WidgetsBindingObserver {
     this._store, {
     this.onError,
     PlaceSystem? system,
-    this._largest = _largestDisplay,
+    this._largest = largestDisplay,
   }) : _given = system {
     final store = _store;
     if (store is! SyncLayoutStore) return;

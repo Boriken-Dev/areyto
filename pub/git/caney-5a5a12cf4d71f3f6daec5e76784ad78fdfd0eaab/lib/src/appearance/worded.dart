@@ -36,6 +36,7 @@ extension CaneyWords on AppWords {
       waitOver: word('waitOver'),
       failed: word('failed'),
       certificateNote: word('certificateNote'),
+      certificateButton: word('certificateButton'),
       certificateRetry: word('certificateRetry'),
       passkeyButton: word('passkeyButton'),
       passkeyUnavailable: word('passkeyUnavailable'),

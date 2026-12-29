@@ -78,6 +78,7 @@ class SignInScreen extends StatefulWidget {
 }
 
 class _SignInScreenState extends State<SignInScreen> {
+  bool _certificateTried = false;
   final _account = TextEditingController();
   var _secret = TextEditingController();
   final _secretFocus = FocusNode();
@@ -399,6 +400,9 @@ class _SignInScreenState extends State<SignInScreen> {
     setState(() {
       _busy = true;
       _message = null;
+      if (_method.kind == SignInMethodKind.certificate) {
+        _certificateTried = true;
+      }
     });
     SignInResult? result;
     try {
@@ -733,7 +737,10 @@ class _SignInScreenState extends State<SignInScreen> {
     final unavailable =
         kind == SignInMethodKind.passkey && !_passkeys.available;
     final label = switch (kind) {
-      SignInMethodKind.certificate => strings.certificateRetry,
+      SignInMethodKind.certificate =>
+        _certificateTried
+            ? strings.certificateRetry
+            : strings.certificateButton,
       SignInMethodKind.passkey => strings.passkeyButton,
       SignInMethodKind.proxy => strings.proxyButton,
       _ => strings.submit,

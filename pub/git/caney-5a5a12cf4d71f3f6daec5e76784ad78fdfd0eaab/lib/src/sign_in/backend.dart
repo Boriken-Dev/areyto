@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 
+import 'model.dart';
 import 'passkey.dart';
 
 /// Why a step needs a factor the person has not set up.
@@ -21,6 +22,7 @@ class SignInOffer {
     this.setup,
     this.certificate,
     this.passwordLabel,
+    this.passwordTab,
   });
 
   /// Method ids, in the order to offer them; [SignInMethodKind.fromId] names the ones the app knows.
@@ -40,6 +42,9 @@ class SignInOffer {
 
   /// What the password field and its tab are called for this offer ("Access key").
   final String? passwordLabel;
+
+  /// What the tab alone is called; [passwordLabel] when null.
+  final String? passwordTab;
 
   @override
   String toString() =>
@@ -95,6 +100,9 @@ final class SignInHeld extends SignInAnswer implements Exception {
 /// [SignInDenied] `not_offered` until a product writes them.
 abstract class SignInBackend {
   const SignInBackend();
+
+  /// The methods this backend can do. Another the server offers is left out, as one the app does not know is.
+  Set<SignInMethodKind> get kinds => SignInMethodKind.values.toSet();
 
   /// What is offered now; null when somebody is signed in already.
   ///

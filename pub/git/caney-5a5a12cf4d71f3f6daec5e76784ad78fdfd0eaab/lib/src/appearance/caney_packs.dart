@@ -217,6 +217,7 @@ const _english = <String, String>{
   'signin.waitOver': 'You can try again.',
   'signin.failed': 'Sign in failed. Try again.',
   'signin.certificateNote': 'This connection is signed in with a certificate your browser or system chooses when it connects.',
+  'signin.certificateButton': 'Use the certificate',
   'signin.certificateRetry': 'Try again',
   'signin.passkeyButton': 'Use a passkey',
   'signin.passkeyUnavailable': 'Passkeys are not available in this app yet.',
@@ -478,6 +479,7 @@ const _spanish = <String, String>{
   'signin.waitOver': 'Ya puedes probar otra vez.',
   'signin.failed': 'No se pudo entrar. Prueba otra vez.',
   'signin.certificateNote': 'Esta conexión entra con un certificado que tu navegador o tu sistema elige al conectarse.',
+  'signin.certificateButton': 'Usar el certificado',
   'signin.certificateRetry': 'Probar otra vez',
   'signin.passkeyButton': 'Usar una llave de acceso',
   'signin.passkeyUnavailable':
