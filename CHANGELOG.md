@@ -772,6 +772,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A film or a sound whose file says it runs more than 30 days is offered as it is only: planning its conversion listed
+  a piece for every two seconds it claimed, which a damaged or made-up file could turn into more memory than there is.
 - The player's menu names each sound by its language and its name. It showed the name in place of the language, and
   tracks all named `Surround 5.1` could not be told apart. An item's details name languages in words too.
 - The app shows pictures and plays films from whichever address its page was opened at. It read them from the node's

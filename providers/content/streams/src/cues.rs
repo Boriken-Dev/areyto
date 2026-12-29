@@ -28,6 +28,7 @@ use sha2::{Digest as _, Sha256};
 
 use crate::file::{self, File};
 use crate::page::{Tag, tags};
+use crate::ways::LONGEST_MS;
 
 extern crate alloc;
 
@@ -377,7 +378,7 @@ fn offer(item: &OutputItem, subtitle: &Subtitle, units: u64, played: bool) -> Of
 /// Why the film's own tracks cannot be read a stretch at a time, or how long the film is as its file says.
 fn readable(lent: &mut dyn Lent) -> Result<Option<u64>, String> {
     match file::facts(lent) {
-        Ok(facts) => Ok(facts.places.duration_ms),
+        Ok(facts) => Ok(facts.places.duration_ms.filter(|ms| *ms <= LONGEST_MS)),
         Err(why) if error::is_unsupported(&why) => Err(
             "its file cannot be read part of the way through, so the subtitles in it are not given"
                 .to_string(),

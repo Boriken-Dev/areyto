@@ -218,14 +218,18 @@ pub(crate) fn of_kind<'a>(item: &'a OutputItem, kind: &str, at: Option<u32>) -> 
         .nth(at? as usize)
 }
 
-/// How long `item` runs, in milliseconds.
+/// The longest an item is taken to run, in milliseconds: 30 days. A file may say any length, and a piece is listed for
+/// every two seconds of it.
+pub(crate) const LONGEST_MS: u64 = 30 * 24 * 60 * 60 * 1_000;
+
+/// How long `item` runs, in milliseconds; none when it says nothing, or more than [`LONGEST_MS`].
 pub(crate) fn duration(item: &OutputItem, facts: &Facts) -> Option<u64> {
     item.shape
         .stream
         .as_ref()
         .and_then(|s| s.duration_ms)
         .or(facts.places.duration_ms)
-        .filter(|ms| *ms > 0)
+        .filter(|ms| (1..=LONGEST_MS).contains(ms))
 }
 
 /// The rate of the whole file, in kilobits a second.

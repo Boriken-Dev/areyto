@@ -218,6 +218,30 @@ fn what_is_taken_is_offered_cheapest_first() {
 }
 
 #[test]
+fn a_length_past_any_film_is_no_length_to_plan_by() {
+    const DAY_MS: u64 = 86_400_000;
+    let lasting = |ms| {
+        let mut item = item();
+        item.shape.stream.as_mut().expect("a stream").duration_ms = Some(ms);
+        asked(item, takes(&[&playlist("avc1.640028,mp4a.40.2")]), &ready()).expect("offers")
+    };
+    // A file may say anything: 4,000,000,000 frames of 1,000 seconds each would be listed in petabytes.
+    for ms in [30 * DAY_MS + 1, 4_000_000_000_000_000, u64::MAX] {
+        let found = lasting(ms);
+        assert!(found.offers.is_empty(), "{ms}: {:?}", made(&found));
+        assert!(
+            found
+                .why
+                .iter()
+                .any(|why| why.contains("how long it runs is not known")),
+            "{:?}",
+            found.why
+        );
+    }
+    assert!(!lasting(29 * DAY_MS).offers.is_empty());
+}
+
+#[test]
 fn nothing_said_is_every_way_but_the_last_resort_and_none_taken() {
     let found = film(OutputAsk::default());
     assert!(found.offers.len() >= 2, "{:?}", made(&found));

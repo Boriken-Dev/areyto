@@ -57,6 +57,8 @@ pub fn page(item: PageItem) -> Page;
 - Every offer is given in pieces through the outlet `cibucan_hls`, in MPEG transport streams with their codecs
   stated, sound inside each rendition. One whose size and rate are the item's own also lists the smaller `sizes` the
   client plays, as `variants`, the smallest first. `seek` is `time`; `varies` is false. A piece can stand in for the same numbered piece from another making.
+- An item said to run more than 30 days has no length to plan by: nothing is converted from it, and its subtitles
+  take no length from its file either.
 - `why` says in words why there is none: nothing known of its tracks, a codec not converted here, no converter, the
   engines still being asked (`Lent::engines` answered busy), no outlet, a file that cannot be begun part of the way
   through, an unknown duration.
