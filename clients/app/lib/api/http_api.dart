@@ -75,6 +75,7 @@ ApiRefusal _refusal(http.Response response, Object? answer) {
     f.text('error', response.reasonPhrase ?? '${response.statusCode}'),
     code: f.maybeText('code'),
     retryAfter: wait == null ? null : Duration(seconds: wait),
+    why: f.texts('why'),
   );
 }
 
@@ -243,6 +244,10 @@ class HttpAreytoApi implements AreytoApi {
   @override
   String artworkUrl(String ref, String role, {int edge = 512}) =>
       '${_uri('/api/v1/items/$ref/artwork/${Uri.encodeComponent(role)}', {'edge': '$edge'})}';
+
+  @override
+  String contentUrl(String ref, {int? maxEdge}) =>
+      '${_uri('/api/v1/items/$ref/content', maxEdge == null ? null : {'limit.max_edge': '$maxEdge'})}';
 
   @override
   Future<ItemMatches> matches(String ref) async => ItemMatches.of(await _send('GET', '/api/v1/items/$ref/matches'));

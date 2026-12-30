@@ -355,6 +355,10 @@ class FakeApi implements AreytoApi {
       'http://node.invalid/api/v1/items/$ref/artwork/$role?edge=$edge';
 
   @override
+  String contentUrl(String ref, {int? maxEdge}) =>
+      'http://node.invalid/api/v1/items/$ref/content${maxEdge == null ? '' : '?limit.max_edge=$maxEdge'}';
+
+  @override
   Future<String> play(String ref, {required String target, String destination = ''}) async {
     asked.add('play $ref $target');
     return 's1';
@@ -385,7 +389,10 @@ class FakeApi implements AreytoApi {
   }
 
   @override
-  Future<Ticket> ticket(String ref) async => Ticket(ticket: 't', url: 'http://node.invalid/api/v1/items/$ref/stream');
+  Future<Ticket> ticket(String ref) async {
+    await _answer('ticket $ref');
+    return Ticket(ticket: 't', url: 'http://node.invalid/api/v1/items/$ref/stream');
+  }
 
   /// Every state written, in order.
   final List<(String, UserState)> written = [];

@@ -1,48 +1,61 @@
 import 'dart:async';
-import 'dart:io';
+import 'dart:ui' as ui;
 
+import 'package:areyto_app/api/api.dart';
 import 'package:areyto_app/api/models.dart';
+import 'package:areyto_app/strings.dart';
 import 'package:areyto_app/targets/picture.dart';
 import 'package:areyto_app/theme.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'support/fake_api.dart';
 
-/// A link so slow that nothing comes.
-class SlowClient extends Fake implements HttpClient {
-  @override
-  set autoUncompress(bool on) {}
+Finder key(String name) => find.byKey(ValueKey(name));
 
-  @override
-  Future<HttpClientRequest> getUrl(Uri url) => Completer<HttpClientRequest>().future;
+/// A picture file of [width] by [height].
+Future<Uint8List> file(WidgetTester tester, int width, int height) async {
+  final bytes = await tester.runAsync(() async {
+    final recorder = ui.PictureRecorder();
+    Canvas(recorder).drawColor(const Color(0xff336699), BlendMode.src);
+    final image = await recorder.endRecording().toImage(width, height);
+    return image.toByteData(format: ui.ImageByteFormat.png);
+  });
+  return bytes!.buffer.asUint8List();
 }
 
-/// Runs [body] over a [SlowClient].
-Future<void> slowly(Future<void> Function() body) async {
-  debugNetworkImageHttpClientProvider = SlowClient.new;
-  try {
-    await body();
-  } finally {
-    debugNetworkImageHttpClientProvider = null;
+/// The addresses the pictures were asked at, in order.
+List<String> reads(FakeApi api) => [
+  for (final call in api.asked)
+    if (call.startsWith('read ')) call.split('/content').last,
+];
+
+/// Lets what was asked for come, and be decoded and drawn.
+Future<void> come(WidgetTester tester) async {
+  for (var i = 0; i < 3; i++) {
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+    await tester.pump();
   }
 }
 
-Finder get screen => find.byKey(const ValueKey('still-screen'));
-Finder get file => find.byKey(const ValueKey('still-image:0'));
+Future<void> zoom(WidgetTester tester, double scale) async {
+  final viewer = tester.widget<InteractiveViewer>(find.byType(InteractiveViewer));
+  viewer.transformationController!.value = Matrix4.diagonal3Values(scale, scale, 1);
+  await tester.pump(const Duration(milliseconds: 300));
+}
+
+typedef Reader = Future<Uint8List> Function(String path, Future<void>? cancel);
 
 Future<FakeApi> show(
-  WidgetTester tester, {
-  List<String> art = const ['thumb'],
-  String format = 'image/jpeg',
+  WidgetTester tester,
+  Reader reader, {
+  String? format = 'image/jpeg',
   double ratio = 1,
+  ApiRefusal? Function(String call)? refuse,
 }) async {
   tester.view.physicalSize = Size(800 * ratio, 600 * ratio);
   tester.view.devicePixelRatio = ratio;
-  // One still waited for in another test is not waited for here.
-  imageCache
-    ..clear()
-    ..clearLiveImages();
   addTearDown(tester.view.reset);
   final item = Item(
     ref: 'p',
@@ -52,67 +65,153 @@ Future<FakeApi> show(
     shape: const Shape(temporality: 'static', structure: 'single'),
     title: 'p',
     format: format,
-    art: art,
+    art: const ['thumb'],
   );
-  final api = FakeApi(items: [item]);
+  final api = FakeApi(items: [item])
+    ..reader = reader
+    ..refuse = refuse;
   await tester.pumpWidget(
     MaterialApp(
       theme: mediaTheme(),
-      home: TicketedPicture(item: item, api: api),
+      home: Material(
+        child: StillPicture(item: item, api: api),
+      ),
     ),
   );
   await tester.pump();
   return api;
 }
 
+Future<Uint8List> never(String path, Future<void>? cancel) => Completer<Uint8List>().future;
+
 void main() {
-  testWidgets(
-    'the node\'s picture is shown at the screen\'s size, and the file is read once it is zoomed into',
-    (tester) => slowly(() async {
-      await show(tester);
-      final image = tester.widget<Image>(screen).image as NetworkImage;
-      expect(image.url, endsWith('/artwork/thumb?edge=1024'));
-      expect(find.byKey(const ValueKey('still-waiting')), findsOneWidget, reason: 'never a black page');
-      expect(file, findsNothing);
+  testWidgets('a picture is asked at the screen\'s size in whole steps, and waited for', (tester) async {
+    final api = await show(tester, never);
+    expect(reads(api), ['?limit.max_edge=1024']);
+    expect(key('still-waiting'), findsOneWidget, reason: 'never a black page');
+    await tester.pumpWidget(const SizedBox());
 
-      final viewer = tester.widget<InteractiveViewer>(find.byType(InteractiveViewer));
-      viewer.transformationController!.value = Matrix4.diagonal3Values(2, 2, 1);
-      await tester.pump();
-      await tester.pump();
-      expect(file, findsOneWidget);
-      final whole = tester.widget<Image>(file).image as ResizeImage;
-      expect((whole.width, whole.height, whole.policy), (4096, 4096, ResizeImagePolicy.fit));
-      expect(screen, findsOneWidget, reason: 'the node\'s picture stays under it');
-    }),
-  );
+    expect(reads(await show(tester, never, ratio: 3)), ['?limit.max_edge=2560']);
+  });
 
-  testWidgets(
-    'the file is read at once where the node has no picture, may show too little, or the picture moves',
-    (tester) => slowly(() async {
-      await show(tester, art: const []);
-      expect(screen, findsNothing);
-      expect(file, findsOneWidget);
-      await tester.pumpWidget(const SizedBox());
-      await show(tester, ratio: 3);
-      expect(file, findsOneWidget, reason: '2400 pixels wide, past the node\'s largest');
-      await tester.pumpWidget(const SizedBox());
-      await show(tester, format: 'image/gif');
-      expect(file, findsOneWidget);
-    }),
-  );
+  for (final (platform, most) in [(TargetPlatform.android, 4096), (TargetPlatform.linux, 8192)]) {
+    testWidgets('no more is asked than graphics draw on ${platform.name}', (tester) async {
+      debugDefaultTargetPlatformOverride = platform;
+      final api = await show(tester, never, ratio: 20);
+      debugDefaultTargetPlatformOverride = null;
+      expect(reads(api), ['?limit.max_edge=$most']);
+    });
+  }
 
-  testWidgets('a picture of the node\'s that does not load gives way to the file, and that one says it failed', (
+  testWidgets('a file that may move is asked for whole', (tester) async {
+    final api = await show(tester, never, format: 'image/gif');
+    expect(reads(api), ['']);
+    await zoom(tester, 8);
+    expect(reads(api), hasLength(1));
+  });
+
+  testWidgets('zoomed into, the next larger one is asked for, and the one shown stays until it comes', (tester) async {
+    final first = await file(tester, 1024, 768);
+    final larger = Completer<Uint8List>();
+    final api = await show(tester, (path, _) async => path.endsWith('=1024') ? first : larger.future);
+    await come(tester);
+    expect(key('still-screen'), findsOneWidget);
+    await zoom(tester, 1.1);
+    expect(reads(api), hasLength(1), reason: 'its own pixels are enough');
+    await zoom(tester, 2);
+    expect(reads(api), ['?limit.max_edge=1024', '?limit.max_edge=2048']);
+    expect(key('still-screen'), findsOneWidget);
+    expect(key('still-waiting'), findsNothing);
+    final before = tester.widget<Image>(key('still-screen')).image;
+    larger.complete(await file(tester, 1500, 1125));
+    await come(tester);
+    expect(tester.widget<Image>(key('still-screen')).image, isNot(before));
+    await zoom(tester, 8);
+    expect(reads(api), hasLength(2), reason: 'it came at its own size: there is no larger one');
+  });
+
+  testWidgets('a larger one that does not come leaves the one shown, and is asked for again by the next zoom', (
     tester,
   ) async {
-    // Every address is refused in a test.
-    await show(tester);
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 200)));
+    final first = await file(tester, 1024, 768);
+    final api = await show(
+      tester,
+      (path, _) async => path.endsWith('=1024') ? first : throw const ApiRefusal(0, 'no link'),
+    );
+    await come(tester);
+    await zoom(tester, 2);
+    await come(tester);
+    expect(key('still-screen'), findsOneWidget);
+    expect(key('still-failed'), findsNothing);
+    expect(reads(api), hasLength(2));
+    await zoom(tester, 2.1);
+    expect(reads(api), hasLength(3));
+  });
+
+  testWidgets('one the node has nothing drawn of says which kind it is and why, and offers the file', (tester) async {
+    var asked = false;
+    await show(
+      tester,
+      (_, _) async => throw const ApiRefusal(406, 'nothing fits', why: ['No converter is installed.']),
+      format: 'image/x-sony-arw',
+      refuse: (call) {
+        if (call != 'ticket p') return null;
+        asked = true;
+        return const ApiRefusal(500, 'no ticket');
+      },
+    );
+    await come(tester);
+    expect(key('still-not-drawn'), findsOneWidget);
+    expect(find.textContaining('SONY ARW'), findsOneWidget);
+    expect(find.text('No converter is installed.'), findsOneWidget);
+    expect(key('still-retry'), findsNothing, reason: 'the same would come again');
+    expect(key('still-not-given'), findsNothing);
+    // A ticket refused: a link that opened would leave the test.
+    await tester.tap(key('still-download'));
+    await come(tester);
+    expect(asked, isTrue);
+    expect(key('still-not-given'), findsOneWidget);
+  });
+
+  testWidgets('a file that does not decode here is one that is not drawn', (tester) async {
+    await show(tester, (_, _) async => Uint8List.fromList([1, 2, 3, 4]), format: null);
+    await come(tester);
+    expect(key('still-not-drawn'), findsOneWidget);
+    expect(find.text(strings.pictureNotDrawn(null)), findsOneWidget);
+    expect(key('still-retry'), findsNothing);
+  });
+
+  testWidgets('a node not reached, or busy, is asked again by the button', (tester) async {
+    final picture = await file(tester, 400, 300);
+    for (final status in [0, 503]) {
+      var there = false;
+      final api = await show(tester, (_, _) async => there ? picture : throw ApiRefusal(status, 'not now'));
+      await come(tester);
+      expect(key('still-failed'), findsOneWidget);
+      expect(key('still-download'), findsNothing);
+      there = true;
+      await tester.tap(key('still-retry'));
+      await tester.pump();
+      expect(key('still-waiting'), findsOneWidget);
+      await come(tester);
+      expect(key('still-screen'), findsOneWidget);
+      expect(tester.widget<Image>(key('still-screen')).fit, BoxFit.scaleDown, reason: 'a small one keeps its size');
+      expect(reads(api), hasLength(2));
+      await tester.pumpWidget(const SizedBox());
+      imageCache
+        ..clear()
+        ..clearLiveImages();
+    }
+  });
+
+  testWidgets('leaving the page ends what it was still reading', (tester) async {
+    var ended = false;
+    await show(tester, (_, cancel) {
+      cancel!.then((_) => ended = true);
+      return Completer<Uint8List>().future;
+    });
+    await tester.pumpWidget(const SizedBox());
     await tester.pump();
-    await tester.pump();
-    expect(screen, findsNothing);
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 200)));
-    await tester.pump();
-    await tester.pump();
-    expect(find.byKey(const ValueKey('still-retry')), findsOneWidget);
+    expect(ended, isTrue);
   });
 }

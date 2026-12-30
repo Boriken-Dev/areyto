@@ -263,6 +263,15 @@ class AppStrings {
   String back10() => 'Back 10 seconds';
   String forward30() => 'Forward 30 seconds';
   String get pictureFailed => 'This picture did not load.';
+  String pictureNotDrawn(String? format) => '${fileKind(format)}: this picture cannot be shown here.';
+
+  /// What a file of the media type [format] is called: `image/heic` is HEIC.
+  String fileKind(String? format) => switch (format?.split(';').first.split('/').last.trim()) {
+    null || '' => 'A file of an unknown kind',
+    final kind => kind.replaceFirst('x-', '').replaceAll('-', ' ').toUpperCase(),
+  };
+  String get downloadFile => 'Download the file';
+  String get fileNotGiven => 'The file could not be opened.';
   String get retry => 'Try again';
   String get partFailed => 'This view could not be loaded. The node may have been updated since this page opened.';
   String get reload => 'Reload the page';

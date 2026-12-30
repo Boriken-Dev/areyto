@@ -6,7 +6,7 @@ import 'models.dart';
 
 /// Why the node refused a request: its `Refusal` (`error`, `code`), or why it could not be reached.
 class ApiRefusal implements Exception {
-  const ApiRefusal(this.status, this.message, {this.code, this.retryAfter});
+  const ApiRefusal(this.status, this.message, {this.code, this.retryAfter, this.why = const []});
 
   final int status;
   final String message;
@@ -14,6 +14,9 @@ class ApiRefusal implements Exception {
 
   /// How long a node too busy to answer asks to be left before it is asked again.
   final Duration? retryAfter;
+
+  /// What the node's providers say of why nothing fits what was asked, each a sentence for a person.
+  final List<String> why;
 
   bool get unauthorized => status == 401;
 
@@ -71,6 +74,10 @@ abstract interface class AreytoApi {
   /// The bytes at [path], an address of the node's that one of its answers named, of the media type [accept]. Dropped
   /// as [outputs] is.
   Future<Uint8List> read(String path, {required String accept, Future<void>? cancel});
+
+  /// Where an item is given in whichever of its formats the [read] of it takes, no larger than [maxEdge] pixels on its
+  /// longer side when that is given: the file itself when it fits, else what the node makes of it.
+  String contentUrl(String ref, {int? maxEdge});
 
   /// An item's parts (a container's members, a whole's slices) that [query] (the text form) answers too, each an item
   /// of its own: those in view unless it says otherwise (`visibility:any`).

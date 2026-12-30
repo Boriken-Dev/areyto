@@ -624,6 +624,29 @@ void main() {
     );
   });
 
+  test('what an item is given in is asked by its address, and a refusal says why nothing fits', () async {
+    late http.Request seen;
+    final api = HttpAreytoApi(
+      base: Uri.parse('http://node.test:8650/base'),
+      token: 'ck_test',
+      client: MockClient((request) async {
+        seen = request;
+        return wire({
+          'error': 'nothing fits',
+          'code': 'not_acceptable',
+          'why': ['no converter'],
+        }, status: 406);
+      }),
+    );
+    expect(api.contentUrl('bGli'), 'http://node.test:8650/base/api/v1/items/bGli/content');
+    final address = api.contentUrl('bGli', maxEdge: 2048);
+    final refused = isA<ApiRefusal>().having((e) => e.status, 'status', 406).having((e) => e.why, 'why', [
+      'no converter',
+    ]);
+    await expectLater(api.read(address, accept: 'a/b'), throwsA(refused));
+    expect('${seen.url}', 'http://node.test:8650/base/api/v1/items/bGli/content?limit.max_edge=2048');
+  });
+
   test('a page signed in by the browser\'s cookie sends no bearer, and the browser its cookie', () async {
     final seen = <http.Request>[];
     final api = HttpAreytoApi(
