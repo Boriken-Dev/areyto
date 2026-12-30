@@ -139,9 +139,13 @@ class LeavingDoor extends FakeDoor {
   final List<Object?> answers;
   int signOuts = 0;
 
+  /// The sign-outs whose requests the app ended.
+  int ended = 0;
+
   @override
-  Future<void> signOut({bool everywhere = false}) async {
+  Future<void> signOut({bool everywhere = false, Future<void>? cancel}) async {
     await super.signOut(everywhere: everywhere);
+    unawaited(cancel?.then((_) => ended++));
     final answer = answers[signOuts++];
     if (answer is Future<void>) await answer;
     if (answer is ApiRefusal) {
@@ -733,6 +737,7 @@ void main() {
         await tester.pump(const Duration(minutes: 2));
         expect(find.text(strings.signOutNotDone), findsOneWidget, reason: '$failure');
         expect((door.signOuts, door.offered), (tried, 0), reason: 'nothing by itself: $failure');
+        expect(door.ended, failure is Future ? tried : 0, reason: 'a request given up on is ended: $failure');
         expect(catalog, findsNothing);
         expect(signInField, findsNothing);
         await tester.tap(tryAgain);

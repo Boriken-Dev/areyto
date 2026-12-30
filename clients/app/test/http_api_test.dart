@@ -193,6 +193,26 @@ void main() {
     expect(ended, isFalse);
   });
 
+  test('a sign-out given up on ends its request', () async {
+    for (final everywhere in [false, true]) {
+      var ended = false;
+      final over = Completer<void>();
+      final api = HttpAreytoApi(
+        base: Uri.parse('http://node.test'),
+        token: null,
+        client: MockClient.streaming((request, _) async {
+          await (request as http.Abortable).abortTrigger;
+          ended = true;
+          throw http.RequestAbortedException(request.url);
+        }),
+      );
+      final signingOut = api.signOut(everywhere: everywhere, cancel: over.future);
+      over.complete();
+      await expectLater(signingOut, throwsA(isA<ApiRefusal>()));
+      expect(ended, isTrue);
+    }
+  });
+
   test('signing out deletes the sign-in with its token as the bearer', () async {
     late http.Request seen;
     final api = HttpAreytoApi(

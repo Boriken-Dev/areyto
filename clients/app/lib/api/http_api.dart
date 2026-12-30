@@ -345,9 +345,9 @@ class HttpAreytoApi implements AreytoApi {
   Future<AccountInfo> account() async => AccountInfo.of(await _send('GET', '/api/v1/account'));
 
   @override
-  Future<void> signOut({bool everywhere = false}) async => everywhere
-      ? _send('POST', '/api/v1/sign-out', query: {'everywhere': 'true'})
-      : _send('DELETE', '/api/v1/sign-in');
+  Future<void> signOut({bool everywhere = false, Future<void>? cancel}) async => everywhere
+      ? _send('POST', '/api/v1/sign-out', query: {'everywhere': 'true'}, cancel: cancel)
+      : _send('DELETE', '/api/v1/sign-in', cancel: cancel);
 
   @override
   Future<List<AccountSignIn>> signIns() async =>

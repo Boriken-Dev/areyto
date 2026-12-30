@@ -250,8 +250,18 @@ class _AreytoAppState extends State<AreytoApp> {
     if (leaving == null) return;
     _change(() => leaving.failed = null);
     String? failed;
+    final over = Completer<void>();
     try {
-      await leaving.session.api.signOut(everywhere: leaving.everywhere).timeout(_signOutWait);
+      await leaving.session.api
+          .signOut(everywhere: leaving.everywhere, cancel: over.future)
+          .timeout(
+            _signOutWait,
+            onTimeout: () {
+              // Ended, not only given up on: a late answer would clear the cookie of whoever signed in since.
+              over.complete();
+              throw TimeoutException('no answer in time');
+            },
+          );
     } on ApiRefusal catch (e) {
       // A 401: it had ended already.
       if (!e.unauthorized) failed = e.code == 'foreign_origin' ? strings.signOutElsewhere : strings.signOutNotDone;

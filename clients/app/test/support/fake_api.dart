@@ -494,7 +494,8 @@ class FakeApi implements AreytoApi {
   }
 
   @override
-  Future<void> signOut({bool everywhere = false}) async => asked.add(everywhere ? 'sign-out everywhere' : 'sign-out');
+  Future<void> signOut({bool everywhere = false, Future<void>? cancel}) async =>
+      asked.add(everywhere ? 'sign-out everywhere' : 'sign-out');
 
   /// The account's sign-ins, as the node lists them; ending one takes it out.
   final List<AccountSignIn> signInList = [];

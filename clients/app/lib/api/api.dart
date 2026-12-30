@@ -148,8 +148,9 @@ abstract interface class AreytoApi {
 
   /// Ends the sign-in this client holds, for every process of the node, and takes back the browser's cookie. A key is
   /// no sign-in: the node refuses it with 400. With [everywhere], every sign-in of the account ends, wherever it was
-  /// made (`POST /api/v1/sign-out?everywhere=true`); a key may ask that, and stays.
-  Future<void> signOut({bool everywhere = false});
+  /// made (`POST /api/v1/sign-out?everywhere=true`); a key may ask that, and stays. The request is ended when [cancel]
+  /// completes: its late answer then changes no cookie.
+  Future<void> signOut({bool everywhere = false, Future<void>? cancel});
 
   /// Every sign-in of the asking account, the one this client holds marked `current` (`GET
   /// /api/v1/account/sessions`).
