@@ -18,8 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - A refused sign-in takes `refusal_s` from when its tries' wait is over, so its time no longer tells an account kept
   here from one of the directory's after the fourth failure.
 - A sign-in that could not be judged (503 `unavailable`) is answered no sooner than a refused one.
-- A sign-in refused for too many tries says how long to wait, in `again_in_s` and in `Retry-After`, where the wait
-  tells nothing of other people's tries.
+- A sign-in refused for too many tries says how long to wait, in `again_in_s` and in `Retry-After`: the whole window
+  where a shorter time would tell of other people's tries.
 - A sign-out that did not succeed is said to have failed, with Try again, and that the browser is still signed in; the
   app went on to the sign-in screen as if it had.
 - The app uses Caney's shared sign-in backend for offers, refusals, and waits. When the flow gives up an attempt,

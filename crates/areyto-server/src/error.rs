@@ -25,9 +25,9 @@ pub enum ApiError {
     NotOffered(String),
     /// 403: a request authorized by the cookie came from a page of another site, or one that does not say.
     ForeignOrigin,
-    /// 429: the caller failed to sign in too often. The argument is the seconds to wait, `None` where telling them
-    /// would tell when other people tried; a sign-in's own answer says it and no other does.
-    TooManyTries(Option<u64>),
+    /// 429: the caller failed to sign in too often. The argument is the seconds to wait; a sign-in's own answer says it
+    /// and no other does.
+    TooManyTries(u64),
     /// 403: the person lacks the right named.
     Forbidden(String),
     /// 404: nothing by that name.

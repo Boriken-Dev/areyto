@@ -245,11 +245,11 @@ records_most = 10000    # addresses, networks and accounts remembered
 ```
 
 Past a limit the answer is 429 and nothing else is asked, so set `per_account` below the directory's own lockout
-threshold. The answer says how long to wait (`again_in_s`, and the same number in `Retry-After`) past `per_account`,
-`per_address`, `per_device` and `held_most`, which count the visitor's own tries. Past `per_network`, `per_account_all`
-or `per_unknown`, and past `per_account` for a visitor whose address is unknown, it names no time, which would tell when
-other people tried. One case is not kept apart: once `records_most` are held and none can be dropped, new visitors are
-counted together, and the wait one of them is told may come from another's tries. An IPv6 client counts by its /64, and
+threshold. The answer always says how long to wait (`again_in_s`, and the same number in `Retry-After`). Past
+`per_account`, `per_address`, `per_device` and `held_most` it is the time until the limit lets a try through, from the
+visitor's own tries. Past `per_network`, `per_account_all` or `per_unknown`, and past `per_account` for visitors counted
+together (their address is unknown, or `records_most` are held and none can be dropped), it is the whole `window_s`: a
+shorter time would tell when other people tried, and none at all that they did. An IPv6 client counts by its /64, and
 clients whose address is unknown count as one. Accounts are remembered as digests under a key of the catalog's, never by
 name. Where several processes share the catalog (PostgreSQL) they count together on a table of it; otherwise the one
 process counts for itself.

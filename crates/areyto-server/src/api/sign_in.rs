@@ -27,7 +27,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use coqui_access::{methods, purposes};
-use coqui_access_kit::throttle::{self, Device, Limit, Origin, Subject};
+use coqui_access_kit::throttle::{Device, Origin, Subject};
 use coqui_access_signin::{Refusal, SignInReply};
 
 use super::account::{renewed, with_cookie};
@@ -101,8 +101,7 @@ impl Refused {
     /// How long to wait before trying again, where the node knows and may say.
     fn again_in_s(&self) -> Option<u64> {
         match self.0 {
-            ApiError::TooManyTries(seconds) => seconds,
-            ApiError::Busy(seconds) => Some(seconds),
+            ApiError::TooManyTries(seconds) | ApiError::Busy(seconds) => Some(seconds),
             _ => None,
         }
     }
@@ -250,20 +249,6 @@ fn now() -> i64 {
         .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
 }
 
-/// The seconds a visitor `refused` past a limit is told to wait: those of a limit their own tries alone reached. One
-/// that counts other people's tries too would tell when they made them: an account's from everywhere, a network's, and
-/// any limit of a visitor whose address is not known, who is counted with every other such one.
-/// The throttle does not say when it had no room for one more visitor and counted them with others.
-fn told(refused: &throttle::Refused, address: Option<IpAddr>) -> Option<u64> {
-    let own = match refused.limit {
-        Limit::Account | Limit::Address => address.is_some(),
-        // `Held` counts nobody's tries: the node has too many waiting.
-        Limit::Device | Limit::Held => true,
-        _ => false,
-    };
-    own.then_some(refused.clears_in.as_secs())
-}
-
 /// Runs `judge` as one try from `address` (and the known `device`, when it is one) at `account` with a password, or with
 /// a certificate when `None`, held to the gate's limits: refused unasked past them, slowed when the account is failing,
 /// and answered no sooner than a refusal takes, unless it passes. `Ok(None)` is a refusal, answered as `refused`; a judge
@@ -296,7 +281,12 @@ pub(super) async fn tried<T: Send + 'static>(
         Ok(attempt) => attempt,
         Err(refusal) => {
             tokio::time::sleep(refusal.answer_in).await;
-            return Err(ApiError::TooManyTries(told(&refusal, address)));
+            // The whole window where other people's tries were counted: when they were made is not the visitor's to
+            // know, and a wait left out would tell that there were some.
+            let told = refusal
+                .tell_in()
+                .map_or(gate.throttle().limits().window_s, |wait| wait.as_secs());
+            return Err(ApiError::TooManyTries(told));
         }
     };
     if attempt.wait > Duration::ZERO {

@@ -1,6 +1,7 @@
 //! What the routes a person signs in by answer: one shape for the first question and for every way they end, in every
 //! format; one word and one status a refusal; nothing that tells apart why a password was refused; and a wait that is
-//! the same number in the answer and in `Retry-After`, or in neither where it would tell of other people's tries.
+//! the same number in the answer and in `Retry-After`, the whole window where a shorter one would tell of other people's
+//! tries.
 
 mod support;
 
@@ -322,17 +323,20 @@ fn nothing_tells_apart_why_a_password_was_refused() {
     token(&password(&lab, INSIDE, &typed("ana", PASSWORD)));
 }
 
+/// Long enough that the wait left is a second less than the whole window.
+const A_WHILE: core::time::Duration = core::time::Duration::from_millis(1100);
+
 /// What a try past a limit says of the wait, the same in the answer and in the header.
 #[track_caller]
-fn wait(answer: &Answer) -> Option<u64> {
+fn wait(answer: &Answer) -> u64 {
     assert_eq!(answer.status, 429, "{}", answer.text());
     let body = answer.json();
     assert_eq!(body["kind"], "refused");
     assert_eq!(body["reason"], "too_many_attempts");
     assert_eq!(body["ended"], false);
-    let told = body.get("again_in_s").map(|s| s.as_u64().expect("seconds"));
-    let header = answer.header("retry-after").map(|s| s.parse().expect("s"));
-    assert_eq!(told, header, "one number in both");
+    let told = body["again_in_s"].as_u64().expect("seconds");
+    let header = answer.header("retry-after").expect("a `Retry-After`");
+    assert_eq!(header, told.to_string(), "one number in both");
     told
 }
 
@@ -354,16 +358,15 @@ fn held_to(name: &str, change: impl FnOnce(&mut ThrottleLimits)) -> Lab {
 #[test]
 fn a_limit_ones_own_tries_reached_says_how_long_to_wait() {
     let window = ThrottleLimits::DEFAULT.window_s;
-    let own = |told: Option<u64>| {
-        let told = told.expect("a wait");
-        assert!((1..=window).contains(&told), "{told}");
-    };
+    let own = |told: u64| assert!((1..=window).contains(&told), "{told}");
     let wrong = |name: &str| typed(name, "wrong");
     let right = typed("ana", PASSWORD);
 
     let lab = held_to("answers-per-account", |limits| limits.per_account = 1);
     refused(&password(&lab, INSIDE, &wrong("ana")), 401, "failed");
-    own(wait(&password(&lab, INSIDE, &right)));
+    std::thread::sleep(A_WHILE);
+    let told = wait(&password(&lab, INSIDE, &right));
+    assert!((1..window).contains(&told), "what is left of it: {told}");
     refused(&password(&lab, INSIDE, &wrong("nobody")), 401, "failed");
     own(wait(&password(&lab, INSIDE, &wrong("nobody"))));
 
@@ -385,35 +388,40 @@ fn a_limit_ones_own_tries_reached_says_how_long_to_wait() {
         limits.slow_s = 1;
         limits.slow_most_s = 11;
     });
-    assert_eq!(wait(&password(&lab, INSIDE, &right)), Some(11));
+    assert_eq!(wait(&password(&lab, INSIDE, &right)), 11);
 }
 
 #[test]
-fn a_limit_other_peoples_tries_reached_does_not_say_when_they_were_made() {
+fn a_limit_other_peoples_tries_reached_says_the_whole_window_and_not_when_they_were_made() {
+    let window = ThrottleLimits::DEFAULT.window_s;
     let wrong = |name: &str| typed(name, "wrong");
     let right = typed("ana", PASSWORD);
 
     let lab = held_to("answers-account-all", |limits| limits.per_account_all = 1);
     refused(&password(&lab, INSIDE, &wrong("ana")), 401, "failed");
+    std::thread::sleep(A_WHILE);
     let elsewhere = password(&lab, "10.9.9.9", &right);
-    assert_eq!(wait(&elsewhere), None, "an account's, from everywhere");
+    assert_eq!(wait(&elsewhere), window, "an account's, from everywhere");
 
     let lab = held_to("answers-network", |limits| limits.per_network = 1);
     let (one, two) = ("2001:db8:7:1::1", "2001:db8:7:2::1");
     refused(&password(&lab, one, &wrong("one")), 401, "failed");
+    std::thread::sleep(A_WHILE);
     let neighbour = password(&lab, two, &wrong("two"));
-    assert_eq!(wait(&neighbour), None, "an IPv6 network's");
+    assert_eq!(wait(&neighbour), window, "an IPv6 network's");
 
     let lab = held_to("answers-unknown", |limits| limits.per_unknown = 1);
     refused(&password(&lab, "nowhere", &wrong("one")), 401, "failed");
+    std::thread::sleep(A_WHILE);
     let another = password(&lab, "nowhere", &wrong("two"));
-    assert_eq!(wait(&another), None, "every unknown address's");
+    assert_eq!(wait(&another), window, "every unknown address's");
 
     // Unknown addresses are one visitor at one account too.
     let lab = held_to("answers-unknown-at-one", |limits| limits.per_account = 1);
     refused(&password(&lab, "nowhere", &wrong("ana")), 401, "failed");
+    std::thread::sleep(A_WHILE);
     let another = password(&lab, "nowhere", &right);
-    assert_eq!(wait(&another), None, "every unknown address's at one");
+    assert_eq!(wait(&another), window, "every unknown address's at one");
 }
 
 #[test]
