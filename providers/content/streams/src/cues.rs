@@ -5,14 +5,11 @@
 //! before the stretch, since a screen already showing is not said again, to a little past it.
 
 use alloc::sync::Arc;
-use core::time::Duration;
 use std::io::Read;
-use std::sync::{Condvar, Mutex, PoisonError};
-use std::time::Instant;
 
 use areyto_api::guatiao::library::{Object, ProviderError};
 use areyto_api::guatiao::value::wire;
-use areyto_api::guatiao::{FromValue, Map, Schema, Status, ToValue, Value};
+use areyto_api::guatiao::{FromValue, Map, Schema, ToValue, Value};
 use areyto_api::kinds::output::{
     Engine, Lent, Measure, Offer, Offers, OutputAsk, OutputInfo, OutputItem, Wanted, given, is_key,
 };
@@ -21,13 +18,14 @@ use areyto_api::shape::{self, Track, detail};
 use areyto_api::{ByteStream, codecs, error, formats};
 use areyto_kit::Memory;
 use cibucan::model::{Described, Open};
-use cibucan::{BYTES, RunHandle, Slots};
+use cibucan::{BYTES, RunHandle};
 use cibucan_kit::slice;
 use cibucan_media::cues::{CueDescription, CueScreen, content};
 use sha2::{Digest as _, Sha256};
 
 use crate::file::{self, File, Sliceable};
 use crate::page::{Tag, tags};
+use crate::pull::{Reading, SILENT, Woken};
 use crate::ways::{LONGEST_MS, Own};
 
 extern crate alloc;
@@ -48,9 +46,6 @@ const UNIT_BYTES: usize = 32 * 1024 * 1024;
 /// The most screens one unit holds, and the most a reading passes through.
 const SCREENS: usize = 10_000;
 const PASSED: usize = 100_000;
-/// How long one unit may take, and how long an engine may move nothing.
-const DEADLINE: Duration = Duration::from_secs(120);
-const SILENT: Duration = Duration::from_secs(40);
 /// How far outside the film a time may be before it is taken for nonsense.
 const SLACK_MS: i64 = 60_000;
 /// The most of a text kept: a measure's, a line's, the lines of a screen and the runs of a line.
@@ -58,9 +53,6 @@ const NAME_CHARS: usize = 200;
 const LINE_CHARS: usize = 2_000;
 const LINES: usize = 100;
 const SPANS: usize = 100;
-/// The bytes offered to an engine at a time, and the units at a time.
-const CHUNK: usize = 64 * 1024;
-const SLOTS: usize = 4;
 
 /// One screen of a stretch.
 #[derive(Debug, Clone, PartialEq, ToValue, FromValue, Schema)]
@@ -621,29 +613,6 @@ fn trim(screen: &mut CueScreen) {
     }
 }
 
-/// What wakes a reading that waits for its engine.
-#[derive(Default)]
-struct Woken {
-    woken: Mutex<bool>,
-    changed: Condvar,
-}
-
-impl Woken {
-    fn wake(&self) {
-        *self.woken.lock().unwrap_or_else(PoisonError::into_inner) = true;
-        self.changed.notify_all();
-    }
-
-    fn wait(&self, most: Duration) {
-        let woken = self.woken.lock().unwrap_or_else(PoisonError::into_inner);
-        let (mut woken, _) = self
-            .changed
-            .wait_timeout_while(woken, most, |woken| !*woken)
-            .unwrap_or_else(PoisonError::into_inner);
-        *woken = false;
-    }
-}
-
 /// Reads track `counted` of the container `input` into the screens of `span`.
 fn read(
     lent: &mut dyn Lent,
@@ -673,8 +642,11 @@ fn read(
         subtitle,
         input,
         Gathered::new(span),
-        &woken,
-        SILENT,
+        Reading {
+            called: &subtitle.called(),
+            woken: &woken,
+            silent: SILENT,
+        },
     );
     let _ = run.cancel();
     Ok(gathered?.stretch())
@@ -685,47 +657,13 @@ fn drive(
     subtitle: &Subtitle,
     input: &mut dyn Read,
     mut gathered: Gathered,
-    woken: &Woken,
-    silent: Duration,
+    reading: Reading<'_>,
 ) -> Result<Gathered, ProviderError> {
-    let failed = |why: ProviderError| match why.status {
-        Status::GUATIAO_ERR_BUSY => why,
-        _ => ProviderError::new(
-            why.status,
-            &format!("{} could not be read: {}", subtitle.called(), why.message()),
-        ),
-    };
-    let mut into = Slots::new(SLOTS);
-    let mut from = Slots::new(SLOTS);
-    let began = Instant::now();
-    let mut moved_at = began;
     let mut described = None;
-    let (mut read_all, mut said_end) = (false, false);
-    while !gathered.done {
-        while !read_all && !into.is_full() {
-            let mut bytes = vec![0; CHUNK];
-            let got = input
-                .read(&mut bytes)
-                .map_err(|why| error::internal(&format!("its file could not be read: {why}")))?;
-            if got == 0 {
-                read_all = true;
-                break;
-            }
-            bytes.truncate(got);
-            let _ = into.put(cibucan::unit::unit_of_vec(bytes));
-        }
-        let mut moved = 0;
-        if !into.is_empty() {
-            moved += run.offer(0, &mut into).map_err(failed)?.count;
-        } else if !said_end {
-            run.end(0).map_err(failed)?;
-            said_end = true;
-            moved += 1;
-        }
-        let pulled = run.pull(0, &mut from).map_err(failed)?;
-        moved += pulled.count;
-        if pulled.changed {
-            let said = CueDescription::of(&run.describe(0).map_err(failed)?)
+    reading.drive(run, input, |run, changed, units| {
+        if changed {
+            let said = run.describe(0).map_err(|why| reading.failed(why))?;
+            let said = CueDescription::of(&said)
                 .ok_or_else(|| error::internal("the engine did not say what it reads"))?;
             // The catalog's tracks and the engine's may not count alike.
             let same = subtitle
@@ -740,37 +678,16 @@ fn drive(
             }
             described = Some(said.time_base);
         }
-        while let Some(unit) = from.take() {
+        while let Some(unit) = units.take() {
             let times = described
                 .ok_or_else(|| error::internal("a screen before what it reads was said"))?;
-            let bytes = unit.bytes(0).unwrap_or_default();
+            let size = unit.bytes(0).unwrap_or_default().len();
             let screen = CueScreen::of(&unit)
                 .ok_or_else(|| error::internal("the engine gave what is no screen"))?;
-            let size = bytes.len();
             gathered.take(times, (unit.start(), unit.length()), screen, size)?;
         }
-        if pulled.ended {
-            break;
-        }
-        if moved == 0 {
-            if moved_at.elapsed() > silent {
-                return Err(error::internal(&format!(
-                    "{} could not be read: the engine stopped answering",
-                    subtitle.called()
-                )));
-            }
-            woken.wait(Duration::from_millis(100));
-        } else {
-            moved_at = Instant::now();
-        }
-        if began.elapsed() > DEADLINE {
-            return Err(error::internal(&format!(
-                "{} could not be read in {} s",
-                subtitle.called(),
-                DEADLINE.as_secs()
-            )));
-        }
-    }
+        Ok(gathered.done)
+    })?;
     Ok(gathered)
 }
 
@@ -985,8 +902,11 @@ mod tests {
             &subtitle,
             &mut std::io::empty(),
             Gathered::new(Span::of(0, 30_000).expect("a span")),
-            &woken,
-            Duration::from_millis(50),
+            Reading {
+                called: "it",
+                woken: &woken,
+                silent: core::time::Duration::from_millis(50),
+            },
         )
         .map(drop)
         .expect_err("given up");

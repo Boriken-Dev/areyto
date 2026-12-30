@@ -1,4 +1,4 @@
-//! The item's outputs: the film in pieces, and its subtitles a stretch at a time.
+//! The item's outputs: the film in pieces, its subtitles a stretch at a time, and a picture of it or of a chapter.
 
 use areyto_api::ByteStream;
 use areyto_api::cibucan::{Signal, outlet::Listing};
@@ -7,7 +7,7 @@ use areyto_api::guatiao::library::{Object, ProviderError};
 use areyto_api::kinds::output::{
     Lent, Making, Offers, Output, OutputAsk, OutputInfo, OutputItem, Wanted,
 };
-use areyto_content_streams::{Settings, cues};
+use areyto_content_streams::{Settings, cues, stills};
 
 /// The stream output of the Video provider.
 #[derive(Debug, Default, Provider)]
@@ -99,5 +99,38 @@ impl Output for CueOutput {
         lent: Object<dyn Lent>,
     ) -> Result<Object<dyn ByteStream>, ProviderError> {
         cues::open(super::ID, item, wanted, lent)
+    }
+}
+
+/// A picture of the Video provider's films, or of a stretch of one.
+#[derive(Debug, Default, Provider)]
+#[provider(Output, crate = ::areyto_api::guatiao, id = "areyto_output_video_stills", name = "Video stills")]
+pub struct StillOutput;
+
+impl Output for StillOutput {
+    fn describe(&self) -> Result<OutputInfo, ProviderError> {
+        Ok(stills::describe(
+            "areyto_output_video_stills",
+            "Video stills",
+            "video/*",
+        ))
+    }
+
+    fn offers(
+        &self,
+        item: OutputItem,
+        ask: OutputAsk,
+        lent: Object<dyn Lent>,
+    ) -> Result<Offers, ProviderError> {
+        stills::offers(super::ID, item, ask, lent)
+    }
+
+    fn open(
+        &self,
+        item: OutputItem,
+        wanted: Wanted,
+        lent: Object<dyn Lent>,
+    ) -> Result<Object<dyn ByteStream>, ProviderError> {
+        stills::open(super::ID, item, wanted, lent)
     }
 }

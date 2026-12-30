@@ -5,7 +5,7 @@ gotchas, so the crate can be used without reading its source. It ships inside th
 Development documentation lives with the source at <https://github.com/Boriken-Dev/areyto>.
 
 What the video and audio providers plan and make in pieces: the body of their `areyto_output` and the page of their
-content types; and, in `cues`, the body of the video provider's subtitle output. It is a library only; the providers
+content types; and, in `cues` and `stills`, the bodies of the video provider's subtitle and still outputs. It is a library only; the providers
 that depend on it are what a node loads.
 
 | Flag | Adds | Default |
@@ -191,6 +191,25 @@ pub fn open(content_type: &str, item: OutputItem, wanted: Wanted, lent: Object<d
 - A packet the engine cannot decode is passed over, so a track of nothing it can read gives units with no screens.
 - A unit is remembered (`Lent::remember`) under `cues-1/<key>/<unit>`, a file's with its digest, and recalled before
   any engine is asked for. A node's refusal of a run (`busy`) is passed on as it is.
+
+## One picture (`stills`)
+
+```rust
+pub fn describe(id: &str, title: &str, takes: &str) -> OutputInfo;   // accompanies, gives image/jpeg, selectors: time
+pub fn offers(content_type: &str, item: OutputItem, ask: OutputAsk, lent: Object<dyn Lent>)
+    -> Result<Offers, ProviderError>;
+pub fn open(content_type: &str, item: OutputItem, wanted: Wanted, lent: Object<dyn Lent>)
+    -> Result<Object<dyn ByteStream>, ProviderError>;
+```
+
+- One offer, one unit: the first picture of the film, or of `OutputAsk::selector` (`time`; another kind is
+  `unsupported`), that is not blank, looked for in the first 10 s and not past the slice; with none there, the first of
+  the slice. `max_edge` is its longer side: 512 when not said, 2048 at most, never enlarged. A slice from past the film's
+  end is `bad_value`.
+- It needs an engine with the edges `split`, `decode`, `filter.picture` and `still.image/jpeg`. The film is read from the
+  key frame before the slice until the engine has its picture; one with no way in is read from its beginning, for a slice
+  in its first minute only. Nothing is remembered: who asks keeps the picture.
+- A key is `<from>.<until>.<edge>.<16 hex>`; `open` answers `not_found` for one that is none of the item's.
 
 ## What is remembered
 

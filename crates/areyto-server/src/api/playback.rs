@@ -166,6 +166,11 @@ fn core_ask(asked: &OutputAsk, built: &crate::node::Built) -> Result<PlaybackAsk
     let known: Vec<_> = core::iter::once(core)
         .chain(built.assembled.outputs.iter().map(|(info, _)| info.clone()))
         .collect();
+    if asked.selector.is_some() {
+        return Err(ApiError::BadRequest(
+            "an item is played whole: ask for the part it is, not for a slice".to_string(),
+        ));
+    }
     asked
         .check(&known)
         .map_err(|e| ApiError::BadRequest(e.to_string()))?;
@@ -202,6 +207,7 @@ fn core_ask(asked: &OutputAsk, built: &crate::node::Built) -> Result<PlaybackAsk
     .map_err(|e| ApiError::BadRequest(e.to_string()))?;
     raw.remove("options");
     raw.remove("key");
+    raw.remove("selector");
     PlaybackAsk::from_value(&Value::from(raw)).map_err(|e| ApiError::BadRequest(e.to_string()))
 }
 

@@ -9,6 +9,7 @@ use std::time::Instant;
 extern crate alloc;
 
 use areyto_api::ByteStream;
+use areyto_api::facets::Selector;
 use areyto_api::formats;
 use areyto_api::guatiao::library::{Object, ProviderError};
 use areyto_api::guatiao::schema::FieldRef;
@@ -151,6 +152,10 @@ fn ask_fits(info: &OutputInfo, ask: &OutputAsk) -> bool {
             .tracks
             .keys()
             .all(|name| info.tracks.iter().any(|track| track == name))
+        && ask
+            .selector
+            .as_ref()
+            .is_none_or(|slice| info.selectors.contains(&slice.kind))
         && ask.takes.iter().all(|take| {
             take.limits
                 .keys()
@@ -358,8 +363,36 @@ fn available(
 /// The most bytes of a picture an output makes for a card.
 const MAX_DRAWN: u64 = 64 * 1024 * 1024;
 
-/// `item` as a picture no larger than `edge`, from the first of its outputs that gives it as one whole; `None` when
-/// none does.
+/// Whether an output says that it gives pictures of `slice` alone, for an item such as `item`, on a node that converts.
+pub(super) fn draws(node: &Node, built: &Built, item: &Item, slice: &Selector) -> bool {
+    let ask = picture_ask(Some(slice), super::artwork::DEFAULT_EDGE);
+    node.outputs.get().is_some_and(|state| state.enabled)
+        && item.source.is_some()
+        && built
+            .assembled
+            .outputs
+            .iter()
+            .any(|(info, _)| takes_item(info, item) && ask_fits(info, &ask))
+}
+
+/// What is asked for a picture browsers draw, of `slice` or of the whole item, no larger than `edge`.
+fn picture_ask(slice: Option<&Selector>, edge: u32) -> OutputAsk {
+    let mut ask = OutputAsk {
+        takes: super::artwork::DRAWN
+            .map(|format| OutputTake {
+                format: format.to_string(),
+                ..OutputTake::default()
+            })
+            .to_vec(),
+        selector: slice.cloned(),
+        ..OutputAsk::default()
+    };
+    ask.limits.set(limit::MAX_EDGE, edge);
+    ask
+}
+
+/// `item`, or `slice` of it alone, as a picture no larger than `edge`, from the first of its outputs that gives it as
+/// one whole; `None` when none does.
 ///
 /// # Errors
 ///
@@ -368,22 +401,14 @@ pub(super) fn drawn(
     node: &Node,
     built: &Arc<Built>,
     item: &Item,
+    slice: Option<&Selector>,
     edge: u32,
     asker: Option<Arc<Asker>>,
 ) -> Result<Option<Image>, ProviderError> {
     let input =
         input(node, built, item).map_err(|why| areyto_api::error::internal(&why.to_string()))?;
     let state = node.outputs.get();
-    let mut ask = OutputAsk {
-        takes: super::artwork::DRAWN
-            .map(|format| OutputTake {
-                format: format.to_string(),
-                ..OutputTake::default()
-            })
-            .to_vec(),
-        ..OutputAsk::default()
-    };
-    ask.limits.set(limit::MAX_EDGE, edge);
+    let ask = picture_ask(slice, edge);
     let made = |info: &OutputInfo, provider: &dyn Output| {
         let lent = input.lent(built, state, &info.id);
         let offers = provider.offers(input.item.clone(), ask.clone(), lent)?;
@@ -407,7 +432,9 @@ pub(super) fn drawn(
     };
     let mut failed = None;
     for (info, provider) in &built.assembled.outputs {
-        if info.accompanies || !takes_item(info, item) || !ask_fits(info, &ask) {
+        // One that only accompanies the item does not stand for the whole of it.
+        if (info.accompanies && slice.is_none()) || !takes_item(info, item) || !ask_fits(info, &ask)
+        {
             continue;
         }
         match made(info, &**provider) {

@@ -131,6 +131,12 @@ A unit stands alone: before its first screen nothing shows, and from a screen's 
 next one or its end. So the first screen may begin before the stretch, and a unit with none is a stretch in which
 nothing is said. It needs a converter engine that reads subtitles (FFmpeg's).
 
+### The picture of a chapter
+
+An output may give a slice of an item alone: it names the kinds of slice in `selectors`, and is asked for one by
+`selector`. The video provider's `areyto_output_video_stills` gives a picture of a `time` slice of a film, the first in it
+that is not blank, and the server shows it as the chapter's: `GET /api/v1/items/{ref}/artwork/thumb?chapter=N`.
+
 ## Rules every extension keeps
 
 - **Words are lowercase strings, never enums.** A content type, an item kind, a format or a facet this build has not

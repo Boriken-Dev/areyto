@@ -1,4 +1,5 @@
 //! Items' pictures: `GET /api/v1/items/{ref}/artwork/{role}?edge=N`, and the roles an answered item lists in `art`.
+//! `&chapter=N` asks `thumb` of the item's chapter `N` alone, counted from 0, which an output draws.
 //!
 //! A role's picture is its metadata's (the most preferred layer naming one), else, for `thumb`, its content type's
 //! thumbnail, a container's being one of its members'; what the type does not draw itself (`unsupported`) is asked of
@@ -17,6 +18,7 @@ use core::sync::atomic::{AtomicU64, Ordering};
 use std::path::{Path, PathBuf};
 
 use areyto_api::error;
+use areyto_api::facets::Selector;
 use areyto_api::formats;
 use areyto_api::guatiao::Status;
 use areyto_api::guatiao::library::ProviderError;
@@ -84,6 +86,19 @@ enum Origin {
     Metadata(Named),
     /// The item's content type's thumbnail.
     Type,
+    /// A slice of the item, drawn by one of its outputs.
+    Slice(Selector),
+}
+
+impl Origin {
+    /// What tells it apart among an item's pictures.
+    fn parts<'a>(&'a self, item: &'a Item) -> Vec<&'a str> {
+        match self {
+            Origin::Metadata(named) => vec!["metadata", &named.provider, &named.art.key],
+            Origin::Type => vec!["type", &item.content_type],
+            Origin::Slice(slice) => vec!["slice", &item.content_type, &slice.kind, &slice.value],
+        }
+    }
 }
 
 /// Lowercase hex of the first half of the SHA-256 of `parts`, each ended by a zero byte.
@@ -104,36 +119,30 @@ fn stamp(item: &Item) -> &str {
 fn key(item: &Item, role: &str, edge: u32, origin: &Origin) -> String {
     let edge = edge.to_string();
     let mut parts = vec![MAKING, &item.id, role, &edge, stamp(item)];
-    match origin {
-        Origin::Metadata(named) => {
-            parts.extend(["metadata", named.provider.as_str(), named.art.key.as_str()]);
-        }
-        Origin::Type => parts.extend(["type", item.content_type.as_str()]),
-    }
+    parts.extend(origin.parts(item));
     digest(&parts)
 }
 
-/// Where the mark that `item`'s type could not make its thumbnail is kept.
-fn failed_mark(dir: &Path, item: &Item) -> PathBuf {
-    let key = digest(&[
-        TRIED,
-        &item.id,
-        THUMB,
-        stamp(item),
-        "type",
-        &item.content_type,
-    ]);
-    kept(dir, &key, "none")
+/// Where the mark that `item`'s thumbnail could not be made from `origin` is kept.
+fn failed_mark(dir: &Path, item: &Item, origin: &Origin) -> PathBuf {
+    let mut parts = vec![TRIED, &item.id, THUMB, stamp(item)];
+    parts.extend(origin.parts(item));
+    kept(dir, &digest(&parts), "none")
 }
 
 fn kept(dir: &Path, key: &str, extension: &str) -> PathBuf {
     dir.join(&key[..2]).join(format!("{key}.{extension}"))
 }
 
+/// Whether `item`'s thumbnail could not be made from `origin` before.
+fn has_failed(dir: Option<&Path>, item: &Item, origin: &Origin) -> bool {
+    dir.is_some_and(|dir| failed_mark(dir, item, origin).exists())
+}
+
 /// Whether `item` may show a thumbnail its type makes: the type makes them, the item has bytes, and its type did not
 /// fail to make one from them.
 fn thumbnail_kept(providers: &Providers, dir: Option<&Path>, item: &Item) -> bool {
-    art::thumbnails(providers, item) && !dir.is_some_and(|dir| failed_mark(dir, item).exists())
+    art::thumbnails(providers, item) && !has_failed(dir, item, &Origin::Type)
 }
 
 /// Whether `item` may show a member's thumbnail as its own: a container whose type makes them. Which member has one is
@@ -234,10 +243,11 @@ fn keep(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     })
 }
 
-/// `edge` in the query: the longer side wanted, in pixels.
+/// The query: `edge`, the longer side wanted, in pixels, and `chapter`, the chapter whose picture is, from 0.
 #[derive(Debug, Default, serde::Deserialize)]
-pub(super) struct EdgeParam {
+pub(super) struct Asked {
     edge: Option<u32>,
+    chapter: Option<usize>,
 }
 
 /// Whether `If-None-Match` names `etag`.
@@ -301,11 +311,20 @@ fn made(
                 Err(why) if why.status == Status::GUATIAO_ERR_UNSUPPORTED => {
                     let asker = making.asker.clone();
                     let edge = edge.min(DEFAULT_EDGE);
-                    super::outputs::drawn(making.node, making.built, item, edge, asker)?.ok_or(why)
+                    super::outputs::drawn(making.node, making.built, item, None, edge, asker)?
+                        .ok_or(why)
                 }
                 made => made,
             };
             (image?, turn)
+        }
+        Origin::Slice(slice) => {
+            let turn = drawing.turn();
+            let (asker, edge) = (making.asker.clone(), edge.min(DEFAULT_EDGE));
+            let image =
+                super::outputs::drawn(making.node, making.built, item, Some(slice), edge, asker)?
+                    .ok_or_else(|| error::unsupported("nothing here draws that slice"))?;
+            (image, turn)
         }
     };
     if image.bytes.as_ref().is_empty() {
@@ -320,7 +339,7 @@ pub(super) async fn artwork(
     State(node): State<Shared>,
     person: Person,
     path: Result<Segments<(String, String)>, PathRejection>,
-    param: Result<Params<EdgeParam>, QueryRejection>,
+    param: Result<Params<Asked>, QueryRejection>,
     headers: HeaderMap,
 ) -> Answer {
     person.needs(rights::VIEW)?;
@@ -335,17 +354,35 @@ pub(super) async fn artwork(
         let item = known(&node, &id)?;
         let built = node.built();
         let providers = built.providers();
+        let dir = node.artwork_dir();
+        let slice = match param.chapter {
+            Some(_) if role != THUMB => {
+                return Err(ApiError::BadRequest(format!("a chapter has no {role}")));
+            }
+            Some(number) => Some(
+                item.shape
+                    .chapters()
+                    .into_iter()
+                    .nth(number)
+                    .map(|chapter| Origin::Slice(chapter.selector))
+                    .filter(|slice| !has_failed(dir.as_deref(), &item, slice))
+                    .ok_or_else(|| {
+                        ApiError::NotFound(format!("a {role} of chapter {number} of item {id}"))
+                    })?,
+            ),
+            None => None,
+        };
         let named = match &item.library {
-            Some(library) => {
+            Some(library) if slice.is_none() => {
                 let library = node.library(library)?;
                 art::named(&*node.store(), providers, &library, &id, &role)?
             }
-            None => None,
+            _ => None,
         };
-        let dir = node.artwork_dir();
         let lacks = || ApiError::NotFound(format!("a {role} of item {id}"));
-        let tries: Vec<(Item, Origin)> = match named {
-            Some(named) => vec![(item, Origin::Metadata(named))],
+        let from = slice.or(named.map(Origin::Metadata));
+        let tries: Vec<(Item, Origin)> = match from {
+            Some(from) => vec![(item, from)],
             None if role != THUMB => inherited(&node, providers, &item, &role)?
                 .map(|(up, named)| (up, Origin::Metadata(named)))
                 .into_iter()
@@ -425,14 +462,14 @@ fn answer(
             Ok(picture(StatusCode::OK, Some(&image.mime), &etag, bytes))
         }
         Err(e) => {
-            if matches!(origin, Origin::Type)
+            if !matches!(origin, Origin::Metadata(_))
                 && !matches!(
                     e.status,
                     Status::GUATIAO_ERR_BUSY | Status::GUATIAO_ERR_UNSUPPORTED
                 )
                 && let Some(dir) = dir
             {
-                let _ = keep(&failed_mark(dir, item), b"");
+                let _ = keep(&failed_mark(dir, item, origin), b"");
             }
             Err(e)
         }

@@ -115,7 +115,7 @@ fn dvd() -> CueTrack {
 
 /// The segments of a Blu-ray display set (`hdmv_pgs_subtitle`): a white box of 100 by 20 at `x`, or with none,
 /// nothing, which clears the screen. Each set carries all it needs.
-fn display_set(number: u16, x: Option<u16>) -> Vec<(u8, Vec<u8>)> {
+fn display_set(number: u16, x: Option<u16>) -> Segments {
     let (width, height, y) = (100u16, 20u16, 150u16);
     let mut composition = Vec::new();
     composition.extend(320u16.to_be_bytes());
@@ -154,8 +154,11 @@ fn display_set(number: u16, x: Option<u16>) -> Vec<(u8, Vec<u8>)> {
     segments
 }
 
+/// A display set's segments, each its type and its bytes.
+type Segments = Vec<(u8, Vec<u8>)>;
+
 /// Each display set of the events, and when it comes: one that shows, and one that clears.
-fn display_sets() -> Vec<(u64, Vec<(u8, Vec<u8>)>)> {
+fn display_sets() -> Vec<(u64, Segments)> {
     SAID.iter()
         .enumerate()
         .flat_map(|(n, &(at, lasts))| {
@@ -229,6 +232,11 @@ fn scratch() -> (Folder, PathBuf) {
 
 /// `bytes`, a container, written again as `muxer` with every track it has.
 pub fn whole(bytes: &[u8], muxer: &str) -> Vec<u8> {
+    whole_with(bytes, muxer, &[])
+}
+
+/// As [`whole`], with `chapters`: each its title, and where it begins and ends in milliseconds.
+pub fn whole_with(bytes: &[u8], muxer: &str, chapters: &[(&str, i64, i64)]) -> Vec<u8> {
     let (_folder, inside) = scratch();
     let (from, to) = (inside.join("from"), inside.join("to"));
     std::fs::write(&from, bytes).expect("written");
@@ -243,6 +251,11 @@ pub fn whole(bytes: &[u8], muxer: &str) -> Vec<u8> {
         made.set_time_base(stream.time_base());
         made.set_metadata(stream.metadata().to_owned());
         bases.push(stream.time_base());
+    }
+    for (number, (title, begins, ends)) in (1..).zip(chapters) {
+        output
+            .add_chapter(number, (1, 1000), *begins, *ends, title)
+            .expect("a chapter");
     }
     output.write_header().expect("a header");
     let written: Vec<_> = output.streams().map(|stream| stream.time_base()).collect();
@@ -355,7 +368,7 @@ fn address(offer: &Json, unit: usize) -> String {
 
 impl Lab {
     /// A GET with the key: the addresses of outputs carry no ticket.
-    fn read(&self, path: &str) -> (u16, Vec<u8>) {
+    pub fn read(&self, path: &str) -> (u16, Vec<u8>) {
         let mut answer = self
             .agent
             .get(&format!("{}{path}", self.server.url()))
@@ -367,7 +380,7 @@ impl Lab {
     }
 
     /// The ref of the film named `name`.
-    fn film_ref(&self, name: &str) -> String {
+    pub fn film_ref(&self, name: &str) -> String {
         item_ref(&format!("lab:lab:{name}"))
     }
 

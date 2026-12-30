@@ -284,17 +284,18 @@ pub enum Next { Start { bytes: Bytes }, Piece { number: u64, bytes: Bytes }, Wai
 
 - `OutputInfo { id, title, takes: Vec<String> (item formats, patterns), gives: Vec<String>, pieces: bool (needs an
   outlet), accompanies: bool, measures: Vec<Measure { id, title, unit: Option<String> }>, limits: Vec<String>,
-  tracks: Vec<String>, options: Option<Value> (a schema) }`.
+  tracks: Vec<String>, selectors: Vec<String> (the kinds of slice it can give alone, `names::selector`), options:
+  Option<Value> (a schema) }`.
 - `accompanies` (false when not said): what the output offers goes with an item and is no way to play it (a text
   that goes beside it). A node lists its offers with the others (`/outputs`) and gives one when the output is named,
   and never puts one among the ways an item is played. Such an output judges no item as it is (`Offers::original`
   none). Its offers are answered whatever the ask takes, `played` saying whether that takes their format.
 - `OutputItem { id, content_type, item_kind, format: Option<String>, shape: Shape, facets: Map, beside: Vec<String> }`.
 - `OutputAsk { takes: Vec<OutputTake { format, limits: Map }>, limits: Map, prefer: Option<String>
-  (playback::prefer), tracks: Map, options: Map }`, every field defaulted, unknown keys refused: the JSON of a
+  (playback::prefer), tracks: Map, selector: Option<Selector> (the slice wanted alone), options: Map }`, every field defaulted, unknown keys refused: the JSON of a
   `PlaybackAsk` reads as one. Limits and tracks are open names the outputs declare. `ask.limits_for(&take)` is the
   take's limits over the ask's; `ask.check(&[OutputInfo])` is `bad_value` (`unknown limit <name>`, `unknown track
-  <name>`) for one none of them declares.
+  <name>`, `unknown slice <kind>`) for one none of them declares.
 - `Offers { offers: Vec<Offer> (best first; the item as it is is not one), original: Option<Original { played,
   differs, measures }> (what the output judges of the item as it is), why: Vec<String> }`.
 - `Offer { key, format, how (playback::how), played: bool, differs: Vec<String>, measures: Map, variants:

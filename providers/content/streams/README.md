@@ -16,4 +16,5 @@ streams and AVI for their tracks, and begin them in the middle for the same maki
 intact parts of a Matroska file that is cut short or damaged as one the slicer and the demuxer read.
 
 Its `cues` module reads a film's subtitle tracks, and the subtitle files beside it, 30 seconds at a time, as what
-shows on the screen.
+shows on the screen. Its `stills` module gives one picture of a film, or of a stretch of it: the first that is not
+blank.

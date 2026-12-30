@@ -17,7 +17,7 @@ mod names;
 mod output;
 mod text;
 
-pub use output::{CueOutput, StreamOutput};
+pub use output::{CueOutput, StillOutput, StreamOutput};
 
 use std::io::{Read, Seek, SeekFrom};
 

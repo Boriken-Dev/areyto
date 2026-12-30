@@ -10,7 +10,9 @@ pub mod matroska;
 mod page;
 mod playback;
 pub mod program;
+mod pull;
 mod run;
+pub mod stills;
 #[cfg(feature = "testing")]
 pub mod testing;
 mod ways;

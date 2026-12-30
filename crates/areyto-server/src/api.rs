@@ -1180,6 +1180,8 @@ struct ItemAnswer {
     item: Referenced,
     values: Vec<FacetValue>,
     chapters: Vec<areyto_api::shape::Chapter>,
+    /// Whether its chapters may have pictures: `artwork/thumb?chapter=N`, counted from 0.
+    chapter_art: bool,
     parts: Vec<PartRef>,
     /// The people named by the most preferred record naming any.
     people: Vec<areyto_api::models::Person>,
@@ -1283,12 +1285,16 @@ fn detail(node: &Node, id: &str, person: &Person) -> Result<ItemAnswer, ApiError
             size: media.file.as_ref().and_then(|file| file.size),
         },
     );
+    let chapter_art = chapters
+        .iter()
+        .any(|chapter| outputs::draws(node, &built, &item, &chapter.selector));
     let mut item = artwork::answered(node, providers, item);
     artwork::inherits(node, providers, &mut item)?;
     Ok(ItemAnswer {
         item: Referenced::from(person.shown(item)),
         values,
         chapters,
+        chapter_art,
         parts,
         people,
         notices,

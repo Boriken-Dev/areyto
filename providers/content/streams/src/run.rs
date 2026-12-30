@@ -25,7 +25,7 @@ const UNIT: usize = 64 * 1024;
 const UNITS: usize = 4;
 
 /// The item read from a place on.
-enum Input {
+pub(crate) enum Input {
     Sliced(slice::Slice<Sliceable>),
     Program(program::Begun<File>),
     Avi(avi::Begun<File>),
@@ -42,7 +42,11 @@ impl std::io::Read for Input {
 }
 
 /// The lent file read from `at_ms` on as `own` says, and the time on the item's clock of what it shows first.
-fn opened(own: &Own, at_ms: u64, lent: &mut dyn Lent) -> Result<(Input, u64), ProviderError> {
+pub(crate) fn opened(
+    own: &Own,
+    at_ms: u64,
+    lent: &mut dyn Lent,
+) -> Result<(Input, u64), ProviderError> {
     let unread =
         |why: &dyn core::fmt::Display| error::internal(&format!("not begun at {at_ms} ms: {why}"));
     let mut file = File::open(lent)?;

@@ -79,6 +79,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- The chapters of a film have pictures, `GET /api/v1/items/{ref}/artwork/thumb?chapter=N`: the first picture of the
+  chapter that is not blank, made when it is first asked for and kept. An item says by `chapter_art` whether its
+  chapters may have one. An output says by `OutputInfo::selectors` that it gives a slice of an item alone, and is asked
+  for one by `OutputAsk::selector`.
 - A client certificate nobody pinned signs in as the directory account it names, where `[[access.certificate_match]]`
   says how and the proxy checks certificates against an authority.
 - `areyto records check` names what of the catalog's tables is not as this build keeps it.

@@ -15,6 +15,7 @@ use cibucan::{Edges, Open, Run, Signal};
 use guatiao::library::{Object, ProviderError};
 use guatiao::{Bytes, FromValue, Map, Schema, ToValue, Value};
 
+use crate::facets::Selector;
 use crate::kinds::source::ByteStream;
 use crate::shape::Shape;
 
@@ -205,6 +206,9 @@ pub struct OutputInfo {
     /// The names of the kinds of track one of which can be chosen ([`OutputAsk::tracks`]).
     #[map(default)]
     pub tracks: Vec<String>,
+    /// The kinds of slice it can give alone ([`OutputAsk::selector`], [`names::selector`](crate::names::selector)).
+    #[map(default)]
+    pub selectors: Vec<String>,
     /// The schema of its options; none when it takes none.
     pub options: Option<Value>,
 }
@@ -268,6 +272,9 @@ pub struct OutputAsk {
     /// Which track of each kind, by the names outputs declare ([`OutputInfo::tracks`]), each counted from 0 among the
     /// item's tracks of its kind. A kind not named is left to the item.
     pub tracks: Map,
+    /// The slice of the item wanted alone, of a kind the output declares ([`OutputInfo::selectors`]); the whole item
+    /// when not said.
+    pub selector: Option<Selector>,
     /// The options of the output asked, under its own schema.
     pub options: Map,
 }
@@ -282,11 +289,11 @@ impl OutputAsk {
         limits
     }
 
-    /// Refuses a limit or a track that none of `outputs` declares.
+    /// Refuses a limit, a track or a kind of slice that none of `outputs` declares.
     ///
     /// # Errors
     ///
-    /// Bad value, naming the first such limit or track.
+    /// Bad value, naming the first such.
     pub fn check(&self, outputs: &[OutputInfo]) -> Result<(), ProviderError> {
         if self.key.is_some() {
             return Ok(());
@@ -307,6 +314,11 @@ impl OutputAsk {
             if !outputs.iter().any(|o| o.tracks.iter().any(|t| t == name)) {
                 return Err(crate::error::bad_value(&format!("unknown track {name}")));
             }
+        }
+        if let Some(Selector { kind, .. }) = &self.selector
+            && !outputs.iter().any(|o| o.selectors.contains(kind))
+        {
+            return Err(crate::error::bad_value(&format!("unknown slice {kind}")));
         }
         Ok(())
     }
