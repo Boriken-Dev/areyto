@@ -18,7 +18,7 @@ use areyto_api::models::{GroupKey, Notice, Record};
 use areyto_api::shape::{Shape, structure, temporality};
 use areyto_api::{ContentType, error, names};
 
-use crate::access::{HEAD, read_up_to, walk};
+use crate::access::{HEAD, read_up_to, walk_telling};
 use crate::icon::{IconChain, resolve};
 use crate::library::{self, Library};
 use crate::model::{Item, SourceRef, Visibility};
@@ -26,6 +26,9 @@ use crate::pair::{self, link_state};
 use crate::registry::{Providers, Registered, RegisteredSource};
 use crate::store::{EntryRow, LayerWrite, Store, facets_given};
 use crate::{Error, Result};
+
+/// The most names a notice about many gives.
+const NAMED: usize = 5;
 
 /// What a scan did.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -255,7 +258,8 @@ pub fn scan_with(
         let source = providers
             .source(source_id)
             .ok_or_else(|| Error::NotFound(format!("source '{source_id}'")))?;
-        let listed = match walk(&*source.provider) {
+        let mut skipped = BTreeSet::new();
+        let listed = match walk_telling(&*source.provider, &mut skipped) {
             Ok(listed) => listed,
             Err(e) => {
                 report
@@ -264,6 +268,18 @@ pub fn scan_with(
                 continue;
             }
         };
+        if !skipped.is_empty() {
+            let some: Vec<&str> = skipped.iter().take(NAMED).map(String::as_str).collect();
+            report.notices.push(Notice::warning(
+                source_id,
+                format!(
+                    "{} names are not UTF-8 text and were passed over: {}{}",
+                    skipped.len(),
+                    some.join(", "),
+                    if skipped.len() > NAMED { ", …" } else { "" }
+                ),
+            ));
+        }
         let known: BTreeMap<String, EntryRow> = store
             .entries(source_id)?
             .into_iter()

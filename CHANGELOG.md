@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- A scan says which files a source passed over because their names are not UTF-8 text; they were skipped in silence.
 - A scan leaves a source that lists no file at all as it was, and says so: a disk not mounted had every one of its files
   marked gone, and read again once it was back. A full scan takes it at its word.
 - A stream ticket is coqui-access-kit's. One asked for under a sign-in names the session and no longer the account, and

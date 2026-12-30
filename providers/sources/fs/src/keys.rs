@@ -33,13 +33,18 @@ pub fn path_of(root: &Path, key: &str) -> Result<PathBuf, ProviderError> {
         .fold(root.to_path_buf(), |path, part| path.join(part)))
 }
 
-/// A folder's children that are not symbolic links, and are named in UTF-8, by name.
-fn children(dir: &Path) -> io::Result<Vec<(String, Metadata)>> {
+/// A folder's children that are not symbolic links, by name; those not named in UTF-8 go to `skipped`, as near as text
+/// says their names.
+fn children(dir: &Path, skipped: &mut dyn FnMut(&str)) -> io::Result<Vec<(String, Metadata)>> {
     let mut found = Vec::new();
     for item in fs::read_dir(dir)? {
         let item = item?;
-        let Ok(name) = item.file_name().into_string() else {
-            continue;
+        let name = match item.file_name().into_string() {
+            Ok(name) => name,
+            Err(name) => {
+                skipped(&name.to_string_lossy());
+                continue;
+            }
         };
         // A write in progress: its bytes are not the file's until it is renamed into place.
         if name.starts_with('.') && name.ends_with(".part") {
@@ -55,12 +60,14 @@ fn children(dir: &Path) -> io::Result<Vec<(String, Metadata)>> {
     Ok(found)
 }
 
-/// Visits up to `limit` keys that come after `after` (every key when it is empty), in order.
+/// Visits up to `limit` keys that come after `after` (every key when it is empty), in order. What a folder begun here
+/// holds under a name that is no key goes to `skipped`, its folder's key before it.
 pub fn walk_after(
     root: &Path,
     after: &str,
     limit: usize,
     visit: &mut dyn FnMut(&str, &Metadata),
+    skipped: &mut dyn FnMut(String),
 ) -> io::Result<()> {
     let after: Vec<&str> = if after.is_empty() {
         Vec::new()
@@ -68,7 +75,7 @@ pub fn walk_after(
         after.split('/').collect()
     };
     let mut left = limit;
-    walk_dir(root, "", &after, &mut left, visit)
+    walk_dir(root, "", &after, &mut left, visit, skipped)
 }
 
 /// One folder's part of the walk. `after` is what is left of the resume key below this folder:
@@ -80,16 +87,27 @@ fn walk_dir(
     after: &[&str],
     left: &mut usize,
     visit: &mut dyn FnMut(&str, &Metadata),
+    skipped: &mut dyn FnMut(String),
 ) -> io::Result<()> {
-    for (name, meta) in children(dir)? {
+    let below = |name: &str| {
+        if prefix.is_empty() {
+            name.to_owned()
+        } else {
+            format!("{prefix}/{name}")
+        }
+    };
+    // A folder gone on with told them on the page that began it.
+    let begun = after.is_empty();
+    let inside = children(dir, &mut |name| {
+        if begun {
+            skipped(below(name));
+        }
+    })?;
+    for (name, meta) in inside {
         if *left == 0 {
             return Ok(());
         }
-        let key = if prefix.is_empty() {
-            name.clone()
-        } else {
-            format!("{prefix}/{name}")
-        };
+        let key = below(&name);
         // A folder comes before its contents, so the resume key's own folders were listed already.
         let (listed, rest): (bool, &[&str]) = match after.split_first() {
             Some((first, _)) if name.as_str() < *first => continue,
@@ -101,7 +119,7 @@ fn walk_dir(
             *left -= 1;
         }
         if meta.is_dir() {
-            walk_dir(&dir.join(&name), &key, rest, left, visit)?;
+            walk_dir(&dir.join(&name), &key, rest, left, visit, skipped)?;
         }
     }
     Ok(())

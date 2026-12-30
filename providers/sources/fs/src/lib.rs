@@ -148,10 +148,14 @@ impl Source for Fs {
         if !cursor.is_empty() {
             check(cursor)?;
         }
-        let mut entries = Vec::new();
-        keys::walk_after(&self.root, cursor, self.page + 1, &mut |key, meta| {
-            entries.push(entry(key, meta));
-        })
+        let (mut entries, mut skipped) = (Vec::new(), Vec::new());
+        keys::walk_after(
+            &self.root,
+            cursor,
+            self.page + 1,
+            &mut |key, meta| entries.push(entry(key, meta)),
+            &mut |name| skipped.push(name),
+        )
         .map_err(|e| from_io(&e))?;
         let next = if entries.len() > self.page {
             entries.truncate(self.page);
@@ -159,7 +163,11 @@ impl Source for Fs {
         } else {
             None
         };
-        Ok(EntryPage { entries, next })
+        Ok(EntryPage {
+            entries,
+            next,
+            skipped,
+        })
     }
 
     fn open(&self, key: &str, offset: u64) -> Result<Object<dyn ByteStream>, ProviderError> {

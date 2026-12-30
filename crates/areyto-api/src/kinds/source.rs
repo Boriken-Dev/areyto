@@ -177,6 +177,10 @@ pub struct EntryPage {
     pub entries: Vec<Entry>,
     /// The cursor of the next page; absent on the last.
     pub next: Option<String>,
+    /// What it holds and cannot give as an entry, each as near as text says its name: a file whose name is no UTF-8. One
+    /// said on two pages counts once.
+    #[map(default)]
+    pub skipped: Vec<String>,
 }
 
 /// A page of changes.

@@ -257,3 +257,40 @@ fn extended_attributes_are_unsupported_here() {
         &fs.xattr("a.txt").unwrap_err()
     ));
 }
+
+/// Only there can a file have a name that is no UTF-8.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_name_that_is_not_utf_8_is_told_with_its_folder() {
+    use std::os::unix::ffi::OsStrExt as _;
+    let dir = Scratch::new("odd-names");
+    std::fs::create_dir(dir.0.join("sub")).unwrap();
+    let odd = std::ffi::OsStr::from_bytes(b"caf\xe9.jpg");
+    for path in [
+        dir.0.join("a.jpg"),
+        dir.0.join("sub/b.jpg"),
+        dir.0.join("sub").join(odd),
+    ] {
+        std::fs::write(path, b"x").unwrap();
+    }
+    for page in [1, 2, 10] {
+        let fs = paged(&dir.0, page);
+        let (mut told, mut keys, mut cursor) =
+            (std::collections::BTreeSet::new(), Vec::new(), String::new());
+        loop {
+            let listed = fs.list(&cursor).unwrap();
+            keys.extend(listed.entries.into_iter().map(|e| e.key));
+            told.extend(listed.skipped);
+            match listed.next {
+                Some(next) => cursor = next,
+                None => break,
+            }
+        }
+        assert_eq!(keys, ["a.jpg", "sub", "sub/b.jpg"], "pages of {page}");
+        assert_eq!(
+            told.into_iter().collect::<Vec<_>>(),
+            ["sub/caf\u{fffd}.jpg"],
+            "pages of {page}"
+        );
+    }
+}

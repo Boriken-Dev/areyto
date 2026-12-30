@@ -29,7 +29,7 @@ pub fn path_of(root: &Path, key: &str) -> Result<PathBuf, ProviderError>;
   (the core rescans), `locate` or `metadata`.
 - `list(cursor)`: keys in the order of their components (byte order of names), a folder before its contents, at most
   `page` per page; `next` is the page's last key, absent on the last page. The cursor must pass `check`. Entries for
-  folders have `dir` and no size. Names that are not UTF-8, symbolic links, and hidden `.<name>.<n>.part` files of
+  folders have `dir` and no size. Names that are not UTF-8 are told in `skipped`; symbolic links and hidden `.<name>.<n>.part` files of
   writes in progress are skipped.
 - `Entry`: `parent` is the folder's key (absent at the root), `modified` the modification time, `stamp`
   `<size>-<mtime ns>` for a file and `d-<mtime ns>` for a folder.

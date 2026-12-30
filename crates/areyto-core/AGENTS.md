@@ -462,7 +462,8 @@ Vec<String>, notices: Vec<Notice> }`.
 
 - Each source is walked whole and diffed with `entries` by key and stamp. An unchanged entry is skipped: no type is
   asked again, recognised or not. An entry no longer listed is marked gone; its item stays. A source that lists no file
-  though it had some is left as it was, with a warning: a disk not mounted looks so. A `full` scan takes it at its word.
+  though it had some is left as it was, with a warning: a disk not mounted looks so. A `full` scan takes it at its word. What a source says it `skipped` is a
+  warning with the first names.
 - An unchanged entry is read again, as a changed one (its item in `changed`, or in `new` when it now has one), when
   the scan is `full`, or when a reader covering it moved: a type or metadata provider declaring a `reader_version`
   above the one the source's entries were last read with. A type covers the entries its `name_hints` match (all,

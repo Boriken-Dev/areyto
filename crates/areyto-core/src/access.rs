@@ -1,6 +1,7 @@
 //! What the core lends a provider for one call: a source's entries ([`Access`]) or one item's bytes ([`Input`]).
 //! Neither opens a path; both go through the source, and only through the capabilities it lists.
 
+use alloc::collections::BTreeSet;
 use alloc::sync::Arc;
 
 use areyto_api::guatiao::Map;
@@ -18,11 +19,20 @@ pub const HEAD: usize = 64 * 1024;
 ///
 /// What the source answers.
 pub fn walk(source: &dyn Source) -> Result<Vec<Entry>, ProviderError> {
+    walk_telling(source, &mut BTreeSet::new())
+}
+
+/// [`walk`], adding to `skipped` what the source holds and cannot give as an entry.
+pub(crate) fn walk_telling(
+    source: &dyn Source,
+    skipped: &mut BTreeSet<String>,
+) -> Result<Vec<Entry>, ProviderError> {
     let mut entries = Vec::new();
     let mut cursor = String::new();
     loop {
         let page = source.list(&cursor)?;
         entries.extend(page.entries);
+        skipped.extend(page.skipped);
         match page.next {
             Some(next) if !next.is_empty() => cursor = next,
             _ => return Ok(entries),

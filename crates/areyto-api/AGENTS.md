@@ -179,7 +179,8 @@ pub trait SourceAccess: Send {
 - `SourceInfo { scheme, capabilities: Vec<String> (names::capability) }`: **an offer is permission to call** — the core
   calls `xattr`, `set_xattr`, `write`, `create`, `remove`, `changes`, `locate`, `metadata` and `ByteStream::seek` only
   when its capability is listed.
-- `list("")` starts a whole walk, paged: `EntryPage { entries, next: Option<String> }` until `next` is absent.
+- `list("")` starts a whole walk, paged: `EntryPage { entries, next: Option<String>, skipped: Vec<String> }` until `next` is
+  absent; `skipped` names what it holds and cannot give as an entry, and the scan says so.
   `Entry { key, parent: Option<String>, name, dir, size: Option<u64>, modified: Option<Timestamp>, stamp, mime, live,
   hash }`; the core diffs by `(source, key, stamp)`, so `stamp` changes whenever the bytes do.
 - `changes(since)` answers `ChangePage { changes: Vec<Change { kind (names::change), key, entry: Option<Entry> }>, next,

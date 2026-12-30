@@ -478,6 +478,7 @@ impl Source for MemorySource {
         Ok(EntryPage {
             entries,
             next: (end < files.len()).then(|| end.to_string()),
+            ..EntryPage::default()
         })
     }
 
