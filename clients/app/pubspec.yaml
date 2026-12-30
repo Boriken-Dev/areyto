@@ -19,12 +19,12 @@ dependencies:
   caney:
     git:
       url: https://github.com/Boriken-Dev/caney.git
-      ref: e2609a2a82cd384577f798ecf1a567bba8cd5d30
+      ref: c4c07818089a83e6a4be9984ef9c917a061a144e
   # The shared sign-in backend, from the same checkout as the flow.
   caney_access:
     git:
       url: https://github.com/Boriken-Dev/caney.git
-      ref: e2609a2a82cd384577f798ecf1a567bba8cd5d30
+      ref: c4c07818089a83e6a4be9984ef9c917a061a144e
       path: packages/caney_access
   # Values and the wire encoding the node answers in, at the commit the node's own guatiao is pinned to.
   guatiao:
