@@ -17,8 +17,10 @@ use cibucan_media::forms::{PACKETS, PICTURE, PacketDescription, PictureDescripti
 pub enum Fault {
     #[default]
     None,
-    /// It gives one tile fewer than it was given.
+    /// It gives all but the last of four tiles.
     Loses,
+    /// It gives each two tiles in each other's place.
+    Swaps,
     /// Its tiles are larger than the file says.
     Larger,
     /// It has no place now.
@@ -85,7 +87,7 @@ impl Step for Tiles {
                 .to_string(),
                 ..PictureDescription::default()
             },
-            loses: self.fault == Fault::Loses,
+            fault: self.fault,
             decoded: Arc::clone(&self.decoded),
             rest: self.rest,
             open: Arc::clone(&self.open),
@@ -98,7 +100,7 @@ impl Step for Tiles {
 
 struct Decoding {
     said: PictureDescription,
-    loses: bool,
+    fault: Fault,
     decoded: Arc<AtomicUsize>,
     rest: Duration,
     open: Arc<AtomicUsize>,
@@ -159,11 +161,18 @@ impl Flow for Decoding {
             let Some((at, colour)) = self.waiting.pop_front() else {
                 break;
             };
-            if self.loses && at == 1 {
+            if self.fault == Fault::Loses && at == 3 {
                 continue;
             }
             let mut unit = self.picture(colour);
-            unit.set_place(at, 1);
+            unit.set_place(
+                if self.fault == Fault::Swaps {
+                    at ^ 1
+                } else {
+                    at
+                },
+                1,
+            );
             if units.put(unit).is_err() {
                 break;
             }

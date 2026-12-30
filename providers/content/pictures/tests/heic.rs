@@ -259,6 +259,7 @@ fn a_decoder_that_is_busy_or_wrong_leaves_nothing_kept() {
     for (fault, status) in [
         (Fault::Busy, Status::GUATIAO_ERR_BUSY),
         (Fault::Loses, Status::GUATIAO_ERR_BAD_VALUE),
+        (Fault::Swaps, Status::GUATIAO_ERR_BAD_VALUE),
         (Fault::Larger, Status::GUATIAO_ERR_BAD_VALUE),
     ] {
         let tiles = Tiles {
