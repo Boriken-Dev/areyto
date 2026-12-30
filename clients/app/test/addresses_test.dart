@@ -229,7 +229,9 @@ void main() {
     expect(address.routes, ['>/'], reason: 'the entry names the home now; none was added');
   });
 
-  testWidgets('after a reload, back in the app is back in the browser, and no two pages are gone round', (tester) async {
+  testWidgets('after a reload, back in the app is back in the browser, and no two pages are gone round', (
+    tester,
+  ) async {
     final address = TestPageAddress();
     await tester.pumpWidget(catalogApp(api: many(), address: address));
     await tester.pumpAndSettle();
