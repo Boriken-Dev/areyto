@@ -42,6 +42,7 @@ fn ask(edge: u32) -> OutputAsk {
     limits.set("max_edge", edge);
     OutputAsk {
         takes: vec![OutputTake {
+            piece_format: None,
             format: "image/png".to_string(),
             limits: Map::new(),
         }],
@@ -243,6 +244,7 @@ fn a_node_with_no_converter_says_so_and_one_who_draws_the_file_is_given_it() {
 
     let takes = OutputAsk {
         takes: vec![OutputTake {
+            piece_format: None,
             format: format::HEIC.to_string(),
             limits: Map::new(),
         }],

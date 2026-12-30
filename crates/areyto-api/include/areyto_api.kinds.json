@@ -1151,7 +1151,7 @@
           "answer": {
             "type": "value"
           },
-          "doc": "Whether the item, as its record describes it, plays at `destination` as it is or after a conversion."
+          "doc": "What `destination` takes to play the item, as its record describes it, or why it plays none of it there."
         },
         {
           "name": "open",

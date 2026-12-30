@@ -35,7 +35,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::Response;
 use sha2::{Digest as _, Sha256};
 
-use super::{Answer, Person, Shared, blocking, item_id, known, rights};
+use super::{Answer, Asked as Auth, Shared, blocking, item_id, known, may_read};
 use crate::error::ApiError;
 use crate::node::{Built, Node};
 use crate::output::{Asker, Waiting};
@@ -248,6 +248,7 @@ fn keep(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 pub(super) struct Asked {
     edge: Option<u32>,
     chapter: Option<usize>,
+    ticket: Option<String>,
 }
 
 /// Whether `If-None-Match` names `etag`.
@@ -334,19 +335,34 @@ fn made(
     areyto_kit::thumbnail::fit(image.bytes.as_ref(), edge)
 }
 
+/// An artwork grant opens one role of one item.
+pub(super) fn ticket_scope(item: &str, role: &str) -> String {
+    format!("artwork:{}", crate::output::digest(&[item, role]))
+}
+
 /// `GET /api/v1/items/{ref}/artwork/{role}?edge=N`: the picture, `ETag` and `Cache-Control` set; 304 when
 /// `If-None-Match` names it; 404 when the item has no picture in that role or it cannot be made.
 pub(super) async fn artwork(
     State(node): State<Shared>,
-    person: Person,
+    auth: Result<Auth, ApiError>,
     path: Result<Segments<(String, String)>, PathRejection>,
     param: Result<Params<Asked>, QueryRejection>,
     headers: HeaderMap,
 ) -> Answer {
-    person.needs(rights::VIEW)?;
     let Segments((reference, role)) = path?;
     let Params(param) = param?;
     let id = item_id(&reference)?;
+    if let Some(ticket) = param.ticket.as_deref() {
+        if param.chapter.is_some() {
+            return Err(ApiError::Unauthorized);
+        }
+        may_read(&node, &ticket_scope(&id, &role), Some(ticket), auth).await?;
+    } else {
+        let (node, auth) = (Arc::clone(&node), auth?);
+        blocking(move || super::person_of(&node, &auth))
+            .await?
+            .needs(super::rights::VIEW)?;
+    }
     let edge = edge(param.edge);
     // One made with a converter may wait for a place at it, and no longer than this request does.
     let asker = node.outputs.get().map(|state| state.asker());

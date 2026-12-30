@@ -3,15 +3,16 @@
 //!
 //! A target is offered when its `accepts` covers the item, the person holds its right on the item,
 //! the person's play profile allows every need it has (and names it when it is privileged), and its
-//! `fit` says the item plays at a destination as it is, or after a conversion (then with the notice
-//! [`NEEDS_CONVERTER`], until conversion chains exist).
+//! `fit` describes the formats the destination plays.
 
 use alloc::sync::Arc;
 
 use areyto_api::guatiao::library::Object;
 use areyto_api::guatiao::{FromValue, Schema, Timestamp, ToValue};
 use areyto_api::kinds::enricher::Applies;
-use areyto_api::kinds::play_target::{Destination, Fit, Input, PlayRequest, Resume, TargetInfo};
+use areyto_api::kinds::play_target::{
+    Destination, Fit, Input, PlayRequest, RemotePlayback, Resume, TargetInfo,
+};
 use areyto_api::kinds::source::Entry;
 use areyto_api::{
     ByteSink, ByteStream, PlayEvents, PlaySession, PlayTarget, formats, names, needs,
@@ -22,9 +23,6 @@ use crate::registry::{Providers, Registered};
 use crate::store::Store;
 use crate::visibility::now;
 use crate::{Error, Item, Result};
-
-/// The notice on an offer whose target takes the item only in another format.
-pub const NEEDS_CONVERTER: &str = "needs a converter";
 
 /// What a person lets targets do: the needs they accept and the privileged targets they named.
 #[derive(Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema)]
@@ -96,7 +94,7 @@ pub struct Offer {
     /// What the target does to the world, shown before a first use.
     #[map(default)]
     pub needs: Vec<String>,
-    /// Why it is offered with a condition: [`NEEDS_CONVERTER`].
+    /// How it will play, or why no choice is taken.
     pub notice: Option<String>,
 }
 
@@ -184,11 +182,9 @@ pub fn offers(
             let Ok(fit) = target.provider.fit(&record, &destination.id) else {
                 continue;
             };
-            let notice = match (fit.direct, &fit.needs_format) {
-                (true, _) => None,
-                (false, Some(_)) => Some(NEEDS_CONVERTER.to_string()),
-                (false, None) => continue,
-            };
+            if fit.ask.is_none() {
+                continue;
+            }
             offers.push(Offer {
                 target: target.info.id.clone(),
                 title: target.info.title.clone(),
@@ -196,7 +192,7 @@ pub fn offers(
                 destination,
                 fit,
                 needs: target.info.needs.clone(),
-                notice,
+                notice: None,
             });
         }
     }
@@ -218,27 +214,27 @@ pub struct Opening {
     pub destination: String,
     /// Where the bytes are, ticketed for this item and person.
     pub input: Input,
+    /// The format of the selected input.
+    pub format: String,
+    /// Receiver playback details.
+    pub remote: Option<RemotePlayback>,
     /// Where to start.
     pub start: Option<Resume>,
     /// The target's options.
     pub options: areyto_api::guatiao::Map,
 }
 
-/// Opens `opening.target` for `item`, checked as [`offers`] checks it (its `fit` sees the same record),
-/// with the item's format and a part's selector in the request. Every opening whose mode is not `render` is written to the audit
-/// before the target is asked.
+/// Checks the right and profile for an opening and asks the destination what it takes.
 ///
 /// # Errors
 ///
-/// `NotFound` for an unknown target; `Invalid` when the gate refuses it or it does not fit;
-/// `Provider` when the target fails; when the store fails.
-pub fn open(
-    store: &mut dyn Store,
+/// When the target, destination or item cannot be used.
+pub fn fit(
+    store: &dyn Store,
     providers: &Providers,
     item: &Item,
-    opening: Opening,
-    events: Object<dyn PlayEvents>,
-) -> Result<Object<dyn PlaySession>> {
+    opening: &Opening,
+) -> Result<Fit> {
     let target = providers
         .target(&opening.target)
         .ok_or_else(|| Error::NotFound(format!("play target '{}'", opening.target)))?;
@@ -248,19 +244,73 @@ pub fn open(
             target.info.id, item.id, opening.person
         )));
     }
-    let record = seen(&*store, providers, item)?;
-    let fit = target
+    target
         .provider
-        .fit(&record, &opening.destination)
-        .map_err(|e| Error::Provider(e.to_string()))?;
-    if !fit.direct {
-        return Err(Error::Invalid(format!(
-            "'{}' takes '{}' only after a conversion: {}",
-            target.info.id,
-            item.id,
-            fit.reason.as_deref().unwrap_or(NEEDS_CONVERTER)
-        )));
+        .fit(&seen(store, providers, item)?, &opening.destination)
+        .map_err(|e| Error::Provider(e.to_string()))
+}
+
+/// Opens the selected input and audits openings whose mode is not `render`.
+///
+/// # Errors
+///
+/// When the gate refuses the opening, the store fails, or the provider refuses the request.
+pub fn open(
+    store: &mut dyn Store,
+    providers: &Providers,
+    item: &Item,
+    opening: Opening,
+    events: Object<dyn PlayEvents>,
+) -> Result<Object<dyn PlaySession>> {
+    prepare_open(store, providers, item, opening)?.open(events)
+}
+
+/// An audited opening. The caller can release its catalog lock before invoking the provider.
+pub struct Prepared {
+    provider: Arc<dyn PlayTarget>,
+    request: PlayRequest,
+}
+
+impl core::fmt::Debug for Prepared {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Prepared").finish_non_exhaustive()
     }
+}
+
+impl Prepared {
+    /// Calls the target with the selected input.
+    ///
+    /// # Errors
+    ///
+    /// When the provider refuses the request.
+    pub fn open(self, events: Object<dyn PlayEvents>) -> Result<Object<dyn PlaySession>> {
+        self.provider
+            .open(self.request, events)
+            .map_err(|e| Error::Provider(e.to_string()))
+    }
+}
+
+/// Checks and audits an opening before the target is asked to load its input.
+///
+/// # Errors
+///
+/// When the target or its fit cannot be used, or the audit cannot be written.
+pub fn prepare_open(
+    store: &mut dyn Store,
+    providers: &Providers,
+    item: &Item,
+    opening: Opening,
+) -> Result<Prepared> {
+    let fit = fit(store, providers, item, &opening)?;
+    if fit.ask.is_none() {
+        return Err(Error::Invalid(
+            fit.reason
+                .unwrap_or_else(|| "the item does not play there".to_string()),
+        ));
+    }
+    let target = providers
+        .target(&opening.target)
+        .expect("fit checked the target");
     if target.info.mode != names::mode::RENDER {
         store.put_audit(&AuditLine {
             at: now()?,
@@ -271,19 +321,22 @@ pub fn open(
             destination: opening.destination.clone(),
         })?;
     }
+    let mut reference = item.reference();
+    reference.title = item.title.clone();
     let request = PlayRequest {
-        item: item.reference(),
+        item: reference,
         destination: opening.destination,
         input: opening.input,
-        format: item.format.clone().unwrap_or_default(),
+        format: opening.format,
         selector: item.part_of.as_ref().map(|p| p.selector.clone()),
         start: opening.start,
+        remote: opening.remote,
         options: opening.options,
     };
-    let provider: Arc<dyn PlayTarget> = Arc::clone(&target.provider);
-    provider
-        .open(request, events)
-        .map_err(|e| Error::Provider(e.to_string()))
+    Ok(Prepared {
+        provider: Arc::clone(&target.provider),
+        request,
+    })
 }
 
 /// The bytes of `item`: a whole's from its source, a part's as its whole's type cuts them with

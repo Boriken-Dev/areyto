@@ -282,6 +282,7 @@ fn lines_probe() -> suites::OutputProbe {
         item: mocks::MockOutput::item(&["notes.txt"]),
         ask: OutputAsk {
             takes: vec![OutputTake {
+                piece_format: None,
                 format: areyto_api::formats::MOCK.to_string(),
                 ..OutputTake::default()
             }],

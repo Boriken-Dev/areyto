@@ -252,6 +252,8 @@ pub struct OutputItem {
 pub struct OutputTake {
     /// A media type, with its parameters when it has them, or a pattern: `text/*`.
     pub format: String,
+    /// The required type of its pieces, when the destination distinguishes it.
+    pub piece_format: Option<String>,
     /// Bounds for this format, over [`OutputAsk::limits`].
     #[map(default)]
     pub limits: Map,
@@ -280,6 +282,20 @@ pub struct OutputAsk {
 }
 
 impl OutputAsk {
+    /// An ask that takes the given patterns without any limits.
+    pub fn taking<'a>(formats: impl IntoIterator<Item = &'a str>) -> Self {
+        Self {
+            takes: formats
+                .into_iter()
+                .map(|format| OutputTake {
+                    format: format.to_string(),
+                    ..OutputTake::default()
+                })
+                .collect(),
+            ..Self::default()
+        }
+    }
+
     /// The limits that hold for `take`: its own, and the ask's where it sets none.
     pub fn limits_for(&self, take: &OutputTake) -> Map {
         let mut limits = self.limits.clone();

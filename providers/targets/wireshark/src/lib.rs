@@ -21,10 +21,10 @@ use std::time::Instant;
 
 use areyto_api::guatiao::library::{Object, ProviderError};
 use areyto_api::guatiao::{FromValue, Map, Provider, Schema, ToValue, Value};
+use areyto_api::kinds::output::OutputAsk;
 use areyto_api::kinds::play_target::{
     Accepts, Command as PlayCommand, Destination, Fit, PlayRequest, SessionState, TargetInfo,
 };
-use areyto_api::models::ItemRecord;
 use areyto_api::{PlayEvents, PlaySession, PlayTarget, error, formats, names, needs};
 use areyto_kit::capture::{self, write};
 
@@ -260,17 +260,11 @@ impl Wireshark {
     }
 }
 
-fn fits(item: &Map) -> Result<Fit, ProviderError> {
-    let record = ItemRecord::from_map(item).map_err(|e| error::bad_value(&format!("{e:?}")))?;
-    let format = record.format.as_deref().unwrap_or("");
-    let direct = [formats::PCAP, formats::PCAPNG]
-        .iter()
-        .any(|f| formats::matches(f, format));
-    Ok(Fit {
-        direct,
-        needs_format: (!direct).then(|| formats::PCAPNG.to_string()),
-        reason: (!direct).then(|| "Wireshark reads captures".to_string()),
-    })
+fn fits() -> Fit {
+    Fit {
+        ask: Some(OutputAsk::taking([formats::PCAP, formats::PCAPNG])),
+        reason: None,
+    }
 }
 
 impl PlayTarget for Wireshark {
@@ -318,14 +312,14 @@ impl PlayTarget for Wireshark {
             .collect())
     }
 
-    fn fit(&self, item: &Map, destination: &str) -> Result<Fit, ProviderError> {
+    fn fit(&self, _item: &Map, destination: &str) -> Result<Fit, ProviderError> {
         if !self.pipe_names()?.iter().any(|n| n == destination) {
             return Ok(Fit {
                 reason: Some(format!("no named pipe '{destination}'")),
                 ..Fit::default()
             });
         }
-        fits(item)
+        Ok(fits())
     }
 
     fn open(

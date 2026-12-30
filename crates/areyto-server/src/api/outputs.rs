@@ -47,6 +47,9 @@ pub(super) fn model_routes() -> axum::Router<Shared> {
     axum::Router::new().route("/api/v1/items/{id}/outputs", axum::routing::get(outputs))
 }
 
+/// Issues a ticket for a scope.
+pub(super) type Issue<'a> = dyn FnMut(&str) -> Result<String, ApiError> + 'a;
+
 pub(super) fn byte_routes() -> axum::Router<Shared> {
     axum::Router::new()
         .route("/api/v1/items/{id}/content", axum::routing::get(content))
@@ -283,17 +286,31 @@ fn available(
             take.format = pattern(&take.format);
         }
         for take in asked.takes.clone() {
+            let (essence, parameters) = take.format.split_once(';').unwrap_or((&take.format, ""));
             for (outlet, _) in &built.assembled.outlets {
                 if core::iter::once(&outlet.format)
                     .chain(&outlet.also)
-                    .any(|f| formats::matches(&take.format, f))
+                    .any(|f| formats::matches(essence, f))
                 {
-                    asked
-                        .takes
-                        .extend(outlet.takes.iter().map(|format| OutputTake {
-                            format: format.clone(),
-                            limits: take.limits.clone(),
-                        }));
+                    asked.takes.extend(
+                        outlet
+                            .takes
+                            .iter()
+                            .filter(|format| {
+                                take.piece_format
+                                    .as_ref()
+                                    .is_none_or(|piece| formats::matches(format, piece))
+                            })
+                            .map(|format| OutputTake {
+                                format: if parameters.is_empty() {
+                                    format.clone()
+                                } else {
+                                    format!("{format};{parameters}")
+                                },
+                                piece_format: take.piece_format.clone(),
+                                limits: take.limits.clone(),
+                            }),
+                    );
                 }
             }
         }
@@ -343,6 +360,24 @@ fn available(
                 else {
                     continue;
                 };
+                if !ask.takes.is_empty()
+                    && !ask.takes.iter().any(|take| {
+                        take.piece_format
+                            .as_ref()
+                            .is_none_or(|piece| formats::matches(piece, &offer.format))
+                            && (ask.takes.iter().all(|take| take.piece_format.is_none())
+                                || core::iter::once(&outlet.format).chain(&outlet.also).any(
+                                    |format| {
+                                        formats::matches(
+                                            take.format.split(';').next().unwrap_or_default(),
+                                            format,
+                                        )
+                                    },
+                                ))
+                    })
+                {
+                    continue;
+                }
                 Some(outlet.clone())
             } else {
                 None
@@ -380,6 +415,7 @@ fn picture_ask(slice: Option<&Selector>, edge: u32) -> OutputAsk {
     let mut ask = OutputAsk {
         takes: super::artwork::DRAWN
             .map(|format| OutputTake {
+                piece_format: None,
                 format: format.to_string(),
                 ..OutputTake::default()
             })
@@ -647,6 +683,7 @@ fn query_ask(query: &Query, takes: &[Take], infos: &[OutputInfo]) -> Result<Outp
         takes: wanted
             .into_iter()
             .map(|take| OutputTake {
+                piece_format: None,
                 format: take.format.clone(),
                 limits: Map::new(),
             })
@@ -808,14 +845,8 @@ fn output_entry(
     sign_in: Option<&crate::node::SignIn>,
     inherited: Option<&Ticket>,
 ) -> Result<String, ApiError> {
-    let outlet = offered
-        .outlet
-        .as_ref()
-        .ok_or_else(|| ApiError::Internal("the offer has no outlet".to_string()))?;
-    let key = &offered.offer.key;
-    let provider = &offered.provider;
-    let mode = if offered.offer.varies { "v" } else { "s" };
-    let scope = scope(&item.id, provider, key, &outlet.id, mode);
+    let entry = EntryAddress::new(item, offered)?;
+    let scope = entry.scope();
     let ticket = match inherited {
         Some(ticket) => {
             let holder = match &ticket.session {
@@ -829,16 +860,53 @@ fn output_entry(
         }
         None => node.issue_ticket(&scope, person, sign_in, running(item))?.0,
     };
-    Ok(format!(
-        "{}/{}.{}.{}/{}/{}/{}",
-        item_path(&item.id),
-        ticket,
-        mode,
-        outlet.id,
-        provider,
-        key,
-        outlet.entry
-    ))
+    Ok(entry.path(&ticket))
+}
+
+struct EntryAddress<'a> {
+    item: &'a str,
+    outlet: &'a OutletInfo,
+    provider: &'a str,
+    key: &'a str,
+    mode: &'static str,
+}
+
+impl<'a> EntryAddress<'a> {
+    fn new(item: &'a Item, offered: &'a Offered) -> Result<Self, ApiError> {
+        Ok(Self {
+            item: &item.id,
+            outlet: offered
+                .outlet
+                .as_ref()
+                .ok_or_else(|| ApiError::Internal("the offer has no outlet".to_string()))?,
+            provider: &offered.provider,
+            key: &offered.offer.key,
+            mode: if offered.offer.varies { "v" } else { "s" },
+        })
+    }
+
+    fn scope(&self) -> String {
+        scope(
+            self.item,
+            self.provider,
+            self.key,
+            &self.outlet.id,
+            self.mode,
+        )
+    }
+
+    fn path(&self, ticket: &str) -> String {
+        format!(
+            "{}/{}.{}.{}/{}/{}/{}",
+            item_path(self.item),
+            ticket,
+            self.mode,
+            self.outlet.id,
+            self.provider,
+            self.key,
+            self.outlet.entry
+        )
+    }
 }
 
 /// Whether a request for an item's bytes begins it: a look at its headers or a seek within it does not.
@@ -1115,7 +1183,8 @@ pub(super) fn playback_choices(
     built: &Arc<Built>,
     item: &Item,
     ask: &OutputAsk,
-    person: &Person,
+    ticket: Option<&str>,
+    mut issue: Option<&mut Issue<'_>>,
 ) -> Result<PlaybackOutputs, ApiError> {
     use areyto_api::playback::{Choice, Size};
     if !built
@@ -1134,39 +1203,25 @@ pub(super) fn playback_choices(
         .any(|offer| offer.offer.given == given::UNITS);
     let base = node.public_base();
     let mut choices = Vec::new();
-    let mut ticket = None;
     for offered in offers.offers {
-        let path = if offered.outlet.is_some() {
-            output_entry(
-                node,
-                item,
-                &offered,
-                &person.who.person,
-                person.sign_in.as_ref(),
-                None,
-            )?
-        } else {
-            if ticket.is_none() {
-                ticket = Some(
-                    node.issue_ticket(
-                        &item.id,
-                        &person.who.person,
-                        person.sign_in.as_ref(),
-                        running(item),
-                    )?
-                    .0,
-                );
+        let path = match (offered.outlet.as_ref(), ticket, issue.as_deref_mut()) {
+            (Some(_), _, Some(issue)) => {
+                let entry = EntryAddress::new(item, &offered)?;
+                entry.path(&issue(&entry.scope())?)
             }
-            let mut path = format!(
-                "{}&ticket={}",
-                offered.path,
-                ticket.as_deref().unwrap_or_default()
-            );
-            push_fields(&mut path, "", &ask.options);
-            path
+            (None, Some(ticket), _) => {
+                let mut path = format!("{}&ticket={ticket}", offered.path);
+                push_fields(&mut path, "", &ask.options);
+                path
+            }
+            _ => String::new(),
         };
         choices.push(Choice {
             format: offered.playback_format(),
+            piece_format: offered
+                .outlet
+                .as_ref()
+                .map(|_| offered.offer.format.clone()),
             how: offered.offer.how,
             takes: offered.offer.played,
             changes: offered.offer.differs,
@@ -1181,7 +1236,11 @@ pub(super) fn playback_choices(
                     limits: variant.measures,
                 })
                 .collect(),
-            url: format!("{base}{path}"),
+            url: if path.is_empty() {
+                String::new()
+            } else {
+                format!("{base}{path}")
+            },
             path,
         });
     }

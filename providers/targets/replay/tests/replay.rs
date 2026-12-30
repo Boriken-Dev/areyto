@@ -193,25 +193,17 @@ fn it_is_a_privileged_replay_of_captures_onto_this_node_s_interfaces() {
             .iter()
             .all(|d| d.kind == names::destination::INTERFACE)
     );
-    assert!(
-        replay
-            .fit(&capture(formats::PCAPNG), "v0")
-            .expect("a fit")
-            .direct
+    let fit = replay.fit(&capture(formats::PCAP), "v0").expect("a fit");
+    let takes = fit.ask.expect("v0 takes captures").takes;
+    assert_eq!(
+        takes
+            .iter()
+            .map(|take| take.format.as_str())
+            .collect::<Vec<_>>(),
+        [formats::PCAP, formats::PCAPNG]
     );
-    assert!(
-        replay
-            .fit(&capture(formats::PCAP), "eth0")
-            .expect("a fit")
-            .direct
-    );
-    let other = replay.fit(&capture("video/mp4"), "v0").expect("a fit");
-    assert!(!other.direct && other.reason.is_some());
     let missing = replay.fit(&capture(formats::PCAP), "wlan9").expect("a fit");
-    assert!(
-        !missing.direct && missing.needs_format.is_none(),
-        "{missing:?}"
-    );
+    assert!(missing.ask.is_none() && missing.reason.is_some());
     let gone = Replay::new("x", Vec::new()).with_interfaces(interfaces.0.join("none"));
     assert!(error::is_unsupported(
         &gone.destinations().expect_err("no interfaces")

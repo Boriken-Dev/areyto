@@ -16,7 +16,7 @@ use core::time::Duration;
 use areyto_api::facets::FacetValue;
 use areyto_api::guatiao::library::ProviderError;
 use areyto_api::guatiao::{FromValue, Map, Status, ToValue, Value, Walk};
-use areyto_api::kinds::play_target::{Input, SessionState};
+use areyto_api::kinds::play_target::{Alternative, Input, RemotePlayback, Resume, SessionState};
 use areyto_api::models::Notice;
 use areyto_api::{ByteStream, PlayEvents};
 use areyto_core::jobs::RunReport;
@@ -45,7 +45,7 @@ use crate::caller::{Caller, Peer};
 use crate::error::ApiError;
 use crate::forms::Group;
 use crate::negotiate::{Format, Model, answer, answer_with};
-use crate::node::{Audience, Happening, Kept, Node, SourceSetting, family};
+use crate::node::{Audience, Happening, Kept, Node, PlayGrants, SourceSetting, family};
 use crate::plugins::{PluginProvider, ScanSummary};
 use crate::schedule;
 use crate::tickets::{Holder, Ticket};
@@ -1596,13 +1596,30 @@ async fn targets(State(node): State<Shared>, person: Person, Path(id): Path<Stri
         let item = known(&node, &id)?;
         let built = node.built();
         let profile = node.play_profile(&person.who);
-        let targets = play::offers(
+        let mut targets = play::offers(
             &*node.store(),
             built.providers(),
             &item,
             &person.rights,
             &profile,
         )?;
+        for offer in &mut targets {
+            let ask = offer
+                .fit
+                .ask
+                .as_ref()
+                .expect("the broker offered a fitting destination");
+            offer.notice = match playback::choose(&node, &built, &item, ask, None) {
+                Ok(plan) => match plan.choices.iter().find(|choice| choice.takes) {
+                    Some(choice) if choice.how == areyto_api::playback::how::ORIGINAL => None,
+                    Some(choice) => Some(format!("the node will prepare {}", choice.format)),
+                    None => plan.why.or_else(|| {
+                        Some("the node makes nothing this destination takes".to_string())
+                    }),
+                },
+                Err(why) => Some(scrub(&why.to_string())),
+            };
+        }
         Ok(answer(Targets { targets }))
     })
     .await
@@ -1616,25 +1633,29 @@ struct PlayBody {
     #[map(default)]
     destination: String,
     options: Option<Map>,
+    start: Option<Resume>,
 }
 
 /// `text` with every ticket a URL in it carries replaced by `…`: a target's reasons quote the
 /// input URL it failed to read.
 pub fn scrub(text: &str) -> String {
-    const MARK: &str = "ticket=";
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(at) = rest.find(MARK) {
-        let (before, after) = rest.split_at(at + MARK.len());
-        out.push_str(before);
-        out.push('…');
-        let end = after
-            .find(|c: char| !c.is_ascii_alphanumeric())
-            .unwrap_or(after.len());
-        rest = &after[end..];
+    let mut safe = text.to_string();
+    for marker in ["ticket=", "/content/", "/tickets/"] {
+        let mut out = String::with_capacity(safe.len());
+        let mut rest = safe.as_str();
+        while let Some(at) = rest.find(marker) {
+            let (before, after) = rest.split_at(at + marker.len());
+            out.push_str(before);
+            let end = after
+                .find(|c: char| !c.is_ascii_alphanumeric())
+                .unwrap_or(after.len());
+            out.push('…');
+            rest = &after[end..];
+        }
+        out.push_str(rest);
+        safe = out;
     }
-    out.push_str(rest);
-    out
+    safe
 }
 
 /// A session's state, its reason scrubbed of tickets.
@@ -1647,54 +1668,92 @@ fn scrubbed(state: &SessionState) -> SessionState {
 /// Forwards a session's events to its owner (and managers) on the event stream.
 #[derive(Debug)]
 struct Forward {
-    node: Shared,
+    node: alloc::sync::Weak<Node>,
     session: String,
     owner: String,
     item: String,
+    remote: bool,
+    grants: alloc::sync::Weak<PlayGrants>,
 }
 
 impl Forward {
     fn send(&self, event: &Happening) {
-        self.node.send(Audience::Owner(self.owner.clone()), event);
+        if let Some(node) = self.node.upgrade() {
+            node.send(Audience::Owner(self.owner.clone()), event);
+        }
+    }
+
+    fn keep_place(&self, place: areyto_core::state::Place) {
+        if self.remote
+            && let Some(node) = self.node.upgrade()
+            && let Ok(at) = areyto_api::guatiao::Timestamp::from_unix(node.now(), 0)
+            && let Err(why) =
+                node.store()
+                    .set_place(&format!("person:{}", self.owner), &self.item, place, at)
+        {
+            eprintln!("areyto: a playback place was not kept: {why}");
+        }
+    }
+
+    fn end_access(&self) {
+        if self.remote
+            && let (Some(node), Some(grants)) = (self.node.upgrade(), self.grants.upgrade())
+        {
+            grants.revoke(&node);
+        }
     }
 }
 
 impl PlayEvents for Forward {
-    fn state_changed(
-        &mut self,
-        state: SessionState,
-    ) -> Result<(), areyto_api::guatiao::library::ProviderError> {
+    fn state_changed(&mut self, mut state: SessionState) -> Result<(), ProviderError> {
+        if let Some(grants) = self.grants.upgrade() {
+            for track in &mut state.tracks {
+                track.kind = grants.scrub(&track.kind);
+                track.id = grants.scrub(&track.id);
+                track.language = track.language.as_deref().map(|v| grants.scrub(v));
+                track.title = track.title.as_deref().map(|v| grants.scrub(v));
+            }
+        }
+        if matches!(
+            state.state.as_str(),
+            areyto_api::names::state::ENDED | areyto_api::names::state::FAILED
+        ) {
+            self.end_access();
+        }
         self.send(&Happening::PlayState {
             session: self.session.clone(),
-            item: self.item.clone(),
-            state: scrubbed(&state),
+            item: item_ref(&self.item),
+            state: Box::new(scrubbed(&state)),
         });
         Ok(())
     }
-    fn progress(
-        &mut self,
-        done: u64,
-        of: u64,
-    ) -> Result<(), areyto_api::guatiao::library::ProviderError> {
+    fn progress(&mut self, done: u64, of: u64) -> Result<(), ProviderError> {
+        self.keep_place(areyto_core::state::Place::At {
+            position_ms: Some(done),
+            unit: None,
+        });
         self.send(&Happening::PlayProgress {
             session: self.session.clone(),
-            item: self.item.clone(),
+            item: item_ref(&self.item),
             done,
             of,
         });
         Ok(())
     }
-    fn ended(&mut self) -> Result<(), areyto_api::guatiao::library::ProviderError> {
+    fn ended(&mut self) -> Result<(), ProviderError> {
+        self.keep_place(areyto_core::state::Place::Finished);
+        self.end_access();
         self.send(&Happening::PlayEnded {
             session: self.session.clone(),
-            item: self.item.clone(),
+            item: item_ref(&self.item),
         });
         Ok(())
     }
-    fn failed(&mut self, reason: &str) -> Result<(), areyto_api::guatiao::library::ProviderError> {
+    fn failed(&mut self, reason: &str) -> Result<(), ProviderError> {
+        self.end_access();
         self.send(&Happening::PlayFailed {
             session: self.session.clone(),
-            item: self.item.clone(),
+            item: item_ref(&self.item),
             reason: scrub(reason),
         });
         Ok(())
@@ -1726,46 +1785,117 @@ async fn start_play(
             .target(&body.target)
             .ok_or_else(|| ApiError::NotFound(format!("play target {}", body.target)))?;
         person.needs(&target.info.right)?;
-        let (ticket, lasts) = node.issue_ticket(
-            &id,
-            &person.who.person,
-            person.sign_in.as_ref(),
-            running(&item),
-        )?;
-        let session = node.new_id()?;
-        let events = Forward {
-            node: Arc::clone(&node),
-            session: session.clone(),
-            owner: person.who.person.clone(),
-            item: item_ref(&id),
+        let remote = target.info.mode == areyto_api::names::mode::CAST;
+        if remote {
+            person.needs(rights::STREAM)?;
         }
-        .into_object();
-        let opening = Opening {
+        let mut opening = Opening {
             person: person.who.person.clone(),
             rights: person.rights.clone(),
             profile: node.play_profile(&person.who),
-            target: body.target.clone(),
-            destination: body.destination.clone(),
-            input: Input {
-                url: format!("{}{}", node.base(), stream_path(&id, &ticket)),
-                expires_s: Some(lasts.as_secs()),
-            },
-            start: None,
+            target: body.target,
+            destination: body.destination,
+            start: body.start,
             options: body.options.unwrap_or_default(),
+            ..Opening::default()
         };
-        let opened = play::open(
-            &mut *node.store(),
-            built.providers(),
-            &item,
-            opening,
-            events,
-        )?;
+        let fit = play::fit(&*node.store(), built.providers(), &item, &opening)?;
+        let ask = fit.ask.ok_or_else(|| {
+            ApiError::BadRequest(
+                fit.reason
+                    .unwrap_or_else(|| "the item does not play there".to_string()),
+            )
+        })?;
+        let grants = Arc::new(PlayGrants::new(&node));
+        let issue = |scope: &str| {
+            let (ticket, lasts) = node.issue_ticket(
+                scope,
+                &person.who.person,
+                person.sign_in.as_ref(),
+                running(&item),
+            )?;
+            grants.keep(scope, &ticket);
+            Ok((ticket, lasts))
+        };
+        let (ticket, lasts) = issue(&id)?;
+        let mut scoped = |scope: &str| issue(scope).map(|(ticket, _)| ticket);
+        let plan = playback::choose(&node, &built, &item, &ask, Some((&ticket, &mut scoped)))?;
+        let mut choices = plan.choices.into_iter().filter(|choice| choice.takes);
+        let choice = choices.next().ok_or_else(|| {
+            ApiError::BadRequest(
+                plan.why
+                    .unwrap_or_else(|| "the node makes nothing this destination takes".to_string()),
+            )
+        })?;
+        let session = node.new_id()?;
+        let expires_s = Some(lasts.as_secs());
+        opening.input = Input {
+            url: if !remote && choice.how == areyto_api::playback::how::ORIGINAL {
+                format!("{}{}", node.base(), choice.path)
+            } else {
+                choice.url
+            },
+            expires_s,
+        };
+        opening.format = choice.format;
+        if remote {
+            let item = artwork::answered(&node, built.providers(), item.clone());
+            let role = [
+                areyto_api::names::art::POSTER,
+                areyto_api::names::art::THUMB,
+            ]
+            .into_iter()
+            .find(|role| item.art.iter().any(|art| art == role));
+            let artwork = if let Some(role) = role {
+                let (ticket, _) = issue(&artwork::ticket_scope(&id, role))?;
+                Some(Input {
+                    url: format!(
+                        "{}/api/v1/items/{}/artwork/{role}?ticket={ticket}",
+                        node.public_base(),
+                        item_ref(&id)
+                    ),
+                    expires_s,
+                })
+            } else {
+                None
+            };
+            opening.remote = Some(RemotePlayback {
+                id: session.clone(),
+                artwork,
+                piece_format: choice.piece_format,
+                alternatives: choices
+                    .map(|choice| Alternative {
+                        input: Input {
+                            url: choice.url,
+                            expires_s,
+                        },
+                        format: choice.format,
+                        piece_format: choice.piece_format,
+                    })
+                    .collect(),
+                live: item.shape.temporality == areyto_api::shape::temporality::LIVE,
+                duration_ms: plan.item.duration_ms,
+            });
+        }
+        let events = Forward {
+            node: Arc::downgrade(&node),
+            session: session.clone(),
+            owner: person.who.person.clone(),
+            item: id.clone(),
+            remote,
+            grants: Arc::downgrade(&grants),
+        }
+        .into_object();
+        let prepared = play::prepare_open(&mut *node.store(), built.providers(), &item, opening)?;
+        let opened = prepared
+            .open(events)
+            .map_err(|why| ApiError::Provider(grants.scrub(&why.to_string())))?;
         node.keep_session(
             &session,
             Kept {
                 owner: person.who.person.clone(),
                 item: id,
-                ticket,
+                grants,
                 session: opened,
             },
         );

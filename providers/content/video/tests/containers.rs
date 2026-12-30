@@ -1158,6 +1158,7 @@ fn offered(bytes: &[u8], format: &str) -> Offers {
     };
     let ask = OutputAsk {
         takes: vec![OutputTake {
+            piece_format: None,
             format: "application/vnd.apple.mpegurl; codecs=\"avc1.640034,mp4a.40.2,ac-3\""
                 .to_string(),
             limits: Map::new(),

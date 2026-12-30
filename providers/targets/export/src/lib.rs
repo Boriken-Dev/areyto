@@ -18,6 +18,7 @@ use std::sync::Mutex;
 
 use areyto_api::guatiao::library::{Object, ProviderError};
 use areyto_api::guatiao::{FromValue, Map, Provider, Schema, ToValue, Value};
+use areyto_api::kinds::output::OutputAsk;
 use areyto_api::kinds::play_target::{
     Command as PlayCommand, Destination, Fit, PlayRequest, SessionState, TargetInfo,
 };
@@ -170,8 +171,7 @@ impl PlayTarget for Export {
             });
         }
         Ok(Fit {
-            direct: true,
-            needs_format: None,
+            ask: Some(OutputAsk::taking(["*"])),
             reason: None,
         })
     }

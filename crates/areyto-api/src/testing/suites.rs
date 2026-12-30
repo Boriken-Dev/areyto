@@ -875,12 +875,7 @@ pub fn play_target(provider: &dyn PlayTarget, item: &Map) -> Report {
             return r;
         }
     };
-    let format = if fit.direct {
-        record.format.clone()
-    } else {
-        fit.needs_format.clone()
-    };
-    let Some(format) = format else {
+    let Some(ask) = &fit.ask else {
         r.check(
             fit.reason.is_some(),
             "a target that does not fit says why",
@@ -888,6 +883,15 @@ pub fn play_target(provider: &dyn PlayTarget, item: &Map) -> Report {
         );
         return r;
     };
+    let format = record
+        .format
+        .filter(|format| {
+            ask.takes
+                .iter()
+                .any(|take| crate::formats::matches(&take.format, format))
+        })
+        .or_else(|| ask.takes.first().map(|take| take.format.clone()))
+        .unwrap_or_default();
     let request = PlayRequest {
         item: ItemRef {
             id: record.id.clone(),

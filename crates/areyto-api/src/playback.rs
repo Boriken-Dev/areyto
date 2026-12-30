@@ -168,12 +168,14 @@ pub struct Size {
 }
 
 /// One way the node can give the item.
-#[derive(Debug, Clone, Default, PartialEq, ToValue, FromValue, Schema)]
+#[derive(Clone, Default, PartialEq, ToValue, FromValue, Schema)]
 pub struct Choice {
     /// [`how`].
     pub how: String,
     /// The format it is in; for units, each unit's.
     pub format: String,
+    /// The format of the pieces, when served as a listing.
+    pub piece_format: Option<String>,
     /// Whether the client said it plays it, within its limits.
     pub takes: bool,
     /// What differs from the original, in words; empty for the original.
@@ -189,9 +191,21 @@ pub struct Choice {
     /// [`seek`].
     pub seek: String,
     /// Where it is, ready to use: the node's public address and [`path`](Choice::path).
+    #[schema(sensitive)]
     pub url: String,
     /// Its path on the node, with a ticket in it.
+    #[schema(sensitive)]
     pub path: String,
+}
+
+impl core::fmt::Debug for Choice {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Choice")
+            .field("how", &self.how)
+            .field("format", &self.format)
+            .field("takes", &self.takes)
+            .finish_non_exhaustive()
+    }
 }
 
 /// What the node answers a [`PlaybackAsk`].

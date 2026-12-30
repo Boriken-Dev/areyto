@@ -1089,10 +1089,8 @@ impl PlayTarget for MockTarget {
                 ..Fit::default()
             });
         }
-        let direct = record.format.as_deref() == Some(formats::MOCK);
         Ok(Fit {
-            direct,
-            needs_format: (!direct).then(|| formats::MOCK.to_string()),
+            ask: Some(crate::kinds::output::OutputAsk::taking([formats::MOCK])),
             reason: None,
         })
     }

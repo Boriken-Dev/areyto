@@ -278,6 +278,7 @@ fn each_track_that_can_be_read_is_an_offer_by_unit_that_says_what_it_is() {
 
     let ask = OutputAsk {
         takes: vec![OutputTake {
+            piece_format: None,
             format: FORMAT.to_string(),
             limits: Map::new(),
         }],

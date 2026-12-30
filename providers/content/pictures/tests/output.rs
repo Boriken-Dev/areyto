@@ -37,6 +37,7 @@ fn ask(takes: &[&str], edge: Option<u32>) -> OutputAsk {
         takes: takes
             .iter()
             .map(|format| OutputTake {
+                piece_format: None,
                 format: (*format).to_string(),
                 limits: Map::new(),
             })

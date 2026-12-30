@@ -335,6 +335,12 @@ pub mod command {
     pub const RATE: &str = "rate";
     /// Transport: choose a track; the value is its index.
     pub const TRACK: &str = "track";
+    /// Device volume in thousandths.
+    pub const VOLUME: &str = "volume";
+    /// Device mute, as a bool.
+    pub const MUTE: &str = "mute";
+    /// Stop a remote item.
+    pub const STOP: &str = "stop";
     /// Transport: jump to the live edge.
     pub const GO_LIVE: &str = "go_live";
     /// Reader: go to a unit; the value is its index.

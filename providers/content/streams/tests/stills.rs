@@ -117,6 +117,7 @@ fn item() -> OutputItem {
 fn ask(selector: Option<Selector>, edge: Option<u32>) -> OutputAsk {
     let mut ask = OutputAsk {
         takes: vec![OutputTake {
+            piece_format: None,
             format: formats::JPEG.to_string(),
             limits: Map::new(),
         }],

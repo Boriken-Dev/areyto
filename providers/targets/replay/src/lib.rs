@@ -20,10 +20,10 @@ use std::sync::Mutex;
 
 use areyto_api::guatiao::library::{Object, ProviderError};
 use areyto_api::guatiao::{FromValue, Map, Provider, Schema, ToValue, Value};
+use areyto_api::kinds::output::OutputAsk;
 use areyto_api::kinds::play_target::{
     Accepts, Command as PlayCommand, Destination, Fit, PlayRequest, SessionState, TargetInfo,
 };
-use areyto_api::models::ItemRecord;
 use areyto_api::{PlayEvents, PlaySession, PlayTarget, error, formats, names, needs};
 use areyto_kit::capture;
 
@@ -203,22 +203,16 @@ impl PlayTarget for Replay {
             .collect())
     }
 
-    fn fit(&self, item: &Map, destination: &str) -> Result<Fit, ProviderError> {
-        let record = ItemRecord::from_map(item).map_err(|e| error::bad_value(&format!("{e:?}")))?;
+    fn fit(&self, _item: &Map, destination: &str) -> Result<Fit, ProviderError> {
         if !self.interface_names()?.iter().any(|n| n == destination) {
             return Ok(Fit {
                 reason: Some(format!("no interface '{destination}' on this node")),
                 ..Fit::default()
             });
         }
-        let format = record.format.as_deref().unwrap_or("");
-        let direct = [formats::PCAP, formats::PCAPNG]
-            .iter()
-            .any(|f| formats::matches(f, format));
         Ok(Fit {
-            direct,
-            needs_format: (!direct).then(|| formats::PCAP.to_string()),
-            reason: (!direct).then(|| "only captures replay".to_string()),
+            ask: Some(OutputAsk::taking([formats::PCAP, formats::PCAPNG])),
+            reason: None,
         })
     }
 

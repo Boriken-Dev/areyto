@@ -169,6 +169,7 @@ fn takes(formats: &[&str]) -> OutputAsk {
         takes: formats
             .iter()
             .map(|format| OutputTake {
+                piece_format: None,
                 format: (*format).to_string(),
                 limits: Map::new(),
             })

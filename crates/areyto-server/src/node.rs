@@ -169,7 +169,7 @@ pub enum Happening {
         /// The item's ref.
         item: String,
         /// The state.
-        state: SessionState,
+        state: Box<SessionState>,
     },
     /// A play session's progress, in the target's units.
     #[map(rename = "play.progress")]
@@ -253,10 +253,59 @@ pub struct Kept {
     pub owner: String,
     /// The item's id.
     pub item: String,
-    /// The ticket its input URL carries; revoked when it stops.
-    pub ticket: String,
+    /// Access granted for the inputs, released when the session stops.
+    pub grants: Arc<PlayGrants>,
     /// The target's session.
     pub session: Object<dyn PlaySession>,
+}
+
+/// Tickets issued for one play session. They are revoked together, including scoped listing addresses.
+#[derive(Default)]
+pub struct PlayGrants {
+    node: alloc::sync::Weak<Node>,
+    tickets: Mutex<Vec<(String, String)>>,
+}
+
+impl core::fmt::Debug for PlayGrants {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("PlayGrants").finish_non_exhaustive()
+    }
+}
+
+impl PlayGrants {
+    pub(crate) fn new(node: &Arc<Node>) -> Self {
+        Self {
+            node: Arc::downgrade(node),
+            tickets: Mutex::default(),
+        }
+    }
+
+    pub(crate) fn keep(&self, scope: &str, ticket: &str) {
+        unpoisoned(self.tickets.lock()).push((scope.to_string(), ticket.to_string()));
+    }
+
+    pub(crate) fn scrub(&self, text: &str) -> String {
+        unpoisoned(self.tickets.lock())
+            .iter()
+            .fold(crate::api::scrub(text), |safe, (_, ticket)| {
+                safe.replace(ticket, "…")
+            })
+    }
+
+    pub(crate) fn revoke(&self, node: &Node) {
+        let tickets = core::mem::take(&mut *unpoisoned(self.tickets.lock()));
+        for (scope, ticket) in tickets {
+            node.revoke_ticket(&ticket, &scope);
+        }
+    }
+}
+
+impl Drop for PlayGrants {
+    fn drop(&mut self) {
+        if let Some(node) = self.node.upgrade() {
+            self.revoke(&node);
+        }
+    }
 }
 
 /// The provider and source settings records the providers were built from.
@@ -1068,7 +1117,7 @@ impl Node {
             .collect();
         drop(sessions);
         for kept in ended {
-            self.revoke_ticket(&kept.ticket, &kept.item);
+            kept.grants.revoke(self);
         }
         out
     }
@@ -1105,7 +1154,7 @@ impl Node {
         };
         // A target without `cancel` ends when its session is dropped.
         let _ = PlaySession::command(&mut *kept.session, Command::new(names::command::CANCEL));
-        self.revoke_ticket(&kept.ticket, &kept.item);
+        kept.grants.revoke(self);
         true
     }
 

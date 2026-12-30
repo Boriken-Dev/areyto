@@ -51,6 +51,7 @@ fn probe() -> suites::OutputProbe {
         },
         ask: OutputAsk {
             takes: vec![OutputTake {
+                piece_format: None,
                 format: CHART.to_string(),
                 ..OutputTake::default()
             }],

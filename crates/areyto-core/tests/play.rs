@@ -17,8 +17,8 @@ use areyto_api::kinds::play_target::{
 };
 use areyto_api::models::ItemRecord;
 use areyto_api::testing::mocks::MockTarget;
-use areyto_api::{PlayEvents, PlaySession, PlayTarget, Source as _, names, needs};
-use areyto_core::play::{self, NEEDS_CONVERTER, Opening, PlayProfile};
+use areyto_api::{PlayEvents, PlaySession, PlayTarget, Source as _, formats, names, needs};
+use areyto_core::play::{self, Opening, PlayProfile};
 use areyto_core::registry::Providers;
 use areyto_core::{DbStore, Error, Item, Store, parts};
 use common::index::*;
@@ -235,42 +235,8 @@ fn a_target_needing_raw_frames_waits_for_a_profile_that_names_it() {
 }
 
 #[test]
-fn a_target_that_takes_another_format_is_offered_with_a_notice() {
-    let mut w = world();
-    let mut other = w.clip.clone();
-    other.format = Some("text/x-other".to_string());
-    let offers = play::offers(
-        &w.store,
-        &w.providers,
-        &other,
-        &ALL_RIGHTS.map(String::from),
-        &PlayProfile::default(),
-    )
-    .expect("offers");
-    assert!(!offers.is_empty());
-    assert!(
-        offers
-            .iter()
-            .all(|o| o.notice.as_deref() == Some(NEEDS_CONVERTER)),
-        "{offers:?}"
-    );
-    let refused = play::open(
-        &mut w.store,
-        &w.providers,
-        &other,
-        Opening {
-            person: "person:ana".to_string(),
-            rights: rights(&ALL_RIGHTS),
-            target: "mock-export".to_string(),
-            destination: offers[0].destination.id.clone(),
-            ..Opening::default()
-        },
-        events(),
-    );
-    assert!(
-        matches!(refused, Err(Error::Invalid(_))),
-        "no conversion yet"
-    );
+fn targets_only_take_the_items_they_describe() {
+    let w = world();
     let mut foreign = w.clip.clone();
     foreign.content_type = "other".to_string();
     assert!(
@@ -287,6 +253,7 @@ fn opening(target: &str, destination: &str) -> Opening {
         profile: wide_profile(),
         target: target.to_string(),
         destination: destination.to_string(),
+        format: formats::MOCK.to_string(),
         input: Input {
             url: "/api/v1/items/x/stream?ticket=t".to_string(),
             expires_s: Some(60),
@@ -570,7 +537,7 @@ impl PlayTarget for Fixed {
 fn a_privileged_target_waits_to_be_named_and_one_that_cannot_play_is_never_offered() {
     let mut w = world();
     let direct = Fit {
-        direct: true,
+        ask: Some(areyto_api::kinds::output::OutputAsk::taking(["*"])),
         ..Fit::default()
     };
     for target in [

@@ -8,6 +8,7 @@ use core::sync::atomic::{AtomicU64, Ordering};
 
 use areyto_api::guatiao::library::{Object, ProviderError};
 use areyto_api::guatiao::{Bytes, FromValue, List, Map, Provider, Value};
+use areyto_api::kinds::output::OutputAsk;
 use areyto_api::kinds::play_target::{
     Command, Destination, Fit, PlayEvents, PlayRequest, PlaySession, PlayTarget, SessionState,
     TargetInfo,
@@ -96,7 +97,7 @@ impl PlayTarget for Table {
     fn fit(&self, item: &Map, destination: &str) -> Result<Fit, ProviderError> {
         let _ = (item, destination);
         Ok(Fit {
-            direct: true,
+            ask: Some(OutputAsk::taking(["*"])),
             ..Fit::default()
         })
     }
@@ -120,7 +121,7 @@ impl PlayTarget for Reader {
     fn fit(&self, item: &Map, destination: &str) -> Result<Fit, ProviderError> {
         let _ = (item, destination);
         Ok(Fit {
-            direct: true,
+            ask: Some(OutputAsk::taking(["*"])),
             ..Fit::default()
         })
     }

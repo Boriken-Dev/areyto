@@ -230,19 +230,15 @@ fn each_named_pipe_in_the_folder_is_a_destination() {
     assert_eq!(destinations.len(), 1, "{destinations:?}");
     assert_eq!(destinations[0].id, "lab");
     assert_eq!(destinations[0].kind, names::destination::TOOL);
-    assert!(
-        target
-            .fit(&item(formats::PCAPNG), "lab")
-            .expect("a fit")
-            .direct
+    let fit = target.fit(&item(formats::PCAP), "lab").expect("a fit");
+    let takes = fit.ask.expect("the pipe takes captures").takes;
+    assert_eq!(
+        takes
+            .iter()
+            .map(|take| take.format.as_str())
+            .collect::<Vec<_>>(),
+        [formats::PCAP, formats::PCAPNG]
     );
-    assert!(
-        !target
-            .fit(&item(formats::PCAP), "notes")
-            .expect("a fit")
-            .direct
-    );
-    assert!(!target.fit(&item("video/mp4"), "lab").expect("a fit").direct);
     areyto_api::testing::suites::play_target(&target, &item(formats::PCAP)).assert_ok();
 }
 

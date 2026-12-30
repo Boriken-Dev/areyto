@@ -2,14 +2,15 @@
 //!
 //! One kind covers drawing in the app (`render`), sending to a receiver (`cast`), replaying onto a network
 //! (`replay`), streaming to a tool, a person or an endpoint (`stream`) and writing out (`export`). The core filters
-//! targets by what they accept, their fit, their availability, the person's right and the person's profile, plans a
-//! conversion when the fit is not direct, and opens a session.
+//! targets by what they accept, their fit, their availability, the person's right and the person's profile. The node
+//! chooses what a target is given from what its fit says the destination takes, and opens a session.
 
 use guatiao::library::{Object, ProviderError};
 use guatiao::{FromValue, List, Map, Schema, ToValue, Value};
 
 use crate::facets::Selector;
 use crate::kinds::enricher::Applies;
+use crate::kinds::output::OutputAsk;
 use crate::models::ItemRef;
 
 /// Somewhere to play.
@@ -21,7 +22,7 @@ pub trait PlayTarget: Send + Sync {
     /// The places it can play to now: receivers found, interfaces present. Empty: one implicit place.
     fn destinations(&self) -> Result<Vec<Destination>, ProviderError>;
 
-    /// Whether the item, as its record describes it, plays at `destination` as it is or after a conversion.
+    /// What `destination` takes to play the item, as its record describes it, or why it plays none of it there.
     fn fit(&self, item: &Map, destination: &str) -> Result<Fit, ProviderError>;
 
     /// Starts playing. Events arrive on `events` until the session ends.
@@ -143,12 +144,10 @@ pub struct Destination {
 }
 
 /// Whether an item plays at a destination.
-#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Debug, Clone, Default, PartialEq, ToValue, FromValue, Schema)]
 pub struct Fit {
-    /// As it is.
-    pub direct: bool,
-    /// The format it would play after a conversion; absent and not direct: it does not play here.
-    pub needs_format: Option<String>,
+    /// The formats and limits the destination takes. Absent when it cannot play this item.
+    pub ask: Option<OutputAsk>,
     /// Why not, in plain words.
     pub reason: Option<String>,
 }
@@ -168,18 +167,58 @@ pub struct PlayRequest {
     pub selector: Option<Selector>,
     /// Where to start.
     pub start: Option<Resume>,
+    /// What a receiver needs to load this choice and try another when it refuses the format.
+    pub remote: Option<RemotePlayback>,
     /// Its options, checked against the target's schema.
     #[map(default)]
     pub options: Map,
 }
 
+/// What a remote target loads and how it can recover from a refused format.
+#[derive(Debug, Clone, Default, PartialEq, ToValue, FromValue, Schema)]
+pub struct RemotePlayback {
+    /// The node's session id, used to identify this load on the device.
+    pub id: String,
+    /// A ticketed picture of this item.
+    pub artwork: Option<Input>,
+    /// The format of the selected choice's pieces, if any.
+    pub piece_format: Option<String>,
+    /// The other usable choices, in order.
+    #[map(default)]
+    pub alternatives: Vec<Alternative>,
+    /// Whether the item is still being made.
+    pub live: bool,
+    /// Duration of a finite item, when known.
+    pub duration_ms: Option<u64>,
+}
+
+/// Another usable input for a play session.
+#[derive(Debug, Clone, Default, PartialEq, ToValue, FromValue, Schema)]
+pub struct Alternative {
+    /// Where the choice is served.
+    pub input: Input,
+    /// Its format.
+    pub format: String,
+    /// The format of its pieces, if any.
+    pub piece_format: Option<String>,
+}
+
 /// Where a session reads the bytes: a URL the core issued for this item, this chain and this person.
-#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
 pub struct Input {
     /// The ticketed URL.
+    #[schema(sensitive)]
     pub url: String,
     /// When the ticket expires, in seconds from now.
     pub expires_s: Option<u64>,
+}
+
+impl core::fmt::Debug for Input {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Input")
+            .field("expires_s", &self.expires_s)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Where to start playing.
@@ -198,6 +237,20 @@ pub struct SessionState {
     pub state: String,
     /// Where it is on the item's clock.
     pub position_ms: Option<u64>,
+    /// Unix milliseconds when the position was reported.
+    pub position_unix_ms: Option<u64>,
+    /// The bounds currently available to seek on the item's clock.
+    pub seekable: Option<cibucan::model::Range>,
+    /// The device's volume, in thousandths.
+    pub volume: Option<u32>,
+    /// Whether the device is muted.
+    pub muted: Option<bool>,
+    /// Commands available now.
+    #[map(default)]
+    pub can: Vec<String>,
+    /// The selectable tracks when the receiver supplies them.
+    #[map(default)]
+    pub tracks: Vec<cibucan::receivers::RemoteTrack>,
     /// How long the item is.
     pub duration_ms: Option<u64>,
     /// The unit shown, in a sequence.

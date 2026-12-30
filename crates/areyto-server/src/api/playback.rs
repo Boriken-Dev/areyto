@@ -2,6 +2,8 @@
 //! choices, best first, each with a ticketed address ([`areyto_core::playback`] chooses); and what this node can
 //! convert, from the converters it has.
 
+extern crate alloc;
+
 use areyto_api::guatiao::{FromValue, Map, Schema, ToValue, Value};
 use areyto_api::kinds::output::{OutputAsk, OutputInfo};
 use areyto_api::playback::{Conversion, Conversions, Limits, Playback, PlaybackAsk, how, prefer};
@@ -52,102 +54,141 @@ async fn playback(
     blocking(move || {
         let item = known(&node, &id)?;
         let built = node.built();
-        let ask = core_ask(&requested, &built)?;
-        // Which tracks an item has is for its outputs to judge, but one with none has none to choose from.
-        let trackless = item
-            .shape
-            .stream
-            .as_ref()
-            .is_none_or(|stream| stream.tracks.is_empty());
-        if trackless && !requested.tracks.is_empty() {
-            return Err(ApiError::BadRequest(
-                "the item has no tracks to choose from".to_string(),
-            ));
-        }
-        let extra = super::outputs::playback_choices(&node, &built, &item, &requested, &person)?;
-        let unit_formats = built
-            .providers()
-            .content_type(&item.content_type)
-            .map(|t| t.info.unit_formats.clone())
-            .unwrap_or_default();
-        let mut plan = playback::plan(
+        let issue = |scope: &str| {
+            node.issue_ticket(
+                scope,
+                &person.who.person,
+                person.sign_in.as_ref(),
+                super::running(&item),
+            )
+            .map(|(ticket, _)| ticket)
+        };
+        let ticket = issue(&id)?;
+        let mut issue = issue;
+        Ok(answer(choose(
+            &node,
+            &built,
             &item,
-            &ask,
-            if extra.has_units { &[] } else { &unit_formats },
-        )?;
-        let mut different_original = false;
-        if let Some(original) = extra.original {
-            let choice = &mut plan
-                .choices
-                .iter_mut()
-                .find(|planned| planned.serve == Serve::Bytes)
-                .expect("the original is always a choice")
-                .choice;
-            choice.takes = original.played;
-            different_original = original.played && !original.differs.is_empty();
-            choice.limits = original.measures;
-            if let Some(format) = original.format {
-                plan.item.format = Some(format.clone());
-                choice.format = format;
-            }
-            if !choice.takes && !ask.takes.is_empty() {
-                plan.why = Some(match original.differs.first() {
-                    Some(why) => format!("the original, {}, is taken but {why}", choice.format),
-                    None => format!(
-                        "the original, {}, is in none of the formats taken",
-                        choice.format
-                    ),
-                });
-            }
-        }
-        let (ticket, _) = node.issue_ticket(
-            &id,
-            &person.who.person,
-            person.sign_in.as_ref(),
-            super::running(&item),
-        )?;
-        let base = node.public_base().to_string();
-        let mut choices: Vec<_> = plan
-            .choices
-            .into_iter()
-            .map(|planned| {
-                let path = path_of(&id, &ticket, &planned.serve);
-                let mut choice = planned.choice;
-                choice.url = format!("{base}{path}");
-                choice.path = path;
-                choice
-            })
-            .collect();
-        if !extra.choices.is_empty() {
-            choices.extend(extra.choices);
-            let original_first = ask.prefer.as_deref() == Some(prefer::ORIGINAL);
-            choices.sort_by_key(|choice| {
-                let original = choice.how == how::ORIGINAL;
-                if original_first {
-                    (!original, !choice.takes, false)
-                } else {
-                    (false, !choice.takes, original == different_original)
-                }
-            });
-        }
-        let why = plan
-            .why
-            .filter(|_| !choices.iter().any(|choice| choice.takes))
-            .map(|why| {
-                let rest = if extra.why.is_empty() {
-                    "this node makes no other format that is taken".to_string()
-                } else {
-                    extra.why.join("; ")
-                };
-                format!("{why}; {rest}")
-            });
-        Ok(answer(Playback {
-            item: plan.item,
-            choices,
-            why,
-        }))
+            &requested,
+            Some((&ticket, &mut issue)),
+        )?))
     })
     .await
+}
+
+/// The same ordered choices for browser and target. Offers can be previewed without issuing a ticket.
+pub(super) fn choose(
+    node: &super::Node,
+    built: &alloc::sync::Arc<crate::node::Built>,
+    item: &areyto_core::Item,
+    requested: &OutputAsk,
+    tickets: Option<(&str, &mut super::outputs::Issue<'_>)>,
+) -> Result<Playback, ApiError> {
+    let (ticket, issue) = match tickets {
+        Some((ticket, issue)) => (Some(ticket), Some(issue)),
+        None => (None, None),
+    };
+    let ask = core_ask(requested, built)?;
+    // Which tracks an item has is for its outputs to judge, but one with none has none to choose from.
+    let trackless = item
+        .shape
+        .stream
+        .as_ref()
+        .is_none_or(|stream| stream.tracks.is_empty());
+    if trackless && !requested.tracks.is_empty() {
+        return Err(ApiError::BadRequest(
+            "the item has no tracks to choose from".to_string(),
+        ));
+    }
+    let extra = super::outputs::playback_choices(node, built, item, requested, ticket, issue)?;
+    let unit_formats = built
+        .providers()
+        .content_type(&item.content_type)
+        .map(|t| t.info.unit_formats.clone())
+        .unwrap_or_default();
+    let mut plan = playback::plan(
+        item,
+        &ask,
+        if extra.has_units { &[] } else { &unit_formats },
+    )?;
+    let mut different_original = false;
+    if let Some(original) = extra.original {
+        let choice = &mut plan
+            .choices
+            .iter_mut()
+            .find(|planned| planned.serve == Serve::Bytes)
+            .expect("the original is always a choice")
+            .choice;
+        choice.takes = original.played
+            && (!requested
+                .takes
+                .iter()
+                .any(|take| take.piece_format.is_some())
+                || requested.takes.iter().any(|take| {
+                    take.piece_format.is_none()
+                        && areyto_api::formats::matches(
+                            take.format.split(';').next().unwrap_or_default(),
+                            original.format.as_deref().unwrap_or(&choice.format),
+                        )
+                }));
+        different_original = original.played && !original.differs.is_empty();
+        choice.limits = original.measures;
+        if let Some(format) = original.format {
+            plan.item.format = Some(format.clone());
+            choice.format = format;
+        }
+        if !choice.takes && !ask.takes.is_empty() {
+            plan.why = Some(match original.differs.first() {
+                Some(why) => format!("the original, {}, is taken but {why}", choice.format),
+                None => format!(
+                    "the original, {}, is in none of the formats taken",
+                    choice.format
+                ),
+            });
+        }
+    }
+    let base = node.public_base();
+    let mut choices: Vec<_> = plan
+        .choices
+        .into_iter()
+        .map(|planned| {
+            let mut choice = planned.choice;
+            if let Some(ticket) = ticket {
+                let path = path_of(&item.id, ticket, &planned.serve);
+                choice.url = format!("{base}{path}");
+                choice.path = path;
+            }
+            choice
+        })
+        .collect();
+    if !extra.choices.is_empty() {
+        choices.extend(extra.choices);
+        let original_first = ask.prefer.as_deref() == Some(prefer::ORIGINAL);
+        choices.sort_by_key(|choice| {
+            let original = choice.how == how::ORIGINAL;
+            if original_first {
+                (!original, !choice.takes, false)
+            } else {
+                (false, !choice.takes, original == different_original)
+            }
+        });
+    }
+    let why = plan
+        .why
+        .filter(|_| !choices.iter().any(|choice| choice.takes))
+        .map(|why| {
+            let rest = if extra.why.is_empty() {
+                "this node makes no other format that is taken".to_string()
+            } else {
+                extra.why.join("; ")
+            };
+            format!("{why}; {rest}")
+        });
+    Ok(Playback {
+        item: plan.item,
+        choices,
+        why,
+    })
 }
 
 /// What the core's planner, which knows the original and an item's units, is asked: `asked` without what only an output
@@ -196,6 +237,7 @@ fn core_ask(asked: &OutputAsk, built: &crate::node::Built) -> Result<PlaybackAsk
     let mut asked = asked.clone();
     retain(&mut asked.limits, &limits);
     retain(&mut asked.tracks, &tracks);
+    asked.takes.retain(|take| take.piece_format.is_none());
     for take in &mut asked.takes {
         retain(&mut take.limits, &limits);
     }
@@ -205,6 +247,23 @@ fn core_ask(asked: &OutputAsk, built: &crate::node::Built) -> Result<PlaybackAsk
             .map_err(|e| ApiError::BadRequest(e.to_string()))?,
     )
     .map_err(|e| ApiError::BadRequest(e.to_string()))?;
+    let takes = asked
+        .takes
+        .into_iter()
+        .map(|take| {
+            Ok(areyto_api::playback::Take {
+                format: take.format,
+                limits: Limits::from_value(&Value::from(take.limits))
+                    .map_err(|e| ApiError::BadRequest(e.to_string()))?,
+            })
+        })
+        .collect::<Result<Vec<_>, ApiError>>()?;
+    raw.set(
+        "takes",
+        takes
+            .to_value()
+            .map_err(|e| ApiError::BadRequest(e.to_string()))?,
+    );
     raw.remove("options");
     raw.remove("key");
     raw.remove("selector");

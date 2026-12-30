@@ -143,8 +143,14 @@ fn it_is_an_export_to_one_folder() {
     let destinations = target.destinations().expect("destinations");
     assert_eq!(destinations.len(), 1);
     assert_eq!(destinations[0].id, FOLDER);
-    assert!(target.fit(&item(), FOLDER).expect("a fit").direct);
-    assert!(!target.fit(&item(), "elsewhere").expect("a fit").direct);
+    assert!(target.fit(&item(), FOLDER).expect("a fit").ask.is_some());
+    assert!(
+        !target
+            .fit(&item(), "elsewhere")
+            .expect("a fit")
+            .ask
+            .is_some()
+    );
     areyto_api::testing::suites::play_target(&target, &item()).assert_ok();
     let none = Export::new(None);
     assert!(error::is_unsupported(

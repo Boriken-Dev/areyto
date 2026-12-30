@@ -264,7 +264,7 @@ fn every_model_requires_the_keys_built_extensions_send() {
         TargetInfo => ["id", "title", "mode", "runs_in", "right"],
         Accepts => [],
         Destination => ["id", "name", "kind"],
-        Fit => ["direct"],
+        Fit => [],
         PlayRequest => ["item", "destination", "input", "format"],
         Input => ["url"],
         Resume => [],

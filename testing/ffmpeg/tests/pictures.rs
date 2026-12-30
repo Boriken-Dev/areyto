@@ -110,6 +110,7 @@ fn drawn(file: Vec<u8>, engine: FfmpegStep, format: &str, edge: u32) -> Vec<u8> 
     limits.set("max_edge", edge);
     let ask = OutputAsk {
         takes: vec![OutputTake {
+            piece_format: None,
             format: format.to_string(),
             limits: Map::new(),
         }],
