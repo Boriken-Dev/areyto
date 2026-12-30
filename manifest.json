@@ -1336,21 +1336,28 @@
         "mode": "checkout",
         "package": "caney",
         "path": ".",
-        "ref": "e2609a2a82cd384577f798ecf1a567bba8cd5d30",
+        "ref": "c4c07818089a83e6a4be9984ef9c917a061a144e",
         "url": "https://github.com/Boriken-Dev/caney.git"
       },
       {
         "mode": "checkout",
         "package": "caney_access",
         "path": "packages/caney_access",
-        "ref": "e2609a2a82cd384577f798ecf1a567bba8cd5d30",
+        "ref": "c4c07818089a83e6a4be9984ef9c917a061a144e",
         "url": "https://github.com/Boriken-Dev/caney.git"
       },
       {
         "mode": "checkout",
         "package": "caney_core",
         "path": "packages/caney_core",
-        "ref": "e2609a2a82cd384577f798ecf1a567bba8cd5d30",
+        "ref": "c4c07818089a83e6a4be9984ef9c917a061a144e",
+        "url": "https://github.com/Boriken-Dev/caney.git"
+      },
+      {
+        "mode": "checkout",
+        "package": "caney_player",
+        "path": "packages/caney_player",
+        "ref": "c4c07818089a83e6a4be9984ef9c917a061a144e",
         "url": "https://github.com/Boriken-Dev/caney.git"
       },
       {
@@ -1547,5 +1554,5 @@
     "require": [],
     "systemPackages": []
   },
-  "sourceCommit": "e002a20f22b13eb5ebaafaab0893858e5e679336"
+  "sourceCommit": "bcfe4b4fe305cf7406ef1b4e00fb940cd75a33a8"
 }
