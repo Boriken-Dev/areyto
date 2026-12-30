@@ -36,7 +36,7 @@ The app's own font has Latin, Greek and Cyrillic. For other scripts, `♪` and e
 files in a folder under the engine's own paths (`notosansjp/v<n>/…`), caney's tool places them: `dart
 <caney>/tool/web/fallback_fonts.dart --from <folder> --to build/web --strict`.
 
-The web build loads the map and the player when first opened (`deferred as` imports through `lib/deferred.dart`), so
+The web build loads the map and the player when first opened (`deferred as` imports, drawn by caney's `DeferredView`), so
 the first paint rides a smaller `main.dart.js`; the parts are served beside it and need no policy of their own. A node
 updated under an open page serves other part names: the placeholder then offers a reload. A node mounted under a
 prefix is reached as the document's `<base href>` says (caney's `servedBase()`, in `lib/node_address.dart`), whatever the

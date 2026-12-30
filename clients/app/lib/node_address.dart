@@ -1,8 +1,6 @@
 import 'package:caney/web.dart' show servedBase;
 import 'package:flutter/foundation.dart' show kIsWeb;
 
-export 'reload_page_none.dart' if (dart.library.js_interop) 'reload_page_web.dart';
-
 /// The node a web build was served by: the folder caney's [servedBase] names (the origin and the prefix the server
 /// mounts the app under), with no trailing slash. `null` off the web, and when the page has no usable base.
 Uri? documentNode() => nodeAt(servedBase());

@@ -1,12 +1,11 @@
 import 'dart:async';
 
-import 'package:caney/shell.dart' show SelectableTextArea;
+import 'package:caney/shell.dart' show DeferredPart, DeferredView, SelectableTextArea;
 import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api/api.dart';
 import '../api/models.dart';
-import '../deferred.dart';
 import '../layout_store.dart';
 import '../player/progress.dart' show placesKept;
 import '../routes.dart';
@@ -21,6 +20,8 @@ import '../views/hiding.dart';
 import '../views/list.dart';
 import '../views/map.dart' deferred as map;
 import '../views/timeline.dart';
+
+final DeferredPart _mapPart = DeferredPart(map.loadLibrary);
 
 /// The node's content types (`GET /api/v1/types`); none when it does not describe them, so cards are square and lists
 /// show titles. A refusal of the token is passed on. [missed] is told when the node could not be asked, or could not
@@ -601,8 +602,7 @@ class _LibrarySectionState extends State<LibrarySection> with ShownAgain {
       question: _answered,
     ),
     'map' => DeferredView(
-      name: 'map',
-      load: map.loadLibrary,
+      part: _mapPart,
       builder: (_) => map.MapView(
         api: widget.api,
         query: _query,

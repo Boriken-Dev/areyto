@@ -1,7 +1,8 @@
 import 'dart:async';
 
-import 'package:caney/shell.dart' show SelectableTextArea;
+import 'package:caney/shell.dart' show DeferredPart, SelectableTextArea, ShellWordsScope;
 import 'package:caney/sign_in.dart' show SignInStrings, SignOutFlow;
+import 'package:caney/timers.dart' show LongTimer;
 import 'package:caney/window_files.dart' show openLink;
 import 'package:caney/windows.dart' show pageRouteInformationProvider;
 import 'package:flutter/foundation.dart';
@@ -12,7 +13,6 @@ import 'api/models.dart';
 import 'deferred.dart';
 import 'history.dart';
 import 'layout_store.dart';
-import 'long_timer.dart';
 import 'navigation.dart';
 import 'node_address.dart';
 import 'player/player_page.dart' deferred as player;
@@ -29,6 +29,8 @@ import 'targets/picture.dart';
 import 'targets/registry.dart';
 import 'theme.dart';
 import 'views/link.dart';
+
+final DeferredPart _playerPart = DeferredPart(player.loadLibrary);
 
 /// Where the app stands with its node.
 enum _Door {
@@ -355,6 +357,7 @@ class _AreytoAppState extends State<AreytoApp> {
     debugShowCheckedModeBanner: false,
     theme: mediaTheme(),
     themeMode: ThemeMode.dark,
+    builder: (context, child) => ShellWordsScope(words: const AppShellWords(), child: child!),
     routerDelegate: _pages,
     routeInformationParser: const AppRouteParser(),
     routeInformationProvider: _routes,
@@ -723,10 +726,8 @@ class _CatalogHomeState extends State<CatalogHome> {
         pages: _pages,
         onHome: _home,
         withState: true,
-        builder: (item) => DeferredView(
-          name: 'player',
-          page: true,
-          load: player.loadLibrary,
+        builder: (item) => DeferredPage(
+          part: _playerPart,
           builder: (_) => player.PlayerPage(
             item: item,
             api: widget.api,

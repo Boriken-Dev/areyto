@@ -1,5 +1,7 @@
 import 'dart:math' show max;
 
+import 'package:caney/shell.dart' show ShellWords;
+
 /// Every word the app itself shows. What items, facets and targets are called comes from the node's descriptions.
 class AppStrings {
   const AppStrings();
@@ -272,8 +274,6 @@ class AppStrings {
   String get downloadFile => 'Download the file';
   String get fileNotGiven => 'The file could not be opened.';
   String get retry => 'Try again';
-  String get partFailed => 'This view could not be loaded. The node may have been updated since this page opened.';
-  String get reload => 'Reload the page';
 
   // Playing an item converted, or as it is.
   String get playback => 'Playback';
@@ -311,3 +311,15 @@ class AppStrings {
 
 /// The strings the app shows, English.
 const AppStrings strings = AppStrings();
+
+/// What caney's own pieces say, where the app says it otherwise.
+class AppShellWords extends ShellWords {
+  const AppShellWords();
+
+  @override
+  String get partFailed => 'This view could not be loaded.';
+  @override
+  String get partUpdated => 'The node may have been updated since this page opened.';
+  @override
+  String get reloadPage => 'Reload the page';
+}

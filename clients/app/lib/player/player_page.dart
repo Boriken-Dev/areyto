@@ -1,6 +1,7 @@
 import 'dart:math' show max;
 
 import 'package:caney/caney.dart' show PlayingInfo, PlayingPicture, WindowFullscreen;
+import 'package:caney/measures.dart' show clockText;
 import 'package:caney/shell.dart'
     show PictureEdge, PictureFrame, PictureLayers, PictureList, ShellReach, ShellReachScope, Steering;
 import 'package:flutter/services.dart';
@@ -20,7 +21,6 @@ import 'control.dart';
 import 'outside.dart';
 import 'picture_keys.dart';
 import 'sizes.dart';
-import 'transport.dart';
 
 /// Where each chapter of [chapters] that is a time range starts.
 List<Duration> chapterMarks(List<Chapter> chapters) => [

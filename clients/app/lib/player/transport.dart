@@ -1,13 +1,7 @@
+import 'package:caney/measures.dart' show clockText;
 import 'package:material_ui/material_ui.dart';
 
 import '../strings.dart';
-
-/// `h:mm:ss`, or `m:ss` under an hour.
-String clockText(Duration d) {
-  final h = d.inHours, m = d.inMinutes % 60, s = d.inSeconds % 60;
-  String two(int n) => n.toString().padLeft(2, '0');
-  return h > 0 ? '$h:${two(m)}:${two(s)}' : '$m:${two(s)}';
-}
 
 /// The transport of a recorded stream: play and pause, the position on its clock and a seek bar.
 class TransportBar extends StatelessWidget {

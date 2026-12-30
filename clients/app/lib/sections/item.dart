@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:caney/measures.dart' show clockText;
+import 'package:caney/shell.dart' show DeferredPart;
 import 'package:material_ui/material_ui.dart';
 
 import '../api/api.dart';
@@ -7,7 +9,6 @@ import '../api/models.dart';
 import '../deferred.dart';
 import '../player/player_page.dart' deferred as player;
 import '../player/progress.dart' show placesKept;
-import '../player/transport.dart';
 import '../shell/scaffold_shell.dart';
 import '../strings.dart';
 import '../targets/picture.dart';
@@ -18,6 +19,8 @@ import '../views/card.dart';
 import '../views/failed.dart';
 import '../views/hiding.dart';
 import '../views/media_info.dart';
+
+final DeferredPart _playerPart = DeferredPart(player.loadLibrary);
 
 /// A length as a person reads it: `1 h 42 min`, `3 min`, `40 s`.
 String runningTime(Duration d) {
@@ -286,10 +289,8 @@ class _ItemPageState extends State<ItemPage> {
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         fullscreenDialog: true,
-        builder: (_) => DeferredView(
-          name: 'player',
-          page: true,
-          load: player.loadLibrary,
+        builder: (_) => DeferredPage(
+          part: _playerPart,
           builder: (_) => player.PlayerPage(
             item: chapter == null ? item : atChapter(item, chapter),
             api: widget.api,
