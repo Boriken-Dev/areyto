@@ -97,6 +97,8 @@ class NodeSignInBackend {
       {'kind': 'done' || 'more' || 'refused'} => answer,
       {'kind': String()} => _refusal(newerNode),
       final Map map when map['kind'] == null && _older(status, map) => _refusal(olderNode),
+      // A proxy's 5xx page while the node restarts is no answer of a node, not another service.
+      _ when status >= 500 => throw ApiRefusal(status, '$status'),
       _ => _refusal(noSignIn),
     };
   }

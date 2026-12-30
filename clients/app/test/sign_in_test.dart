@@ -526,6 +526,73 @@ void main() {
     expect(find.text(strings.nodeOlder), findsOneWidget);
   });
 
+  testWidgets('a proxy 503 HTML page is unreachable at offer and password, while 200 HTML is no sign-in', (
+    tester,
+  ) async {
+    http.Response html(int status) =>
+        http.Response('<html><body>proxy</body></html>', status, headers: {'content-type': 'text/html'});
+    var offerDown = true;
+    var passwordDown = false;
+    final client = MockClient((request) async {
+      if (request.method == 'GET') return offerDown ? html(503) : wire(offers(['password']));
+      if (request.method == 'POST') return passwordDown ? html(503) : wire(signsIn());
+      fail('unexpected ${request.method}');
+    });
+    NodeSession? session;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: NodeSignIn(
+          node: node,
+          cookie: false,
+          makeApi: (base, token, refused) =>
+              HttpAreytoApi(base: base, token: token, client: client, onUnauthorized: refused),
+          onSignedIn: (s) => session = s,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(strings.nodeUnreachable), findsOneWidget);
+    expect(find.text(strings.noSignIn), findsNothing);
+    expect(find.byKey(const ValueKey('sign-in-retry')), findsOneWidget);
+
+    offerDown = false;
+    passwordDown = true;
+    await tester.tap(find.byKey(const ValueKey('sign-in-retry')));
+    await tester.pumpAndSettle();
+    expect(signInField, findsOneWidget);
+
+    await fill(tester, 'ana', 'secret');
+    expect(find.text(strings.nodeUnreachable), findsOneWidget);
+    expect(find.text(strings.noSignIn), findsNothing);
+    expect(session, isNull);
+
+    passwordDown = false;
+    await tester.enterText(find.byKey(const ValueKey('sign-in-secret-password')), 'secret');
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('sign-in-submit')));
+    await tester.pumpAndSettle();
+    expect(session, isNotNull);
+    expect(session!.name, 'ana');
+
+    // Something else answering 200 HTML is still no sign-in.
+    final other = MockClient((_) async => html(200));
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(
+      MaterialApp(
+        home: NodeSignIn(
+          node: node,
+          cookie: false,
+          makeApi: (base, token, refused) =>
+              HttpAreytoApi(base: base, token: token, client: other, onUnauthorized: refused),
+          onSignedIn: (_) => fail('signed in'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(strings.noSignIn), findsOneWidget);
+    expect(find.text(strings.nodeUnreachable), findsNothing);
+  });
+
   testWidgets('a node that cannot offer anything now says why, counting down where it names a wait', (tester) async {
     final door = FakeDoor(offer: refuses('unavailable', again: 2));
     await tester.pumpWidget(screen(door, (_) {}));
