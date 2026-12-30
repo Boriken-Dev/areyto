@@ -42,7 +42,7 @@ const HELD: &[Held] = &[
     },
     Held {
         part: "crates/areyto-server",
-        names: 145,
+        names: 137,
         dependencies: 1,
     },
 ];
