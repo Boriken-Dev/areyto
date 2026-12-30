@@ -601,6 +601,16 @@ impl DbStore {
         })
     }
 
+    /// Checks every table, column and index of the catalog against what this build declares, which an open of a catalog
+    /// already at its version does not. It changes nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Database`] naming what is missing or otherwise than declared.
+    pub fn check(&self) -> Result<()> {
+        Ok(self.records.check()?)
+    }
+
     /// Whether the database announces to its listeners ([`DbStore::listen`]): several processes may then share the
     /// catalog, each hearing of the others' events.
     pub fn listens(&self) -> bool {

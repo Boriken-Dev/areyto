@@ -117,6 +117,9 @@ enum Command {
 
 #[derive(Debug, Subcommand)]
 enum RecordsCommand {
+    /// Checks every table, column and index of the catalog, its providers' tables aside, against what this build keeps:
+    /// one changed or dropped by hand, or a copy not restored whole, is named. It changes nothing.
+    Check,
     /// Prints each table the catalog keeps, one a line: its name in the database, its record schema's name, its
     /// version and its generation, separated by tabs.
     List,
@@ -492,9 +495,14 @@ fn certificate(
     access.pin(&name, &pin).map(drop).map_err(|e| e.to_string())
 }
 
-/// `areyto records`: lists or drops providers' own tables.
+/// `areyto records`: checks the catalog's tables, and lists or drops providers' own.
 fn records(store: &mut DbStore, command: RecordsCommand) -> Result<(), String> {
     match command {
+        RecordsCommand::Check => {
+            store.check().map_err(|e| e.to_string())?;
+            println!("every table is as this build keeps it");
+            Ok(())
+        }
         RecordsCommand::List => {
             for table in areyto_server::records::kept(&*store).map_err(|e| e.to_string())? {
                 println!(

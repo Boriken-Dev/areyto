@@ -69,7 +69,7 @@ trusted proxy forwards.
 - **Items**: queries with facet counts, parts, map clusters, lines and tiles, the timeline and the graph; each
   person's own state of an item; the content types as they describe themselves.
 - **Providers' records**: an item's record in each layer, the tables providers keep, and dropping one
-  (`areyto records list|drop` too); a query can compare a provider table's column (`@r_type_pcap_flows.bytes>1000`).
+  (`areyto records list|drop` too; `areyto records check` names a table of the catalog's that is not as it should be); a query can compare a provider table's column (`@r_type_pcap_flows.bytes>1000`).
 - **Workers**: `areyto worker` is a node with no catalog. It checks in with a server, claims the jobs it can run
   (a GPU box beside a NAS), reads their bytes from a mount it shares or through the stream API, and sends back what
   they found, with a key holding `node.work`.

@@ -97,6 +97,23 @@ fn records_lists_the_tables_and_drops_one_by_either_name() {
 }
 
 #[test]
+fn records_check_names_a_table_that_went() {
+    let state = support::Folder::new("records-check");
+    let config = config(&state);
+    let checked = areyto(&config, &["records", "check"], None);
+    assert!(checked.status.success(), "{}", said(&checked));
+    let file = state.0.join("state").join("catalog.db");
+    coqui_db::Database::builder(coqui_db::Location::file(&file))
+        .open()
+        .expect("the database")
+        .write(|tx| tx.execute("DROP TABLE playlists", &[]))
+        .expect("dropped by hand");
+    let checked = areyto(&config, &["records", "check"], None);
+    assert!(!checked.status.success(), "{}", said(&checked));
+    assert!(said(&checked).contains("playlists"), "{}", said(&checked));
+}
+
+#[test]
 fn password_makes_an_account_from_standard_input_and_removes_it() {
     let state = support::Folder::new("password-cli");
     let config = config(&state);

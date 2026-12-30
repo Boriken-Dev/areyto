@@ -31,6 +31,7 @@ areyto [--config PATH] certificate NAME --pin sha256:HEX   # pins a client certi
 areyto [--config PATH] certificate --list [NAME]           # `NAME\tsha256:HEX`, one a line
 areyto [--config PATH] certificate --waiting               # presented, pinned by nobody: `sha256:HEX\tADDRESS|unknown`
 areyto [--config PATH] certificate --remove NAME [sha256:HEX]   # one pin, or all; ends the sign-ins made with it
+areyto [--config PATH] records check         # the catalog's own tables as this build keeps them, else what is not and 1
 areyto [--config PATH] records list          # providers' tables: `TABLE\tNAME\tVERSION\tGENERATION`, one a line
 areyto [--config PATH] records drop TABLE    # by its name in the database or its record schema's name
 ```
