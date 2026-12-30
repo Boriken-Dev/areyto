@@ -23,6 +23,7 @@ path = "src/bin/worker.rs"
 [dev-dependencies]
 areyto-api = { path = "../../crates/areyto-api", features = ["testing"] }
 areyto-core = { path = "../../crates/areyto-core" }
+areyto-content-pictures = { path = "../../providers/content/pictures" }
 areyto-content-streams = { path = "../../providers/content/streams" }
 areyto-content-video = { path = "../../providers/content/video" }
 areyto-server = { path = "../../crates/areyto-server" }
@@ -34,6 +35,8 @@ ffmpeg-next = { version = "8", default-features = false, features = ["codec", "f
 # So Cargo builds the engine's library beside the tests that load it.
 cibucan-ffmpeg-plugin = { git = "https://github.com/Boriken-Dev/cibucan", rev = "0e2186615737d9427ca0c77391cff4d8ddf651be" }
 cibucan-hls-plugin = { git = "https://github.com/Boriken-Dev/cibucan", rev = "0e2186615737d9427ca0c77391cff4d8ddf651be" }
+# Pictures read back by the tests.
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 serde_json = { version = "1", default-features = false, features = ["std"] }
 # The processor time a conversion takes.
 sysinfo = { version = "=0.38.4", default-features = false, features = ["system"] }
