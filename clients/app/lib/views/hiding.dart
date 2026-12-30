@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../api/api.dart';
 import '../api/models.dart';
 import '../strings.dart';
+import 'failed.dart';
 
 /// Whose view hiding an item takes it out of: the asking person's own, or everyone's.
 enum HideScope { me, everyone }
@@ -67,8 +68,7 @@ Future<void> applyHide(
   HideChoice choice, {
   HideChanged? onChanged,
 }) async {
-  void refused(ApiRefusal e) =>
-      messenger.showSnackBar(SnackBar(content: Text(e.status == 403 ? strings.notAllowed : '$e')));
+  void refused(ApiRefusal e) => messenger.showSnackBar(SnackBar(content: Text(failureWords(e))));
   final UserState? state;
   try {
     state = await _carryOut(api, item, choice);

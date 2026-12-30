@@ -15,6 +15,7 @@ import '../targets/registry.dart';
 import '../theme.dart';
 import '../views/artwork.dart';
 import '../views/card.dart';
+import '../views/failed.dart';
 import '../views/hiding.dart';
 import '../views/media_info.dart';
 
@@ -101,6 +102,9 @@ class _ItemPageState extends State<ItemPage> {
   ItemDetail? _detail;
   List<Item>? _parts;
 
+  /// Why the detail asked last did not come.
+  ApiRefusal? _unread;
+
   /// The node's targets that play the item; `null` until it answers.
   List<Offer>? _offers;
 
@@ -154,11 +158,7 @@ class _ItemPageState extends State<ItemPage> {
           },
         );
     unawaited(_loadMatches());
-    try {
-      await _readDetail();
-    } on ApiRefusal catch (e) {
-      if (e.unauthorized) rethrow;
-    }
+    await _readDetail();
   }
 
   /// The person's state of an item that came with none, as one opened by a link does: what a player or this page
@@ -172,12 +172,23 @@ class _ItemPageState extends State<ItemPage> {
     }
   }
 
-  /// Reads the item, and with the first answer that has any, its parts.
+  /// Reads the item, and with the first answer that has any, its parts. A reading that does not come is said on the
+  /// page; a refusal of the token is passed on.
   Future<void> _readDetail() async {
     final asked = ++_detailsAsked;
-    final detail = await widget.api.item(widget.item.ref);
+    final ItemDetail detail;
+    try {
+      detail = await widget.api.item(widget.item.ref);
+    } on ApiRefusal catch (e) {
+      if (e.unauthorized) rethrow;
+      if (mounted && asked == _detailsAsked) setState(() => _unread = e);
+      return;
+    }
     if (!mounted || asked != _detailsAsked) return;
-    setState(() => _detail = detail);
+    setState(() {
+      _detail = detail;
+      _unread = null;
+    });
     if (_partsAsked == 0 && (detail.parts.isNotEmpty || widget.item.shape.structure == 'container')) {
       await _loadParts();
     }
@@ -202,7 +213,7 @@ class _ItemPageState extends State<ItemPage> {
       if (mounted) await _readDetail();
       if (mounted) await _loadMatches();
     } on ApiRefusal catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text(e.status == 403 ? strings.notAllowed : '$e')));
+      messenger.showSnackBar(SnackBar(content: Text(failureWords(e))));
     }
   }
 
@@ -232,11 +243,7 @@ class _ItemPageState extends State<ItemPage> {
       setState(() => _state = state);
       return;
     }
-    try {
-      await _readDetail();
-    } on ApiRefusal catch (e) {
-      if (e.unauthorized) rethrow;
-    }
+    await _readDetail();
   }
 
   Future<void> _open(Item other, {List<Item> among = const []}) async {
@@ -309,7 +316,7 @@ class _ItemPageState extends State<ItemPage> {
       messenger.showSnackBar(SnackBar(content: Text(strings.entryMade(title))));
       await _loadParts();
     } on ApiRefusal catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text(e.status == 403 ? strings.notAllowed : '$e')));
+      messenger.showSnackBar(SnackBar(content: Text(failureWords(e))));
     }
   }
 
@@ -340,6 +347,7 @@ class _ItemPageState extends State<ItemPage> {
     final notices = detail?.notices ?? const <String>[];
     final media = detail?.media ?? const MediaInfo();
     final matches = _matches;
+    final unread = _unread;
     final choices = [
       for (final m in matches?.matches ?? const <ItemMatch>[])
         if (m.pending && m.candidates.isNotEmpty) m,
@@ -511,7 +519,18 @@ class _ItemPageState extends State<ItemPage> {
                       head,
                       const SizedBox(height: 20),
                       actions,
-                      if (cannot != null) ...[const SizedBox(height: 8), cannot],
+                      // A node that did not give the item has not said what plays it either.
+                      if (unread != null) ...[
+                        const SizedBox(height: 8),
+                        FailedLine(
+                          words:
+                              '${detail == null ? strings.didNotLoad : strings.notReadAgain} ${failureWords(unread)}',
+                          onRetry: _load,
+                        ),
+                      ] else if (cannot != null) ...[
+                        const SizedBox(height: 8),
+                        cannot,
+                      ],
                       if (summary.isNotEmpty) ...[
                         const SizedBox(height: 20),
                         ConstrainedBox(

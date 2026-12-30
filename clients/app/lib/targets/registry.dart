@@ -6,6 +6,7 @@ import '../player/browser.dart';
 import '../player/chrome.dart';
 import '../player/progress.dart';
 import '../strings.dart';
+import '../views/failed.dart';
 import 'pages.dart';
 import 'picture.dart';
 import 'records.dart';
@@ -107,7 +108,7 @@ class _ItemPlayerState extends State<ItemPlayer> {
       final session = await widget.api.play(widget.item.ref, target: offer.target, destination: offer.destination);
       if (mounted) setState(() => _started = session);
     } on ApiRefusal catch (e) {
-      if (mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('$e')));
+      if (mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(failureWords(e))));
     }
   }
 

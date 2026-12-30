@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:areyto_app/api/api.dart';
 import 'package:areyto_app/api/models.dart';
 import 'package:areyto_app/player/player_page.dart';
 import 'package:areyto_app/player/progress.dart';
@@ -68,6 +69,22 @@ Future<FakeApi> showPage(
 }
 
 void main() {
+  testWidgets('a page whose detail cannot be read says why, and Try again reads it', (tester) async {
+    var down = true;
+    await showPage(
+      tester,
+      item: fakeItem('w', 'broad', title: 'The whole'),
+      node: (api) => api.refuse = (call) => down && call == 'item w' ? const ApiRefusal(0, 'SocketException') : null,
+    );
+    expect(find.text('${strings.didNotLoad} ${strings.nodeUnreachable}'), findsOneWidget);
+    expect(find.byKey(const ValueKey('item-cannot-play')), findsNothing);
+
+    down = false;
+    await tester.tap(find.byKey(const ValueKey('try-again')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining(strings.didNotLoad), findsNothing);
+  });
+
   test('a time chapter opens the player at its start, a units chapter at its first unit', () {
     final item = fakeItem('w', 'broad', shape: stream);
     expect(atChapter(item, chapters[1]).state!.positionMs, 600000);

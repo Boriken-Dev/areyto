@@ -129,4 +129,14 @@ void main() {
     await tester.pump();
     expect(find.text(strings.notAllowed), findsOneWidget);
   });
+
+  testWidgets('a choice the node fails on is said in the app\'s words', (tester) async {
+    final api = await showPage(tester, mayChoose: true);
+    api.refuseChoice = 500;
+    final first = find.byKey(const ValueKey('candidate:lookup-one:1'));
+    await reach(tester, first);
+    await tester.tap(first);
+    await tester.pump();
+    expect(find.text(strings.nodeFailed), findsOneWidget);
+  });
 }

@@ -1,7 +1,9 @@
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:areyto_app/api/api.dart';
 import 'package:areyto_app/api/models.dart';
+import 'package:areyto_app/strings.dart';
 import 'package:areyto_app/targets/records.dart';
 import 'package:areyto_app/targets/registry.dart';
 import 'package:areyto_app/targets/session.dart';
@@ -19,6 +21,15 @@ List<Map<String, Object?>> table(int from, int to) => [
 ];
 
 Iterable<String> rowsAsked(FakeApi api) => api.asked.where((a) => a.startsWith('rows '));
+
+/// A node that cannot be reached when asked to start a session.
+class NoSession extends FakeApi {
+  NoSession({super.items, super.offers});
+
+  @override
+  Future<String> play(String ref, {required String target, String destination = ''}) async =>
+      throw const ApiRefusal(0, 'ClientException with SocketException');
+}
 
 void main() {
   test('bgrx pixels become opaque RGBA', () {
@@ -99,6 +110,24 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await tester.pump();
     expect(api.asked.last, 'stop s1');
+  });
+
+  testWidgets('a session the node does not start is said in the app\'s words', (tester) async {
+    final item = fakeItem(
+      'r',
+      'even',
+      shape: const Shape(temporality: 'recorded', structure: 'stream'),
+    );
+    final api = NoSession(
+      items: [item],
+      offers: const [Offer(target: 'tv', title: 'Television', mode: 'cast', fit: Fit(direct: true))],
+    );
+    await tester.pumpWidget(host(ItemPlayer(item: item, registry: TargetRegistry.standard(), api: api)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ActionChip, 'Television'));
+    await tester.pumpAndSettle();
+    expect(find.text(strings.nodeUnreachable), findsOneWidget);
+    expect(find.textContaining('SocketException'), findsNothing);
   });
 
   testWidgets('the node\'s pages target draws a session\'s page through the picture path', (tester) async {

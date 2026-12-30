@@ -121,6 +121,10 @@ void main() {
     api.refuseVisibility = 403;
     await pick(tester, 'hide:everyone:hide');
     expect(find.text(strings.notAllowed), findsOneWidget);
+    ScaffoldMessenger.of(tester.element(find.byType(ItemPage))).removeCurrentSnackBar();
+    api.refuseVisibility = 500;
+    await pick(tester, 'hide:everyone:hide');
+    expect(find.text(strings.nodeFailed), findsOneWidget, reason: 'the app\'s words, not the refusal\'s text');
   });
 
   testWidgets('the page\'s menu is reached and worked by the keyboard', (tester) async {
