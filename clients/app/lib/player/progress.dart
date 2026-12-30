@@ -13,6 +13,14 @@ String instantText(DateTime at) {
   return '${u.year.toString().padLeft(4, '0')}-${two(u.month)}-${two(u.day)}T${two(u.hour)}:${two(u.minute)}:${two(u.second)}Z';
 }
 
+final Expando<StreamController<(String, UserState)>> _places = Expando('places kept');
+
+StreamController<(String, UserState)> _placesOf(AreytoApi api) => _places[api] ??= StreamController.broadcast();
+
+/// Each place the node has kept from a player over [api], by item ref, as it was written: what shows an item shows
+/// the person's place from it, with no reading that could come before the last write.
+Stream<(String, UserState)> placesKept(AreytoApi api) => _placesOf(api).stream;
+
 /// Keeps a person's place in an item on the node (`PUT /api/v1/items/{ref}/state`). A place is written once it has
 /// settled for [settle], at most [every] apart while it keeps moving, and at once when play pauses, the page is
 /// hidden or the player closes; each write sets `last_played`. Reaching the end ([finishedAt] of a stream's length,
@@ -133,8 +141,10 @@ class ProgressKeeper {
       rating: s.rating,
       hidden: s.hidden,
     );
+    final sent = _state;
     try {
-      await api.putState(item.ref, _state);
+      await api.putState(item.ref, sent);
+      _placesOf(api).add((item.ref, sent));
     } on ApiRefusal {
       // Not kept: the next write sends the place again.
       if (_written == place) _written = null;

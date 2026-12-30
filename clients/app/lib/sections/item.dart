@@ -6,6 +6,7 @@ import '../api/api.dart';
 import '../api/models.dart';
 import '../deferred.dart';
 import '../player/player_page.dart' deferred as player;
+import '../player/progress.dart' show placesKept;
 import '../player/transport.dart';
 import '../shell/scaffold_shell.dart';
 import '../strings.dart';
@@ -106,13 +107,38 @@ class _ItemPageState extends State<ItemPage> {
   /// What the node's lookups found the item may be; `null` until it answers, or when it cannot say.
   ItemMatches? _matches;
 
-  /// The person's state as this page last wrote it; the listing's until then.
+  /// The person's state as this page or a player last wrote it; the listing's until then.
   UserState? _state;
+
+  /// The states players wrote while this page was open, by ref: newer than any listing of the parts.
+  final Map<String, UserState> _written = {};
+  late final StreamSubscription<(String, UserState)> _places;
+
+  /// Count the readings asked, so that an answer that comes after a later one is dropped.
+  int _detailsAsked = 0;
+  int _partsAsked = 0;
+  int _matchesAsked = 0;
 
   @override
   void initState() {
     super.initState();
+    _places = placesKept(widget.api).listen(_placed);
     _load();
+  }
+
+  @override
+  void dispose() {
+    _places.cancel();
+    super.dispose();
+  }
+
+  void _placed((String, UserState) kept) {
+    final (ref, state) = kept;
+    if (!mounted) return;
+    setState(() {
+      _written[ref] = state;
+      if (ref == widget.item.ref) _state = state;
+    });
   }
 
   Future<void> _load() async {
@@ -128,21 +154,30 @@ class _ItemPageState extends State<ItemPage> {
         );
     unawaited(_loadMatches());
     try {
-      final detail = await widget.api.item(widget.item.ref);
-      if (!mounted) return;
-      setState(() => _detail = detail);
-      if (detail.parts.isNotEmpty || widget.item.shape.structure == 'container') await _loadParts();
+      await _readDetail();
     } on ApiRefusal catch (e) {
       if (e.unauthorized) rethrow;
     }
   }
 
+  /// Reads the item, and with the first answer that has any, its parts.
+  Future<void> _readDetail() async {
+    final asked = ++_detailsAsked;
+    final detail = await widget.api.item(widget.item.ref);
+    if (!mounted || asked != _detailsAsked) return;
+    setState(() => _detail = detail);
+    if (_partsAsked == 0 && (detail.parts.isNotEmpty || widget.item.shape.structure == 'container')) {
+      await _loadParts();
+    }
+  }
+
   Future<void> _loadMatches() async {
+    final asked = ++_matchesAsked;
     try {
       final matches = await widget.api.matches(widget.item.ref);
-      if (mounted) setState(() => _matches = matches);
+      if (mounted && asked == _matchesAsked) setState(() => _matches = matches);
     } on ApiRefusal {
-      if (mounted) setState(() => _matches = null);
+      if (mounted && asked == _matchesAsked) setState(() => _matches = null);
     }
   }
 
@@ -152,20 +187,21 @@ class _ItemPageState extends State<ItemPage> {
     try {
       await widget.api.chooseMatch(widget.item.ref, provider: match.provider, key: key, none: none, again: again);
       messenger.showSnackBar(SnackBar(content: Text(again ? strings.matchAgain : strings.matchChosen)));
-      final detail = await widget.api.item(widget.item.ref);
-      if (mounted) setState(() => _detail = detail);
-      await _loadMatches();
+      if (mounted) await _readDetail();
+      if (mounted) await _loadMatches();
     } on ApiRefusal catch (e) {
       messenger.showSnackBar(SnackBar(content: Text(e.status == 403 ? strings.notAllowed : '$e')));
     }
   }
 
   Future<void> _loadParts() async {
+    final asked = ++_partsAsked;
     try {
       final parts = await widget.api.parts(widget.item.ref);
-      if (mounted) setState(() => _parts = parts);
+      if (mounted && asked == _partsAsked) setState(() => _parts = parts);
     } on ApiRefusal {
-      if (mounted) setState(() => _parts = const []);
+      // What was read before stays.
+      if (mounted && asked == _partsAsked) setState(() => _parts ??= const []);
     }
   }
 
@@ -185,8 +221,7 @@ class _ItemPageState extends State<ItemPage> {
       return;
     }
     try {
-      final detail = await widget.api.item(widget.item.ref);
-      if (mounted) setState(() => _detail = detail);
+      await _readDetail();
     } on ApiRefusal catch (e) {
       if (e.unauthorized) rethrow;
     }
@@ -274,7 +309,12 @@ class _ItemPageState extends State<ItemPage> {
     final kind = catalog.kindOf(item);
     final values = detail?.values ?? const <FacetValue>[];
     final chapters = detail?.chapters ?? const <Chapter>[];
-    final parts = _parts;
+    final parts = _parts == null
+        ? null
+        : [
+            for (final p in _parts!)
+              if (_written[p.ref] case final UserState state) p.listed(state: state) else p,
+          ];
     final layout = LayoutClass.at(context);
     final compact = layout == LayoutClass.compact;
     final theme = Theme.of(context);
