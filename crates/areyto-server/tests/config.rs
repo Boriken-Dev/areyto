@@ -459,19 +459,13 @@ fn a_sign_in_lasts_the_seconds_given_and_never_none() {
 }
 
 #[test]
-fn the_legacy_device_is_retained_and_sizes_are_ignored() {
-    let text = r#"
-[convert]
-at_once = 3
-device = "software"
-[[convert.sizes]]
-name = "old"
-height = 720
-rate_kbps = 3000
-"#;
-    let config =
-        config::parse(Path::new("areyto.cfg"), text).expect("the old settings are accepted");
-    assert_eq!(config.convert.at_once, Some(3));
-    assert_eq!(config.convert.device.as_deref(), Some("software"));
-    assert!(config.convert.enabled);
+fn what_the_outputs_settings_hold_is_refused_in_the_file() {
+    for old in ["device = \"software\"", "sizes = []"] {
+        let text = format!("[convert]\nat_once = 3\n{old}\n");
+        let words = config::parse(Path::new("areyto.cfg"), &text)
+            .expect_err("refused")
+            .to_string();
+        let (key, _) = old.split_once(' ').expect("a key");
+        assert!(words.contains(key), "{words}");
+    }
 }

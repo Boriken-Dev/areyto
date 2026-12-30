@@ -1,6 +1,6 @@
 //! Sign-ins are sessions in the catalog: each lasts as `[access] sign_in_s` and `sign_in_idle_s` say on a clock the
 //! test moves, is listed where its account is signed in and ended there one by one, all but this one, or all; a
-//! browser's cookie is renewed when the page asks who it is, and one from before sessions is taken once.
+//! browser's cookie is renewed when the page asks who it is.
 
 mod support;
 
@@ -10,7 +10,6 @@ use alloc::sync::Arc;
 use core::sync::atomic::{AtomicI64, Ordering};
 use core::time::Duration;
 
-use areyto_api::guatiao::FromValue as _;
 use areyto_core::{DbStore, Settings, Store as _};
 use areyto_server::access::Access;
 use areyto_server::config;
@@ -438,85 +437,17 @@ fn two_processes_on_one_catalog_agree_on_a_sign_in_s_use_and_its_end() {
     assert_eq!(status(&other, &token), 401, "ended for both");
 }
 
-/// A sign-in ticket as a build before sessions made it: version 1, signed for the account's generation and id.
-fn legacy(lab: &Lab, name: &str, lasts: i64) -> String {
-    use base64::Engine as _;
-    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-    // The catalog's key, made by the first ticket.
-    lab.node
-        .issue_ticket("lab:lab:one", "nobody", None, None)
-        .expect("a ticket");
-    let key = lab
-        .node
-        .store()
-        .setting("secret", "tickets")
-        .expect("read")
-        .expect("the key");
-    let key = String::from_value(&key).expect("hex").into_bytes();
-    let who = lab.node.access.by_name(name).expect("read").expect("there");
-    let generation = lab.node.access.generation_made(name).expect("a generation");
-    let person = format!("{generation} {}", who.person);
-    let expires = u64::try_from((lab.node.now() + lasts) * 1000).expect("later");
-    let name = [7_u8; 16];
-    let expiry = expires.to_be_bytes();
-    let parts: [&[u8]; 5] = [
-        &[1_u8],
-        &expiry,
-        &name,
-        person.as_bytes(),
-        b"sign-in/password",
-    ];
-    let mac = coqui_access_kit::secret::mac(&key, "areyto/ticket", &parts);
-    let mut wire = vec![1_u8];
-    wire.extend_from_slice(&expires.to_be_bytes());
-    wire.extend_from_slice(&name);
-    wire.extend_from_slice(person.as_bytes());
-    wire.extend_from_slice(&mac);
-    URL_SAFE_NO_PAD.encode(wire)
-}
-
-#[test]
-fn a_cookie_from_before_sessions_is_taken_once_and_an_old_bearer_stands_unlisted() {
-    let (lab, _clock) = open("sessions-legacy", idle(30));
-    let old = legacy(&lab, "ana", 3600);
-    assert_eq!(status(&lab, &old), 200, "an old bearer stands");
-    assert_eq!(account(&lab, &old)["seconds"], 3600);
-    assert!(listed(&lab, &old).is_empty(), "and is not listed");
-    assert_eq!(status(&lab, &old), 200, "taken as it is, again");
-
-    let cookie = legacy(&lab, "ana", 3600);
-    let taken = with_cookie(&lab, "GET", "/api/v1/account", &cookie);
-    assert_eq!(taken.status, 200, "{}", taken.text());
-    assert_eq!(taken.json()["seconds"], 30 * DAY);
-    let (fresh, age) = set_cookie(&taken).expect("a new cookie");
-    assert_ne!(fresh, cookie);
-    assert_eq!(age, 30 * DAY);
-    assert_eq!(
-        with_cookie(&lab, "GET", "/api/v1/account", &cookie).status,
-        401,
-        "the old ticket is revoked"
-    );
-    let sessions = listed(&lab, &fresh);
-    assert_eq!(sessions.len(), 1, "{sessions:?}");
-    assert_eq!(sessions[0]["current"], true);
-    assert_eq!(sessions[0]["by"], "password");
-}
-
 #[test]
 fn the_first_question_of_a_sign_in_renews_the_cookie_as_the_account_does() {
     let (lab, clock) = open("sessions-first-question", idle(30));
-    let cookie = legacy(&lab, "ana", 3600);
-    let taken = with_cookie(&lab, "GET", "/api/v1/sign-in", &cookie);
-    assert_eq!(taken.json()["kind"], "done", "{}", taken.text());
-    let (fresh, age) = set_cookie(&taken).expect("a session's cookie in place of the old one");
-    assert_ne!(fresh, cookie);
-    assert_eq!(age, 30 * DAY);
+    let cookie = sign_in_page(&lab, "ana");
     clock.pass(10 * DAY);
-    let later = with_cookie(&lab, "GET", "/api/v1/sign-in", &fresh);
+    let later = with_cookie(&lab, "GET", "/api/v1/sign-in", &cookie);
+    assert_eq!(later.json()["kind"], "done", "{}", later.text());
     assert_eq!(later.json()["data"]["seconds"], 30 * DAY);
     assert_eq!(
         set_cookie(&later),
-        Some((fresh, 30 * DAY)),
+        Some((cookie, 30 * DAY)),
         "as long as it is told"
     );
 }

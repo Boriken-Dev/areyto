@@ -31,7 +31,7 @@ use crate::gate::Gate;
 use crate::plugins::{Assembled, PluginHost};
 use crate::signins::{Clock, SignIns};
 pub use crate::signins::{Proof, SIGN_IN_LASTS, SignIn};
-use crate::tickets::{SIGN_IN_CERTIFICATE, SIGN_IN_PASSWORD, Ticket, Tickets};
+use crate::tickets::{Ticket, Tickets};
 
 extern crate alloc;
 
@@ -264,23 +264,6 @@ fn origin_of(url: &str) -> Option<String> {
     Some(format!("{scheme}://{host}{port}").to_ascii_lowercase())
 }
 
-/// A sign-in made before sign-ins were sessions: a ticket signed for the account, at its generation, by its proof.
-///
-/// Such a ticket was issued for `[access] sign_in_s` (twelve hours unless set) and is never issued again: once that
-/// long has passed since every process on a catalog runs a build with sessions, none stands, and this can go.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Legacy {
-    /// The account's id.
-    pub person: String,
-    /// What it was made with.
-    pub proof: Proof,
-    /// The account's sign-in generation it was made at ([`Access::generation`](crate::access::Access::generation)):
-    /// once that rises, it is nobody's.
-    pub generation: u64,
-    /// How long it has left, as its ticket says.
-    pub left: Duration,
-}
-
 /// How long a stream ticket lasts: the item's running time twice over and `base` more (the node's ticket length,
 /// [`crate::tickets::LASTS`], an hour, unless set; `base` alone for an item with no running time), so one play fits,
 /// pauses included; never past the latest its sign-in can last.
@@ -418,8 +401,8 @@ impl Node {
             let output = crate::output::State::new(state, settings)?;
             output.makings.set_clock(self.sign_ins.clock());
             if self.outputs.set(output).is_ok() {
-                // Again, now that the outputs' defaults and the engines' answers have a use; records that cannot be
-                // read keep the providers last built, and every route says why.
+                // Again, now that the engines' answers have a use; records that cannot be read keep the providers last
+                // built, and every route says why.
                 let _ = self.build(false, false);
             }
         }
@@ -489,8 +472,7 @@ impl Node {
         *from = Some(read.clone());
         drop(from);
         let (provider_settings, sources) = read;
-        let mut settings: BTreeMap<String, Value> = provider_settings.into_iter().collect();
-        self.output_defaults(&mut settings);
+        let settings: BTreeMap<String, Value> = provider_settings.into_iter().collect();
         let mut built = Built {
             assembled: self.host.assemble(&settings),
             notices: Vec::new(),
@@ -548,23 +530,6 @@ impl Node {
         Ok(true)
     }
 
-    fn output_defaults(&self, settings: &mut BTreeMap<String, Value>) {
-        let Some(device) = self.outputs.get().and_then(|state| state.device.as_deref()) else {
-            return;
-        };
-        for id in crate::config::DEVICE_OUTPUTS {
-            let entry = settings
-                .entry(id.to_string())
-                .or_insert_with(|| Value::from(Map::new()));
-            if let Ok(mut fields) = Map::try_from(entry.clone())
-                && fields.get("device").is_none()
-            {
-                fields.set("device", device);
-                *entry = Value::from(fields);
-            }
-        }
-    }
-
     /// Refuses `settings` for provider `id` when a key is one its schema does not name.
     fn check_keys(&self, id: &str, settings: &Value) -> Result<(), ApiError> {
         let known = self
@@ -599,7 +564,6 @@ impl Node {
             .into_iter()
             .collect();
         all.insert(id.to_string(), settings.clone());
-        self.output_defaults(&mut all);
         let prefix = format!("{id}: ");
         match self
             .host
@@ -797,7 +761,7 @@ impl Node {
         running: Option<Duration>,
     ) -> Result<(String, Duration), ApiError> {
         let lasts = ticket_lasts(self.tickets.lasts(), running, sign_in, self.now());
-        let session = sign_in.and_then(|sign_in| sign_in.session.as_deref());
+        let session = sign_in.map(|sign_in| sign_in.session.as_str());
         self.tickets
             .issue_lasting(&mut *self.store(), item, person, session, lasts)
             .map_err(ApiError::Internal)
@@ -865,35 +829,6 @@ impl Node {
         let gate = gate.over(&names, &devices, self.access.tries())?;
         *unpoisoned(self.gate.write()) = Arc::new(gate);
         Ok(())
-    }
-
-    /// The sign-in made before sessions that `token` is, when it is one, unexpired and not signed out ([`Legacy`]).
-    /// Whether its account, its certificate and the rules still stand is the caller's to ask.
-    pub fn legacy_sign_in(&self, token: &str) -> Option<Legacy> {
-        let store = self.store();
-        // What a ticket signs in place of a person: the generation, the fingerprint for a certificate, then the id.
-        let generation = |signed: &str| -> Option<(u64, String)> {
-            let (generation, rest) = signed.split_once(' ')?;
-            Some((generation.parse().ok()?, rest.to_owned()))
-        };
-        if let Some(ticket) = self.tickets.check(&*store, token, SIGN_IN_PASSWORD) {
-            let (generation, person) = generation(&ticket.person)?;
-            return Some(Legacy {
-                person,
-                proof: Proof::Password,
-                generation,
-                left: self.tickets.left(&ticket),
-            });
-        }
-        let ticket = self.tickets.check(&*store, token, SIGN_IN_CERTIFICATE)?;
-        let (generation, rest) = generation(&ticket.person)?;
-        let (fingerprint, person) = rest.split_once(' ')?;
-        Some(Legacy {
-            person: person.to_owned(),
-            proof: Proof::Certificate(fingerprint.to_owned()),
-            generation,
-            left: self.tickets.left(&ticket),
-        })
     }
 
     /// Revokes `ticket` for every process on the catalog; a failure is logged.

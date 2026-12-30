@@ -55,9 +55,8 @@ class NodeSignInBackend {
     timeLimit: const Duration(seconds: 90),
   );
 
-  /// The reasons given for an answer that is no [SignInReply]: a node that answers as nodes did before it, one that
-  /// answers a kind made since, and something else at the address.
-  static const String olderNode = 'older_node', newerNode = 'newer_node', noSignIn = 'no_sign_in';
+  /// The reasons given for an answer that is no [SignInReply] this app knows: a kind made since, and anything else.
+  static const String newerNode = 'newer_node', noSignIn = 'no_sign_in';
 
   final Uri base;
   final ApiFactory makeApi;
@@ -96,18 +95,11 @@ class NodeSignInBackend {
     return switch (answer) {
       {'kind': 'done' || 'more' || 'refused'} => answer,
       {'kind': String()} => _refusal(newerNode),
-      final Map map when map['kind'] == null && _older(status, map) => _refusal(olderNode),
       // A proxy's 5xx page while the node restarts is no answer of a node, not another service.
       _ when status >= 500 => throw ApiRefusal(status, '$status'),
       _ => _refusal(noSignIn),
     };
   }
-
-  bool _older(int status, Map<Object?, Object?> answer) => switch (status) {
-    >= 200 && < 300 => answer.containsKey('methods') || answer.containsKey('token'),
-    404 || 405 => base.path.isEmpty || base.path == '/',
-    _ => false,
-  };
 
   static Map<String, Object?> _refusal(String reason) => {'kind': 'refused', 'reason': reason};
 

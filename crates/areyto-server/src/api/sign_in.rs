@@ -355,7 +355,7 @@ pub(super) fn unasked(e: &impl core::fmt::Display) -> ApiError {
 const AGENT_MOST: usize = 512;
 
 /// The request's `User-Agent`, at most [`AGENT_MOST`] bytes of it; untrusted.
-pub(super) fn agent(headers: &HeaderMap) -> Option<String> {
+fn agent(headers: &HeaderMap) -> Option<String> {
     let text = headers.get(header::USER_AGENT)?.to_str().ok()?;
     let mut end = text.len().min(AGENT_MOST);
     while !text.is_char_boundary(end) {
@@ -494,7 +494,7 @@ pub(super) fn resumed(
 ) -> Result<(Who, SignIn), ApiError> {
     let internal = |e: crate::access::AccessError| unasked(&e);
     let Some((standing, note)) = node.sign_ins.check(token)? else {
-        return legacy(node, token, caller);
+        return Err(ApiError::Unauthorized);
     };
     let person = standing.person().to_owned();
     let ended = || {
@@ -532,51 +532,6 @@ pub(super) fn resumed(
     node.sign_ins
         .used(&standing, caller.address.map(|address| address.to_string()));
     Ok((who, signed))
-}
-
-/// [`resumed`] for a sign-in made before sessions ([`crate::node::Legacy`]): it stands until its own end, and is never
-/// listed. This goes when [`Node::legacy_sign_in`] does.
-fn legacy(node: &Node, token: &str, caller: &Caller) -> Result<(Who, SignIn), ApiError> {
-    let internal = |e: crate::access::AccessError| unasked(&e);
-    let signed = node.legacy_sign_in(token).ok_or(ApiError::Unauthorized)?;
-    let who = node
-        .access
-        .by_person(&signed.person)
-        .map_err(internal)?
-        .ok_or(ApiError::Unauthorized)?;
-    // A generation risen since, or none at all (the account was removed), ends it.
-    if node.access.generation(&who.name).map_err(internal)? != Some(signed.generation) {
-        return Err(ApiError::Unauthorized);
-    }
-    if let Proof::Certificate(fingerprint) = &signed.proof
-        && !node
-            .access
-            .holds_certificate(&who.person, fingerprint)
-            .map_err(internal)?
-    {
-        return Err(ApiError::Unauthorized);
-    }
-    let method = signed.proof.method();
-    if !node
-        .gate()
-        .allows(purposes::RESUME, method, caller.address, &who)
-    {
-        node.revoke_ticket(token);
-        return Err(ApiError::Unauthorized);
-    }
-    let until = node
-        .now()
-        .saturating_add(i64::try_from(signed.left.as_secs()).unwrap_or(i64::MAX));
-    Ok((
-        who,
-        SignIn {
-            person: signed.person,
-            proof: signed.proof,
-            session: None,
-            left: signed.left,
-            until: Some(until),
-        },
-    ))
 }
 
 /// `POST /api/v1/sign-out`'s query.
@@ -634,7 +589,6 @@ async fn signed_out(node: Shared, asked: Asked, ending: Ending) -> Answer {
                 "a key is not a sign-in: rotate or remove it instead".to_string(),
             ));
         }
-        let session = signed.as_ref().and_then(|signed| signed.session.clone());
         match ending {
             Ending::Everywhere => {
                 node.access
@@ -643,21 +597,13 @@ async fn signed_out(node: Shared, asked: Asked, ending: Ending) -> Answer {
                 node.sign_ins.end_all(&person.who.person, None)?;
             }
             Ending::Others => {
-                node.sign_ins
-                    .end_all(&person.who.person, session.as_deref())?;
+                let this = signed.as_ref().map(|signed| signed.session.as_str());
+                node.sign_ins.end_all(&person.who.person, this)?;
             }
             Ending::This => {}
         }
-        if ending != Ending::Others {
-            match &signed {
-                Some(SignIn {
-                    session: Some(_), ..
-                }) => {
-                    node.sign_ins.end(&asked.token)?;
-                }
-                Some(SignIn { session: None, .. }) => node.revoke_ticket(&asked.token),
-                None => {}
-            }
+        if ending != Ending::Others && signed.is_some() {
+            node.sign_ins.end(&asked.token)?;
         }
         let mut response = StatusCode::NO_CONTENT.into_response();
         if asked.cookie && ending != Ending::Others {

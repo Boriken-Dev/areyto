@@ -483,21 +483,13 @@ void main() {
     expect(find.byKey(const ValueKey('sign-in-retry')), findsOneWidget);
   });
 
-  testWidgets('what answers in another shape is said to be older, newer or no sign-in, once', (tester) async {
-    final offer = {
-      'methods': ['password'],
-      'certificate': false,
-    };
+  testWidgets('what answers in another shape is said to be newer or no sign-in, once', (tester) async {
     const missing = {'error': 'no such path', 'code': 'not_found'};
     final root = Uri.parse('http://node.test:8650'), under = Uri.parse('http://node.test:8650/areyto');
     for (final (base, status, answer, words) in [
-      (root, 200, offer, strings.nodeOlder),
-      (under, 200, offer, strings.nodeOlder),
-      (root, 404, missing, strings.nodeOlder),
-      (root, 405, missing, strings.nodeOlder),
+      (root, 404, missing, strings.noSignIn),
       (under, 404, missing, strings.noSignIn),
       (root, 200, {'hello': 'world'}, strings.noSignIn),
-      (root, 401, offer, strings.noSignIn),
       (root, 200, {'kind': 'riddle', 'methods': <String>[]}, strings.nodeNewer),
     ]) {
       final door = FakeDoor(offer: answer, status: status);
@@ -517,13 +509,6 @@ void main() {
       await tester.pumpAndSettle();
       expect(signInField, findsOneWidget, reason: 'updated meanwhile');
     }
-  });
-
-  testWidgets('a node that went back to an older one while the screen was open says so too', (tester) async {
-    final door = FakeDoor(refusal: {'token': 'tok', 'seconds': 60, 'name': 'ana', 'rights': <String>[]});
-    await tester.pumpWidget(screen(door, (_) => fail('signed in')));
-    await fill(tester, 'ana', 'secret');
-    expect(find.text(strings.nodeOlder), findsOneWidget);
   });
 
   testWidgets('a proxy 503 HTML page is unreachable at offer and password, while 200 HTML is no sign-in', (

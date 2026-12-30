@@ -132,8 +132,8 @@ pub struct SignIn {
     pub person: String,
     /// What it was made with.
     pub proof: Proof,
-    /// Its session's id; `None` for a sign-in made before sessions, which stands until its own end and is not listed.
-    pub session: Option<String>,
+    /// Its session's id.
+    pub session: String,
     /// How long it has left from now if it is not used again.
     pub left: Duration,
     /// The latest it can last, used or not (seconds since the Unix epoch): its fixed end, its certificate's; `None`
@@ -396,7 +396,7 @@ impl SignIns {
             SignIn {
                 person: made.who.person.clone(),
                 proof: made.proof.clone(),
-                session: Some(session.id),
+                session: session.id,
                 left: left(ends, now),
                 until: session
                     .until
@@ -488,7 +488,7 @@ impl SignIns {
         Some(SignIn {
             person: standing.person().to_owned(),
             proof,
-            session: Some(standing.id().to_owned()),
+            session: standing.id().to_owned(),
             left: left(ends, now),
             until,
         })

@@ -158,7 +158,7 @@ class Subtitles extends Companion {
     try {
       offers = await api.outputs(item.ref, cancel: asking.future);
     } on Exception {
-      // A node that cannot say, or an older one: there are none.
+      // A node that cannot say: there are none.
       return;
     }
     if (_gone) return;

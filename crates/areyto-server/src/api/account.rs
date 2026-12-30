@@ -12,8 +12,7 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::IntoResponse as _;
 
 use super::{Answer, ApiError, Asked, Person, Shared, State, answer, blocking, cookie, identified};
-use crate::node::{Node, Proof, SignIn};
-use crate::signins::Made;
+use crate::node::{Node, SignIn};
 
 /// The routes, merged into the API's.
 pub(super) fn routes() -> axum::Router<Shared> {
@@ -70,18 +69,11 @@ pub(super) fn renewed(
     let Some(signed) = signed else {
         return Ok((person, None, None));
     };
-    if !asked.cookie {
-        return Ok((person, Some(signed), None));
-    }
-    let (signed, set) = if signed.session.is_some() {
-        let set = cookie::set(&asked.token, signed.left)?;
-        (signed, set)
-    } else {
-        let (token, made) = taken_once(node, asked, &person.who, &signed)?;
-        let set = cookie::set(&token, made.left)?;
-        (made, set)
-    };
-    Ok((person, Some(signed), Some(set)))
+    let set = asked
+        .cookie
+        .then(|| cookie::set(&asked.token, signed.left))
+        .transpose()?;
+    Ok((person, Some(signed), set))
 }
 
 pub(super) fn with_cookie(
@@ -90,31 +82,6 @@ pub(super) fn with_cookie(
 ) -> axum::response::Response {
     response.headers_mut().insert(header::SET_COOKIE, set);
     response
-}
-
-/// A browser's cookie of a sign-in made before sessions, taken once: a session in its place, of the same account by the
-/// same proof, and the old ticket revoked. A certificate's lasts no longer than the old one would have, which lasted no
-/// longer than the certificate. This goes when [`Node::legacy_sign_in`] does.
-fn taken_once(
-    node: &Node,
-    asked: &Asked,
-    who: &crate::access::Who,
-    signed: &SignIn,
-) -> Result<(String, SignIn), ApiError> {
-    let certificate_until = match signed.proof {
-        Proof::Certificate(_) => signed.until,
-        Proof::Password => None,
-    };
-    let made = node.sign_ins.make(&Made {
-        who,
-        proof: &signed.proof,
-        certificate_until,
-        page: true,
-        agent: asked.agent.as_deref(),
-        from: asked.caller.address.map(|address| address.to_string()),
-    })?;
-    node.revoke_ticket(&asked.token);
-    Ok(made)
 }
 
 /// `GET /api/v1/account/sessions`.
@@ -152,7 +119,7 @@ struct Shown {
 async fn sessions(State(node): State<Shared>, asked: Asked) -> Answer {
     blocking(move || {
         let (person, signed) = identified(&node, &asked)?;
-        let current = signed.and_then(|signed| signed.session);
+        let current = signed.map(|signed| signed.session);
         let listed = node.sign_ins.list(&person.who.person)?;
         Ok(answer(Sessions {
             sessions: listed
@@ -181,7 +148,7 @@ async fn end(State(node): State<Shared>, asked: Asked, Path(id): Path<String>) -
         if !node.sign_ins.end_id(&person.who.person, &id)? {
             return Err(ApiError::NotFound(format!("sign-in {id}")));
         }
-        let this = signed.and_then(|signed| signed.session).as_deref() == Some(id.as_str());
+        let this = signed.is_some_and(|signed| signed.session == id);
         let response = StatusCode::NO_CONTENT.into_response();
         Ok(if this && asked.cookie {
             with_cookie(response, cookie::set("", Duration::ZERO)?)

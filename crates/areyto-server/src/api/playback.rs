@@ -52,7 +52,7 @@ async fn playback(
     blocking(move || {
         let item = known(&node, &id)?;
         let built = node.built();
-        let ask = legacy_ask(&requested, &built)?;
+        let ask = core_ask(&requested, &built)?;
         // Which tracks an item has is for its outputs to judge, but one with none has none to choose from.
         let trackless = item
             .shape
@@ -150,18 +150,20 @@ async fn playback(
     .await
 }
 
-fn legacy_ask(asked: &OutputAsk, built: &crate::node::Built) -> Result<PlaybackAsk, ApiError> {
+/// What the core's planner, which knows the original and an item's units, is asked: `asked` without what only an output
+/// declares. A limit, a track or an option that neither knows is refused.
+fn core_ask(asked: &OutputAsk, built: &crate::node::Built) -> Result<PlaybackAsk, ApiError> {
     let limits = Limits::schema().map_err(|e| ApiError::Internal(e.to_string()))?;
     let tracks = areyto_api::playback::TrackChoice::schema()
         .map_err(|e| ApiError::Internal(e.to_string()))?;
     let limits = super::outputs::properties(Some(&limits));
     let tracks = super::outputs::properties(Some(&tracks));
-    let legacy = OutputInfo {
+    let core = OutputInfo {
         limits: limits.keys().map(str::to_string).collect(),
         tracks: tracks.keys().map(str::to_string).collect(),
         ..OutputInfo::default()
     };
-    let known: Vec<_> = core::iter::once(legacy)
+    let known: Vec<_> = core::iter::once(core)
         .chain(built.assembled.outputs.iter().map(|(info, _)| info.clone()))
         .collect();
     asked

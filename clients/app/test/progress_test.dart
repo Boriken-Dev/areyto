@@ -67,7 +67,6 @@ void main() {
     expect(ref, 'a');
     expect((last.favourite, last.rating, last.played), (true, 4, 1), reason: 'the rest of the state is kept');
     expect(api.places.every((p) => !p.$4), isTrue);
-    expect(api.asked, isNot(contains('state a')), reason: 'the whole state is not written');
     expect(keeper.state.lastPlayed, api.now, reason: 'the node dates the place');
   });
 
@@ -167,27 +166,21 @@ void main() {
   });
 
   for (final kept in [true, false]) {
-    for (final older in [false, true]) {
-      testWidgets('an end ${kept ? 'whose answer was lost' : 'the node did not keep'} is counted once'
-          '${older ? ' by a node with no route for a place' : ''}', (tester) async {
-        final item = film();
-        final api = FakeApi(items: [item])
-          ..states['a'] = marked
-          ..hasPlaceRoute = !older;
-        final write = older ? 'put' : 'place';
-        refuseOnce(api, kept ? '$write-answer a' : '${older ? 'put-state' : 'place'} a', 0);
-        final keeper = ProgressKeeper(api: api, item: item);
-        keeper.finished();
-        await tester.pump();
-        expect(api.states['a']!.played, kept ? 3 : 2);
+    testWidgets('an end ${kept ? 'whose answer was lost' : 'the node did not keep'} is counted once', (tester) async {
+      final item = film();
+      final api = FakeApi(items: [item])..states['a'] = marked;
+      refuseOnce(api, kept ? 'place-answer a' : 'place a', 0);
+      final keeper = ProgressKeeper(api: api, item: item);
+      keeper.finished();
+      await tester.pump();
+      expect(api.states['a']!.played, kept ? 3 : 2);
 
-        keeper.pause();
-        await keeper.close();
-        await tester.pump();
-        expect(rest(api.states['a']!), (3, null, true, 4, true));
-        expect(api.written, hasLength(1), reason: 'the end is kept by one write');
-      });
-    }
+      keeper.pause();
+      await keeper.close();
+      await tester.pump();
+      expect(rest(api.states['a']!), (3, null, true, 4, true));
+      expect(api.written, hasLength(1), reason: 'the end is kept by one write');
+    });
   }
 
   testWidgets('the place after an end the node did not keep follows it', (tester) async {
@@ -222,31 +215,12 @@ void main() {
     await keeper.close();
   });
 
-  testWidgets('a node with no route for a place gets the whole state it keeps, the place changed', (tester) async {
+  testWidgets('an end is not sent while the count before it cannot be read', (tester) async {
     final item = film();
     final api = FakeApi(items: [item])
       ..states['a'] = marked
-      ..hasPlaceRoute = false;
-    final keeper = ProgressKeeper(api: api, item: item, clock: () => DateTime.utc(2026, 1, 2, 3, 4, 5));
-    keeper.position(const Duration(seconds: 10), playing: false);
-    await tester.pump();
-    keeper.position(const Duration(seconds: 20), playing: false);
-    await tester.pump();
-    expect(rest(api.states['a']!), (2, 20000, true, 4, true));
-    expect(api.states['a']!.lastPlayed, '2026-01-02T03:04:05Z');
-    expect(api.asked.where((c) => c == 'place a'), hasLength(1), reason: 'the route is asked for once');
-    await keeper.close();
-  });
-
-  testWidgets('a node whose state cannot be read is not written a state made of nothing', (tester) async {
-    final item = film();
-    final api = FakeApi(items: [item])
-      ..states['a'] = marked
-      ..hasPlaceRoute = false
       ..refuse = (call) => call == 'state a' ? const ApiRefusal(503, 'busy') : null;
     final keeper = ProgressKeeper(api: api, item: item);
-    keeper.position(const Duration(seconds: 10), playing: false);
-    await tester.pump();
     keeper.finished();
     await tester.pump();
     await keeper.close();

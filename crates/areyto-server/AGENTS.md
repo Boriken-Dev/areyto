@@ -82,7 +82,7 @@ pub enum Catalog { File(PathBuf), Location(String) }
 impl Catalog { pub fn location(&self) -> String; pub fn shown(&self) -> String /* password hidden */; }
 impl Config { pub fn check(&self) -> Result<(), String>; }   // parse runs it
 pub struct Plugins { pub path: Vec<String> }
-pub struct Convert { pub enabled: bool, pub at_once: Option<u32>, pub cache_mb: u64, pub device: Option<String> }
+pub struct Convert { pub enabled: bool, pub at_once: Option<u32>, pub cache_mb: u64 }
 pub struct Node { pub id: String /* default_node_id() */, pub devices: Vec<DeviceLimit>, pub interfaces: Vec<Interface>,
                   pub networks: Vec<String>, pub converters: Vec<String>, pub lease_s: u64 /* 60 */,
                   pub sources: Vec<NodeSource> }   // a worker's own; a server's are its catalog's
@@ -201,9 +201,6 @@ pub struct BuiltEngine { pub id: String, pub settings: Option<Value>, pub step: 
 The node lends opened streams, seeks and reopens sources through the read-ahead reader, and
 keeps provider data and pieces in bounded caches. Providers decide what they offer and how
 to make their pieces using the loaded engines and outlets.
-
-`convert::cache::retire_segments(state: &Path) -> io::Result<Vec<OsString>>` removes the files of the earlier segment
-cache from `<state>/segments`, and the folder once empty; it answers what it left. `serve` calls it at start.
 
 
 ## Who asks, and how they may sign in (`tls`, `caller`, `gate`, `directory`)
@@ -385,7 +382,7 @@ impl Access {
 - **Sign-in generations.** Each account's, kept under its name trimmed and lower-cased (as a device's mark compares
   it; `Ana` and `ana` share one), starts at random the first time it is asked for (`generation_made`), and rises by
   `end_sign_ins`: what signing out everywhere does, and what a password change will. Every device's mark names the
-  generation it was made for, as a sign-in made before sessions did: once it rises, both are nobody's, in every process
+  generation it was made for: once it rises, the mark is nobody's, in every process
   on the catalog. Signing out everywhere also ends the account's sessions (`SignIns::end_all`). Removing an account removes it; one made again starts at another random one.
 - Without `configured`, a catalog's grants start with `group:admin` → `full`, written only while its grants were
   never written (so once per catalog, whoever opens first). With it, those are the grants: `grant` is refused
@@ -455,7 +452,7 @@ impl Access {
   (u64 ms since the epoch, big-endian), a 16-byte random name, the session id's length (one byte, 0 for a key's) and the
   id, the person's id (readable by whoever holds it) and HMAC-SHA256 (coqui-access-kit's `secret::mac`, domain
   `areyto/ticket`) under the catalog's key over the version, expiry, name, session, person and item (each
-  length-prefixed); version 1 (no session, not in its MAC) is still read. The key is 64 random hex digits, the text itself the key, in
+  length-prefixed). The key is 64 random hex digits, the text itself the key, in
   the setting `tickets::SECRET`/`tickets::KEY` (`secret`/`tickets`), made by the first
   `issue` on the catalog (`Store::add_setting`: the first writer wins, everyone rereads) and never answered by a
   route or logged. `issue(&mut dyn Store, item, person) -> Result<(String, Duration), String>` (lasting
@@ -490,14 +487,11 @@ impl Access {
   then 503 `unavailable`; disabled or gone, every session of it ends. `answered(&Who)` keeps a sign-in's fresh answer.
   `device_of(Option<&str>) -> String` names a `User-Agent` in words of its own list ("Chrome on Windows", "Unknown
   device"). `Proof::{Password, Certificate(fingerprint)}` (`node` re-exports `Proof`, `SignIn`, `SIGN_IN_LASTS`).
-- `Node::legacy_sign_in(token) -> Option<Legacy { person, proof, generation, left }>` reads a sign-in ticket made
-  before sessions (`tickets::SIGN_IN_PASSWORD`/`SIGN_IN_CERTIFICATE` in place of an item, its person `<generation>
-  <id>`, `<generation> <fingerprint> <id>` for a certificate); none is issued now, and it goes once every such ticket
-  has ended. `Tickets::derived(store, domain) -> Result<[u8; 32], String>` is a key of the domain's own under the
+- `Tickets::derived(store, domain) -> Result<[u8; 32], String>` is a key of the domain's own under the
   catalog's.
 - `set_output_dir(state: &Path, &config::Convert) -> io::Result<()>`: where what outputs make and remember is kept,
-  and how many makings run at once; the first call wins, and builds the providers again so that the outputs have
-  `[convert] device` and the engines are asked. A node without it offers nothing in pieces and keeps nothing an output
+  and how many makings run at once; the first call wins, and builds the providers again so that the
+  engines are asked. A node without it offers nothing in pieces and keeps nothing an output
   remembers. `serve` calls it with the `web` role.
 - `set_artwork_dir(&Path)`/`artwork_dir() -> Option<PathBuf>`: where items' pictures are kept (the first set wins;
   `serve` sets `<state>/artwork`).
@@ -630,8 +624,8 @@ is a `Refusal` `{"error", "code"}` in the negotiated format; every answer has `X
 | `GET /api/v1/sign-in` [none] | coqui-access's `SignInReply`, as the two routes below. `{kind: "more", methods, next: false, certificate}`: the methods offered from where the caller is (`password`, `certificate`), and whether a client certificate came with the request. Somebody whose bearer or cookie still stands: `{kind: "done", data: {seconds, name, rights}}`, `seconds` null for a key, and no token; with the cookie, it is set again for those seconds, as `GET /api/v1/account` does |
 | `POST /api/v1/sign-in?cookie=` [none] | `{kind: "done", data: {token, seconds, name, rights, device}}`; body `{name, password, device?}`: a password account's, else the directory's; `device` a mark an earlier sign-in answered (else the `__Host-areyto-device` cookie). A refusal is `{kind: "refused", reason, ended: false, again_in_s?}` with its status: 403 `not_offered` before the body is read or anyone is asked, `foreign_origin`; 429 `too_many_attempts` past the limits (no sooner than `refusal_s`), `again_in_s` and `Retry-After` the same seconds: until the limit lets a try through where it counted the visitor's own tries alone, else the whole `window_s`; 503 `unavailable` when the accounts or the directory cannot be asked; a wrong password, an unknown name, a disabled account and one the rules want more of alike are 401 `failed`; 400, 406 and 415 as every route's codes. `cookie=true` (from `public_url`'s `Origin` alone) also sets `__Host-areyto` and `__Host-areyto-device` (`Secure; HttpOnly; SameSite=Strict; Path=/`) |
 | `POST /api/v1/sign-in/certificate?cookie=` [none] | the same answer, by the certificate a trusted proxy forwarded, lasting no longer than it; no body; 401 `no_certificate`, `certificate_expired` or `certificate_not_enrolled`; the rest as above |
-| `GET /api/v1/account` [signed in, or a key] | `{name, rights, by, seconds}`: who the key, the sign-in's bearer or the cookie names, every right they hold, what it was proved with (`password`, `certificate`, or `key`) and the seconds the sign-in has left now unless used again (none for a key); 401 for nobody. A page asks it first, to know whether its cookie still signs it in; with the cookie the answer sets it again for those seconds. A cookie of a sign-in made before sessions becomes a session there (same account and proof), its ticket revoked and the new cookie set; an old bearer stands as it is until its end |
-| `GET /api/v1/account/sessions` [signed in, or a key] | `{sessions: [{id, device, made_from, used_from, made_unix, used_unix, by, ends_unix, current}]}`: the account's sign-ins, the latest used first; `id` ends one and opens nothing; `device` a few words from its `User-Agent`; `current` the one the request came with. A sign-in made before sessions is not listed |
+| `GET /api/v1/account` [signed in, or a key] | `{name, rights, by, seconds}`: who the key, the sign-in's bearer or the cookie names, every right they hold, what it was proved with (`password`, `certificate`, or `key`) and the seconds the sign-in has left now unless used again (none for a key); 401 for nobody. A page asks it first, to know whether its cookie still signs it in; with the cookie the answer sets it again for those seconds. |
+| `GET /api/v1/account/sessions` [signed in, or a key] | `{sessions: [{id, device, made_from, used_from, made_unix, used_unix, by, ends_unix, current}]}`: the account's sign-ins, the latest used first; `id` ends one and opens nothing; `device` a few words from its `User-Agent`; `current` the one the request came with. |
 | `DELETE /api/v1/account/sessions/{id}` [signed in, or a key] | 204, the cookie cleared when it was this one's; 404 for one not the account's own |
 | `GET /api/v1/account/certificates` [signed in] | `{certificates: [{fingerprint, presented}]}`: the caller's own |
 | `PUT /api/v1/account/certificates` [signed in] | `{fingerprint, presented}`: pins the certificate the request came with; body `{password}`, the caller's again; 403 `not_offered` where the rules allow no `enrol`; 409 when it is another account's or four are held |

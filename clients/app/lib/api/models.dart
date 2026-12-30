@@ -321,17 +321,6 @@ class UserState {
     rating: rating,
     hidden: hidden,
   );
-
-  /// What a write sends: every field the person sets, an absent one left out.
-  Map<String, Object?> get body => {
-    'position_ms': ?positionMs,
-    'unit': ?unit,
-    'played': played,
-    'last_played': ?lastPlayed,
-    'favourite': favourite,
-    'rating': ?rating,
-    'hidden': hidden,
-  };
 }
 
 /// How many items of a result hold one value of a facet.

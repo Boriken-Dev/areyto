@@ -84,7 +84,7 @@ whose detail did not come says why, and a refused action says so in the app's wo
 | Route | What it drives |
 | --- | --- |
 | `GET /api/v1/account` | asked first when the page opens: whether the browser's cookie still signs it in, whose it is and the seconds it has left; asked again when the app's count of them runs out |
-| `GET /api/v1/sign-in`, `POST /api/v1/sign-in?cookie=true`, `POST /api/v1/sign-in/certificate?cookie=true`, `DELETE /api/v1/sign-in` | in coqui-access's `SignInReply`: what methods the node offers from where the caller is, or that the cookie still signs somebody in (an answer of another shape is said to be an older node's, a newer one's or no sign-in), signing in with a password or the browser's or system's client certificate for the browser's cookie on the web (`?cookie` left out elsewhere, or where the node sets no cookie: a token sent as the bearer and kept in memory); sign-out, which takes the cookie back (its request is ended after ten seconds with no answer) |
+| `GET /api/v1/sign-in`, `POST /api/v1/sign-in?cookie=true`, `POST /api/v1/sign-in/certificate?cookie=true`, `DELETE /api/v1/sign-in` | in coqui-access's `SignInReply`: what methods the node offers from where the caller is, or that the cookie still signs somebody in (a kind the app does not know is said to be a newer node's, and anything else no sign-in), signing in with a password or the browser's or system's client certificate for the browser's cookie on the web (`?cookie` left out elsewhere, or where the node sets no cookie: a token sent as the bearer and kept in memory); sign-out, which takes the cookie back (its request is ended after ten seconds with no answer) |
 | `GET /api/v1/account/sessions`, `DELETE /api/v1/account/sessions/{id}` | the devices page: each sign-in of the account, this one first and marked, the rest latest used first, each signed out by its button (this one's is signing out here) |
 | `POST /api/v1/sign-out?others=true`, `POST /api/v1/sign-out?everywhere=true` | the devices page's Sign out all others, and the menu's Sign out everywhere, each once the person says so again |
 | `GET /api/v1/libraries` | the sections, and the check that a key typed in the password field is accepted |
@@ -100,7 +100,6 @@ whose detail did not come says why, and a refused action says so in the app's wo
 | `PUT /api/v1/items/{ref}/visibility` | hiding an item for everyone, or showing it again, from its menu |
 | `PUT /api/v1/items/{ref}/state/place` | the person's place: 2 s after it settles, on pause, when the page is hidden, on close and every 30 s while it moves; at the end, played once more and no place. The rest of their state is left as it is |
 | `GET /api/v1/items/{ref}/state` | the person's state where an item's page was given none (a link, a reload), and before the end of an item is sent again |
-| `PUT /api/v1/items/{ref}/state` | the whole state, written only to a node without `state/place`, from what was just read |
 | `PUT /api/v1/items/{ref}/state/hidden` | hiding an item for the person alone, or showing it again, from its menu; the rest of their state is left as it is |
 | `POST /api/v1/items/{ref}/play`, `DELETE /api/v1/sessions/{id}` | a session of the node's targets, stopped when the player closes |
 | `GET /api/v1/sessions/{id}/rows` | the records table, a page of maps at a time, columns from their keys |

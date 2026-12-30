@@ -311,7 +311,7 @@ fn the_sign_ins_an_earlier_build_gave_out_stand_as_long_as_they_did() {
             Some(ana.clone()),
             "{name}"
         );
-        let id = sign_in.session.expect("a session");
+        let id = sign_in.session;
         assert!(ins.standing(&id).expect("read").is_some(), "{name}");
         // And thirty days after it was made with no visit, it has ended.
         let ins = started(made + IDLE + 1);
@@ -333,7 +333,7 @@ fn the_sign_ins_an_earlier_build_gave_out_stand_as_long_as_they_did() {
     assert_eq!(ticket.person, ana.person);
     let ins = started(made + DAY);
     let session = signed(&ins, old.text("program")).expect("stands").session;
-    assert_eq!(ticket.session, session);
+    assert_eq!(ticket.session, Some(session));
 }
 
 #[test]

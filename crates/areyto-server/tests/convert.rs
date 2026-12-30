@@ -235,40 +235,6 @@ fn piece_outputs_with_no_outlet_are_named_and_report_their_settings() {
     assert_notice();
 }
 
-#[test]
-fn the_legacy_device_defaults_the_output_and_an_explicit_setting_wins() {
-    let lab = Lab::converting(
-        "convert-legacy-device",
-        Convert {
-            device: Some("software".to_string()),
-            ..Convert::default()
-        },
-        link,
-    );
-    lab.library(&[("film.mkv", &Film::common(12_000).matroska())]);
-    lab.scan();
-    let id = lab.ids("kind:video").remove(0);
-    let key = || {
-        path_of(&choice(&lab, &id))
-            .rsplit('/')
-            .nth(1)
-            .unwrap()
-            .to_string()
-    };
-    let legacy = key();
-    let set = |device| {
-        let answer = lab.put(
-            "/api/v1/providers/areyto_output_video/settings",
-            &json!({"device": device}),
-        );
-        assert_eq!(answer.status, 204, "{}", answer.text());
-    };
-    set("software");
-    assert_eq!(legacy, key());
-    set("other");
-    assert_ne!(legacy, key());
-}
-
 /// A clock the test moves.
 struct Clock(Arc<AtomicI64>);
 

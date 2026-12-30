@@ -5,9 +5,8 @@
 //! over the item, the person it was issued to, the session it was issued under (none for a key's) and its expiry, so
 //! any process on the catalog checks any ticket. Its wire form is base64url (no padding) of a version byte (2), the
 //! expiry (ms since the Unix epoch), 16 random bytes naming it, the session id's length in one byte and the id, the
-//! person's id and the MAC: opaque to clients, though not secret from whoever holds it. A ticket of version 1, which
-//! names no session, is still read until it expires. A revoked ticket's name is kept in the catalog until it would have
-//! expired.
+//! person's id and the MAC: opaque to clients, though not secret from whoever holds it. A revoked ticket's name is
+//! kept in the catalog until it would have expired.
 
 use core::time::Duration;
 use std::sync::{Mutex, OnceLock, PoisonError, RwLock};
@@ -24,12 +23,6 @@ use coqui_access_kit::secret;
 /// How long a ticket lasts unless the node says otherwise.
 pub const LASTS: Duration = Duration::from_secs(60 * 60);
 
-/// What the ticket of a sign-in with a password is signed for in place of an item: no item's id is without a `:`, so a
-/// stream ticket never signs a person in and a sign-in never reads an item.
-pub const SIGN_IN_PASSWORD: &str = "sign-in/password";
-/// The same for a sign-in with a certificate, whose ticket names the certificate's fingerprint, a space and the person.
-pub const SIGN_IN_CERTIFICATE: &str = "sign-in/certificate";
-
 /// The settings family holding the signing key, under [`KEY`]. No route answers it.
 pub const SECRET: &str = "secret";
 /// The signing key's id in [`SECRET`]: 64 hex digits (256 random bits), made by the first process that issues a
@@ -40,9 +33,7 @@ pub const REVOKED: &str = "ticket_revoked";
 
 /// What a ticket's MAC is made for: no other MAC under the key is one.
 const DOMAIN: &str = "areyto/ticket";
-/// The version that names no session, still read.
-const VERSION_1: u8 = 1;
-/// The version issued.
+/// The one version issued and read.
 const VERSION: u8 = 2;
 const NAME: usize = 16;
 const MAC: usize = secret::MAC_BYTES;
@@ -91,22 +82,22 @@ impl Default for Tickets {
     }
 }
 
-/// What a ticket's MAC covers, each part length-prefixed by `secret::mac` so no two inputs sign alike. Version 1 named
-/// no session, and its MAC covers none.
+/// What a ticket's MAC covers, each part length-prefixed by `secret::mac` so no two inputs sign alike.
 fn parts<'a>(
-    version: &'a [u8; 1],
     expires: &'a [u8; 8],
     name: &'a [u8],
-    session: Option<&'a str>,
+    session: &'a str,
     person: &'a str,
     item: &'a str,
-) -> Vec<&'a [u8]> {
-    let mut parts: Vec<&[u8]> = vec![version, expires, name];
-    if version[0] != VERSION_1 {
-        parts.push(session.unwrap_or_default().as_bytes());
-    }
-    parts.extend([person.as_bytes(), item.as_bytes()]);
-    parts
+) -> [&'a [u8]; 6] {
+    [
+        &[VERSION],
+        expires,
+        name,
+        session.as_bytes(),
+        person.as_bytes(),
+        item.as_bytes(),
+    ]
 }
 
 fn key_of(value: &Value) -> Option<Key> {
@@ -229,7 +220,7 @@ impl Tickets {
         wire.extend_from_slice(&secret::mac(
             &key,
             DOMAIN,
-            &parts(&[VERSION], &expiry, &name, Some(held), person, item),
+            &parts(&expiry, &name, held, person, item),
         ));
         Ok((URL_SAFE_NO_PAD.encode(wire), lasts))
     }
@@ -237,33 +228,24 @@ impl Tickets {
     /// What `ticket` says, when it is well formed and signed by `key` for `item`; expiry not judged.
     fn read(key: &Key, ticket: &str, item: &str) -> Option<Ticket> {
         let wire = URL_SAFE_NO_PAD.decode(ticket).ok()?;
-        let version = *wire.first()?;
-        if wire.len() < HEAD + MAC || !matches!(version, VERSION | VERSION_1) {
+        if wire.len() < HEAD + MAC || wire.first() != Some(&VERSION) {
             return None;
         }
         let (body, given) = wire.split_at(wire.len() - MAC);
         let expiry: [u8; 8] = body.get(1..9)?.try_into().ok()?;
         let expires = u64::from_be_bytes(expiry);
         let name: [u8; NAME] = body.get(9..HEAD)?.try_into().ok()?;
-        let (session, person) = if version == VERSION_1 {
-            (None, body.get(HEAD..)?)
-        } else {
-            let length = usize::from(*body.get(HEAD)?);
-            let session = core::str::from_utf8(body.get(HEAD + 1..HEAD + 1 + length)?).ok()?;
-            (Some(session), body.get(HEAD + 1 + length..)?)
-        };
-        let person = core::str::from_utf8(person).ok()?;
-        let held = [version];
-        let signed = parts(&held, &expiry, &name, session, person, item);
+        let length = usize::from(*body.get(HEAD)?);
+        let session = core::str::from_utf8(body.get(HEAD + 1..HEAD + 1 + length)?).ok()?;
+        let person = core::str::from_utf8(body.get(HEAD + 1 + length..)?).ok()?;
+        let signed = parts(&expiry, &name, session, person, item);
         if !secret::verify_mac(key, DOMAIN, &signed, given) {
             return None;
         }
         Some(Ticket {
             item: item.to_string(),
             person: person.to_string(),
-            session: session
-                .filter(|session| !session.is_empty())
-                .map(str::to_owned),
+            session: (!session.is_empty()).then(|| session.to_owned()),
             name,
             expires,
         })
@@ -300,9 +282,7 @@ impl Tickets {
         let Some((name, expires)) = URL_SAFE_NO_PAD
             .decode(ticket)
             .ok()
-            .filter(|wire| {
-                wire.len() >= HEAD + MAC && matches!(wire.first(), Some(&(VERSION | VERSION_1)))
-            })
+            .filter(|wire| wire.len() >= HEAD + MAC && wire.first() == Some(&VERSION))
             .and_then(|wire| {
                 let expires = u64::from_be_bytes(wire.get(1..9)?.try_into().ok()?);
                 Some((URL_SAFE_NO_PAD.encode(wire.get(9..HEAD)?), expires))

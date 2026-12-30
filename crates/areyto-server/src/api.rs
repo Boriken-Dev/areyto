@@ -375,15 +375,13 @@ fn bearer(headers: &HeaderMap) -> Option<&str> {
         .map(str::trim)
 }
 
-/// What a request says of who sent it: the token it carries, as its bearer or in the cookie, where it came from and
-/// what it says it is (`User-Agent`, untrusted).
+/// What a request says of who sent it: the token it carries, as its bearer or in the cookie, and where it came from.
 #[derive(Clone)]
 struct Asked {
     token: String,
     /// Whether the token is the cookie's, read only when no `Authorization` came.
     cookie: bool,
     caller: Caller,
-    agent: Option<String>,
 }
 
 impl FromRequestParts<Shared> for Asked {
@@ -403,7 +401,6 @@ impl FromRequestParts<Shared> for Asked {
             token,
             cookie,
             caller,
-            agent: sign_in::agent(&parts.headers),
         })
     }
 }

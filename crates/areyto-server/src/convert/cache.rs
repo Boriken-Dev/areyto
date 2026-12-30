@@ -199,68 +199,6 @@ impl Cache {
     }
 }
 
-/// Removes only files named by the old segment cache. Returns the entries left for the operator.
-///
-/// # Errors
-///
-/// When the old folder cannot be inspected or an empty folder cannot be removed.
-pub fn retire_segments(state: &Path) -> io::Result<Vec<std::ffi::OsString>> {
-    let folder = state.join("segments");
-    let meta = match std::fs::symlink_metadata(&folder) {
-        Ok(meta) => meta,
-        Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(why) => return Err(why),
-    };
-    if !meta.is_dir() {
-        return Ok(vec![folder.into_os_string()]);
-    }
-
-    let mut left = Vec::new();
-    for entry in std::fs::read_dir(&folder)? {
-        let entry = entry?;
-        let name = entry.file_name();
-        if entry.file_type()?.is_file() && name.to_str().is_some_and(old_segment_name) {
-            match std::fs::remove_file(entry.path()) {
-                Ok(()) => continue,
-                Err(why) if why.kind() == io::ErrorKind::NotFound => continue,
-                Err(_) => {}
-            }
-        }
-        left.push(name);
-    }
-    if left.is_empty() {
-        std::fs::remove_dir(folder)?;
-    }
-    left.sort_unstable();
-    Ok(left)
-}
-
-fn old_segment_name(name: &str) -> bool {
-    let decimal = |text: &str| {
-        text.parse::<u64>()
-            .is_ok_and(|number| number.to_string() == text)
-    };
-    let Some((key, rest)) = name.split_once('-') else {
-        return false;
-    };
-    if key.len() != 32
-        || !key
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    {
-        return false;
-    }
-    let Some((number, suffix)) = rest.split_once('.') else {
-        return false;
-    };
-    decimal(number)
-        && (suffix == "ts"
-            || suffix
-                .strip_prefix("ts.")
-                .and_then(|part| part.strip_suffix(".part"))
-                .is_some_and(decimal))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -290,35 +228,6 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
-    }
-
-    #[test]
-    fn retiring_segments_removes_whole_and_partial_files_with_the_old_names() {
-        let folder = Folder::new("obsolete");
-        let segments = folder.0.join("segments");
-        std::fs::create_dir_all(&segments).expect("a folder");
-        let key = "0123456789abcdef0123456789abcdef";
-        let kept = ["notes.txt", "other.ts", "other.part"];
-        for file in kept
-            .into_iter()
-            .map(str::to_string)
-            .chain([format!("{key}-0.ts"), format!("{key}-1.ts.8.part")])
-        {
-            std::fs::write(segments.join(file), b"bytes").expect("written");
-        }
-        let directory = segments.join(format!("{key}-2.ts"));
-        std::fs::create_dir(&directory).expect("a directory whose name looks like a segment");
-        let left = retire_segments(&folder.0).expect("retired");
-        assert_eq!(left.len(), 4, "{left:?}");
-        assert!(directory.is_dir());
-        assert!(!segments.join(format!("{key}-0.ts")).exists());
-        assert!(!segments.join(format!("{key}-1.ts.8.part")).exists());
-        for file in kept {
-            std::fs::remove_file(segments.join(file)).expect("remove kept file");
-        }
-        std::fs::remove_dir(directory).expect("remove kept directory");
-        assert!(retire_segments(&folder.0).expect("retired").is_empty());
-        assert!(!segments.exists());
     }
 
     #[test]

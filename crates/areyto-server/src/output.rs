@@ -111,7 +111,6 @@ pub(crate) struct State {
     /// The engine runs of outputs given by unit, counted apart from the makings.
     places: Arc<places::Places>,
     pub(crate) enabled: bool,
-    pub(crate) device: Option<String>,
 }
 
 impl State {
@@ -133,7 +132,6 @@ impl State {
                 std::thread::available_parallelism().map_or(1, usize::from),
             ))),
             enabled: settings.enabled,
-            device: settings.device.clone(),
         })
     }
 
