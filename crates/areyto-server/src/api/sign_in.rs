@@ -241,6 +241,7 @@ fn now() -> i64 {
 /// The seconds a visitor `refused` past a limit is told to wait: those of a limit their own tries alone reached. One
 /// that counts other people's tries too would tell when they made them: an account's from everywhere, a network's, and
 /// any limit of a visitor whose address is not known, who is counted with every other such one.
+/// The throttle does not say when it had no room for one more visitor and counted them with others.
 fn told(refused: &throttle::Refused, address: Option<IpAddr>) -> Option<u64> {
     let own = match refused.limit {
         Limit::Account | Limit::Address => address.is_some(),
