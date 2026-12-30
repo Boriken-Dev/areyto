@@ -1,18 +1,20 @@
 //! Pictures as areyto items: photos, and the files of one shot (RAW and JPEG) as a stack.
 //!
-//! Two providers share this crate. [`Pictures`] is the content type: it recognises JPEG, PNG,
-//! TIFF and the RAW formats built on it, WebP, HEIF and AVIF, and GIF by their first bytes, groups
+//! Three providers share this crate. [`Pictures`] is the content type: it recognises JPEG, PNG,
+//! TIFF, camera raws, WebP, HEIF and AVIF, and GIF by their first bytes, groups
 //! files of one shot that differ only in extension, and probes a picture's EXIF for when it was
 //! taken, its size, and with what camera, lens, focal length, aperture and ISO, kept as a row of
-//! its own table ([`Photo`]); its thumbnail is the picture fitted to the edge asked. [`Exif`] is the embedded
+//! its own table ([`Photo`]); its thumbnail is the picture fitted to the edge asked. [`PictureOutput`] gives a
+//! picture in a format a browser draws, at the size asked. [`Exif`] is the embedded
 //! metadata provider that answers the same EXIF as a record, with the place the picture was taken
 //! from its GPS fields, read through the source the core lends.
 
 #![forbid(unsafe_code)]
 
+mod look;
+mod output;
+mod raw;
 pub mod shot;
-
-use std::io::Read as _;
 
 use areyto_api::facets::FacetDef;
 use areyto_api::guatiao::library::ProviderError;
@@ -28,8 +30,10 @@ use areyto_api::place::{Geometry, PlaceValue, Point};
 use areyto_api::shape::{self, Shape};
 use areyto_api::time::TimeValue;
 use areyto_api::{ByteStream, ContentType, Metadata, SourceAccess, error, formats, names};
-use areyto_kit::{KeyReader, Reader, thumbnail};
+use areyto_kit::{KeyReader, Reader, picture, thumbnail};
 
+use look::Holds;
+pub use output::PictureOutput;
 pub use shot::Shot;
 
 /// The content type's id.
@@ -37,6 +41,9 @@ pub const ID: &str = "pictures";
 
 /// The embedded metadata provider's id.
 pub const EXIF_ID: &str = "exif";
+
+/// The output's id.
+pub const OUTPUT_ID: &str = "pictures";
 
 /// The item kinds of pictures.
 pub mod kind {
@@ -114,7 +121,9 @@ impl Photo {
 
 /// Picture formats `areyto_api::formats` does not name.
 pub mod format {
-    /// TIFF, and RAW formats built on it.
+    use areyto_api::formats;
+
+    /// TIFF.
     pub const TIFF: &str = "image/tiff";
     /// WebP.
     pub const WEBP: &str = "image/webp";
@@ -124,6 +133,79 @@ pub mod format {
     pub const AVIF: &str = "image/avif";
     /// GIF.
     pub const GIF: &str = "image/gif";
+
+    /// Sony's raw.
+    pub const ARW: &str = "image/x-sony-arw";
+    /// Nikon's raw.
+    pub const NEF: &str = "image/x-nikon-nef";
+    /// Canon's raw, built on TIFF.
+    pub const CR2: &str = "image/x-canon-cr2";
+    /// Canon's later raw, in the boxes of an MP4.
+    pub const CR3: &str = "image/x-canon-cr3";
+    /// Adobe's raw, which cameras and phones write too.
+    pub const DNG: &str = "image/x-adobe-dng";
+    /// Fujifilm's raw.
+    pub const RAF: &str = "image/x-fuji-raf";
+    /// Olympus's raw.
+    pub const ORF: &str = "image/x-olympus-orf";
+    /// Panasonic's raw.
+    pub const RW2: &str = "image/x-panasonic-rw2";
+    /// Pentax's raw.
+    pub const PEF: &str = "image/x-pentax-pef";
+    /// Samsung's raw.
+    pub const SRW: &str = "image/x-samsung-srw";
+    /// A camera's raw whose maker is not one of these.
+    pub const RAW: &str = "image/x-dcraw";
+
+    /// Every raw.
+    pub const RAWS: [&str; 11] = [ARW, NEF, CR2, CR3, DNG, RAF, ORF, RW2, PEF, SRW, RAW];
+
+    /// Every picture this recognises.
+    pub const ALL: [&str; 18] = [
+        formats::JPEG,
+        formats::PNG,
+        TIFF,
+        WEBP,
+        HEIC,
+        AVIF,
+        GIF,
+        ARW,
+        NEF,
+        CR2,
+        CR3,
+        DNG,
+        RAF,
+        ORF,
+        RW2,
+        PEF,
+        SRW,
+        RAW,
+    ];
+
+    /// What a person calls a file of `format`.
+    pub fn title(format: &str) -> &'static str {
+        match format {
+            formats::JPEG => "JPEG",
+            formats::PNG => "PNG",
+            TIFF => "TIFF",
+            WEBP => "WebP",
+            HEIC => "HEIC",
+            AVIF => "AVIF",
+            GIF => "GIF",
+            ARW => "Sony raw (ARW)",
+            NEF => "Nikon raw (NEF)",
+            CR2 => "Canon raw (CR2)",
+            CR3 => "Canon raw (CR3)",
+            DNG => "raw (DNG)",
+            RAF => "Fujifilm raw (RAF)",
+            ORF => "Olympus raw (ORF)",
+            RW2 => "Panasonic raw (RW2)",
+            PEF => "Pentax raw (PEF)",
+            SRW => "Samsung raw (SRW)",
+            RAW => "camera raw",
+            _ => "picture",
+        }
+    }
 }
 
 /// The most bytes a picture may have to be answered as a unit.
@@ -135,7 +217,8 @@ pub const EXTENSIONS: &[&str] = &[
     "cr3", "nef", "arw", "orf", "rw2", "raf", "pef", "srw",
 ];
 
-/// The format of a picture's first bytes.
+/// The format of a picture by its first bytes, `head`; a raw that is built on TIFF is told from one by its
+/// directories, when they lie in `head`.
 pub fn sniff(head: &[u8]) -> Option<&'static str> {
     let at = |offset: usize, magic: &[u8]| head.get(offset..offset + magic.len()) == Some(magic);
     if at(0, &[0xff, 0xd8, 0xff]) {
@@ -143,7 +226,9 @@ pub fn sniff(head: &[u8]) -> Option<&'static str> {
     } else if at(0, b"\x89PNG\r\n\x1a\n") {
         Some(formats::PNG)
     } else if at(0, b"II*\0") || at(0, b"MM\0*") {
-        Some(format::TIFF)
+        Some(raw::told(head).unwrap_or(format::TIFF))
+    } else if let Some(raw) = raw::told(head) {
+        Some(raw)
     } else if at(0, b"RIFF") && at(8, b"WEBP") {
         Some(format::WEBP)
     } else if at(0, b"GIF87a") || at(0, b"GIF89a") {
@@ -152,8 +237,7 @@ pub fn sniff(head: &[u8]) -> Option<&'static str> {
         match head.get(8..12)? {
             b"avif" | b"avis" => Some(format::AVIF),
             b"heic" | b"heix" | b"heim" | b"heis" | b"mif1" | b"msf1" => Some(format::HEIC),
-            // Canon's CR3 is a RAW in the same box format.
-            b"crx " => Some(format::TIFF),
+            b"crx " => Some(format::CR3),
             _ => None,
         }
     } else {
@@ -165,6 +249,16 @@ fn split_name(name: &str) -> Option<(&str, String)> {
     let (stem, ext) = name.rsplit_once('.')?;
     let ext = ext.to_ascii_lowercase();
     (!stem.is_empty() && EXTENSIONS.contains(&ext.as_str())).then_some((stem, ext))
+}
+
+/// [`sniff`], and the raw the file's `name` says where its bytes say no more than that it is a TIFF.
+fn told(head: &[u8], name: &str) -> Option<&'static str> {
+    let format = sniff(head)?;
+    if format != format::TIFF && format != format::RAW {
+        return Some(format);
+    }
+    let named = split_name(name).and_then(|(_, extension)| raw::by_extension(&extension));
+    Some(named.unwrap_or(format))
 }
 
 fn photo_shape() -> Shape {
@@ -265,32 +359,24 @@ impl ContentType for Pictures {
             icon: Some(IconRef::symbol(kind::PHOTO)),
             item_kinds: vec![photo, stack],
             facets: facet_defs(),
-            formats: [
-                formats::JPEG,
-                formats::PNG,
-                format::TIFF,
-                format::WEBP,
-                format::HEIC,
-                format::AVIF,
-                format::GIF,
-            ]
-            .map(String::from)
-            .to_vec(),
+            formats: format::ALL.map(String::from).to_vec(),
             name_hints: EXTENSIONS.iter().map(|e| format!("*.{e}")).collect(),
             records: vec![Photo::declaration()?],
-            // Raised whenever recognising or probing reads a file differently, so the next scan reads its files again.
-            // TIFF is left out: RAW formats built on it read as TIFF, and are not drawn.
-            unit_formats: [formats::JPEG, formats::PNG, format::WEBP, format::GIF]
+            unit_formats: format::ALL
+                .into_iter()
+                .filter(|format| !matches!(*format, format::HEIC | format::AVIF | format::CR3))
                 .map(String::from)
-                .to_vec(),
-            reader_version: Some(1),
+                .collect(),
+            // Raised whenever recognising or probing reads a file differently, so the next scan reads its files again.
+            reader_version: Some(2),
             thumbnails: true,
             ..ContentTypeInfo::default()
         })
     }
 
     fn recognise(&self, probe: Probe) -> Result<Recognition, ProviderError> {
-        let Some(format) = probe.head.as_ref().and_then(|head| sniff(head.as_ref())) else {
+        let head = probe.head.as_ref();
+        let Some(format) = head.and_then(|head| told(head.as_ref(), &probe.name)) else {
             return Ok(Recognition::not_mine());
         };
         let mut recognition = Recognition {
@@ -348,10 +434,15 @@ impl ContentType for Pictures {
         })
     }
 
-    /// The picture itself, made no larger than `edge`: JPEG, PNG, WebP, GIF and BMP decode; TIFF, RAW, HEIF and AVIF
-    /// do not, and answer `bad_value`.
+    /// The picture itself, made no larger than `edge`; of a raw, the JPEG its camera put inside. What is not drawn
+    /// here answers `unsupported`, saying why.
     fn thumbnail(&self, stream: &mut dyn ByteStream, edge: u32) -> Result<Image, ProviderError> {
-        thumbnail::fit_stream(stream, edge)
+        let mut from = Reader::new(stream);
+        let look = look::look(&mut from, None)?;
+        match look.holds {
+            Holds::Own(_) => thumbnail::fit(&look::whole(&mut from)?, edge),
+            _ => thumbnail::written(look::picture(&mut from, &look)?, edge),
+        }
     }
 
     fn unit(
@@ -364,15 +455,19 @@ impl ContentType for Pictures {
         if ask.index != 0 || ask.path.is_some() {
             return Err(error::not_found("a picture is one unit, unit 0"));
         }
-        let mut bytes = Vec::new();
-        Reader::new(stream)
-            .take(MAX_PICTURE + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|e| areyto_kit::from_io(&e))?;
-        if bytes.len() as u64 > MAX_PICTURE {
-            return Err(error::refused("a picture larger than 256 MiB"));
+        picture::check_edge(ask.edge)?;
+        let mut from = Reader::new(stream);
+        let look = look::look(&mut from, None)?;
+        if let Holds::Own(_) = look.holds {
+            return picture::fit(&look::whole(&mut from)?, ask.edge, &ask.takes);
         }
-        areyto_kit::picture::fit(&bytes, ask.edge, &ask.takes)
+        if ask.edge.is_none()
+            && picture::taken(&ask.takes, formats::JPEG)
+            && let Some(bytes) = look::finished(&mut from, &look)?
+        {
+            return picture::fit(&bytes, None, &ask.takes);
+        }
+        look::picture(&mut from, &look)?.unit(ask.edge, &ask.takes)
     }
 }
 

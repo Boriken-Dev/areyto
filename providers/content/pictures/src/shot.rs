@@ -1,12 +1,14 @@
 //! What a picture's EXIF says about the shot: when, where, with what.
 
-use std::io::{self, BufReader, Read, Seek, SeekFrom};
+use std::io::{self, BufReader, Cursor, Read, Seek, SeekFrom};
 
 use areyto_api::error;
 use areyto_api::guatiao::Timestamp;
 use areyto_api::guatiao::library::ProviderError;
 use areyto_kit::{dates, from_io};
 use exif::{DateTime, Exif, In, Tag, Value};
+
+use crate::{format, raw};
 
 /// The most of a file read looking for its EXIF: a TIFF-based RAW is read whole up to it.
 pub const MAX_READ: u64 = 64 * 1024 * 1024;
@@ -83,7 +85,28 @@ fn exif_error(e: exif::Error) -> Option<ProviderError> {
 }
 
 /// Reads the EXIF of the picture `reader` holds: `None` when it has none.
-pub fn read(reader: impl Read + Seek) -> Result<Option<Shot>, ProviderError> {
+pub fn read(mut reader: impl Read + Seek) -> Result<Option<Shot>, ProviderError> {
+    let mut head = Vec::new();
+    reader
+        .by_ref()
+        .take(16)
+        .read_to_end(&mut head)
+        .and_then(|_| reader.rewind())
+        .map_err(|e| from_io(&e))?;
+    match crate::sniff(&head) {
+        // Its tags are in the JPEG inside.
+        Some(format::RAF) => match raw::look(&mut reader)?.inner {
+            Some(inner) => container(Cursor::new(raw::bytes(&mut reader, &inner)?)),
+            None => Ok(None),
+        },
+        Some(format::RW2 | format::ORF) => container(raw::AsTiff::new(reader, &head)),
+        // Its tags are in boxes of Canon's own.
+        Some(format::CR3) => Ok(None),
+        _ => container(reader),
+    }
+}
+
+fn container(reader: impl Read + Seek) -> Result<Option<Shot>, ProviderError> {
     let mut buffered = BufReader::new(Capped {
         inner: reader,
         at: 0,
