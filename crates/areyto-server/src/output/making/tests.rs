@@ -68,7 +68,8 @@ impl Lent for Empty {
 enum Behavior {
     Normal,
     Started,
-    Slow,
+    /// The piece after the first takes a while, and the fourth waits for the test.
+    Slow(Arc<Mutex<std::sync::mpsc::Receiver<()>>>),
     Wake,
     Panic,
     Silent,
@@ -182,8 +183,12 @@ impl Making for TestMaking {
                 bytes: vec![b's'].into(),
             });
         }
-        if matches!(self.behavior, Behavior::Slow) {
-            std::thread::sleep(Duration::from_millis(600));
+        if let Behavior::Slow(release) = &self.behavior {
+            match at {
+                1 => std::thread::sleep(Duration::from_millis(400)),
+                3 => drop(lock(release).recv_timeout(Duration::from_secs(30))),
+                _ => {}
+            }
         }
         self.at += 1;
         Ok(match &self.behavior {
@@ -362,12 +367,14 @@ fn a_failure_is_told_to_who_asks_again_and_nothing_begins_for_it() {
 fn a_slow_making_is_waited_for_again_rather_than_failed() {
     let folder = Folder::new();
     let makings = folder.service(1);
-    let slow = Provider::new(Behavior::Slow);
+    let (release, held) = std::sync::mpsc::channel();
+    let slow = Provider::new(Behavior::Slow(Arc::new(Mutex::new(held))));
     let who = viewer("one", "a");
     assert_eq!(piece(&makings, slow.job("a"), 0, &who).unwrap(), [0]);
-    // Two pieces on are 1.2 s away, and the wait is 1 s.
+    // The second comes within the wait, the fourth does not.
     let later = piece(&makings, slow.job("a"), 3, &who).unwrap_err();
     assert_eq!(later, ApiError::Busy(5));
+    release.send(()).expect("it waits");
     assert_eq!(piece(&makings, slow.job("a"), 3, &who).unwrap(), [3]);
     assert_eq!(slow.calls.load(Ordering::Acquire), 1);
 }
