@@ -204,9 +204,7 @@ What concerns films and sound is in the settings of the outputs, set through the
            {"name": "480p", "height": 480, "rate_kbps": 1200}]}
 ```
 
-`device` is where pictures are encoded, and the engine chooses when it is absent. The old `[convert] device` supplies
-the default for both outputs, and either output's own `device` setting takes precedence. The server logs where the
-setting has moved. A `[[convert.sizes]]` table is ignored with a notice.
+`device` is where pictures are encoded, and the engine chooses when it is absent.
 Changing the video output settings restarts what viewers are watching when their players ask for playback again.
 
 A film's subtitle tracks, and the subtitle files beside it, are read 30 seconds at a time as a viewer reaches them
@@ -232,7 +230,6 @@ says. So does a size whose sound is handed on as it is and takes more than that 
   piece of a film or song can be served from any making of the same offer, even when produced bytes differ.
   A file that changed is converted anew. Each web process has its own conversions and its own cache. Behind a balancer,
   send one viewer to one process, or each of them converts.
-- At startup the server clears its old cache files from `segments`, removes the folder if empty, and logs any entries left there.
 - The proxy must pass `/api/v1/items/…/content/…` like any other route. Its addresses hold a ticket, as a stream's do:
   keep them out of the logs you share.
 

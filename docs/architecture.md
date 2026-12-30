@@ -93,7 +93,8 @@ records in its catalog.
   declares none. An
   instant is kept exactly, to the nanosecond, from the year 0000 to 9999: in a column as whole Unix seconds and the
   nanoseconds after them, side by side, nested in a field whole. A catalog of an older layout is converted
-  when a newer build opens it, and an older build then refuses it: back it up first.
+  when a newer build opens it, and an older build then refuses it: back it up first. One of a layout older than the
+  build has steps for is refused, naming its version, and left as it was.
 - **Several frontends.** One process serves a catalog its database cannot share (a file; it holds a lock beside it);
   where the database announces changes to its listeners, several `areyto serve` processes share one, each in its roles
   (`web`, `worker`): tickets are signed with a key in the catalog, events go through an `events` table whose ids the

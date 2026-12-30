@@ -24,11 +24,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   app went on to the sign-in screen as if it had.
 - The app uses Caney's shared sign-in backend for offers, refusals, and waits. When the flow gives up an attempt,
   it aborts the request and clears any leftover browser session before asking again.
-- To a node older than this one the app says that the node is older
-  and offers no sign-in, to one that answers in a newer way that it is newer, and otherwise that no sign-in was found.
+- To a node that answers signing in in a newer way the app says that it is newer, and to anything else at the address
+  that no sign-in was found.
 - A piece of a film or song is made once and served to anyone, after a pause, a seek back or a restart; a piece may be
-  up to 256 MiB. A request has 60 seconds in all, and the old `segments` cache is removed at start.
-- `[convert] device` is the default of the video and audio outputs' `device`.
+  up to 256 MiB. A request has 60 seconds in all.
 - `POST /api/v1/items/{ref}/playback` offers a picture at another size through the item's outputs alone; the node itself
   fits only the pages of a sequence.
 - `areyto-api`: `Choice::limits` and `Size::limits` are maps by measure name, so a measure of any medium reaches the
@@ -93,8 +92,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   after one of these changed.
 - The video and audio providers describe their items and supply HLS offers through the shared
   `areyto-content-streams` library. Install `cibucan-hls-plugin` beside the engine. Set the device
-  and film sizes on the output provider: `[[convert.sizes]]` and `convert.device` in `areyto.cfg`
-  are ignored with a notice. On-demand playlists use the content route.
+  and film sizes on the output provider: `[convert]` in `areyto.cfg` takes neither. On-demand playlists use the content route.
 
 - The repository: README, changelog, ignore rules and line-ending rules.
 - `tools/sdk.lock`, the only source for the toolchain (Rust 1.100.0 with clippy and rustfmt) and the docs tooling
@@ -542,7 +540,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - **Breaking:** the job queue is claimed through coqui-db's claims, by lane. A job keeps what it needs as its `lane`
   (`Needs::lane`, one text; `Needs::from_lane` reads it back) and its claim's end and wait as instants on the
-  database's clock; records version 14 copies every job, and the queue is indexed by `(state, lane, priority, id)`
+  database's clock; the queue is indexed by `(state, lane, priority, id)`
   in place of `(state, priority)` and `(state, lease_until)`. A claim reads the lanes present, keeps those its node
   meets and takes queued jobs and lapsed running ones of those lanes in one statement, stopping at its limit: with
   50,000 queued, half of them in lanes the node may not take, a claim takes about 2 ms on SQLite and 9 ms on
@@ -550,8 +548,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   node that may take it claims it.
 - **Breaking:** a job whose required task of its item is queued, running or waiting is in the new state `waiting`
   (`jobs::state::WAITING`) and no claim looks at it; it is queued in the same write as that task's job ends (done,
-  failed, blocked or stale), whichever was queued first. A catalog's queued jobs are sorted into the two once, as it
-  first opens with this build. `Store` gains `job_needs` and `jobs_needing`; blocking reads the queue by need and
+  failed, blocked or stale), whichever was queued first. `Store` gains `job_needs` and `jobs_needing`; blocking reads the queue by need and
   the cycle check reads the waiting jobs alone. A scan's `jobs.queued` counts the waiting jobs it queued.
 - **Breaking (API):** a sign-in is a session kept in the catalog (coqui-access-kit's `session`), not a ticket with a
   fixed end: its token is `<id>.<secret>`, and a client that stored a token signs in again once the old one ends. It
@@ -559,9 +556,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   unused for so long; each use moves its end) say: with both, whichever comes first; with neither, 12 hours from the
   sign-in as before; a certificate's never past the certificate. A use is written off the request, at most every few
   minutes, so two processes on one catalog agree. `GET /api/v1/account` answers the seconds left now and renews the
-  browser's cookie with them. A cookie from before is taken once there, a session in its place; an old bearer token
-  stands until its own end and is not listed. The catalog's records are at version 13 (no table changes): a build
-  before refuses the catalog.
+  browser's cookie with them. A sign-in made before is nobody's: whoever holds one signs in again.
 - Where an account is signed in: `GET /api/v1/account/sessions` lists each sign-in (an id to end it by, the device in
   a few words from its `User-Agent`, the addresses it was made from and last used from, when it was made and last
   used, by what, when it ends unused, and which is this one); `DELETE /api/v1/account/sessions/{id}` ends one of the
@@ -598,8 +593,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   A page's facet counts come only when asked with `counts=true`, the 200 commonest values of each facet and none over
   120 characters: every title and summary used to go with every page. An item's pictures are kept by browsers a day (`max-age=86400`, was an hour), checked again by their `ETag`.
 - **Breaking:** `Store::collection_items` and `Store::duplicates` take the `Query` whose view they answer, `Item` has
-  `visibility` and `out_of_view`, and `Query` has `person`. The catalog's records are version 12 (a version 11 catalog
-  is upgraded as it opens, every item shown).
+  `visibility` and `out_of_view`, and `Query` has `person`.
 - The pins move together: Guatiao at 2e2de02 (the server and the app), coqui-access at 6be470f and coqui-db at 02411b6,
   the revisions coqui-access itself pins, so a build holds one of each; coqui-peer, coqui-peer-tls, coqui-net-acl,
   coqui-builder and anycfg stay where they were (anycfg pins no Guatiao). The app is on caney 8e9adc7 and finds the
@@ -607,8 +601,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - **Breaking:** the people's records are coqui-access-kit's tables (`coqui_access_kit::db`), declared in the catalog's
   schema: `DbStore::access_records`, `access_revision`, `access_record` and `update_access`, and `store::AccessRecord`,
   `AccessRecords` and `AccessChange`, are gone; `DbStore::into_people` gives a connection over to them (`People`).
-  The catalog's records are at version 11, which adds whose each record is (`access_records.account`): a catalog keeps
-  its keys, accounts, pins and grants, and an older build no longer opens it. Removing an account (`areyto password
+  Each record says whose it is (`access_records.account`). Removing an account (`areyto password
   --remove`, `areyto key --remove`, `DELETE /api/v1/keys/{name}`) takes its key or password, its pins and the grants
   naming it at once, so one made again under the name holds nothing of it.
 - A people's record that cannot be read is an account that is there and refused: its name is never the directory's,
@@ -755,10 +748,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   filter the items in one read rather than each joining the query as a set operation: `type:video -kind:episode`
   reads the items once instead of three times.
 - `areyto-core`'s text search and places are coqui-db's declared indexes, kept with every write: a text index of each
-  text value's words and a bounds index of each place's box, so the query has no SQL of its own left. The records
-  are version 4, which an older build refuses: opening an older catalog writes each facet value's words, builds both indexes from the rows and drops
-  `texts`, `text_rows`, `place_index`, `facet_values_text` and the view `effective`, taking over PostgreSQL's
-  `places_bounds` as it is (30,000 items and 45,000 texts: 3.3 s on SQLite).
+  text value's words and a bounds index of each place's box, so the query has no SQL of its own left.
 - A `text` term reads words the same way on both databases: runs of Unicode letters and digits, a phrase being its
   words in a row, with accents and case ignored on both (each side decomposed, its non-spacing marks dropped, then
   lower-cased by Unicode). On PostgreSQL `pelicula` now finds `película` and `naive` `naïve`, as on SQLite already;
@@ -775,16 +765,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `compile_options()`, `SqliteStore` and the `sqlite` and `postgres` features of `areyto-core` and `areyto-server` are
   gone, both drivers always built (coqui-db at 176b23c, features `records` and `databases`). `DbStore::listens()` says
   whether the database announces to listeners, and `store::Location` is coqui-db's.
-- **Breaking:** the events are a record table (`events`, keyed by its `id`, indexed by `at`) at records version 8, which
-  an older build refuses: opening an older catalog copies the events kept in its own table, each keeping its id and
-  the next id following the largest the old table assigned, even when it was emptied. The catalog's `catalog_version`
-  table is no longer read, and an older catalog keeps it.
+- **Breaking:** the events are a record table (`events`, keyed by its `id`, indexed by `at`), and the catalog's
+  `catalog_version` table is no longer read.
 - `areyto-server`: `[database] location` is read as a coqui-db location, a relative file taken from the configuration
   file's folder rather than the state directory (`path` stays in the state directory); `Loaded::catalog()` answers a
   `Location` or a `ConfigError`, `Catalog` is gone, and `serve` shares a catalog by `DbStore::listens()`.
 - Breaking: `MetaLink` has `version` and `candidates` and is no longer `Eq`; `Job` has `not_before`; `Node` has
   `services` and `Needs` has `service` (a job naming a service is claimed only by a node asking it, and a node asking
-  one takes only those); the catalog's schema is version 10.
+  one takes only those).
 - The default metadata profile ranks `remote` (a catalog that already paired the item) before `online`.
 - Pairing at scan asks only providers at `embedded`, `sidecar` and `xattr`; `online` and `remote` are asked by lookups.
 - An artwork request passes its edge to the provider (`ArtRef::edge`), and a container with no source has its
@@ -801,9 +789,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Removed
 
-- Upgrades of catalogs older than 7: the oldest catalog `areyto-core` opens has its records at version 4 (a catalog
-  of version 7). An older one, or one recording no version, is refused (`Error::Invalid`) and left as it was; an areyto
-  build of main at commit 03c5d7e upgrades it.
+- **Breaking:** what earlier builds left. A sign-in made before sign-ins were sessions, and a ticket of version 1, are
+  refused: sign in again. `[convert] device` and `[[convert.sizes]]` in `areyto.cfg` are unknown keys, which the server
+  does not start with: set `device` and `sizes` in the settings of the video and audio outputs. The `segments` folder
+  of the state directory is no longer cleared at start; it can be deleted. The app writes a place by
+  `PUT /api/v1/items/{ref}/state/place` alone.
+  API: `Node::legacy_sign_in`, `node::Legacy`, `tickets::SIGN_IN_PASSWORD`, `tickets::SIGN_IN_CERTIFICATE`,
+  `convert::cache::retire_segments` and `config::Convert::device` are gone; `SignIn::session` is a `String`.
+- Upgrades of catalogs whose records are older than version 14, this build's: such a catalog is refused (`Error::Invalid`, naming its
+  version) and left as it was. An areyto build of main at commit 103d36ae brings one of version 4 to 13 up to it.
 - The `chapter` item kind of `areyto-content-video`, `areyto-content-audio` and `areyto-content-books`.
 
 ### Fixed
@@ -882,8 +876,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - On SQLite, a text search over a value most items share is linear again: each match asks only whether its value was
   rejected (5,000 items: 47 s to 0.14 s in a debug build).
 - On SQLite, writing a layer no longer reads every full-text row of the catalog to remove its old texts: they are
-  found by rowid through `text_rows`, which opening makes and fills for an older catalog file (a layer written among
-  5,000 items: 10.4 ms to about what it costs among 500). The schema is version 4, which an older build refuses.
+  found by rowid (a layer written among 5,000 items: 10.4 ms to about what it costs among 500).
 - The books type probes a CBR: the probe has no file name, and a RAR was told only by a `.cbr` name, so every
   CBR was refused ("not an EPUB, a comic archive or a PDF") and kept no row in the books table.
 - The audio type reads an MP3 whose first frame sits more than 1 KiB past its ID3 tag, or behind a stray sync in
