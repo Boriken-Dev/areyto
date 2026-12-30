@@ -721,7 +721,6 @@ every page; `read_up_to(&mut dyn ByteStream, limit)`.
 ## Playing (`play`)
 
 ```rust
-pub const NEEDS_CONVERTER: &str = "needs a converter";
 pub const EXPORT_TO_SOURCE: &str = "core.export";       // the audit's target for `export`
 pub struct PlayProfile { pub name: String, pub needs: Vec<String>, pub privileged: Vec<String>, pub hidden: Vec<String> }
 impl PlayProfile { pub fn default_needs() -> Vec<String>; pub fn allows(&self, info: &TargetInfo) -> bool; }
@@ -730,10 +729,14 @@ pub struct Offer { pub target: String, pub title: String, pub mode: String, pub 
 pub struct AuditLine { pub at: Timestamp, pub person: String, pub item: String, pub target: String, pub mode: String,
                        pub destination: String }
 pub struct Opening { pub person: String, pub rights: Vec<String>, pub profile: PlayProfile, pub target: String,
-                     pub destination: String, pub input: Input, pub start: Option<Resume>, pub options: Map }   // Default
+                     pub destination: String, pub input: Input, pub format: String, pub remote: Option<RemotePlayback>,
+                     pub start: Option<Resume>, pub options: Map }   // Default
 pub fn accepts(accepts: &[Applies], item: &Item) -> bool;
 pub fn offers(store: &dyn Store, providers: &Providers, item: &Item, rights: &[String], profile: &PlayProfile)
     -> Result<Vec<Offer>>;
+pub fn fit(store: &dyn Store, providers: &Providers, item: &Item, opening: &Opening) -> Result<Fit>;
+pub fn prepare_open(store: &mut dyn Store, providers: &Providers, item: &Item, opening: Opening) -> Result<Prepared>;
+impl Prepared { pub fn open(self, events: Object<dyn PlayEvents>) -> Result<Object<dyn PlaySession>>; }
 pub fn open(store: &mut dyn Store, providers: &Providers, item: &Item, opening: Opening,
             events: Object<dyn PlayEvents>) -> Result<Object<dyn PlaySession>>;
 pub fn bytes(store: &dyn Store, providers: &Providers, item: &Item) -> Result<Object<dyn ByteStream>>;
@@ -747,12 +750,12 @@ pub fn export(store: &mut dyn Store, providers: &Providers, item: &Item, person:
   and the profile `allows` it: not hidden, every need in `needs` (the default leaves out `net.raw` and
   `sends_content`), a privileged target named in `privileged`. A target's `fit` sees the item as an enricher's job
   does: `records::item_record` in the default library's order (its type's facts and its merged record).
-- `offers`: one offer per destination (an empty list is one implicit destination, id `""`) whose `fit` is direct, or
-  not direct with a `needs_format` (then `notice` is `NEEDS_CONVERTER`). A target whose `destinations` or `fit` fails
-  is left out.
-- `open`: `NotFound` for an unknown target, `Invalid` when the gate refuses or `fit` is not direct (no conversion
-  yet), `Provider` when `fit` or `open` fails. Every opening whose mode is not `render` writes one `AuditLine` before
-  the target is asked. The request carries the item's reference and format and, for a part, its selector.
+- `offers` gives one offer per fitting destination. An empty destination list is one implicit destination with id
+  `""`. An offer carries the destination's ask, which the caller can use to select the input and explain the result.
+- `fit` checks the gate and returns the destination's ask or refusal. `prepare_open` checks the gate and audits a
+  non-render opening before returning it. Call `Prepared::open` after releasing any catalog lock. `play::open` runs
+  both steps. An unknown target is `NotFound`, a gate or fit refusal is `Invalid`, and a provider error is `Provider`.
+  The request carries the selected input's format and a part's selector, when applicable.
 - `bytes`: a whole's bytes from its source; a part's through its whole's type's `select` (`Invalid` when the type
   cuts no slices; `NotFound` when the whole, source or type is gone).
 - `unit`: one unit or member of the item through `bytes` and its type's `unit`: `NotFound` when the type is gone or

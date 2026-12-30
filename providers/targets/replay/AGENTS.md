@@ -81,3 +81,5 @@ pub fn read(input: &mut impl Read, data: &mut Vec<u8>) -> io::Result<Option<u64>
 - The helper is the only process that needs `CAP_NET_RAW`; the target refuses before starting it, so a refused replay
   never reaches it.
 - Loops, rewrites (MAC, IP, port) and a UDP-endpoint destination are not here yet.
+
+The target’s `Fit::ask` lists the supported capture formats at a present interface. The node supplies the selected input and its format.

@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **Breaking:** a play target's `fit` answers what its destination takes, an `OutputAsk`, in place of `direct` and
+  `needs_format`; `PlayRequest` and `SessionState` say more. Rebuild play target and output plugins with this version.
 - macOS's `._` files beside others are no items of their own, and a scan reports the parts of a changed item as changed;
   a full scan reported every chapter of every film as new.
 - A scan says which files a source passed over because their names are not UTF-8 text; they were skipped in silence.
@@ -79,6 +81,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- The node plays an item on a receiver (`cibucan_receivers`), with the same format and conversion choices it offers
+  browser players. A session takes commands, keeps the person's place and tries the next choice when the device
+  refuses a format.
+- Ticketed item bytes, pictures and pieces are read from another origin, as a receiver's page reads them.
 - The chapters of a film have pictures, `GET /api/v1/items/{ref}/artwork/thumb?chapter=N`: the first picture of the
   chapter that is not blank, made when it is first asked for and kept. An item says by `chapter_art` whether its
   chapters may have one. An output says by `OutputInfo::selectors` that it gives a slice of an item alone, and is asked

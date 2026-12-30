@@ -152,6 +152,21 @@ build:
 - **No online map at all**: `{"enabled": false}`. The provider is then not built, and no request leaves the node for
   tiles; the map says it has no tile set and draws the places on a plain background.
 
+## Play on a receiver
+
+Install a receiver plugin alongside the node's other plugins. The Google Cast plugin is
+`cibucan-chromecast-plugin`. The device fetches the item's ticketed address from `server.public_url`, so set a URL
+it can reach and, for HTTPS, a certificate it trusts. Install an output provider, converter engine and outlet when
+the device needs a converted listing. Each receiver fetches the selected original or converted item itself.
+
+Grant the person `play`, `play.stream` and `play.cast`. Set their `play_profile` to allow `net.connect` and
+`sends_content`. The default profile already allows `net.connect` and leaves out `sends_content`. The device is
+not authenticated by the Cast plugin. Its access is limited to the ticketed item and its artwork during playback.
+
+To add a device by address, put a `[[plugins.receivers]]` entry in `areyto.cfg` with `provider = "cibucan_chromecast"`
+and `addresses = ["192.168.1.50"]`, then restart the node. The provider asks the device at that address for its id.
+The device appears as a destination in `GET /api/v1/items/{ref}/targets` for people whose cast rights and profile allow it.
+
 ## Films and sound converted as they are watched
 
 A browser plays few of the formats films are kept in. The video and audio libraries offer what a node can make of such

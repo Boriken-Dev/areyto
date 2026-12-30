@@ -30,3 +30,5 @@ pub struct Options { pub name: Option<String> }
   A thread reads the input URL into a new file (never over one): `ended` with `progress(bytes, bytes)`, or
   `failed` with the reason and no file left behind.
 - `ExportSession::command`: `cancel` stops it and removes what was written; others are `unsupported`.
+
+The target’s `Fit::ask` lists arbitrary bytes at the configured export destination. The node supplies the selected input and its format.

@@ -170,6 +170,7 @@ pub const KIND_PREFIXES: [&str; 3] = ["areyto_", "coqui_", "cibucan_"];
 pub struct PluginHost;
 impl PluginHost {
     pub fn scan(path: &[PathBuf]) -> PluginHost;
+    pub fn with_receiver_addresses(self, addresses: Vec<config::ReceiverAddresses>) -> Self;
     pub fn summary(&self) -> &ScanSummary;              // searched, loaded, skipped, failed (FileOutcome { file, detail })
     pub fn providers(&self) -> Vec<PluginProvider>;     // { id, library, kinds, unavailable, configured }
     pub fn provider_schema(&self, id: &str) -> Option<(Option<Value>, Option<Map>)>;
@@ -454,7 +455,7 @@ impl Access {
   `Lagged { missed }`. An event reaches the listeners as `Event { seq, audience, text, item, left }`, `text` its JSON
   rendered once with `seq` for every client, `left` the `item.left` an `item.changed` becomes; the node holds 4096 for
   its listeners.
-- Sessions are `Kept { owner, item, ticket, session }` under a random id (`new_id()`, 32 hex digits).
+- Sessions are `Kept { owner, item, grants, session }` under a random id (`new_id()`, 32 hex digits).
   `session_states(person, manages)` answers the ones the person may see and forgets an ended or failed one after
   answering it; `stop_session(id, person, manages)` sends `cancel`, drops it and revokes its ticket.
 - Tasks: `task_started(id, kind, about: Map)`, `task_finished(id, Ok(report: Value) | Err(why))` (sends
@@ -604,7 +605,7 @@ is a `Refusal` `{"error", "code"}` in the negotiated format; every answer has `X
 | `GET /api/v1/items/{ref}/parts?q=` [list] | `{parts}`, a container's members or a whole's parts in the asking person's view (`q` as `items`' says otherwise), each with its `ref` and `art`, chapters and tracks left out unless `full=true` |
 | `POST /api/v1/items/{ref}/parts` [edit_metadata] | a person's part, an entry of the catalog: body `{title, first, last}` (chapter positions from 0, both included; the part's selector spans them) or `{title, selector: {kind, value}}`, and optionally `item_kind` (default the whole's); unknown keys, an empty title, positions out of range or only one, both ways at once or neither, a selector its kind is not cut by, a kind its type lacks: 400. 201, the new item as `GET /api/v1/items/{ref}` answers it |
 | `PATCH`/`DELETE /api/v1/items/{ref}` [edit_metadata] | on a part the asking person made: `PATCH` body `{title?, first?, last?, selector?}` (as above; what is not said stays), 200 the item; `DELETE` 204. A part another person or a provider made: 409; an item that is not a part: 400 |
-| `GET /api/v1/items/{ref}/artwork/{role}?edge=&chapter=` [view] | the picture of `role` (`names::art`), or with `role` `thumb` that of the item's chapter `chapter`, from 0, `image/jpeg`, or `image/png` when it has transparency, no larger than the edge on its longer side; `ETag`, `Cache-Control: private, max-age=86400`; `If-None-Match` naming it → 304; 404 when the item has none in that role or it cannot be made. Below |
+| `GET /api/v1/items/{ref}/artwork/{role}?edge=&chapter=` [view, or ticket scoped to that role] | the picture of `role` (`names::art`), or with `role` `thumb` that of the item's chapter `chapter`, from 0, `image/jpeg`, or `image/png` when it has transparency, no larger than the edge on its longer side; `ETag`, `Cache-Control: private, max-age=86400`; `If-None-Match` naming it → 304; 404 when the item has none in that role or it cannot be made. Below |
 | `POST /api/v1/items/{ref}/ticket` [play.stream] | `{ticket, seconds, url, path}`; `url` starts with the public URL |
 | `GET /api/v1/items/{ref}/stream` [ticket, or play.stream] | the bytes; a part's are its slice; `Range` → 206, past the end → 416; `Accept-Ranges` only with a known size |
 | `GET /api/v1/items/{ref}/units/{n}?edge=&format=&ticket=` [ticket, or play.stream] | unit `n` of a sequence in its own `Content-Type`: a page as it is, or fitted to `edge` pixels (`format`, else `Accept`'s picture types, says which it may be); a reflowable book's section is 303 to its member's path (the ticket in the path when given). `ETag` and `Cache-Control: private, max-age=3600`, `If-None-Match` → 304; 400 for an edge of 0 or past the most; 404 past the last |
@@ -612,11 +613,12 @@ is a `Refusal` `{"error", "code"}` in the negotiated format; every answer has `X
 | `GET /api/v1/items/{ref}/outputs` [play.stream] | `{original: {format, path, judgements: [{provider, played, differs, measures}]}, offers: [{provider, ...the Offer, outlet, path}], outputs: [OutputInfo], why}`. `original` is null for an item with no bytes; `outlet` is the description of the outlet that hands out an offer in pieces; an output that fails is named in `why` and the rest answer. An output that `accompanies` is listed like any other (each offer's `path` is asked with the caller's own sign-in) and judges nothing of the original |
 | `GET /api/v1/items/{ref}/content` [play.stream, or `?ticket=` of the item's] | the original by default (no `format`, or one it matches best: `*/*` too), with `ETag` and byte ranges. A range with `If-Range` is honored when its validator is the matching strong tag. `format=` wins over `Accept`, whose weights hold and whose `q=0` excludes. `output=` names a provider, or `provider:key` for one offer exactly; `unit=` counts from 0; `limit.<name>=`, `track.<name>=` and an output's options narrow the choice. `format`, `output`, `unit` and `ticket` are the node's own names, never an option's. A name nobody declares is 400; nothing that fits is 406 with the list of `/outputs` and `error`, `code: not_acceptable`. An offer in pieces is a 303 to its outlet's entry. An output that `accompanies` is chosen only when `output=` names it: with no name it answers nothing, whatever the format. A unit that needs an engine may answer 503, code `busy`, with `Retry-After` (below). `Vary: Accept`; `Content-Security-Policy` sandboxes what is opened by itself |
 | `GET /api/v1/items/{ref}/content/{ticket}/{provider}/{key}/{*name}` [that address's ticket] | what the outlet resolves the name to: a list, or a rendition's start or piece, waited for while it is made (up to 60 s). Only the outlet reads the name. 400 for an address or name of a shape none has; 404 for a name the outlet does not know; 401 when the ticket, its session or the right ended; 502 when the provider failed; 503 with `Retry-After` and code `busy` when no making has a place, or one is slow |
-| `POST /api/v1/items/{ref}/playback` [play.stream] | `{item: {format, structure, tracks, units, duration_ms}, choices: [{how, format, takes, changes, limits, seek, url, path}], why}`. Takes an `areyto_api::kinds::output::OutputAsk`, including the established playback request fields. Provider offers follow the existing choices, and each path carries a ticket. Where an output offers the item unit by unit, its offers take the place of the node's choice of units. An output that `accompanies` is not asked: none of its offers is a choice. |
+| `POST /api/v1/items/{ref}/playback` [play.stream] | `{item: {format, structure, tracks, units, duration_ms}, choices: [{how, format, piece_format, takes, changes, limits, seek, url, path}], why}`. Takes an `areyto_api::kinds::output::OutputAsk`, including the established playback request fields. Provider offers follow the existing choices, and each path carries a ticket. Where an output offers the item unit by unit, its offers take the place of the node's choice of units. An output that `accompanies` is not asked: none of its offers is a choice. |
 | `GET /api/v1/conversions` [play] | `{conversions: [{from, to, limits, devices, node}]}`: what the node's converters and converter engines say they make |
-| `GET /api/v1/items/{ref}/targets` [play] | `{targets: [Offer]}` |
-| `POST /api/v1/items/{ref}/play` [play and the target's right] | 201 `{session}`; body `{target, destination, options}` |
+| `GET /api/v1/items/{ref}/targets` [play] | `{targets: [Offer]}`, with the result of choosing what each destination takes |
+| `POST /api/v1/items/{ref}/play` [play and the target's right, also play.stream for cast] | 201 `{session}`; body `{target, destination, options?, start?: {ms?, unit?}}` |
 | `GET /api/v1/sessions`, `DELETE /api/v1/sessions/{id}` [play] | the person's own (every one with manage): `{sessions: [{session, item, state}]}`; 204, else 404 |
+| `POST /api/v1/sessions/{id}/commands` [play; owner or manage] | body `Command {name, value?}`; 204 when applied, 409 with the reason when unavailable, 404 when the session is absent or belongs to someone else |
 | `GET /api/v1/map?q=&zoom=&box=w,s,e,n` [list] | `{zoom, clusters: [{x, y, count, lat, lon}], lines: [{from, to, from_point: {lat, lon}, to_point, bytes, items}]}`; lines between placed hosts of the query's items, the same query as the clusters (a box keeps an item with any place in it) |
 | `GET /api/v1/types` [list] | `{types: [ContentTypeInfo]}` by id: item kinds (card, shape, list columns), facets (titles), formats |
 | `GET /api/v1/timeline?q=&unit=&reason=` [list] | `{unit, buckets: [{label, count}]}`; `unit` year (default), month or day; an item counts once in each bucket its times touch; 400 for another unit |
@@ -749,3 +751,9 @@ pub enum WorkerError { Unprepared(String), Unreachable(String), Refused { status
   the pins of the first.
 - A worker trusts the authorities its machine trusts and goes through the proxy it names (`areyto_kit::http`); a
   loopback server is reached straight. A private authority is added to that machine, and the worker restarted.
+
+
+The plugin host adapts each `cibucan_receivers` provider to one cast target. The target id is the provider id and its
+destinations are the devices it reports. `[[plugins.receivers]]` takes the provider id and device addresses to add at
+startup. Casting needs a play profile allowing `net.connect` and `sends_content`. Session grants cover the item's
+selected input, alternate choices and artwork. Ticketed bytes answer cross-origin reads and Range preflights.

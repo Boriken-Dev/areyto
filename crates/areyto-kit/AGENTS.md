@@ -335,3 +335,10 @@ impl Picture {
 
 - `Reader` borrows the stream for its life: drop it before using the stream again.
 - A format crate that buffers reads ahead leaves the stream, and the reader's `position`, past where it parsed.
+
+
+## Receiver asks (`receiver` feature)
+
+`receiver::ask(takes: impl IntoIterator<Item = cibucan::receivers::Takes>) -> OutputAsk` projects a receiver's
+formats, piece types, encodings and limits into the same ask a player uses. It keeps the order of the receiver's
+takes and uses the tighter bound where several track entries limit the same measure.

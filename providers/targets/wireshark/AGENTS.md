@@ -52,3 +52,5 @@ pub struct Options { pub pace: Option<String> }   // default "original"
 ## Gotchas
 
 - Named pipes exist only on Unix here: elsewhere no entry is a pipe, so the target offers nothing.
+
+The target’s `Fit::ask` lists the supported capture formats at a configured destination. The node supplies the selected input and its format.

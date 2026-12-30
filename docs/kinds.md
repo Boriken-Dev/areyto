@@ -94,6 +94,12 @@ what it changes, the `sizes` it holds when a player can move between several, ho
 and where it is. Nothing is offered that the node cannot
 serve. Fitting an item of one unit is its output's to offer: the node fits the pages of a sequence alone.
 
+A play target describes the destination's formats and limits as an `OutputAsk` in `fit`. The node uses the same
+ordered choices for a target and the playback route. A receiver provider appears as a cast target. Its session
+reports available commands and the device's observed position, saves the owner's place, and tries the next playable
+choice if the device refuses the format. The owner and managers can send `POST /api/v1/sessions/{ref}/commands`
+with `{name, value?}`. Ticketed reads and Range preflights carry CORS headers.
+
 A converter engine is a library of cibucan's kind `cibucan_converter`, loaded beside the kinds here from the same
 folders, its settings a record of its provider like any other's. It says which formats it reads and writes and on which
 devices; the node decides from that and from what an item's probe found.

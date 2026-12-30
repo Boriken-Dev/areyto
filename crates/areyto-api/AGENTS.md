@@ -291,10 +291,10 @@ pub enum Next { Start { bytes: Bytes }, Piece { number: u64, bytes: Bytes }, Wai
   and never puts one among the ways an item is played. Such an output judges no item as it is (`Offers::original`
   none). Its offers are answered whatever the ask takes, `played` saying whether that takes their format.
 - `OutputItem { id, content_type, item_kind, format: Option<String>, shape: Shape, facets: Map, beside: Vec<String> }`.
-- `OutputAsk { takes: Vec<OutputTake { format, limits: Map }>, limits: Map, prefer: Option<String>
+- `OutputAsk { takes: Vec<OutputTake { format, piece_format: Option<String>, limits: Map }>, limits: Map, prefer: Option<String>
   (playback::prefer), tracks: Map, selector: Option<Selector> (the slice wanted alone), options: Map }`, every field defaulted, unknown keys refused: the JSON of a
   `PlaybackAsk` reads as one. Limits and tracks are open names the outputs declare. `ask.limits_for(&take)` is the
-  take's limits over the ask's; `ask.check(&[OutputInfo])` is `bad_value` (`unknown limit <name>`, `unknown track
+  take's limits over the ask's; `OutputAsk::taking(formats)` is the ask that takes those patterns with no limit. `ask.check(&[OutputInfo])` is `bad_value` (`unknown limit <name>`, `unknown track
   <name>`, `unknown slice <kind>`) for one none of them declares.
 - `Offers { offers: Vec<Offer> (best first; the item as it is is not one), original: Option<Original { played,
   differs, measures }> (what the output judges of the item as it is), why: Vec<String> }`.
@@ -372,12 +372,17 @@ pub trait PlayEvents: Send {
 - **`needs` is the one closed list** (`areyto_api::needs::ALL`: `display`, `audio`, `net.connect`, `net.listen`,
   `net.raw`, `fs.write`, `process.spawn`, `sends_content`; `needs::is_known`). A target naming any other need fails
   its contract suite and is not offered.
-- `Destination { id, name, kind (names::destination), detail: Map }`. `Fit { direct, needs_format: Option<String>,
-  reason: Option<String> }`: neither direct nor a format means it does not play there, and `reason` says why.
+- `Destination { id, name, kind (names::destination), detail: Map }`. `Fit { ask: Option<OutputAsk>, reason: Option<String> }`.
+  Its ask gives the destination’s formats and limits. An absent ask means it cannot play the item and carries a reason.
 - `PlayRequest { item: ItemRef, destination, input: Input { url, expires_s }, format, selector: Option<Selector>, start:
-  Option<Resume { ms, unit }>, options: Map }`. `SessionState { state (names::state), position_ms, duration_ms, unit,
-  rate, reason }`, `SessionState::new(state)`. `Command { name (names::command), value: Option<Value> }`,
-  `Command::new(name)`.
+  Option<Resume { ms, unit }>, remote: Option<RemotePlayback>, options: Map }`. The node selects the input and
+  format before calling `open`. `RemotePlayback { id, artwork: Option<Input>, piece_format, alternatives: Vec<Alternative>,
+  live, duration_ms }`. Each `Alternative { input, format, piece_format }` is another playable choice.
+- `SessionState { state (names::state), position_ms, position_unix_ms, duration_ms, unit, rate, reason, seekable,
+  volume, muted, can, tracks }`, `SessionState::new(state)`. The observation time is Unix milliseconds. `seekable`
+  is a cibucan range on the item's clock. Volume is in thousandths. `can` names the available commands.
+- `Command { name (names::command), value: Option<Value> }`, `Command::new(name)`. A remote `track` command takes
+  `{kind, id?}`, where an absent id turns that kind off. `volume` takes 0 through 1000 and `mute` takes a boolean.
 
 ## Shared models (`areyto_api::models`)
 
@@ -448,7 +453,7 @@ How a client and a node agree on how an item is played, for every kind of item; 
   place among the item's tracks of that kind, from 0.
 - The node answers `Playback { item: PlaybackItem { format (with the chosen tracks' codecs), structure, tracks, units,
   duration_ms }, choices: Vec<Choice>, why: Option<String> }`. `Choice { how (how::{ORIGINAL, CONTAINER, CONVERTED}),
-  format, takes: bool, changes: Vec<String>, limits: Map (what it will be, by measure name), sizes: Vec<Size>, seek (seek::{RANGE, TIME,
+  format, piece_format: Option<String> (of its pieces, when it is given in pieces), takes: bool, changes: Vec<String>, limits: Map (what it will be, by measure name), sizes: Vec<Size>, seek (seek::{RANGE, TIME,
   UNITS}), url, path }`, best first. `Size { name: Option<String> (none: the item's own), limits: Map }`: what a player moves
   between by itself, the smallest first; empty for a choice of one. The original is always one of them. With `seek: units`, `path` names unit 0 (`/units/0`) and unit `n` is
   the same path with `/units/n`.
