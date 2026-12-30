@@ -253,6 +253,8 @@ pub struct Access {
     password_table: DbTable<AccountRecord>,
     certificates: certificates::Certificates,
     directory: Option<LdapAccounts>,
+    /// The rules matching a certificate nobody pinned to one of the directory's accounts.
+    matcher: Option<coqui_access_kit::matcher::Matcher>,
     grant_table: DbTable<Grant>,
     grants: Grants,
     generations: DbTable<Generation>,
@@ -329,6 +331,7 @@ impl Access {
             password_table,
             certificates,
             directory: None,
+            matcher: None,
             grant_table,
             grants,
             generations: tables.table(kinds::GENERATION),

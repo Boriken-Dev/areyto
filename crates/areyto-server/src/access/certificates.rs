@@ -5,6 +5,9 @@
 //! under the same name does not inherit it. A record that names no owner opens nothing: those kept before records named
 //! one are claimed for their own account's id when the catalog's people are opened ([`Certificates::open`]). A
 //! certificate nobody pinned waits, for whoever manages the catalog to see.
+//!
+//! Where the proxy checks certificates against an authority, one nobody pinned may still name its account: the rules
+//! given ([`Access::with_certificate_match`]) turn what it says into lookups of the directory, which alone decides.
 
 extern crate alloc;
 
@@ -20,6 +23,7 @@ use coqui_access::{
 };
 use coqui_access_kit::RecordLimits;
 use coqui_access_kit::db::{AccessTables, DbTable};
+use coqui_access_kit::matcher::{Match, Matcher};
 use coqui_access_kit::table::{SourceError, Table};
 use coqui_access_mtls::{
     DEFAULT_MAX_PINS, DEFAULT_MAX_RECORDS, MtlsAccounts, PeerRecord, Pin, Unaccepted,
@@ -52,6 +56,8 @@ pub enum Judged {
     Unpinned,
     /// The account it is pinned to.
     Account(Who),
+    /// The one directory account the rules find by what it says; no account here has it pinned.
+    Named(Who),
 }
 
 /// A certificate pinned to an account.
@@ -200,6 +206,14 @@ impl Certificates {
             .map_err(|e| table_error(&e))
     }
 
+    /// Takes the certificate with this fingerprint off the waiting list.
+    fn waits_no_more(&self, fingerprint: &str) -> Result<(), AccessError> {
+        self.waiting
+            .remove_where(&mut |entry| entry.fingerprint.canonical() == fingerprint)
+            .map(drop)
+            .map_err(|e| table_error(&e))
+    }
+
     /// Drops what has waited longer than [`WAITS`]: the list holds few places, and gives none up by itself.
     fn tidy(&self) -> Result<(), AccessError> {
         let since = now() - WAITS;
@@ -215,9 +229,55 @@ impl Certificates {
 }
 
 impl Access {
-    /// Who a certificate a trusted proxy forwarded from `address` is pinned to. One nobody pinned waits
-    /// ([`Access::waiting`]); while a pin that cannot be read is held, which may be this one's, it is refused as
-    /// unpinned.
+    /// The same, matching a certificate nobody pinned to one of the directory's accounts by `matcher`'s rules, when a
+    /// trusted proxy says it checked it against an authority.
+    #[must_use]
+    pub fn with_certificate_match(mut self, matcher: Matcher) -> Access {
+        self.matcher = Some(matcher);
+        self
+    }
+
+    /// Whether certificates nobody pinned are matched to the directory's accounts.
+    pub fn matches_certificates(&self) -> bool {
+        self.matcher.is_some() && self.directory.is_some()
+    }
+
+    /// The directory's account the rules find for a certificate nobody pinned: none for one no authority checked, or
+    /// one that names several accounts, or one that may not sign in here.
+    fn named(&self, presented: &Presented) -> Result<Option<Who>, AccessError> {
+        let (Some(matcher), Some(directory)) = (&self.matcher, &self.directory) else {
+            return Ok(None);
+        };
+        let Some(der) = presented.chain.first().filter(|_| presented.verified) else {
+            return Ok(None);
+        };
+        let lookup = Lookup {
+            by: "claims".to_owned(),
+            claims: coqui_access_claims::of_certificate(der),
+            ..Lookup::default()
+        };
+        let matched = matcher
+            .resolve(&lookup, directory)
+            .map_err(|e| provider_error("the directory", &e))?;
+        for note in &matched.notes {
+            eprintln!("areyto: `certificate_match`: {note}");
+        }
+        match matched.result {
+            // Judged as any sign-in of the account is, so what closes the account to a password closes it here.
+            Match::Found(person) => self.by_person(&person.id),
+            Match::Ambiguous => {
+                eprintln!(
+                    "areyto: a certificate is refused: it names several of the directory's accounts"
+                );
+                Ok(None)
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// Who a certificate a trusted proxy forwarded from `address` is pinned to, or else names
+    /// ([`Access::with_certificate_match`]). One that is nobody's waits ([`Access::waiting`]); while a pin that cannot
+    /// be read is held, which may be this one's, it is refused as unpinned.
     ///
     /// # Errors
     ///
@@ -256,7 +316,13 @@ impl Access {
             ..
         }) = verdict
         else {
-            return Ok(Judged::Unpinned);
+            return Ok(match self.named(presented)? {
+                Some(who) => {
+                    self.certificates.waits_no_more(&presented.fingerprint())?;
+                    Judged::Named(who)
+                }
+                None => Judged::Unpinned,
+            });
         };
         // The pin's account, by its id, and the pin its own: one removed and made again since is another.
         Ok(match self.by_person(&person)? {

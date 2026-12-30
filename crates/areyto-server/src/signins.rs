@@ -114,6 +114,8 @@ pub enum Proof {
     Password,
     /// The client certificate with this fingerprint, pinned to the account.
     Certificate(String),
+    /// The client certificate with this fingerprint, matched to the account by what it says.
+    Named(String),
 }
 
 impl Proof {
@@ -121,7 +123,7 @@ impl Proof {
     pub fn method(&self) -> &'static str {
         match self {
             Proof::Password => methods::PASSWORD,
-            Proof::Certificate(_) => methods::CERTIFICATE,
+            Proof::Certificate(_) | Proof::Named(_) => methods::CERTIFICATE,
         }
     }
 }
@@ -351,11 +353,10 @@ impl SignIns {
         }];
         match made.proof {
             Proof::Password => marks = marks.password_at(now),
-            // A certificate is accepted here by its fingerprint's pin alone.
-            Proof::Certificate(fingerprint) => {
+            Proof::Certificate(fingerprint) | Proof::Named(fingerprint) => {
                 marks = marks
                     .certificate(fingerprint.clone())
-                    .certificate_pinned(true);
+                    .certificate_pinned(matches!(made.proof, Proof::Certificate(_)));
             }
         }
         let signed = SignedIn::new(&made.who.person, steps)
@@ -471,12 +472,15 @@ impl SignIns {
         let now = self.now();
         let marks = standing.marks();
         let proof = match &marks.certificate {
+            Some(fingerprint) if marks.certificate_pinned == Some(false) => {
+                Proof::Named(fingerprint.clone())
+            }
             Some(fingerprint) => Proof::Certificate(fingerprint.clone()),
             None => Proof::Password,
         };
         let certificate_until = match &proof {
             // A certificate's sign-in whose note is gone cannot say when it ends: it has.
-            Proof::Certificate(_) => Some(note?.certificate_until?),
+            Proof::Certificate(_) | Proof::Named(_) => Some(note?.certificate_until?),
             Proof::Password => None,
         };
         if certificate_until.is_some_and(|until| until <= now) {

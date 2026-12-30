@@ -77,7 +77,8 @@ certificate_verified = false               # the default: the proxy checks no au
   request it receives** before setting its own: whoever can send it through the proxy can present any certificate.
 - `certificate_verified` says the proxy checks the certificate against an authority, not only that the client holds its
   key. A pinned certificate is judged by its fingerprint and needs nothing more; matching a certificate to an account by
-  a name in it (not offered yet) will need it, since without it anyone can mint a certificate with any name.
+  [a name in it](#certificates-that-name-their-account) needs it, since without it anyone can mint a
+  certificate with any name.
 
 For HAProxy, asking for a client certificate and accepting any, since the node judges them by their fingerprints:
 
@@ -221,6 +222,38 @@ user_filter = "(&(sAMAccountName={name})(memberOf=cn=media,ou=groups,dc=example,
   under the same distinguished name is the same person: remove their pins (`areyto certificate --remove NAME`) when
   someone leaves.
 
+## Certificates that name their account
+
+With a directory and a proxy that checks certificates against your own authority, a certificate need not be
+pinned: rules turn what it says into a question to the directory.
+
+```toml
+[access]
+certificate_header = "x-client-cert"
+certificate_verified = true                # the proxy refuses what your authority did not issue
+
+[[access.certificate_match]]
+by = "name"                                # the account's name, `id` (its DN) or `filter`
+template = "{subject.uid}"
+issuer = ["CN=People CA,DC=example,DC=org"]   # optional: only certificates it issued, compared exactly
+
+[[access.certificate_match]]
+by = "filter"                              # needs `allow_filter_lookups = true` in [access.ldap]
+template = "(userPrincipalName={san.upn})"
+```
+
+- Rules are tried in order, after pins: a pinned certificate is its account's whatever it says. A rule that finds nobody
+  passes to the next; one that finds two accounts refuses the certificate.
+- A template takes `{subject.cn}`, `{subject.uid}`, `{subject.dn}`, `{san.upn}`, `{san.email}`, `{serial.hex}` and the
+  other names in a certificate, each with `|lower`, `|upper`, `|local` (before the `@`, with `domain` saying which realm)
+  or `|last:.` (after the last dot, with `issuer`). `issuer` names are written as the server's log shows them.
+- The directory decides who it is and in which groups: an account disabled there, or whose name an account here has, does
+  not sign in. The sign-in ends with the certificate, with the account, and when the rules are taken out.
+- Removing a pin does not shut out a certificate the rules match: disable the account, or have the proxy refuse the
+  certificate (a revocation list).
+- **Never with a proxy that lets unchecked certificates through**, as the HAProxy example above does for pins
+  (`ca-ignore-err all`): there anyone could write a certificate naming you.
+
 ## Too many tries
 
 Every try counts as a failure until it succeeds, before an account or the directory is asked; a try that could not be
@@ -278,7 +311,7 @@ status and one of these reasons:
 | Status | `reason` | Why |
 | --- | --- | --- |
 | 401 | `failed` | an unknown name, a wrong password, a disabled account, or one the rules want more of: never which |
-| 401 | `no_certificate`, `certificate_expired`, `certificate_not_enrolled` | none came or it cannot be read; past its dates; pinned to no account that may sign in |
+| 401 | `no_certificate`, `certificate_expired`, `certificate_not_enrolled` | none came or it cannot be read; past its dates; pinned to no account that may sign in, and naming none |
 | 403 | `not_offered` | the rules do not offer the method from there |
 | 403 | `foreign_origin` | `?cookie=true` from another page than `public_url`'s |
 | 429 | `too_many_attempts` | past a limit, above |

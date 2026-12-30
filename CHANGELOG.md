@@ -77,6 +77,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- A client certificate nobody pinned signs in as the directory account it names, where `[[access.certificate_match]]`
+  says how and the proxy checks certificates against an authority.
 - `areyto records check` names what of the catalog's tables is not as this build keeps it.
 - `areyto-kit`: `web::Client::look_up` asks a service whose search takes its question as a body.
 - A library is scanned again by itself a day after its last scan, or as often as its `settings.scan_every_s` says; 0

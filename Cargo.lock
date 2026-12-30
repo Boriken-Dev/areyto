@@ -573,6 +573,7 @@ dependencies = [
  "guatiao-serde",
  "image",
  "pmtiles",
+ "rcgen",
  "rustls",
  "serde",
  "serde_json",

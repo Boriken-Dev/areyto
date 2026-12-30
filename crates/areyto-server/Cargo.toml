@@ -64,6 +64,7 @@ coqui-db = { workspace = true, features = ["testing"] }
 coqui-access-ldap = { workspace = true, features = ["test-support"] }
 # Certificates and keys made by the tests.
 coqui-peer-tls = { workspace = true, features = ["generate"] }
+rcgen = { workspace = true }
 areyto-kit = { workspace = true, features = ["capture", "thumbnail"] }
 # The servers with certificates the tests' workers are pointed at.
 rustls = { workspace = true }

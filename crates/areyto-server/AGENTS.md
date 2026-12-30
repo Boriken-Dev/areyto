@@ -74,6 +74,7 @@ pub struct Access { pub grants: Option<Vec<access::Grant>>,     // `[access]`; `
                     pub sign_in_idle_s: Option<u64>,             // it ends when unused for so long
                     pub trusted_proxies: Vec<String>, pub client_address_header: Option<String>,
                     pub certificate_header: Option<String>, pub certificate_verified: bool,
+                    pub certificate_match: Vec<CertificateRule>,   // CertificateRule(pub MatchRule)
                     pub sign_in_rules: Option<Vec<gate::Rule>>,
                     pub throttle: Throttle,
                     pub ldap: Option<Map> }   // coqui-access-ldap's settings, read by `directory::open`
@@ -140,6 +141,11 @@ pub fn default_state_dir() -> PathBuf;
   `certificate_verified` (false: whether the proxy checks the certificate against an authority; a certificate matched
   by a name in it needs it, a pinned fingerprint does not). They are coqui-access-claims' `ProxyTrust` (`trusted`,
   `address_header`, `certificate_header`, `certificate_verified`) under areyto's names, and a refusal names areyto's.
+- `[[access.certificate_match]]` (none): coqui-access-kit's `MatchRule`s (`by` `name`, `id` or `filter`; `template`,
+  `domain`, `issuer`) matching a certificate no account has pinned to one of the directory's accounts. Refused without
+  `certificate_header`, `certificate_verified = true` and `[access.ldap]`, by `email` (the directory answers none), and by
+  `filter` without `allow_filter_lookups`. `Access::with_certificate_match(Matcher)`; judged `Judged::Named(Who)`, a
+  sign-in of `Proof::Named(fingerprint)`, which ends when no rules are configured any more.
 - `[[access.sign_in_rules]]`: `allow` (`password`, `certificate`, each alone), `networks`, `subjects`, `purposes`; see
   `gate`. `[access.throttle]`: coqui-access-kit's `ThrottleLimits`, every key optional and taking the kit's default
   (`window_s` 900, `per_account` 5, `per_address` 10, `per_network` 50, `per_account_all` 100, `per_device` 5,

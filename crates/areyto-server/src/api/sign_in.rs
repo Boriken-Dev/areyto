@@ -459,23 +459,27 @@ async fn with_certificate(
     let cookie = wanted(&node, param, &headers)?;
     let presented = certificate_of(&caller)?.clone();
     let until = presented.leaf.not_after;
-    let proof = Proof::Certificate(presented.fingerprint());
+    let fingerprint = presented.fingerprint();
     let asked = (agent(&headers), address);
     let judge = {
         let (node, gate) = (node.clone(), gate.clone());
-        move || match node
-            .access
-            .by_certificate(&presented, address)
-            .map_err(|e| unasked(&e))?
-        {
-            Judged::Expired => Err(ApiError::Expired),
-            Judged::Unpinned => Ok(None),
-            Judged::Account(who) => Ok(gate
+        move || {
+            let judged = node
+                .access
+                .by_certificate(&presented, address)
+                .map_err(|e| unasked(&e))?;
+            let (who, proof) = match judged {
+                Judged::Expired => return Err(ApiError::Expired),
+                Judged::Unpinned => return Ok(None),
+                Judged::Account(who) => (who, Proof::Certificate(fingerprint.clone())),
+                Judged::Named(who) => (who, Proof::Named(fingerprint.clone())),
+            };
+            Ok(gate
                 .allows(purposes::SIGN_IN, methods::CERTIFICATE, address, &who)
-                .then_some(who)),
+                .then_some((who, proof)))
         }
     };
-    let who = tried(&gate, address, None, None, ApiError::Unpinned, judge).await?;
+    let (who, proof) = tried(&gate, address, None, None, ApiError::Unpinned, judge).await?;
     Ok(blocking(move || signed_in(&node, who, &proof, Some(until), cookie, asked)).await?)
 }
 
@@ -513,6 +517,10 @@ pub(super) fn resumed(
             .holds_certificate(&who.person, fingerprint)
             .map_err(internal)?
     {
+        return Err(ended());
+    }
+    // One accepted by what it says stands while certificates are matched at all.
+    if matches!(signed.proof, Proof::Named(_)) && !node.access.matches_certificates() {
         return Err(ended());
     }
     if !node.gate().allows(

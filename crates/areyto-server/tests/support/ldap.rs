@@ -32,6 +32,13 @@ pub fn accounts_uncached(url: &str) -> coqui_access_ldap::LdapAccounts {
     accounts_with(url, settings)
 }
 
+/// The same as [`accounts`], answering lookups by a filter too.
+pub fn accounts_filtered(url: &str) -> coqui_access_ldap::LdapAccounts {
+    let mut settings = settings(url);
+    settings.set("allow_filter_lookups", true);
+    accounts_with(url, settings)
+}
+
 fn accounts_with(
     _url: &str,
     settings: areyto_api::guatiao::Map,

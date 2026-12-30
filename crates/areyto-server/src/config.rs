@@ -24,6 +24,7 @@ use areyto_core::nodes::Interface;
 use areyto_core::profile::DeviceLimit;
 use areyto_core::store::Location;
 use coqui_access_kit::ThrottleLimits;
+use coqui_access_kit::matcher::{MatchRule, Matcher, MatcherConfig};
 use guatiao_builder::Described;
 use guatiao_serde::{Presentation, text};
 
@@ -114,6 +115,10 @@ pub struct Access {
     /// Whether those proxies check the certificate against an authority, not only that the client holds its key;
     /// false when absent. A certificate matched by a name in it needs this; a pinned fingerprint does not.
     pub certificate_verified: bool,
+    /// How a certificate nobody pinned is matched to an account of `ldap` by what it says
+    /// (`[[access.certificate_match]]`): coqui-access-kit's `MatchRule`s, tried in order; none matches when absent.
+    /// Needs `certificate_verified`.
+    pub certificate_match: Vec<CertificateRule>,
     /// Which methods sign in from where (`[[access.sign_in_rules]]`), tried in order; when absent, a password or a
     /// certificate from 10.0.0.0/8 and this machine, a certificate from anywhere else ([`crate::gate`]).
     pub sign_in_rules: Option<Vec<crate::gate::Rule>>,
@@ -125,6 +130,54 @@ pub struct Access {
 }
 
 impl Access {
+    /// The rules of `certificate_match`, compiled; `None` when there are none.
+    ///
+    /// # Errors
+    ///
+    /// Why, naming the key: a rule that is not one, or rules without what they need.
+    pub fn matcher(&self) -> Result<Option<Matcher>, String> {
+        if self.certificate_match.is_empty() {
+            return Ok(None);
+        }
+        if !self.certificate_verified || self.certificate_header.is_none() {
+            return Err(
+                "`certificate_match` needs `certificate_header`, and `certificate_verified = true`: without an \
+                 authority's check anyone can make a certificate with any name in it"
+                    .to_owned(),
+            );
+        }
+        let Some(ldap) = &self.ldap else {
+            return Err("`certificate_match` needs a directory, `[access.ldap]`".to_owned());
+        };
+        let filters = ldap
+            .get("allow_filter_lookups")
+            .is_some_and(|value| bool::from_value(value) == Ok(true));
+        for rule in &self.certificate_match {
+            match rule.0.by.as_str() {
+                "email" => {
+                    return Err(
+                        "`certificate_match`: the directory is asked by `name`, `id` or `filter`; for an email \
+                         address, a filter such as `(mail={san.email})`"
+                            .to_owned(),
+                    );
+                }
+                "filter" if !filters => {
+                    return Err(
+                        "`certificate_match`: a rule by `filter` needs `allow_filter_lookups = true` in \
+                         `[access.ldap]`"
+                            .to_owned(),
+                    );
+                }
+                _ => {}
+            }
+        }
+        let mut rules = MatcherConfig::default();
+        rules.rule = self.certificate_match.iter().map(|r| r.0.clone()).collect();
+        Matcher::new(rules)
+            .map(Some)
+            .map_err(|e| format!("`certificate_match`: {e}"))
+    }
+
     /// How long a sign-in lasts: `sign_in_s` and `sign_in_idle_s`; neither given is [`crate::node::SIGN_IN_LASTS`]
     /// from when it is made.
     pub fn sign_in_lasting(&self) -> crate::signins::Lasting {
@@ -132,6 +185,28 @@ impl Access {
             most: self.sign_in_s.map(Duration::from_secs),
             idle: self.sign_in_idle_s.map(Duration::from_secs),
         }
+    }
+}
+
+/// One `[[access.certificate_match]]`: a coqui-access-kit `MatchRule`, a key it lacks refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CertificateRule(pub MatchRule);
+
+impl FromValue for CertificateRule {
+    fn from_value(value: &Value) -> Result<CertificateRule, MapError> {
+        Described::<MatchRule>::from_value(value).map(|rule| CertificateRule(rule.0))
+    }
+}
+
+impl ToValue for CertificateRule {
+    fn to_value_in(&self, alloc: Alloc) -> Result<Value, ValueError> {
+        Described(self.0.clone()).to_value_in(alloc)
+    }
+}
+
+impl Schema for CertificateRule {
+    fn kind(alloc: Alloc) -> KindBuilder {
+        <Described<MatchRule> as Schema>::kind(alloc)
     }
 }
 
@@ -591,6 +666,9 @@ impl Config {
             return Err("`[access] sign_in_idle_s` is at least 1".to_string());
         }
         crate::gate::Gate::new(&self.access).map_err(|why| format!("`[access]` {why}"))?;
+        self.access
+            .matcher()
+            .map_err(|why| format!("`[access]` {why}"))?;
         match &self.access.grants {
             Some(grants) => crate::access::check_grants(grants)
                 .map_err(|why| format!("`[access] grants`: {why}")),

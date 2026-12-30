@@ -136,8 +136,12 @@ fn access(loaded: &Loaded, opener: &Opener) -> Result<Access, String> {
     let directory = loaded.ldap().map_err(|e| e.to_string())?;
     let access = Access::open(opener.open()?, loaded.config.access.grants.as_deref())
         .map_err(|e| e.to_string())?;
-    Ok(match directory {
+    let access = match directory {
         Some(directory) => access.with_directory(directory),
+        None => access,
+    };
+    Ok(match loaded.config.access.matcher()? {
+        Some(matcher) => access.with_certificate_match(matcher),
         None => access,
     })
 }

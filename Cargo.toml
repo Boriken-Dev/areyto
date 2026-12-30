@@ -60,6 +60,8 @@ tls-parser = { version = "0.12", default-features = false }
 httparse = { version = "1.10", default-features = false, features = ["std"] }
 # DNS messages, for names asked and answered.
 simple-dns = { version = "0.13", default-features = false, features = ["std"] }
+# Certificates with names of the tests' choosing; at the line coqui-peer-tls uses.
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
 # HTTP for pinned data files, the services metadata is read from and a worker's server. No TLS feature: its `rustls`
 # brings a built-in list of authorities, and coqui-syshttp speaks TLS with the system's.
 ureq = { version = "3.6", default-features = false }
