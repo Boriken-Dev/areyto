@@ -260,11 +260,6 @@ impl ContentType for Loom {
         })
     }
 
-    fn icon(&self, item: &Map) -> Result<IconRef, ProviderError> {
-        let _ = item;
-        Ok(IconRef::symbol(DRAFT))
-    }
-
     fn probe(&self, stream: &mut dyn ByteStream) -> Result<Probed, ProviderError> {
         let draft = read(stream)?;
         let picks = count(draft.treadling.len());

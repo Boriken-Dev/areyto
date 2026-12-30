@@ -1,6 +1,8 @@
 //! What a video's path says it is: hunch reads the release name, and a few rules guard what it
 //! gets wrong (a year inside a title read as season and episode, a date read as an episode).
 
+use areyto_kit::file_name;
+
 use crate::kind;
 
 /// Subtitle files that belong to the video they are named after.
@@ -88,11 +90,6 @@ pub struct Name {
 
 fn stem(file: &str) -> (&str, &str) {
     file.rsplit_once('.').unwrap_or((file, ""))
-}
-
-/// The file name's last component, without its folders.
-pub fn file_name(path: &str) -> &str {
-    path.rsplit('/').next().unwrap_or(path)
 }
 
 /// `Title (2010)`, the way media servers name a movie: the title and the year.

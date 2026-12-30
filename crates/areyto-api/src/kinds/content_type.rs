@@ -23,8 +23,13 @@ pub trait ContentType: Send + Sync {
     /// "not mine".
     fn recognise(&self, probe: Probe) -> Result<Recognition, ProviderError>;
 
-    /// The icon of an item of this type, from its record.
-    fn icon(&self, item: &Map) -> Result<IconRef, ProviderError>;
+    /// The icon of an item of this type, from its record: its item kind's name, unless the type says otherwise.
+    fn icon(&self, item: &Map) -> Result<IconRef, ProviderError> {
+        item.get("item_kind")
+            .and_then(|kind| <&str>::try_from(kind).ok())
+            .map(IconRef::symbol)
+            .ok_or_else(|| crate::error::bad_value("an item record names its kind"))
+    }
 
     /// Technical facts read through the item's bytes: duration, streams, page count, link type.
     fn probe(&self, stream: &mut dyn ByteStream) -> Result<Probed, ProviderError> {

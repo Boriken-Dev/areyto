@@ -24,13 +24,11 @@ use areyto_api::kinds::content_type::{
     ContentTypeInfo, ItemKindInfo, Probe, Probed, Recognition, SelectorDef, Unit, UnitAsk,
 };
 use areyto_api::kinds::metadata::{Candidate, MetadataInfo};
-use areyto_api::models::{
-    GroupKey, IconRef, Image, ItemRecord, ItemRef, OwnRows, Person, Record, RecordDecl,
-};
+use areyto_api::models::{GroupKey, IconRef, Image, ItemRef, OwnRows, Person, Record, RecordDecl};
 use areyto_api::shape::{self, Position, SequenceShape, SetRef, Shape, TocEntry, UnitFlags};
 use areyto_api::time::TimeValue;
 use areyto_api::{ByteStream, ContentType, Metadata, SourceAccess, error, formats, names};
-use areyto_kit::{KeyReader, Reader, dates, from_io, thumbnail};
+use areyto_kit::{KeyReader, Reader, dates, extension, from_io, thumbnail};
 
 pub use archive::MAX_ENTRY;
 
@@ -349,12 +347,6 @@ impl Format {
             Format::Pdf => formats::PDF,
         }
     }
-}
-
-fn extension(name: &str) -> String {
-    name.rsplit_once('.')
-        .map(|(_, e)| e.to_ascii_lowercase())
-        .unwrap_or_default()
 }
 
 /// The format of a file from its first bytes and its name, and how sure that is.
@@ -862,12 +854,6 @@ impl ContentType for Books {
             format: Some(format.mime().to_string()),
             ..Recognition::default()
         })
-    }
-
-    fn icon(&self, item: &Map) -> Result<IconRef, ProviderError> {
-        let record = ItemRecord::from_map(item)
-            .map_err(|e| error::bad_value(&format!("not an item record: {e:?}")))?;
-        Ok(IconRef::symbol(&record.item_kind))
     }
 
     fn probe(&self, stream: &mut dyn ByteStream) -> Result<Probed, ProviderError> {

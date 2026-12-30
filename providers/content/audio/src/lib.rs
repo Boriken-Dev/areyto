@@ -25,10 +25,10 @@ use areyto_api::guatiao::{FromValue, Map, Provider, Schema, ToValue};
 use areyto_api::kinds::content_type::{
     ContentTypeInfo, ItemKindInfo, Probe, Probed, Recognition, SelectorDef,
 };
-use areyto_api::models::{IconRef, Image, ItemRecord, OwnRows, RecordDecl};
+use areyto_api::models::{IconRef, Image, OwnRows, RecordDecl};
 use areyto_api::shape::{self, Shape, StreamShape, TocEntry, Track};
 use areyto_api::{ByteStream, ContentType, error, names, selector};
-use areyto_kit::{Reader, chapters, cue, from_io, thumbnail};
+use areyto_kit::{Reader, chapters, cue, extension, file_name, from_io, thumbnail};
 use lofty::file::{AudioFile as _, FileType, TaggedFile, TaggedFileExt};
 use lofty::picture::PictureType;
 use lofty::tag::Accessor;
@@ -185,16 +185,6 @@ pub fn sheet_names(name: &str) -> Vec<String> {
 }
 
 /// The last segment of a key or path.
-fn file_name(path: &str) -> &str {
-    path.rsplit(['/', '\\']).next().unwrap_or(path)
-}
-
-fn extension(name: &str) -> String {
-    name.rsplit_once('.')
-        .map(|(_, ext)| ext.to_ascii_lowercase())
-        .unwrap_or_default()
-}
-
 fn source() -> String {
     names::source::of(names::source::TYPE, ID)
 }
@@ -324,12 +314,6 @@ impl ContentType for Audio {
             format: found.map(|c| c.format().to_string()),
             ..Recognition::default()
         })
-    }
-
-    fn icon(&self, item: &Map) -> Result<IconRef, ProviderError> {
-        let record = ItemRecord::from_map(item)
-            .map_err(|e| error::bad_value(&format!("not an item record: {e:?}")))?;
-        Ok(IconRef::symbol(&record.item_kind))
     }
 
     fn probe(&self, stream: &mut dyn ByteStream) -> Result<Probed, ProviderError> {

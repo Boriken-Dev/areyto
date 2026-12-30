@@ -15,6 +15,7 @@ use areyto_api::kinds::metadata::{Candidate, MetadataInfo};
 use areyto_api::models::{ItemRef, Record};
 use areyto_api::{Metadata, SourceAccess, error, names};
 use areyto_kit::cue::{self, Sheet};
+use areyto_kit::file_name;
 
 /// The provider's id.
 pub const ID: &str = "cue";
@@ -87,10 +88,6 @@ fn load(key: &str, at: &mut dyn SourceAccess) -> Result<Sheet, ProviderError> {
     cue::parse(&text)
 }
 
-fn name_of(key: &str) -> &str {
-    key.rsplit('/').next().unwrap_or(key)
-}
-
 impl Metadata for Cue {
     fn describe(&self) -> Result<MetadataInfo, ProviderError> {
         Ok(MetadataInfo {
@@ -122,7 +119,7 @@ impl Metadata for Cue {
                 Err(e) => return Err(e),
             }
             let (title, confidence) = match load(&place, at) {
-                Ok(sheet) if !cue::tracks_of(&sheet, name_of(key)).is_empty() => {
+                Ok(sheet) if !cue::tracks_of(&sheet, file_name(key)).is_empty() => {
                     (sheet.title.unwrap_or_default(), 95)
                 }
                 // A sheet for other files, or one that does not read: named so the core can say why.
@@ -148,7 +145,7 @@ impl Metadata for Cue {
         at: &mut dyn SourceAccess,
     ) -> Result<Record, ProviderError> {
         let sheet = load(key, at)?;
-        let tracks = cue::tracks_of(&sheet, name_of(own_key(&item)?));
+        let tracks = cue::tracks_of(&sheet, file_name(own_key(&item)?));
         let mut record = Record::default();
         if let Some(title) = &sheet.title {
             record.fields.set(id::TITLE, Value::from(title.as_str()));

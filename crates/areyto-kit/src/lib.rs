@@ -54,6 +54,18 @@ use areyto_api::guatiao::Status;
 use areyto_api::guatiao::library::ProviderError;
 use areyto_api::{ByteStream, SourceAccess, error};
 
+/// The last part of a key or a path written with either slash.
+pub fn file_name(path: &str) -> &str {
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
+}
+
+/// What follows the last dot of `name`, in lowercase; empty when there is none.
+pub fn extension(name: &str) -> String {
+    name.rsplit_once('.')
+        .map(|(_, extension)| extension.to_ascii_lowercase())
+        .unwrap_or_default()
+}
+
 /// `bytes` in lowercase hex.
 pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()

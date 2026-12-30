@@ -82,10 +82,6 @@ impl ContentType for Notes {
         }
         Ok(Recognition { item_kind: "note".into(), confidence: 90, ..Recognition::default() })
     }
-
-    fn icon(&self, _item: &Map) -> Result<IconRef, ProviderError> {
-        Ok(IconRef::symbol("note"))
-    }
 }
 
 let seen = Notes.recognise(Probe { name: "todo.note".into(), key: "todo.note".into(), ..Probe::default() })?;

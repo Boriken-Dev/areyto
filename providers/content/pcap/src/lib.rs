@@ -21,11 +21,11 @@ use alloc::collections::BTreeSet;
 use areyto_api::facets::FacetDef;
 use areyto_api::facets::Selector;
 use areyto_api::guatiao::library::{Object, ProviderError};
-use areyto_api::guatiao::{FromValue, Map, Provider, Schema, Timestamp, ToValue};
+use areyto_api::guatiao::{FromValue, Provider, Schema, Timestamp, ToValue};
 use areyto_api::kinds::content_type::{
     ContentTypeInfo, ItemKindInfo, Probe, Probed, Recognition, SelectorDef,
 };
-use areyto_api::models::{GroupKey, IconRef, ItemRecord, OwnRows, RecordDecl};
+use areyto_api::models::{GroupKey, IconRef, OwnRows, RecordDecl};
 use areyto_api::shape::{self, Position, SetRef, Shape, StreamShape, Track};
 use areyto_api::time::TimeValue;
 use areyto_api::{ByteStream, ContentType, error, formats, names};
@@ -284,12 +284,6 @@ impl ContentType for Pcap {
             recognition.group = Some(group);
         }
         Ok(recognition)
-    }
-
-    fn icon(&self, item: &Map) -> Result<IconRef, ProviderError> {
-        let record = ItemRecord::from_map(item)
-            .map_err(|e| error::bad_value(&format!("not an item record: {e:?}")))?;
-        Ok(IconRef::symbol(&record.item_kind))
     }
 
     fn check_selector(

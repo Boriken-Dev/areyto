@@ -27,9 +27,7 @@ use areyto_api::kinds::content_type::{
     ContentTypeInfo, ItemKindInfo, Probe, Probed, Recognition, Unit, UnitAsk,
 };
 use areyto_api::kinds::metadata::{Candidate, MetadataInfo};
-use areyto_api::models::{
-    GroupKey, IconRef, Image, ItemRecord, ItemRef, OwnRows, Record, RecordDecl,
-};
+use areyto_api::models::{GroupKey, IconRef, Image, ItemRef, OwnRows, Record, RecordDecl};
 use areyto_api::place::{Geometry, PlaceValue, Point};
 use areyto_api::shape::{self, Shape};
 use areyto_api::time::TimeValue;
@@ -419,12 +417,6 @@ impl ContentType for Pictures {
             }
         }
         Ok(recognition)
-    }
-
-    fn icon(&self, item: &Map) -> Result<IconRef, ProviderError> {
-        let record = ItemRecord::from_map(item)
-            .map_err(|e| error::bad_value(&format!("not an item record: {e:?}")))?;
-        Ok(IconRef::symbol(&record.item_kind))
     }
 
     fn probe(&self, stream: &mut dyn ByteStream) -> Result<Probed, ProviderError> {

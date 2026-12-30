@@ -19,10 +19,10 @@ use areyto_api::facets::{FacetDef, id};
 use areyto_api::guatiao::library::ProviderError;
 use areyto_api::guatiao::{FromValue, List, Map, Provider, Schema, ToValue, Value};
 use areyto_api::kinds::content_type::{ContentTypeInfo, ItemKindInfo, Probe, Probed, Recognition};
-use areyto_api::models::{GroupKey, IconRef, ItemRecord, OwnRows, RecordDecl};
+use areyto_api::models::{GroupKey, IconRef, OwnRows, RecordDecl};
 use areyto_api::shape::{self, Shape};
 use areyto_api::{ByteStream, ContentType, error, names as vocab};
-use areyto_kit::{Reader, from_io};
+use areyto_kit::{Reader, file_name, from_io};
 use zip::ZipArchive;
 
 pub use header::{HEAD, Header, read as read_header};
@@ -115,7 +115,7 @@ const COLLECTIONS: &[&str] = &["romset", "rom set", "complete set", "full set"];
 const MAX_ENTRY: u64 = 1 << 30;
 
 fn split(name: &str) -> (&str, String) {
-    let file = name.rsplit(['/', '\\']).next().unwrap_or(name);
+    let file = file_name(name);
     match file.rsplit_once('.') {
         Some((stem, ext)) if !stem.is_empty() => (stem, ext.to_ascii_lowercase()),
         _ => (file, String::new()),
@@ -460,12 +460,6 @@ impl ContentType for Games {
             hints: hints(&name, stem, platform),
             ..Recognition::default()
         })
-    }
-
-    fn icon(&self, item: &Map) -> Result<IconRef, ProviderError> {
-        let record = ItemRecord::from_map(item)
-            .map_err(|e| error::bad_value(&format!("not an item record: {e:?}")))?;
-        Ok(IconRef::symbol(&record.item_kind))
     }
 
     fn probe(&self, stream: &mut dyn ByteStream) -> Result<Probed, ProviderError> {

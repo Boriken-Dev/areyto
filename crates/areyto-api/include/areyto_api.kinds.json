@@ -37,7 +37,7 @@
         },
         {
           "name": "icon",
-          "required": true,
+          "required": false,
           "fallible": true,
           "args": [
             {
@@ -49,7 +49,7 @@
           "answer": {
             "type": "value"
           },
-          "doc": "The icon of an item of this type, from its record."
+          "doc": "The icon of an item of this type, from its record: its item kind's name, unless the type says otherwise."
         },
         {
           "name": "probe",

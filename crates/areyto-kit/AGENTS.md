@@ -65,6 +65,8 @@ impl Seek for KeyReader<'_>;
 ## `hex`
 
 ```rust
+pub fn file_name(path: &str) -> &str;   // the last part, either slash
+pub fn extension(name: &str) -> String; // after the last dot, lowercase; empty for none
 pub fn hex(bytes: &[u8]) -> String;   // lowercase, as a digest is written
 ```
 

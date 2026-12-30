@@ -261,11 +261,6 @@ impl ContentType for MockContentType {
         })
     }
 
-    fn icon(&self, item: &Map) -> Result<IconRef, ProviderError> {
-        let record = ItemRecord::from_map(item).map_err(|e| error::bad_value(&format!("{e:?}")))?;
-        Ok(IconRef::symbol(&record.item_kind))
-    }
-
     fn check_selector(
         &self,
         item_kind: String,

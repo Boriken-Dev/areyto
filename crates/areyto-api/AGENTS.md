@@ -47,7 +47,7 @@ another language.
 pub trait ContentType: Send + Sync {
     fn describe(&self) -> Result<ContentTypeInfo, ProviderError>;                          // required
     fn recognise(&self, probe: Probe) -> Result<Recognition, ProviderError>;               // required
-    fn icon(&self, item: &Map) -> Result<IconRef, ProviderError>;                          // required
+    fn icon(&self, item: &Map) -> Result<IconRef, ProviderError>;                          // default: its item kind's name
     fn probe(&self, stream: &mut dyn ByteStream) -> Result<Probed, ProviderError>;         // optional
     fn thumbnail(&self, stream: &mut dyn ByteStream, edge: u32) -> Result<Image, ProviderError>; // optional
     fn check_selector(&self, item_kind: String, selector: Selector) -> Result<Selector, ProviderError>; // optional

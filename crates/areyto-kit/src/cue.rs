@@ -181,7 +181,7 @@ pub fn parse(text: &str) -> Result<Sheet, ProviderError> {
 /// The tracks of the sheet's file named `name` (compared without case or folder), or of its only
 /// file; none when the sheet names several files and none is `name`.
 pub fn tracks_of<'a>(sheet: &'a Sheet, name: &str) -> &'a [Track] {
-    let base = |n: &str| n.rsplit(['/', '\\']).next().unwrap_or(n).to_lowercase();
+    let base = |n: &str| crate::file_name(n).to_lowercase();
     let wanted = base(name);
     match sheet.files.as_slice() {
         [only] => &only.tracks,

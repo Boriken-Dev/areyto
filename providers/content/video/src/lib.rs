@@ -27,10 +27,10 @@ use areyto_api::guatiao::{FromValue, Map, Provider, Schema, ToValue};
 use areyto_api::kinds::content_type::{
     ContentTypeInfo, ItemKindInfo, Probe, Probed, Recognition, SelectorDef,
 };
-use areyto_api::models::{GroupKey, IconRef, ItemRecord, Notice, Outer, OwnRows, RecordDecl};
+use areyto_api::models::{GroupKey, IconRef, Notice, Outer, OwnRows, RecordDecl};
 use areyto_api::shape::{self, Position, SetRef, Shape, StreamShape};
 use areyto_api::{ByteStream, ContentType, error, formats, names as vocab};
-use areyto_kit::{Reader, chapters, from_io};
+use areyto_kit::{Reader, chapters, extension, file_name, from_io};
 
 pub use container::{Container, MAX_MOOV, Streams, sniff};
 pub use names::{Name, SUBTITLE_EXTENSIONS, parse, parts};
@@ -89,12 +89,6 @@ pub mod kind {
 
 /// The kinds a person may cut by time.
 const CUT: [&str; 3] = [kind::MOVIE, kind::EPISODE, kind::VIDEO];
-
-fn extension(name: &str) -> String {
-    name.rsplit_once('.')
-        .map(|(_, e)| e.to_ascii_lowercase())
-        .unwrap_or_default()
-}
 
 /// A series' or season's key: its title lowercased, letters and digits only, with its year.
 fn group_key(title: &str, year: Option<i32>) -> String {
@@ -316,7 +310,7 @@ impl ContentType for Video {
     }
 
     fn recognise(&self, probe: Probe) -> Result<Recognition, ProviderError> {
-        let file = names::file_name(&probe.name);
+        let file = file_name(&probe.name);
         let ext = extension(file);
         let sniffed = probe.head.as_ref().and_then(|h| sniff(h.as_ref()));
         let known = EXTENSIONS.contains(&ext.as_str());
@@ -347,12 +341,6 @@ impl ContentType for Video {
             format: sniffed.map(|c| c.mime().to_string()),
             hints: hints(&name),
         })
-    }
-
-    fn icon(&self, item: &Map) -> Result<IconRef, ProviderError> {
-        let record = ItemRecord::from_map(item)
-            .map_err(|e| error::bad_value(&format!("not an item record: {e:?}")))?;
-        Ok(IconRef::symbol(&record.item_kind))
     }
 
     fn probe(&self, stream: &mut dyn ByteStream) -> Result<Probed, ProviderError> {
