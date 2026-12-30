@@ -793,6 +793,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A person's place in an item is written alone (`PUT /api/v1/items/{ref}/state/place`): opened by a link or after a
+  reload, or beside another device, playing no longer takes away their favourite, rating, hidden mark or count, and
+  the item's page offers Resume. `areyto-core` gains `Store::set_place` and `state::Place`.
 - The app's lists keep their place: turning a phone or opening the filter panel no longer goes back to the top, and the
   item at the top stays there as the columns change. A late answer is dropped, so a list shows what was asked last. A
   page that does not load says so in words with Try again, an item's page shows the new place after playing, and playing

@@ -112,8 +112,16 @@ abstract interface class AreytoApi {
   /// The libraries: the sections the app shows. Refused with 401 when the key the app holds is not accepted.
   Future<List<LibraryInfo>> libraries();
 
+  /// The asking person's own state of an item (`GET /api/v1/items/{ref}/state`); an empty one when they have none.
+  Future<UserState> state(String ref);
+
   /// Writes the asking person's own state of an item, whole (`PUT /api/v1/items/{ref}/state`); answers it as kept.
   Future<UserState> putState(String ref, UserState state);
+
+  /// Writes where the asking person is in an item, or with [finished] that they played it to its end, changing
+  /// nothing else of their state (`PUT /api/v1/items/{ref}/state/place`); answers their state as kept. A node older
+  /// than the route refuses with 404 or 405.
+  Future<UserState> putPlace(String ref, {int? positionMs, int? unit, bool finished = false});
 
   /// Takes [ref] out of the asking person's own view, or brings it back, changing nothing else of their state (`PUT
   /// /api/v1/items/{ref}/state/hidden`); answers their state as kept.

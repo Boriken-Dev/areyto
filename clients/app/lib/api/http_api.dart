@@ -301,8 +301,20 @@ class HttpAreytoApi implements AreytoApi {
       Fields.of(await _send('GET', '/api/v1/libraries')).list('libraries', LibraryInfo.of);
 
   @override
+  Future<UserState> state(String ref) async => UserState.of(await _send('GET', '/api/v1/items/$ref/state'));
+
+  @override
   Future<UserState> putState(String ref, UserState state) async =>
       UserState.of(await _send('PUT', '/api/v1/items/$ref/state', body: state.body));
+
+  @override
+  Future<UserState> putPlace(String ref, {int? positionMs, int? unit, bool finished = false}) async => UserState.of(
+    await _send(
+      'PUT',
+      '/api/v1/items/$ref/state/place',
+      body: {'position_ms': ?positionMs, 'unit': ?unit, 'finished': finished},
+    ),
+  );
 
   @override
   Future<UserState> setHidden(String ref, bool hidden) async =>

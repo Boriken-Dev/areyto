@@ -93,7 +93,9 @@ filters; a later reading that failed keeps what is shown, and a next page that f
 | `GET /api/v1/items/{ref}/outputs` | what accompanies the item, asked once its playing is under way: the player takes the offers in `application/vnd.areyto.cues` as subtitle tracks |
 | an offer's `path`, `unit=N` | 30 seconds of the track showing, the unit for the time now and then the next; `503` is asked again after its `Retry-After` |
 | `PUT /api/v1/items/{ref}/visibility` | hiding an item for everyone, or showing it again, from its menu |
-| `PUT /api/v1/items/{ref}/state` | the person's place and when it was last played: 2 s after it settles, on pause, when the page is hidden, on close and every 30 s while it moves; at the end, played once more and no place |
+| `PUT /api/v1/items/{ref}/state/place` | the person's place: 2 s after it settles, on pause, when the page is hidden, on close and every 30 s while it moves; at the end, played once more and no place. The rest of their state is left as it is |
+| `GET /api/v1/items/{ref}/state` | the person's state where an item's page was given none (a link, a reload), and before the end of an item is sent again |
+| `PUT /api/v1/items/{ref}/state` | the whole state, written only to a node without `state/place`, from what was just read |
 | `PUT /api/v1/items/{ref}/state/hidden` | hiding an item for the person alone, or showing it again, from its menu; the rest of their state is left as it is |
 | `POST /api/v1/items/{ref}/play`, `DELETE /api/v1/sessions/{id}` | a session of the node's targets, stopped when the player closes |
 | `GET /api/v1/sessions/{id}/rows` | the records table, a page of maps at a time, columns from their keys |

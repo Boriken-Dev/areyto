@@ -15,6 +15,7 @@ use std::sync::Barrier;
 use areyto_core::jobs::{Job, priority, state};
 use areyto_core::nodes::{Node, now_ms};
 use areyto_core::query::Query;
+use areyto_core::state::Place;
 use areyto_core::{DbStore, Settings, Store, lease};
 use common::*;
 use coqui_db::testing::TestSchema;
@@ -322,4 +323,54 @@ fn the_suites_run_on_the_backend_the_run_chose() {
     let wanted = postgres_url().is_some();
     assert_eq!(store().listens(), wanted);
     assert_eq!(TempDb::new("chosen").open().listens(), wanted);
+}
+
+/// Connections to one catalog that each count ends, while another hides and shows the item: every end is counted, and
+/// neither write undoes the other's.
+fn ends_counted_at_once(open: &(dyn Fn() -> DbStore + Sync)) {
+    const PLAYERS: usize = 4;
+    const ENDS: usize = 12;
+    let mut first = open();
+    add(&mut first, &["a"]);
+    let at = at("2026-12-01T00:00:00Z");
+    let start = Barrier::new(PLAYERS + 1);
+    std::thread::scope(|scope| {
+        for _ in 0..PLAYERS {
+            scope.spawn(|| {
+                let mut s = open();
+                start.wait();
+                for _ in 0..ENDS {
+                    s.set_place(PERSON, "a", Place::Finished, at)
+                        .expect("an end");
+                }
+            });
+        }
+        scope.spawn(|| {
+            let mut s = open();
+            start.wait();
+            for n in 0..ENDS {
+                s.set_hidden(PERSON, "a", n % 2 == 0)
+                    .expect("hidden or shown");
+            }
+        });
+    });
+    let kept = first.user_state(PERSON, "a").expect("read").expect("kept");
+    assert_eq!(kept.played as usize, PLAYERS * ENDS);
+    assert!(!kept.hidden, "the last of the writes that hide stands");
+}
+
+#[test]
+fn a_person_s_writes_at_once_lose_nothing() {
+    let file = File::new("state");
+    drop(DbStore::open(Location::file(&file.0), Settings::default()).expect("a file"));
+    ends_counted_at_once(&|| {
+        DbStore::open(Location::file(&file.0), Settings::default()).expect("opened")
+    });
+    if let Some(url) = server("a_person_s_writes_at_once_lose_nothing on PostgreSQL") {
+        let schema = TestSchema::create(&url).expect("a test schema");
+        drop(DbStore::open(schema.location(), Settings::default()).expect("a store"));
+        ends_counted_at_once(&|| {
+            DbStore::open(schema.location(), Settings::default()).expect("a store")
+        });
+    }
 }

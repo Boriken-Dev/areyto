@@ -21,11 +21,11 @@ StreamController<(String, UserState)> _placesOf(AreytoApi api) => _places[api] ?
 /// the person's place from it, with no reading that could come before the last write.
 Stream<(String, UserState)> placesKept(AreytoApi api) => _placesOf(api).stream;
 
-/// Keeps a person's place in an item on the node (`PUT /api/v1/items/{ref}/state`). A place is written once it has
-/// settled for [settle], at most [every] apart while it keeps moving, and at once when play pauses, the page is
-/// hidden or the player closes; each write sets `last_played`. Reaching the end ([finishedAt] of a stream's length,
-/// or a sequence's last unit) raises `played` and clears the place. A place no different from the last one written is
-/// not written again; the rest of the person's state is sent back as it was listed.
+/// Keeps a person's place in an item on the node (`PUT /api/v1/items/{ref}/state/place`, which changes nothing else
+/// of their state). A place is written once it has settled for [settle], at most [every] apart while it keeps moving,
+/// and at once when play pauses, the page is hidden or the player closes. Reaching the end ([finishedAt] of a stream's
+/// length, or a sequence's last unit) counts it once and takes the place back. A place no different from the last one
+/// written is not written again; what the node answers is the person's state from then on.
 class ProgressKeeper {
   ProgressKeeper({
     required this.api,
@@ -46,11 +46,12 @@ class ProgressKeeper {
   /// How long a place must stay before it is written.
   final Duration settle;
 
+  /// When a place was played, for a node that takes only the whole state.
   final DateTime Function() _clock;
   UserState _state;
 
-  /// The place last written (time, unit, times finished); `null` after a write the node did not keep.
-  (int?, int?, int)? _written;
+  /// The place last written (time, unit); `null` after a write the node did not keep.
+  (int?, int?)? _written;
   Timer? _settling;
   Timer? _due;
   bool _closed = false;
@@ -58,7 +59,19 @@ class ProgressKeeper {
   /// Whether the end was reached and not left since: it is counted once.
   bool _ended = false;
 
-  static (int?, int?, int) _placeOf(UserState s) => (s.positionMs, s.unit, s.played);
+  /// The ends reached that the node is not yet known to have counted.
+  int _ends = 0;
+
+  /// The node's count before the first of them was sent; `null` until it is.
+  int? _playedBefore;
+
+  /// Whether the node has no route for the place alone.
+  bool _whole = false;
+
+  /// The writes, one after another: the node gets them in the order made.
+  Future<void> _sending = Future.value();
+
+  static (int?, int?) _placeOf(UserState s) => (s.positionMs, s.unit);
 
   /// The person's state as it stands here, written or not.
   UserState get state => _state;
@@ -92,6 +105,7 @@ class ProgressKeeper {
   void finished() {
     if (_ended) return;
     _ended = true;
+    _ends++;
     final s = _state;
     _state = UserState(
       played: s.played + 1,
@@ -107,9 +121,10 @@ class ProgressKeeper {
   void pause() => _now();
 
   /// The player closed: the place is written now, and nothing after.
-  Future<void> close() async {
-    await _now();
+  Future<void> close() {
+    final written = _now();
     _closed = true;
+    return written;
   }
 
   Future<void> _now() {
@@ -126,28 +141,78 @@ class ProgressKeeper {
     _due ??= Timer(every, _now);
   }
 
-  Future<void> _write() async {
-    if (_closed) return;
-    final place = _placeOf(_state);
-    if (place == _written) return;
-    _written = place;
-    final s = _state;
-    _state = UserState(
-      positionMs: s.positionMs,
-      unit: s.unit,
-      played: s.played,
-      lastPlayed: instantText(_clock()),
-      favourite: s.favourite,
-      rating: s.rating,
-      hidden: s.hidden,
-    );
-    final sent = _state;
+  Future<void> _write() {
+    if (_closed) return _sending;
+    return _sending = _sending.then((_) => _send(), onError: (Object _) => _send());
+  }
+
+  Future<void> _send() async {
     try {
-      await api.putState(item.ref, sent);
-      _placesOf(api).add((item.ref, sent));
+      while (_ends > 0) {
+        await _sendEnd();
+      }
+      final place = _placeOf(_state);
+      if (place == _written) return;
+      _written = place;
+      _kept(await _put(place.$1, place.$2), sent: place);
     } on ApiRefusal {
-      // Not kept: the next write sends the place again.
-      if (_written == place) _written = null;
+      // Not kept: the next write sends it again.
+      _written = null;
     }
+  }
+
+  /// Sends one end. A send that failed may still have been kept, so the node's count is read first: an end it has
+  /// counted is not sent again.
+  Future<void> _sendEnd() async {
+    var kept = await api.state(item.ref);
+    final before = _playedBefore ??= kept.played;
+    if (kept.played <= before) kept = await _put(null, null, finished: true, read: kept);
+    _ends--;
+    _playedBefore = null;
+    _written = (null, null);
+    _kept(kept, sent: (null, null));
+  }
+
+  /// Writes a place. A node older than the route for it takes only the whole state: the one it keeps is read ([read]
+  /// when just read) and the place changed in that.
+  Future<UserState> _put(int? positionMs, int? unit, {bool finished = false, UserState? read}) async {
+    if (!_whole) {
+      try {
+        return await api.putPlace(item.ref, positionMs: positionMs, unit: unit, finished: finished);
+      } on ApiRefusal catch (e) {
+        if (e.status != 404 && e.status != 405) rethrow;
+      }
+    }
+    final was = read ?? await api.state(item.ref);
+    _whole = true;
+    return api.putState(
+      item.ref,
+      UserState(
+        positionMs: positionMs,
+        unit: unit,
+        played: was.played + (finished ? 1 : 0),
+        lastPlayed: instantText(_clock()),
+        favourite: was.favourite,
+        rating: was.rating,
+        hidden: was.hidden,
+      ),
+    );
+  }
+
+  /// [kept] is the node's state after the place [sent] was written; a place moved here since is newer and stays.
+  void _kept(UserState kept, {required (int?, int?) sent}) {
+    final (positionMs, unit) = _placeOf(_state);
+    _state = (positionMs, unit) == sent
+        ? kept
+        : UserState(
+            positionMs: positionMs,
+            unit: unit,
+            played: kept.played,
+            lastPlayed: kept.lastPlayed,
+            favourite: kept.favourite,
+            rating: kept.rating,
+            hidden: kept.hidden,
+          );
+    _placesOf(api).add((item.ref, kept));
   }
 }

@@ -405,6 +405,31 @@ void main() {
     expect(kept.favourite, isTrue);
   });
 
+  test('a place is written alone, and the state read, each on its route', () async {
+    final seen = <http.Request>[];
+    final api = HttpAreytoApi(
+      base: Uri.parse('http://node.test'),
+      token: 'k',
+      client: MockClient((request) async {
+        seen.add(request);
+        return wire({'person': 'person:1', 'item': 'lib:src:a', 'played': 2, 'favourite': true});
+      }),
+    );
+    expect((await api.state('a')).favourite, isTrue);
+    expect((await api.putPlace('a', unit: 7)).played, 2);
+    await api.putPlace('a', finished: true);
+    expect(
+      [for (final r in seen) (r.method, r.url.path)],
+      [
+        ('GET', '/api/v1/items/a/state'),
+        ('PUT', '/api/v1/items/a/state/place'),
+        ('PUT', '/api/v1/items/a/state/place'),
+      ],
+    );
+    expect(wireToDart(seen[1].bodyBytes), {'unit': 7, 'finished': false});
+    expect(wireToDart(seen[2].bodyBytes), {'finished': true});
+  });
+
   test('stopping a session deletes it', () async {
     late http.Request seen;
     final api = HttpAreytoApi(

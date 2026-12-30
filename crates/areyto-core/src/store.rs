@@ -38,7 +38,7 @@ use crate::places::{Cluster, Line};
 use crate::play::AuditLine;
 use crate::playlists::Playlist;
 use crate::query::Query;
-use crate::state::UserState;
+use crate::state::{Place, UserState};
 use crate::times::Bucket;
 
 /// What a query answers.
@@ -379,6 +379,16 @@ pub trait Store: Send {
     /// Sets whether `person` hid `item`, in one write that changes nothing else of their state (an empty one when
     /// they had none), and works out what is out of their view under it; answers the state as kept.
     fn set_hidden(&mut self, person: &str, item: &str, hidden: bool) -> Result<UserState>;
+
+    /// Keeps where `person` is in `item`, played `at`, in one write that changes nothing else of their state (an empty
+    /// one when they had none): a write of another connection is never undone by it. Answers the state as kept.
+    fn set_place(
+        &mut self,
+        person: &str,
+        item: &str,
+        place: Place,
+        at: Timestamp,
+    ) -> Result<UserState>;
 
     /// `person`'s state of `item`.
     fn user_state(&self, person: &str, item: &str) -> Result<Option<UserState>>;

@@ -3,8 +3,11 @@
 //! items leaves it out (the list, its total and counts, the map, the timeline, the graph, the parts, an item's parts,
 //! the events) unless the query asks for it; opened by its ref it answers, with its visibility.
 
+extern crate alloc;
+
 mod support;
 
+use alloc::sync::Arc;
 use core::time::Duration;
 use std::net::TcpStream;
 
@@ -423,6 +426,58 @@ fn hiding_for_oneself_changes_that_alone_of_the_persons_state() {
         &json!({ "hidden": true, "rating": 1 }),
     );
     assert_eq!(extra.status, 400, "{}", extra.text());
+}
+
+#[test]
+fn a_place_is_written_alone_on_the_node_s_clock() {
+    let (lab, a, _, _) = lab("place-alone");
+    let ana = reader(&lab);
+    lab.node.set_clock(Arc::new(|| 1_800_000_000));
+    let state_path = format!("/api/v1/items/{}/state", item_ref(&a));
+    let place = format!("{state_path}/place");
+    let put = lab.send_as(
+        "PUT",
+        &state_path,
+        &ana,
+        &json!({ "position_ms": 61000, "played": 2, "favourite": true, "rating": 4,
+                 "last_played": "2020-01-01T00:00:00Z" }),
+    );
+    assert_eq!(put.status, 200, "{}", put.text());
+    let moved = lab.send_as("PUT", &place, &ana, &json!({ "position_ms": 5000 }));
+    assert_eq!(moved.status, 200, "{}", moved.text());
+    let kept = lab.get_as(&state_path, Some(&ana), &[]).json();
+    assert_eq!(moved.json(), kept, "the answer is the whole state");
+    assert_eq!(kept["position_ms"], 5000, "{kept}");
+    assert_eq!(kept["last_played"], "2027-01-15T08:00:00Z", "{kept}");
+    assert_eq!(kept["played"], 2, "{kept}");
+    assert_eq!(kept["favourite"], true, "{kept}");
+    assert_eq!(kept["rating"], 4, "{kept}");
+    assert_eq!(kept["hidden"], false, "{kept}");
+    let done = lab.send_as("PUT", &place, &ana, &json!({ "finished": true }));
+    assert_eq!(done.status, 200, "{}", done.text());
+    let done = done.json();
+    assert_eq!(done["played"], 3, "{done}");
+    assert_eq!(done["position_ms"], Value::Null, "{done}");
+    assert_eq!(done["favourite"], true, "{done}");
+    let unit = lab.send_as(
+        "PUT",
+        &place,
+        &ana,
+        &json!({ "unit": 7, "finished": false }),
+    );
+    assert_eq!(unit.json()["unit"], 7, "{}", unit.text());
+    for refused in [
+        json!({ "finished": true, "position_ms": 1 }),
+        json!({ "finished": true, "unit": 1 }),
+        json!({ "position_ms": 1, "rating": 1 }),
+        json!({ "position_ms": 1, "last_played": "2020-01-01T00:00:00Z" }),
+    ] {
+        let answer = lab.send_as("PUT", &place, &ana, &refused);
+        assert_eq!(answer.status, 400, "{refused}: {}", answer.text());
+    }
+    let unknown = format!("/api/v1/items/{}/state/place", item_ref("lab:lab:none"));
+    let answer = lab.send_as("PUT", &unknown, &ana, &json!({ "position_ms": 1 }));
+    assert_eq!(answer.status, 404, "{}", answer.text());
 }
 
 #[test]

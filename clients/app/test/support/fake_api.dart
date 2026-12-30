@@ -111,7 +111,8 @@ class FakeApi implements AreytoApi {
   final List<(String, int)> pages = [];
 
   /// Holds back the answer to a call until what it answers completes; a call is named `items QUERY@OFFSET`,
-  /// `item REF`, `matches REF`, `parts REF`, `playback REF`, `timeline UNIT QUERY` or `graph QUERY`.
+  /// `item REF`, `matches REF`, `parts REF`, `playback REF`, `timeline UNIT QUERY`, `graph QUERY`, `state REF`,
+  /// `put-state REF` and `place REF` (before the node keeps it), `put-answer REF` and `place-answer REF` (after).
   Future<void>? Function(String call)? answerAfter;
 
   /// The refusal a call gets, when it gives one.
@@ -388,11 +389,53 @@ class FakeApi implements AreytoApi {
   /// Every state written, in order.
   final List<(String, UserState)> written = [];
 
+  /// Every write of a place alone, in order, as (ref, position, unit, finished).
+  final List<(String, int?, int?, bool)> places = [];
+
+  /// The node's clock, which dates a place.
+  String now = '2026-12-22T09:30:05Z';
+
+  /// Whether the node has the route for a place alone; an older one refuses it with 404.
+  bool hasPlaceRoute = true;
+
+  @override
+  Future<UserState> state(String ref) async {
+    asked.add('read-state $ref');
+    final answered = states[ref] ?? const UserState();
+    await _answer('state $ref');
+    return answered;
+  }
+
   @override
   Future<UserState> putState(String ref, UserState state) async {
     asked.add('state $ref');
+    await _answer('put-state $ref');
     written.add((ref, state));
     states[ref] = state;
+    await _answer('put-answer $ref');
+    return state;
+  }
+
+  @override
+  Future<UserState> putPlace(String ref, {int? positionMs, int? unit, bool finished = false}) async {
+    asked.add('place $ref');
+    if (!hasPlaceRoute) throw const ApiRefusal(404, 'no route', code: 'not_found');
+    await _answer('place $ref');
+    places.add((ref, positionMs, unit, finished));
+    final was = states[ref] ?? const UserState();
+    final state = UserState(
+      positionMs: positionMs,
+      unit: unit,
+      played: was.played + (finished ? 1 : 0),
+      lastPlayed: now,
+      favourite: was.favourite,
+      rating: was.rating,
+      hidden: was.hidden,
+    );
+    written.add((ref, state));
+    states[ref] = state;
+    // The answer may be lost after the node kept the write.
+    await _answer('place-answer $ref');
     return state;
   }
 

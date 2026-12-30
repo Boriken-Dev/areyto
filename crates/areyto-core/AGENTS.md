@@ -77,6 +77,7 @@ pub trait Store: Send {
     fn playlist(&self, id: &str) -> Result<Option<Playlist>>;
     fn put_user_state(&mut self, state: &UserState) -> Result<()>;
     fn set_hidden(&mut self, person: &str, item: &str, hidden: bool) -> Result<UserState>; // that alone, one write
+    fn set_place(&mut self, person: &str, item: &str, place: Place, at: Timestamp) -> Result<UserState>; // the same
     fn user_state(&self, person: &str, item: &str) -> Result<Option<UserState>>;
     fn user_states(&self, person: &str, items: &[String]) -> Result<BTreeMap<String, UserState>>;   // one read
     fn put_audit(&mut self, line: &AuditLine) -> Result<()>;            // appended; outlives its item
@@ -777,8 +778,11 @@ providers choose stream tracks and describe what they can make.
 `Playlist { id, owner: Option<String>, name, entries: Vec<PlaylistEntry { item, start_ms: Option<u64>, end_ms:
 Option<u64> }> }`: entries in play order. `UserState { person, item, position_ms: Option<u64>, unit: Option<u32>,
 played: u32, last_played: Option<Timestamp>, favourite: bool, rating: Option<u8>, hidden: bool }`; `hidden` takes
-the item and all below it out of that person's view. `playlists::entries(store, id, within) -> Result<Vec<PlaylistEntry>>`
-answers a playlist's entries whose items `within` answers.
+the item and all below it out of that person's view. `Place::{At { position_ms, unit }, Finished}` is what
+`set_place` keeps: `Finished` counts `played` up by one and clears the place, either sets `last_played` to `at`.
+`set_hidden` and `set_place` change their own fields only, and writers at once lose nothing of each other's
+(`put_user_state` replaces the row). `playlists::entries(store, id, within) -> Result<Vec<PlaylistEntry>>` answers a
+playlist's entries whose items `within` answers.
 
 ## Visibility (`visibility`)
 

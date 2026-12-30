@@ -37,7 +37,7 @@ use crate::places::{Bounds, Cluster, Line, cell, lines};
 use crate::play::AuditLine;
 use crate::playlists::Playlist;
 use crate::query::{self, Query, Term, field, op};
-use crate::state::UserState;
+use crate::state::{Place, UserState};
 use crate::store::joined;
 use crate::store::layers::{self, Owns, Placed};
 use crate::store::own::{self, Change, OwnTable};
@@ -56,6 +56,9 @@ use crate::{Error, Result, Settings, views, wire};
 
 /// How many times an audit line is numbered again when another connection took its number first.
 const AUDIT_TRIES: usize = 16;
+
+/// How many times a person's state is read again when another connection wrote it first.
+const STATE_TRIES: usize = 16;
 
 /// How many items one statement finds the entries of when they are to be read again: far below either database's
 /// limit on a statement's parameters.
@@ -119,6 +122,47 @@ fn rows<T>(stored: Vec<Stored<T>>) -> Vec<T> {
 /// Whether `error` is records' answer for a key already held, or a row changed since read.
 fn is_conflict(error: &coqui_db::Error) -> bool {
     error.kind() == ErrorKind::Conflict
+}
+
+/// Changes `person`'s state of `item` (an empty one when they had none) by `change`, written only over the row as read,
+/// so what another connection wrote since is read and changed in its turn. Answers the state as kept, and whether it
+/// was hidden before.
+fn change_state(
+    tx: &mut RecordTx<'_>,
+    t: &Tables,
+    person: &str,
+    item: &str,
+    change: impl Fn(&mut UserState),
+) -> Result<(UserState, bool)> {
+    let key = [DbValue::from(person), DbValue::from(item)];
+    for _ in 0..STATE_TRIES {
+        let kept = tx.get(&t.user_state, &key)?;
+        let (mut state, revision) = match kept {
+            Some(kept) => (kept.row, Some(kept.revision)),
+            None => (
+                UserState {
+                    person: person.to_string(),
+                    item: item.to_string(),
+                    ..UserState::default()
+                },
+                None,
+            ),
+        };
+        let hid = state.hidden;
+        change(&mut state);
+        let written = match revision {
+            Some(revision) => tx.update_if(&t.user_state, &key, revision, &state),
+            None => tx.insert(&t.user_state, &state),
+        };
+        match written {
+            Ok(_) => return Ok((state, hid)),
+            Err(e) if is_conflict(&e) => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Err(Error::Invalid(format!(
+        "the person's state of {item} changed under each of {STATE_TRIES} writes"
+    )))
 }
 
 /// The largest audit line number kept; 0 when none is.
@@ -2049,21 +2093,37 @@ impl Store for DbStore {
     fn set_hidden(&mut self, person: &str, item: &str, hidden: bool) -> Result<UserState> {
         let t = &self.tables;
         self.records.write(|tx| {
-            let mut state = tx
-                .get(&t.user_state, &[DbValue::from(person), DbValue::from(item)])?
-                .map_or_else(
-                    || UserState {
-                        person: person.to_string(),
-                        item: item.to_string(),
-                        ..UserState::default()
-                    },
-                    |kept| kept.row,
-                );
-            let was = core::mem::replace(&mut state.hidden, hidden);
-            tx.put(&t.user_state, &state)?;
+            let (state, was) = change_state(tx, t, person, item, |s| s.hidden = hidden)?;
             if was != hidden {
                 visible::refresh_in(tx, t, item)?;
             }
+            Ok(state)
+        })
+    }
+
+    fn set_place(
+        &mut self,
+        person: &str,
+        item: &str,
+        place: Place,
+        at: Timestamp,
+    ) -> Result<UserState> {
+        let t = &self.tables;
+        self.records.write(|tx| {
+            let (state, _) = change_state(tx, t, person, item, |s| {
+                match place {
+                    Place::At { position_ms, unit } => {
+                        s.position_ms = position_ms;
+                        s.unit = unit;
+                    }
+                    Place::Finished => {
+                        s.position_ms = None;
+                        s.unit = None;
+                        s.played = s.played.saturating_add(1);
+                    }
+                }
+                s.last_played = Some(at);
+            })?;
             Ok(state)
         })
     }

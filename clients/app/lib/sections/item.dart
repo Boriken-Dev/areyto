@@ -123,6 +123,7 @@ class _ItemPageState extends State<ItemPage> {
   void initState() {
     super.initState();
     _places = placesKept(widget.api).listen(_placed);
+    if (widget.item.state == null) unawaited(_loadState());
     _load();
   }
 
@@ -157,6 +158,17 @@ class _ItemPageState extends State<ItemPage> {
       await _readDetail();
     } on ApiRefusal catch (e) {
       if (e.unauthorized) rethrow;
+    }
+  }
+
+  /// The person's state of an item that came with none, as one opened by a link does: what a player or this page
+  /// wrote meanwhile is newer and stays.
+  Future<void> _loadState() async {
+    try {
+      final state = await widget.api.state(widget.item.ref);
+      if (mounted) setState(() => _state ??= state);
+    } on ApiRefusal {
+      // The page offers Play, with nothing to resume.
     }
   }
 

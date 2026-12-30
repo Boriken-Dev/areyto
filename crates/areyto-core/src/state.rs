@@ -28,3 +28,17 @@ pub struct UserState {
     #[map(default)]
     pub hidden: bool,
 }
+
+/// Where a person has got to in an item, as [`Store::set_place`](crate::Store::set_place) keeps it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    /// Part way through: the time or the unit, absent where the item has none.
+    At {
+        /// Milliseconds from the start.
+        position_ms: Option<u64>,
+        /// The unit reached, from 0.
+        unit: Option<u32>,
+    },
+    /// Played to the end: counted once more, with no place to go back to.
+    Finished,
+}

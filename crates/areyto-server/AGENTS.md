@@ -621,6 +621,7 @@ is a `Refusal` `{"error", "code"}` in the negotiated format; every answer has `X
 | `PUT /api/v1/visibility` [edit_metadata] | body `{items: [ref], visibility, until?}`, all or none (an unknown ref: 404, none set); 200 `{items}` |
 | `GET`/`PUT /api/v1/items/{ref}/state` [view] | the asking person's own `UserState` `{person, item, position_ms, unit, played, last_played, favourite, rating, hidden}` (`person` is `person:<id>`; empty when none); `PUT` body the same without `person` and `item`, unknown keys and a rating outside 1 to 5 refused with 400; it replaces the whole state |
 | `PUT /api/v1/items/{ref}/state/hidden` [view] | `{hidden}`: the item out of the asking person's own view, or back in it, the rest of their state as it was; answers the state as kept |
+| `PUT /api/v1/items/{ref}/state/place` [view] | `{position_ms?, unit?, finished?}`: where the asking person has got to, or with `finished` (no `position_ms` or `unit`: else 400) once more played to the end and no place; nothing else changes, `last_played` is the node's clock; answers the state as kept |
 | `GET /api/v1/items/{ref}/records` [view] | `{records: [{layer, record: Record}]}`: the item's record as each layer wrote it, own rows included |
 | `GET /api/v1/records` [list] | `{tables: [RecordTable]}`: providers' tables the catalog keeps, loaded or not, not the dropped |
 | `DELETE /api/v1/records/{table}` [manage] | 204, else 404; `{table}` is its name in the database or its record schema's name (escaped); its rows and their facet values go at once |

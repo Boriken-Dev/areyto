@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:areyto_app/api/models.dart';
 import 'package:areyto_app/player/player_page.dart';
+import 'package:areyto_app/player/progress.dart';
 import 'package:areyto_app/sections/item.dart';
 import 'package:areyto_app/strings.dart';
 import 'package:areyto_app/targets/picture.dart';
@@ -31,7 +34,12 @@ const List<Chapter> chapters = [
   ),
 ];
 
-Future<FakeApi> showPage(WidgetTester tester, {Size size = const Size(390, 844), Item? item}) async {
+Future<FakeApi> showPage(
+  WidgetTester tester, {
+  Size size = const Size(390, 844),
+  Item? item,
+  void Function(FakeApi api)? node,
+}) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
@@ -48,6 +56,7 @@ Future<FakeApi> showPage(WidgetTester tester, {Size size = const Size(390, 844),
   );
   api.chapterLists['w'] = chapters;
   api.partLists['w'] = [fakeItem('p1', 'broad', title: 'First part'), fakeItem('p2', 'broad', title: 'Second part')];
+  node?.call(api);
   await tester.pumpWidget(
     MaterialApp(
       theme: mediaTheme(),
@@ -104,6 +113,38 @@ void main() {
     expect(find.text('First part'), findsOneWidget);
     await tester.scrollUntilVisible(find.text('North'), 200, scrollable: find.byType(Scrollable).first);
     expect(find.textContaining('nfo'), findsNothing, reason: 'a provider is no concern of a reader');
+  });
+
+  testWidgets('a page whose item came with no state reads it, and offers Resume', (tester) async {
+    await showPage(tester, node: (api) => api.states['w'] = const UserState(positionMs: 600000));
+    expect(find.widgetWithText(FilledButton, strings.resume), findsOneWidget);
+  });
+
+  testWidgets('a page whose item came with its state does not ask for it', (tester) async {
+    final item = fakeItem('w', 'broad', shape: stream, state: const UserState(positionMs: 600000));
+    final api = await showPage(tester, item: item);
+    expect(api.asked, isNot(contains('read-state w')));
+    expect(find.widgetWithText(FilledButton, strings.resume), findsOneWidget);
+  });
+
+  testWidgets('what a player wrote while the state was read is newer, and stays', (tester) async {
+    final read = Completer<void>();
+    final api = await showPage(
+      tester,
+      node: (api) => api
+        ..states['w'] = const UserState(positionMs: 600000)
+        ..answerAfter = (call) => call == 'state w' ? read.future : null,
+    );
+    final item = fakeItem('w', 'broad', shape: stream);
+    final keeper = ProgressKeeper(api: api, item: item);
+    api.answerAfter = null;
+    keeper.finished();
+    await tester.pumpAndSettle();
+    read.complete();
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(FilledButton, strings.play), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, strings.resume), findsNothing);
+    await keeper.close();
   });
 
   testWidgets('a run of chapters made an entry: first and last picked, named, posted, listed', (tester) async {

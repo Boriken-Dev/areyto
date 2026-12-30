@@ -18,7 +18,7 @@ use areyto_core::model::SourceRef;
 use areyto_core::playlists::{self, Playlist, PlaylistEntry};
 use areyto_core::query::{self, Query, Term, field, op, text};
 use areyto_core::scan::{self, ScanOptions};
-use areyto_core::state::UserState;
+use areyto_core::state::{Place, UserState};
 use areyto_core::times::unit;
 use areyto_core::visibility::{self, Visibility};
 use areyto_core::{DbStore, Error, Item, PartOf, Store};
@@ -306,6 +306,73 @@ fn hiding_for_oneself_keeps_the_rest_of_the_persons_state() {
         }
     );
     assert_eq!(ids(&s, &of(OTHER)), ["e1", "e2", "p", "s", "s1"]);
+}
+
+#[test]
+fn a_place_keeps_the_rest_of_the_persons_state() {
+    let mut s = tree();
+    let before = UserState {
+        person: PERSON.to_string(),
+        item: "e1".to_string(),
+        position_ms: Some(61_000),
+        played: 2,
+        last_played: Some(when(1_700_000_000)),
+        favourite: true,
+        rating: Some(4),
+        hidden: true,
+        ..UserState::default()
+    };
+    s.put_user_state(&before).expect("a state");
+    let at = |position_ms, unit| Place::At { position_ms, unit };
+    let kept = s
+        .set_place(PERSON, "e1", at(Some(5_000), None), when(1_800_000_000))
+        .expect("a place");
+    let moved = UserState {
+        position_ms: Some(5_000),
+        last_played: Some(when(1_800_000_000)),
+        ..before.clone()
+    };
+    assert_eq!(kept, moved);
+    assert_eq!(s.user_state(PERSON, "e1").expect("read"), Some(kept));
+    assert!(
+        !ids(&s, &of(PERSON)).contains(&"e1".to_string()),
+        "still hidden"
+    );
+    let unit = s
+        .set_place(PERSON, "e1", at(None, Some(3)), when(1_800_000_001))
+        .expect("a unit");
+    assert_eq!(
+        (unit.position_ms, unit.unit, unit.played),
+        (None, Some(3), 2)
+    );
+    let done = s
+        .set_place(PERSON, "e1", Place::Finished, when(1_800_000_002))
+        .expect("the end");
+    assert_eq!(
+        done,
+        UserState {
+            position_ms: None,
+            unit: None,
+            played: 3,
+            last_played: Some(when(1_800_000_002)),
+            ..before
+        }
+    );
+    // With no state yet, a place makes one that says nothing else.
+    let fresh = s
+        .set_place(OTHER, "x", at(Some(1), None), when(1_800_000_003))
+        .expect("a first place");
+    assert_eq!(
+        fresh,
+        UserState {
+            person: OTHER.to_string(),
+            item: "x".to_string(),
+            position_ms: Some(1),
+            last_played: Some(when(1_800_000_003)),
+            ..UserState::default()
+        }
+    );
+    assert!(ids(&s, &of(OTHER)).contains(&"x".to_string()), "not hidden");
 }
 
 #[test]
