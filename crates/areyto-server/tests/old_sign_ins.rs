@@ -1,5 +1,5 @@
-//! Sign-ins given out by an earlier build stand: a key, a password account, a certificate account, their sessions and a
-//! ticket, read from the records as that build wrote them.
+//! Sign-ins given out by an earlier build stand: a key, a password account, a certificate account and their sessions,
+//! read from the records as that build wrote them.
 
 extern crate alloc;
 
@@ -14,7 +14,7 @@ use areyto_server::access::{Access, Judged};
 use areyto_server::caller::Presented;
 use areyto_server::negotiate::Format;
 use areyto_server::signins::{Lasting, Proof, SignIns};
-use areyto_server::tickets::{KEY, SECRET, Tickets};
+use areyto_server::tickets::{KEY, SECRET};
 use coqui_db::{Database, Location, Value as Column};
 use coqui_peer_tls::CertificateFields;
 
@@ -24,8 +24,8 @@ const PHRASE: &str = "a long secret phrase";
 
 /// What the build at commit 63a15bdf kept, of a catalog made for this test: the accounts `ana` (a password, and a
 /// certificate pinned) and `robot` (a key), four sign-ins of `ana` made at `made_unix` (`fixed` before any limit was set,
-/// the others idle for thirty days), and a ticket for `item:1` under `program`'s session. Each record is the JSON this
-/// server answers of the value the database held, which gives the same bytes back.
+/// the others idle for thirty days). Each record is the JSON this server answers of the value the database held, which
+/// gives the same bytes back.
 const OLD: &str = r#"
 {
   "bearer": "ck_eWjBzDqOk0UNEFEnDL2DNzyWjTLnzXUqkh9CCalumls",
@@ -135,7 +135,6 @@ const OLD: &str = r#"
       "record": "{\"session\":\"f5f666a75600046da5671721928d6a19\",\"person\":\"79765c244d639069a43d9b35a333e078\",\"made_from\":\"10.0.0.2\",\"used_from\":\"10.0.0.2\",\"used_unix\":1790000000}"
     }
   ],
-  "ticket": "AgAAAajQQCwArxskreiyM0KsuvsLVcKfRiBmNWY2NjZhNzU2MDAwNDZkYTU2NzE3MjE5MjhkNmExOTc5NzY1YzI0NGQ2MzkwNjlhNDNkOWIzNWEzMzNlMDc4S-mzGhgGiS-qkm0pJPMr36uet6isI13RyCnhJMmFtNU",
   "ticket_key": "4b7bdc2f5b312ecb3506ebd15688bbfc42323b8facdc2e280e63fb4f07dfffdc"
 }
 "#;
@@ -324,16 +323,6 @@ fn the_sign_ins_an_earlier_build_gave_out_stand_as_long_as_they_did() {
     assert_eq!(sign_in.left, Duration::from_secs(60));
     let ins = started(made + DAY / 2 + 1);
     assert!(signed(&ins, old.text("fixed")).is_none());
-
-    let tickets = Tickets::default();
-    tickets.set_clock(Arc::new(move || made + DAY));
-    let ticket = tickets
-        .check(&old.open(), old.text("ticket"), "item:1")
-        .expect("the ticket");
-    assert_eq!(ticket.person, ana.person);
-    let ins = started(made + DAY);
-    let session = signed(&ins, old.text("program")).expect("stands").session;
-    assert_eq!(ticket.session, Some(session));
 }
 
 #[test]

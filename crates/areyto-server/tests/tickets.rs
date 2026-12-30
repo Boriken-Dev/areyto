@@ -82,7 +82,7 @@ fn a_tampered_ticket_is_refused() {
         .issue_ticket("lab:lab:one.pcap", "ana", None, None)
         .expect("a ticket");
     let mut wire = URL_SAFE_NO_PAD.decode(&ticket).expect("base64url");
-    // The person's id, right after the version, the expiry and the name.
+    // The holder, right after the version, the expiry and the name.
     wire[1 + 8 + 16] ^= 1;
     let tampered = URL_SAFE_NO_PAD.encode(&wire);
     assert!(
@@ -147,7 +147,7 @@ fn a_ticket_one_node_revokes_is_refused_by_the_other() {
             .expect("read")
             .is_some()
     );
-    a.revoke_ticket(&revoked);
+    a.revoke_ticket(&revoked, "lab:lab:one.pcap");
     assert!(
         b.check_ticket(&revoked, "lab:lab:one.pcap")
             .expect("read")
@@ -174,14 +174,14 @@ fn revocations_of_expired_tickets_are_forgotten() {
     let (short, _) = a
         .issue_ticket("lab:lab:one.pcap", "ana", None, None)
         .expect("a ticket");
-    a.revoke_ticket(&short);
+    a.revoke_ticket(&short, "lab:lab:one.pcap");
     assert_eq!(a.store().settings(tickets::REVOKED).expect("read").len(), 1);
     std::thread::sleep(Duration::from_millis(80));
     a.tickets.set_lasts(tickets::LASTS);
     let (long, _) = a
         .issue_ticket("lab:lab:one.pcap", "ana", None, None)
         .expect("a ticket");
-    a.revoke_ticket(&long);
+    a.revoke_ticket(&long, "lab:lab:one.pcap");
     assert_eq!(
         a.store().settings(tickets::REVOKED).expect("read").len(),
         1,

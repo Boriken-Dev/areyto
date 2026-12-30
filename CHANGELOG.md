@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- A stream ticket is coqui-access-kit's. One asked for under a sign-in names the session and no longer the account, and
+  those given out before open nothing.
 - A library whose metadata `order` nobody chose keeps none and follows the build's, so a kind of place a later build adds
   is asked too. It kept the order of the day it was made.
 - A provider's and a source's settings are checked against its schema before they are kept, and a field it marks secret is

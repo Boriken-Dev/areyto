@@ -33,7 +33,7 @@ use crate::plugins::{Assembled, PluginHost};
 use crate::settings::Shape;
 use crate::signins::{Clock, SignIns};
 pub use crate::signins::{Proof, SIGN_IN_LASTS, SignIn};
-use crate::tickets::{Ticket, Tickets};
+use crate::tickets::{Holder, Ticket, Tickets};
 
 extern crate alloc;
 
@@ -813,9 +813,13 @@ impl Node {
         running: Option<Duration>,
     ) -> Result<(String, Duration), ApiError> {
         let lasts = ticket_lasts(self.tickets.lasts(), running, sign_in, self.now());
-        let session = sign_in.map(|sign_in| sign_in.session.as_str());
+        let holder = match sign_in {
+            Some(sign_in) => Holder::Session(sign_in.session.clone()),
+            None => Holder::Person(person.to_owned()),
+        };
         self.tickets
-            .issue_lasting(&mut *self.store(), item, person, session, lasts)
+            .issue(&mut *self.store(), item, &holder, lasts)
+            .map(|ticket| (ticket, lasts))
             .map_err(ApiError::Internal)
     }
 
@@ -826,23 +830,28 @@ impl Node {
     ///
     /// [`ApiError::Unavailable`] when its session cannot be read.
     pub fn check_ticket(&self, ticket: &str, item: &str) -> Result<Option<Ticket>, ApiError> {
-        let Some(ticket) = self.tickets.check(&*self.store(), ticket, item) else {
+        let Some((holder, until_ms)) = self.tickets.check(&*self.store(), ticket, item) else {
             return Ok(None);
         };
-        let Some(session) = &ticket.session else {
-            return Ok(Some(ticket));
+        let of = |person: String, session| Ticket {
+            item: item.to_owned(),
+            person,
+            session,
+            until_ms,
+        };
+        let session = match holder {
+            Holder::Person(person) => return Ok(Some(of(person, None))),
+            Holder::Session(session) => session,
         };
         // The ticket was signed by the node for this session: its id is the node's word, not the request's.
-        let Some((standing, note)) = self.sign_ins.standing(session)? else {
+        let Some((standing, note)) = self.sign_ins.standing(&session)? else {
             return Ok(None);
         };
-        if standing.person() != ticket.person
-            || self.sign_ins.sign_in(&standing, note.as_ref()).is_none()
-        {
+        if self.sign_ins.sign_in(&standing, note.as_ref()).is_none() {
             return Ok(None);
         }
         self.sign_ins.used(&standing, None);
-        Ok(Some(ticket))
+        Ok(Some(of(standing.person().to_owned(), Some(session))))
     }
 
     /// Now, by the clock sign-ins and tickets are judged by.
@@ -883,9 +892,9 @@ impl Node {
         Ok(())
     }
 
-    /// Revokes `ticket` for every process on the catalog; a failure is logged.
-    pub fn revoke_ticket(&self, ticket: &str) {
-        if let Err(why) = self.tickets.revoke(&mut *self.store(), ticket) {
+    /// Revokes `ticket`, issued for `item`, for every process on the catalog; a failure is logged.
+    pub fn revoke_ticket(&self, ticket: &str, item: &str) {
+        if let Err(why) = self.tickets.revoke(&mut *self.store(), ticket, item) {
             eprintln!("areyto: a ticket was not revoked: {why}");
         }
     }
@@ -1031,13 +1040,13 @@ impl Node {
             }
             out.push((id.clone(), kept.item.clone(), state));
         }
-        let revoked: Vec<String> = finished
+        let ended: Vec<Kept> = finished
             .iter()
-            .filter_map(|id| sessions.remove(id).map(|kept| kept.ticket))
+            .filter_map(|id| sessions.remove(id))
             .collect();
         drop(sessions);
-        for ticket in revoked {
-            self.revoke_ticket(&ticket);
+        for kept in ended {
+            self.revoke_ticket(&kept.ticket, &kept.item);
         }
         out
     }
@@ -1074,7 +1083,7 @@ impl Node {
         };
         // A target without `cancel` ends when its session is dropped.
         let _ = PlaySession::command(&mut *kept.session, Command::new(names::command::CANCEL));
-        self.revoke_ticket(&kept.ticket);
+        self.revoke_ticket(&kept.ticket, &kept.item);
         true
     }
 

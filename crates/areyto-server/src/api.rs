@@ -47,7 +47,7 @@ use crate::forms::Group;
 use crate::negotiate::{Format, Model, answer, answer_with};
 use crate::node::{Audience, Happening, Kept, Node, SourceSetting, family};
 use crate::plugins::{PluginProvider, ScanSummary};
-use crate::tickets::Ticket;
+use crate::tickets::{Holder, Ticket};
 use crate::tls::{Tls, TlsListener};
 
 extern crate alloc;
@@ -1330,8 +1330,10 @@ fn issue(
     id: &str,
     person: &str,
 ) -> Result<(String, Duration), ApiError> {
+    let lasts = node.tickets.lasts();
     node.tickets
-        .issue(store, id, person)
+        .issue(store, id, &Holder::Person(person.to_owned()), lasts)
+        .map(|ticket| (ticket, lasts))
         .map_err(ApiError::Internal)
 }
 

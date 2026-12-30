@@ -34,7 +34,7 @@ use super::{
 use crate::negotiate::{answer, answer_with};
 use crate::node::{Built, Node};
 use crate::output::{Asker, Input, Job, PieceRequest, Viewer, Waiting, digest, lock};
-use crate::tickets::Ticket;
+use crate::tickets::{Holder, Ticket};
 
 const RAW: &str = "application/octet-stream";
 
@@ -789,18 +789,18 @@ fn output_entry(
     let provider = &offered.provider;
     let mode = if offered.offer.varies { "v" } else { "s" };
     let scope = scope(&item.id, provider, key, &outlet.id, mode);
-    let (ticket, _) = match inherited {
-        Some(ticket) => node
-            .tickets
-            .issue_lasting(
-                &mut *node.store(),
-                &scope,
-                person,
-                ticket.session.as_deref(),
-                node.tickets.left(ticket),
-            )
-            .map_err(ApiError::Internal)?,
-        None => node.issue_ticket(&scope, person, sign_in, running(item))?,
+    let ticket = match inherited {
+        Some(ticket) => {
+            let holder = match &ticket.session {
+                Some(session) => Holder::Session(session.clone()),
+                None => Holder::Person(person.to_owned()),
+            };
+            let left = node.tickets.left(ticket);
+            node.tickets
+                .issue(&mut *node.store(), &scope, &holder, left)
+                .map_err(ApiError::Internal)?
+        }
+        None => node.issue_ticket(&scope, person, sign_in, running(item))?.0,
     };
     Ok(format!(
         "{}/{}.{}.{}/{}/{}/{}",

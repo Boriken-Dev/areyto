@@ -452,26 +452,21 @@ impl Access {
   again once it holds it, so one that waited while the library went, or lost a source, scans none of it back, and
   says each source's values again as it ends when the providers were rebuilt meanwhile. `scan_running(library)`: a
   scan of it started here and not ended, waiting included.
-- `Tickets` (`node.tickets`): signed, not remembered. A ticket is base64url (no padding) of version 2, the expiry
-  (u64 ms since the epoch, big-endian), a 16-byte random name, the session id's length (one byte, 0 for a key's) and the
-  id, the person's id (readable by whoever holds it) and HMAC-SHA256 (coqui-access-kit's `secret::mac`, domain
-  `areyto/ticket`) under the catalog's key over the version, expiry, name, session, person and item (each
-  length-prefixed). The key is 64 random hex digits, the text itself the key, in
-  the setting `tickets::SECRET`/`tickets::KEY` (`secret`/`tickets`), made by the first
-  `issue` on the catalog (`Store::add_setting`: the first writer wins, everyone rereads) and never answered by a
-  route or logged. `issue(&mut dyn Store, item, person) -> Result<(String, Duration), String>` (lasting
-  `tickets::LASTS`, an hour, unless `set_lasts`); `check(&dyn Store, ticket, item) -> Option<Ticket { item, person }>`
-  answers only a ticket signed for that item, unexpired by this host's clock (or `set_clock`'s) and not revoked, with
-  `session: Option<String>`; `left(&self, &Ticket) -> Duration`; `lasts()`; `revoke(&mut dyn Store,
-  ticket) -> Result<(), String>` records its name (base64url) and expiry in the family `tickets::REVOKED`
-  (`ticket_revoked`),
-  which every process checks, and forgets revocations of expired tickets. `issue_lasting(store, item, person,
-  session: Option<&str>, lasts)` is `issue` under a session for its own length. `Node::issue_ticket(item, person,
-  Option<&SignIn>, running: Option<Duration>) -> Result<(String, Duration), ApiError>` lasts `node::ticket_lasts(base,
-  running, sign_in, now)`: the running time twice over and `base` (`Tickets::lasts()`, an hour) more, `base` alone for
-  an item with none, never past `SignIn::until`; it names the sign-in's session. `check_ticket(ticket, item) ->
-  Result<Option<Ticket>, ApiError>` also wants a ticket's session to stand (`SignIns::standing`, the node's own word)
-  as its account's, and counts the read as the session's use; `revoke_ticket` logs a failure. All lock the node's
+- `Tickets` (`node.tickets`): coqui-access-kit's signed tickets (`ticket::Tickets`, domain `areyto/ticket`), whose scope
+  is the item and whose holder is `Holder::Session(id)` (`s:<id>`) or, for one asked with a key, `Holder::Person(id)`
+  (`p:<id>`), readable by whoever has the ticket. The key is 64 random hex digits, the text itself the key, in the setting
+  `tickets::SECRET`/`tickets::KEY` (`secret`/`tickets`), made by the first `issue` on the catalog (`Store::add_setting`:
+  the first writer wins, everyone rereads) and never answered by a route or logged. `issue(&mut dyn Store, item, &Holder,
+  lasts) -> Result<String, String>`; `check(&dyn Store, ticket, item) -> Option<(Holder, until_ms)>` answers only one
+  signed for that item, unexpired by this host's clock (or `set_clock`'s) and not revoked; `revoke(&mut dyn Store, ticket,
+  item) -> Result<(), String>` records its name and expiry in the family `tickets::REVOKED` (`ticket_revoked`), which
+  every process checks, and forgets those of expired tickets; `lasts()`/`set_lasts` (`tickets::LASTS`, an hour).
+  `Node::issue_ticket(item, person, Option<&SignIn>, running: Option<Duration>) -> Result<(String, Duration), ApiError>`
+  lasts `node::ticket_lasts(base, running, sign_in, now)`: the running time twice over and `base` (`Tickets::lasts()`)
+  more, `base` alone for an item with none, never past `SignIn::until`; under a sign-in its session holds it.
+  `check_ticket(ticket, item) -> Result<Option<Ticket { item, person, session, until_ms }>, ApiError>` also wants the
+  session to stand (`SignIns::standing`, the node's own word), whose account `person` is, and counts the read as the
+  session's use; `tickets.left(&Ticket) -> Duration`. `revoke_ticket(ticket, item)` logs a failure. All lock the node's
   catalog for them.
 - Sign-ins are sessions (`signins`, `node.sign_ins: SignIns`): coqui-access-kit's `Sessions` over the people's
   records (kind `sign_in`), a token `<id>.<secret>` of which the catalog keeps the id and a digest. `SignIns::new(Arc<Access>)`;
