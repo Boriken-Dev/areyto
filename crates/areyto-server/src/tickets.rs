@@ -35,7 +35,7 @@ type Key = [u8; 64];
 pub enum Holder {
     /// A sign-in's session, by its id: the ticket ends with it.
     Session(String),
-    /// An account by its id, whose key it was asked with.
+    /// An account by its id, whose key it was asked with: the ticket ends with the account.
     Person(String),
 }
 

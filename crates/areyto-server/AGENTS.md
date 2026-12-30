@@ -477,7 +477,7 @@ impl Access {
   more, `base` alone for an item with none, never past `SignIn::until`; under a sign-in its session holds it.
   `check_ticket(ticket, item) -> Result<Option<Ticket { item, person, session, until_ms }>, ApiError>` also wants the
   session to stand (`SignIns::standing`, the node's own word), whose account `person` is, and counts the read as the
-  session's use; `tickets.left(&Ticket) -> Duration`. `revoke_ticket(ticket, item)` logs a failure. All lock the node's
+  session's use; one issued without a sign-in ends with the account (`Access::by_person`); `tickets.left(&Ticket) -> Duration`. `revoke_ticket(ticket, item)` logs a failure. All lock the node's
   catalog for them.
 - Sign-ins are sessions (`signins`, `node.sign_ins: SignIns`): coqui-access-kit's `Sessions` over the people's
   records (kind `sign_in`), a token `<id>.<secret>` of which the catalog keeps the id and a digest. `SignIns::new(Arc<Access>)`;

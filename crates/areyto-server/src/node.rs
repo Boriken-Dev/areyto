@@ -839,12 +839,12 @@ impl Node {
             .map_err(ApiError::Internal)
     }
 
-    /// The ticket's grant when it reads `item`, unexpired and unrevoked ([`Tickets::check`]), and its session, when it
-    /// names one, still stands: a read under it counts as the session's use.
+    /// The ticket's grant when it reads `item`, unexpired and unrevoked ([`Tickets::check`]), and who holds it still
+    /// stands: its session, a read under it counting as the session's use, or the account whose key it was asked with.
     ///
     /// # Errors
     ///
-    /// [`ApiError::Unavailable`] when its session cannot be read.
+    /// [`ApiError::Unavailable`] when its session cannot be read, [`ApiError::Internal`] when the accounts cannot.
     pub fn check_ticket(&self, ticket: &str, item: &str) -> Result<Option<Ticket>, ApiError> {
         let Some((holder, until_ms)) = self.tickets.check(&*self.store(), ticket, item) else {
             return Ok(None);
@@ -856,7 +856,13 @@ impl Node {
             until_ms,
         };
         let session = match holder {
-            Holder::Person(person) => return Ok(Some(of(person, None))),
+            Holder::Person(person) => {
+                let stands = self
+                    .access
+                    .by_person(&person)
+                    .map_err(|e| ApiError::Internal(e.to_string()))?;
+                return Ok(stands.map(|_| of(person, None)));
+            }
             Holder::Session(session) => session,
         };
         // The ticket was signed by the node for this session: its id is the node's word, not the request's.
