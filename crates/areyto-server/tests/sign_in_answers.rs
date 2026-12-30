@@ -78,6 +78,8 @@ fn token(answer: &Answer) -> String {
 }
 
 /// The headers of `answer` that say anything of it: not its date, and not what follows from its format.
+///
+/// `connection` stays: it must not tell two refusals of a password apart.
 fn said(answer: &Answer) -> Vec<(String, String)> {
     let form = ["date", "content-type", "content-length"];
     let mut said: Vec<_> = answer
@@ -102,7 +104,13 @@ fn in_both(ask: impl Fn(&str) -> Answer) -> Answer {
     assert_eq!(json.header("content-type"), Some("application/json"));
     assert_eq!(wire.header("content-type"), Some(WIRE));
     assert_eq!(json.status, wire.status);
-    assert_eq!(said(&json), said(&wire));
+    // Refused before its body was read, a request's connection may be closed or not, by when the body came.
+    let apart = |answer: &Answer| {
+        let mut said = said(answer);
+        said.retain(|(name, _)| name != "connection");
+        said
+    };
+    assert_eq!(apart(&json), apart(&wire));
     let from_wire: Kept = areyto_core::wire::decode(&wire.body).expect("wire bytes");
     assert_eq!(from_wire, kept(&json.text()));
     json
