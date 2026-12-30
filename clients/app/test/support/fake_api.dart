@@ -91,14 +91,17 @@ class FakeApi implements AreytoApi {
   Map<String, String> get headers => const {'Authorization': 'Bearer test'};
 
   @override
-  Future<Object?> signIn(SignInRequest request, {bool cookie = false}) async => request.call == SignInCall.offer
-      ? {
-          'kind': 'more',
-          'methods': ['password'],
-          'next': false,
-          'certificate': false,
-        }
-      : {'kind': 'refused', 'reason': 'failed', 'ended': false};
+  Future<(int, Object?)> signIn(SignInRequest request, {bool cookie = false}) async => request.call == SignInCall.offer
+      ? (
+          200,
+          {
+            'kind': 'more',
+            'methods': ['password'],
+            'next': false,
+            'certificate': false,
+          },
+        )
+      : (401, {'kind': 'refused', 'reason': 'failed', 'ended': false});
 
   /// The person's state of each item, by ref, listed with it as the node's page does.
   final Map<String, UserState> states = {};

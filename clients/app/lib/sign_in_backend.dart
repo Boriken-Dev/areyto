@@ -50,8 +50,9 @@ class NodeSignInBackend extends SignInBackend {
     this.keyPrefix = 'ck_',
   });
 
-  /// The reason given for a node that answers as nodes did before they answered a [SignInReply].
-  static const String olderNode = 'older_node';
+  /// The reasons given for an answer that is no [SignInReply]: a node that answers as nodes did before it, one that
+  /// answers a kind made since, and something else at the address.
+  static const String olderNode = 'older_node', newerNode = 'newer_node', noSignIn = 'no_sign_in';
 
   final Uri base;
   final ApiFactory makeApi;
@@ -70,10 +71,23 @@ class NodeSignInBackend extends SignInBackend {
   Set<SignInMethodKind> get kinds => const {SignInMethodKind.password, SignInMethodKind.certificate};
 
   Future<Object?> _send(SignInRequest request) async {
-    final answer = await _guest.signIn(request, cookie: _cookie);
-    if (answer is Map && !answer.containsKey('kind')) throw const SignInDenied(olderNode);
-    return answer;
+    final (status, answer) = await _guest.signIn(request, cookie: _cookie);
+    if (answer is! Map) return answer;
+    return switch (answer['kind']) {
+      'done' || 'more' || 'refused' => answer,
+      null => throw SignInDenied(_older(status, answer) ? olderNode : noSignIn),
+      String() => throw const SignInDenied(newerNode),
+      _ => answer,
+    };
   }
+
+  /// Whether [answer], of no kind, is an older node's: what it offered or gave, or that it has no such route. An
+  /// address with a path of its own answers that too when the path is wrong.
+  bool _older(int status, Map<Object?, Object?> answer) => switch (status) {
+    >= 200 && < 300 => answer.containsKey('methods') || answer.containsKey('token'),
+    404 || 405 => base.path.isEmpty || base.path == '/',
+    _ => false,
+  };
 
   @override
   Future<SignInOffer?> offer() async {

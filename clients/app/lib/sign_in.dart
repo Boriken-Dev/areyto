@@ -165,6 +165,8 @@ class _NodeSignInState extends State<NodeSignIn> {
         'certificate_not_enrolled' => strings.certificateNotEnrolled,
         'unreachable' => strings.nodeUnreachable,
         NodeSignInBackend.olderNode => strings.nodeOlder,
+        NodeSignInBackend.newerNode => strings.nodeNewer,
+        NodeSignInBackend.noSignIn => strings.noSignIn,
         _ => const SignInStrings().refusal(reason, method) ?? const SignInStrings().unknownReason,
       },
       frame: (context, panel) => Scaffold(

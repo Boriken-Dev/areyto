@@ -118,7 +118,7 @@ class HttpAreytoApi implements AreytoApi {
   static const Duration _signInWait = Duration(seconds: 90);
 
   @override
-  Future<Object?> signIn(SignInRequest request, {bool cookie = false}) async {
+  Future<(int, Object?)> signIn(SignInRequest request, {bool cookie = false}) async {
     final (method, path) = switch (request.call) {
       SignInCall.offer => ('GET', '/api/v1/sign-in'),
       SignInCall.password => ('POST', '/api/v1/sign-in'),
@@ -131,7 +131,7 @@ class HttpAreytoApi implements AreytoApi {
     final answer = _read(response);
     // A page of a proxy's own, or of whatever else is at the address.
     if (answer == null) throw _refusal(response, null);
-    return answer;
+    return (response.statusCode, answer);
   }
 
   Future<Object?> _send(

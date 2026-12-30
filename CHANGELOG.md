@@ -22,8 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   tells nothing of other people's tries.
 - A sign-out that did not succeed is said to have failed, with Try again, and that the browser is still signed in; the
   app went on to the sign-in screen as if it had.
-- The app signs in through coqui-access's Dart client. To a node older than this one it says that the node is older,
-  and offers no sign-in.
+- The app signs in through coqui-access's Dart client. To a node older than this one it says that the node is older
+  and offers no sign-in, to one that answers in a newer way that it is newer, and otherwise that no sign-in was found.
 - A piece of a film or song is made once and served to anyone, after a pause, a seek back or a restart; a piece may be
   up to 256 MiB. A request has 60 seconds in all, and the old `segments` cache is removed at start.
 - `[convert] device` is the default of the video and audio outputs' `device`.

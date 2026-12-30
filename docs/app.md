@@ -12,20 +12,21 @@ page loads it shows placeholders shaped like its cards.
 ## Signing in
 
 The app asks for the node's address (where it was not served by a node), then offers every sign-in method the node
-allows from where the caller is (`GET /api/v1/sign-in`, in the node's order): a name and password
-(`POST /api/v1/sign-in`) or a client certificate the browser or system presents (`POST /api/v1/sign-in/certificate`).
-When a certificate is the only method offered and none was sent, the screen says so with a way to try again. A refusal
-is said in words, and a wait the node names counts down. A node older than the app, which answers signing in another
-way, is said to be older: update it, then try again. In a browser
-the node keeps either sign-in as its cookie (`?cookie=true`: `__Host-areyto`, which no script reads), so the page holds no
-token, and opening it again asks the node who it is first (`GET /api/v1/account`): signed in, it goes straight to the
-page asked for; signed in by nobody, to the sign-in and then to that page. A node with no `[server] public_url` sets no
-cookie: there, and off the web, the sign-in is a token kept in memory and sent with every request. A sign-in lasts as
-`[access] sign_in_s` and `sign_in_idle_s` say (12 hours by default; a node may keep one for as long as it is used), and
-each time the app asks who it is the node renews the cookie. When the app's own count of the sign-in runs out it asks
-the node first, since another tab may have kept it going, and only a refusal asks for sign-in again; a node that
-cannot be reached is said to be so, with Try again, and nobody is signed out. Where the address was typed in, Change
-node goes back to it, there and on the sign-in; a page its node served offers no other.
+allows from where the caller is (`GET /api/v1/sign-in`, in the node's order): a name and password (`POST
+/api/v1/sign-in`) or a client certificate the browser or system presents (`POST /api/v1/sign-in/certificate`). When a
+certificate is the only method offered and none was sent, the screen says so with a way to try again. A refusal is said
+in words, and a wait the node names counts down. A node older than the app, which answers signing in another way, is
+said to be older, and one newer than it to be newer: update the one named, then try again. Anything else at the address
+is said to have no sign-in. In a browser the node keeps either sign-in as its cookie (`?cookie=true`: `__Host-areyto`,
+which no script reads), so the page holds no token, and opening it again asks the node who it is first (`GET
+/api/v1/account`): signed in, it goes straight to the page asked for; signed in by nobody, to the sign-in and then to
+that page. A node with no `[server] public_url` sets no cookie: there, and off the web, the sign-in is a token kept in
+memory and sent with every request. A sign-in lasts as `[access] sign_in_s` and `sign_in_idle_s` say (12 hours by
+default; a node may keep one for as long as it is used), and each time the app asks who it is the node renews the
+cookie. When the app's own count of the sign-in runs out it asks the node first, since another tab may have kept it
+going, and only a refusal asks for sign-in again; a node that cannot be reached is said to be so, with Try again, and
+nobody is signed out. Where the address was typed in, Change node goes back to it, there and on the sign-in; a page its
+node served offers no other.
 
 One account button (its name read out as "Account: ana") opens a menu: the name signed in, Signed-in devices, Sign out
 and Sign out everywhere. Signing out ends the sign-in on the node and takes the cookie back, and every other tab asks

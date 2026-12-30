@@ -133,10 +133,10 @@ abstract interface class AreytoApi {
   /// longer takes.
   Future<AccountInfo> account();
 
-  /// Sends one request of a sign-in, with no bearer, and answers what the node said as plain data, a refusal too
-  /// whatever its status. A node that cannot be reached, and an answer no node writes, throw an [ApiRefusal]. With
+  /// Sends one request of a sign-in, with no bearer, and answers the status and what the node said as plain data, a
+  /// refusal too whatever its status. A node that cannot be reached, and an answer no node writes, throw an [ApiRefusal]. With
   /// [cookie] the node is asked to keep the sign-in as the browser's cookie.
-  Future<Object?> signIn(SignInRequest request, {bool cookie = false});
+  Future<(int status, Object? answer)> signIn(SignInRequest request, {bool cookie = false});
 
   /// Ends the sign-in this client holds, for every process of the node, and takes back the browser's cookie. A key is
   /// no sign-in: the node refuses it with 400. With [everywhere], every sign-in of the account ends, wherever it was

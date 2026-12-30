@@ -98,7 +98,7 @@ void main() {
       'kind': 'done',
       'data': {'token': 'tok', 'seconds': 43200, 'name': 'ana'},
     };
-    final answer = await HttpAreytoApi(
+    final (status, answer) = await HttpAreytoApi(
       base: Uri.parse('http://node.test'),
       token: 'ck_other',
       client: MockClient((request) async {
@@ -112,6 +112,7 @@ void main() {
     expect(seen.headers['Content-Type'], wireMediaType);
     expect(seen.headers['Accept'], wireMediaType);
     expect(wireToDart(seen.bodyBytes), {'name': 'ana', 'password': 'secret'});
+    expect(status, 200);
     expect(answer, done);
   });
 
@@ -125,7 +126,9 @@ void main() {
         client: MockClient((_) async => wire(refused, status: status)),
         onUnauthorized: () => told++,
       );
-      expect(await api.signIn(_password), refused);
+      final (answered, answer) = await api.signIn(_password);
+      expect(answered, status);
+      expect(answer, refused);
       expect(told, 0, reason: 'no sign-in ended');
     }
   });

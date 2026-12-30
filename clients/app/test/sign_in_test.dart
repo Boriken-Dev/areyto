@@ -57,7 +57,11 @@ class FakeDoor extends FakeApi {
     this.refusesKey = false,
     this.offer,
     this.offerUnreachable = false,
+    this.status = 200,
   });
+
+  /// The status every answer of a sign-in comes with.
+  int status;
 
   /// What a sign-in that passes answers.
   Object? answer;
@@ -86,7 +90,10 @@ class FakeDoor extends FakeApi {
   void Function()? _lastUnauthorized;
 
   @override
-  Future<Object?> signIn(SignInRequest request, {bool cookie = false}) async {
+  Future<(int, Object?)> signIn(SignInRequest request, {bool cookie = false}) async =>
+      (status, await _signIn(request, cookie));
+
+  Future<Object?> _signIn(SignInRequest request, bool cookie) async {
     switch (request.call) {
       case SignInCall.offer:
         offered++;
@@ -176,9 +183,10 @@ Widget screen(
   bool askAddress = false,
   bool served = false,
   VoidCallback? onUnauthorized,
+  Uri? at,
 }) => MaterialApp(
   home: NodeSignIn(
-    node: askAddress ? null : node,
+    node: askAddress ? null : at ?? node,
     makeApi: door.makeApi,
     onSignedIn: onSignedIn,
     onUnauthorized: onUnauthorized,
@@ -199,6 +207,7 @@ Widget opening(FakeDoor door, SessionResume resume, {String route = '/', bool se
 
 void main() {
   const caneyStrings = SignInStrings();
+  final signInField = find.byKey(const ValueKey('sign-in-account'));
 
   testWidgets('password alone: no method tabs, signs in for a token sent as bearer', (tester) async {
     final door = FakeDoor();
@@ -396,27 +405,39 @@ void main() {
     expect(find.byKey(const ValueKey('sign-in-retry')), findsOneWidget);
   });
 
-  testWidgets('an older node is said to be older, once, and nothing is asked of whoever signs in', (tester) async {
-    for (final Object old in [
-      {
-        'methods': ['password'],
-        'certificate': false,
-      },
-      {'error': 'no such path', 'code': 'not_found'},
+  testWidgets('what answers in another shape is said to be older, newer or no sign-in, once', (tester) async {
+    final offer = {
+      'methods': ['password'],
+      'certificate': false,
+    };
+    const missing = {'error': 'no such path', 'code': 'not_found'};
+    final root = Uri.parse('http://node.test:8650'), under = Uri.parse('http://node.test:8650/areyto');
+    for (final (base, status, answer, words) in [
+      (root, 200, offer, strings.nodeOlder),
+      (under, 200, offer, strings.nodeOlder),
+      (root, 404, missing, strings.nodeOlder),
+      (root, 405, missing, strings.nodeOlder),
+      (under, 404, missing, strings.noSignIn),
+      (root, 200, {'hello': 'world'}, strings.noSignIn),
+      (root, 401, offer, strings.noSignIn),
+      (root, 200, {'kind': 'riddle', 'methods': <String>[]}, strings.nodeNewer),
     ]) {
-      final door = FakeDoor(offer: old);
+      final door = FakeDoor(offer: answer, status: status);
       await tester.pumpWidget(const SizedBox());
-      await tester.pumpWidget(screen(door, (_) => fail('signed in')));
+      await tester.pumpWidget(screen(door, (_) => fail('signed in'), at: base));
       await tester.pumpAndSettle();
-      expect(find.text(strings.nodeOlder), findsOneWidget);
-      expect(find.text(strings.nodeUnreachable), findsNothing);
-      expect(find.byKey(const ValueKey('sign-in-account')), findsNothing);
+      final why = '$status $answer at $base';
+      expect(find.text(words), findsOneWidget, reason: why);
+      expect(find.text(strings.nodeUnreachable), findsNothing, reason: why);
+      expect(signInField, findsNothing, reason: why);
       expect(door.offered, 1);
 
-      door.offer = null;
+      door
+        ..offer = null
+        ..status = 200;
       await tester.tap(find.byKey(const ValueKey('sign-in-retry')));
       await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('sign-in-account')), findsOneWidget, reason: 'updated meanwhile');
+      expect(signInField, findsOneWidget, reason: 'updated meanwhile');
     }
   });
 
@@ -683,7 +704,6 @@ void main() {
     expect(find.byType(SignInScreen), findsOneWidget);
   });
 
-  final signInField = find.byKey(const ValueKey('sign-in-account'));
   final tryAgain = find.byKey(const ValueKey('try-again'));
   final catalog = find.byKey(const ValueKey('search'));
 
