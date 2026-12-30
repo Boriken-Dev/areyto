@@ -1,3 +1,4 @@
+import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api/api.dart';
@@ -196,8 +197,9 @@ String cardSubtitle(Item item, Catalog catalog) {
 }
 
 /// The items as cards across the width given, wrapping, each in its kind's shape: a column holds a tall or square
-/// card, a wide card spans two. It does not scroll by itself.
-class CardWrap extends StatelessWidget {
+/// card, a wide card spans two. It does not scroll by itself; in what scrolls it, the card at the top stays there when
+/// the cards are laid out anew, as when the window's width changes.
+class CardWrap extends StatefulWidget {
   const CardWrap({super.key, required this.items, required this.catalog, required this.api, this.onOpen, this.onPlay});
 
   final List<Item> items;
@@ -207,24 +209,102 @@ class CardWrap extends StatelessWidget {
   final ValueChanged<Item>? onPlay;
 
   @override
+  State<CardWrap> createState() => _CardWrapState();
+}
+
+class _CardWrapState extends State<CardWrap> {
+  final GlobalKey _wrap = GlobalKey();
+  ScrollPosition? _position;
+
+  /// The item the person last had at the top; none while what is above or below the cards is there.
+  String? _top;
+
+  /// What the cards' places follow.
+  Object? _shape;
+
+  /// Whether the cards are on their way to where they were, which is not the person's doing.
+  bool _moving = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final position = Scrollable.maybeOf(context)?.position;
+    if (position == _position) return;
+    _position?.removeListener(_look);
+    _position = position?..addListener(_look);
+  }
+
+  @override
+  void dispose() {
+    _position?.removeListener(_look);
+    super.dispose();
+  }
+
+  /// Each card laid out, with where it begins in what scrolls and its height.
+  List<(String, double, double)> _laid() {
+    final wrap = _wrap.currentContext?.findRenderObject();
+    if (wrap is! RenderWrap || !wrap.hasSize) return const [];
+    final begins = RenderAbstractViewport.of(wrap).getOffsetToReveal(wrap, 0).offset;
+    final cards = <(String, double, double)>[];
+    var child = wrap.firstChild;
+    for (var i = 0; child != null && i < widget.items.length; i++) {
+      final data = child.parentData! as WrapParentData;
+      cards.add((widget.items[i].ref, begins + data.offset.dy, child.size.height));
+      child = data.nextSibling;
+    }
+    return cards;
+  }
+
+  /// Notes the card at the top. One noted before stays while its row is the top one, so that turning and turning back
+  /// finds it.
+  void _look() {
+    if (_moving) return;
+    final pixels = _position!.pixels;
+    final cards = _laid();
+    final at = cards.indexWhere((c) => c.$2 + c.$3 / 2 > pixels);
+    if (at < 0 || cards.first.$2 > pixels) {
+      _top = null;
+      return;
+    }
+    if (cards.any((c) => c.$1 == _top && c.$2 == cards[at].$2)) return;
+    _top = cards[at].$1;
+  }
+
+  void _bring(Duration _) {
+    final position = _position;
+    if (!mounted || position == null) return;
+    final card = _laid().where((c) => c.$1 == _top).firstOrNull;
+    if (card != null) position.jumpTo(card.$2.clamp(position.minScrollExtent, position.maxScrollExtent));
+    _moving = false;
+  }
+
+  @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, box) {
       final columns = gridColumns(LayoutClass.at(context), box.maxWidth);
       final column = (box.maxWidth - CardView.gap * (columns - 1)) / columns;
+      final refs = [for (final i in widget.items) i.ref].join('\n');
+      final shape = (columns, column, MediaQuery.textScalerOf(context), refs);
+      if (_shape != null && _shape != shape && _top != null && !_moving) {
+        _moving = true;
+        WidgetsBinding.instance.addPostFrameCallback(_bring);
+      }
+      _shape = shape;
       return Wrap(
+        key: _wrap,
         spacing: CardView.gap,
         runSpacing: 18,
         children: [
-          for (final item in items)
+          for (final item in widget.items)
             CardView.card(
               item,
-              catalog,
-              api,
+              widget.catalog,
+              widget.api,
               column,
               columns,
-              onOpen: onOpen,
+              onOpen: widget.onOpen,
               // A still opens to be seen and a container to be browsed: neither has a play of its own.
-              onPlay: showsStill(item) || item.shape.structure == 'container' ? null : onPlay,
+              onPlay: showsStill(item) || item.shape.structure == 'container' ? null : widget.onPlay,
             ),
         ],
       );

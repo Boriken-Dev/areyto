@@ -1,5 +1,6 @@
 import 'package:areyto_app/api/models.dart';
 import 'package:areyto_app/layout_store.dart';
+import 'package:areyto_app/sections/item.dart';
 import 'package:areyto_app/sections/library.dart';
 import 'package:areyto_app/shell/scaffold_shell.dart';
 import 'package:areyto_app/views/card.dart';
@@ -129,6 +130,27 @@ void main() {
       }
     });
   }
+
+  testWidgets('the cards of an item\'s parts keep the top one there when the window changes', (tester) async {
+    resize(tester, compact);
+    addTearDown(tester.view.reset);
+    final whole = fakeItem(
+      'show',
+      'tall',
+      shape: const Shape(temporality: 'static', structure: 'container'),
+    );
+    final api = FakeApi(items: [whole])..partLists['show'] = many(120);
+    await tester.pumpWidget(catalogApp(api: api, address: TestAddress('/item/show')));
+    await tester.pumpAndSettle();
+    await scrollScreens(tester, ItemPage);
+    final top = topItem(tester, ItemPage, 'card:');
+    expect(top, isNot('i0'));
+    for (final size in crossings) {
+      resize(tester, size);
+      await tester.pumpAndSettle();
+      expectAtTop(tester, ItemPage, 'card:', top, when: 'at $size');
+    }
+  });
 
   testWidgets('a list left for an item keeps its place, also when the window changed meanwhile', (tester) async {
     await showAll(tester, 'card');
