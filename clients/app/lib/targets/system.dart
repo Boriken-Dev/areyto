@@ -19,8 +19,8 @@ import 'target.dart';
 /// Where what the link carried last is kept, in kilobits a second.
 const String linkKey = 'link';
 
-/// How long a converted choice is given to show: a node may be long over its first piece.
-const Duration conversionPatience = Duration(seconds: 60);
+/// How long a choice is given to show: a node may be long over its first piece, and a slow disk over a file.
+const Duration choicePatience = Duration(seconds: 60);
 
 /// The shared player (output `platform`): over the item as it is where this device plays it, else over what the node
 /// converts it to as it is watched.
@@ -74,7 +74,7 @@ PlayerWay wayFor(PlaybackChoice choice, {bool asSaid = true}) {
         : list
         ? segments
         : choice.format,
-    patience: choice.original ? null : conversionPatience,
+    patience: choicePatience,
   );
 }
 

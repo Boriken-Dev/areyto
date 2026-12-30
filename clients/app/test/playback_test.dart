@@ -141,7 +141,7 @@ void main() {
     final asItIs = wayFor(original);
     expect(asItIs.packaging, Packaging.file);
     expect(asItIs.codecs, original.format);
-    expect(asItIs.patience, isNull);
+    expect(asItIs.patience, const Duration(seconds: 60));
     expect(wayFor(original, asSaid: false).codecs, isNull, reason: 'tried whatever the device says of it');
     expect(wayFor(const PlaybackChoice(how: 'bare', format: list, url: '$node/bare')).codecs, isNull);
   });
