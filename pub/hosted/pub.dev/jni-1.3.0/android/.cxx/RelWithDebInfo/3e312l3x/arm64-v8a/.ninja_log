@@ -1,0 +1,5 @@
+# ninja log v5
+1	837	8203234190280708	CMakeFiles/jni.dir/include/dart_api_dl.c.o	60a4a32331a760f2
+151	1296	8203234193544640	CMakeFiles/jni.dir/dartjni.c.o	9132a7ecab0ded45
+164	3503	8203234216974959	CMakeFiles/jni.dir/third_party/global_jni_env.c.o	277b12685ea3a898
+3504	4616	8203234227278044	C:/Users/jose/devel/bohio-wt/everyday/app/ui/build/jni/intermediates/cxx/RelWithDebInfo/3e312l3x/obj/arm64-v8a/libdartjni.so	8000c6f2c1d43ce5
