@@ -333,6 +333,7 @@ pub struct Node {
     pub(crate) outputs: OnceLock<crate::output::State>,
     pub(crate) named_outputs: Mutex<crate::api::outputs::NamedCache>,
     drawing: Drawing,
+    slices: Drawing,
 }
 
 fn unpoisoned<T>(r: Result<T, PoisonError<T>>) -> T {
@@ -343,6 +344,12 @@ impl Node {
     /// Turns at making pictures.
     pub(crate) fn drawing(&self) -> &Drawing {
         &self.drawing
+    }
+
+    /// The one turn at making the picture of a slice: an item may have many, and they leave the converter's other places
+    /// to who is watching.
+    pub(crate) fn slices(&self) -> &Drawing {
+        &self.slices
     }
 
     /// A node over `store`, `host`'s plugins and `access`; providers are built at once.
@@ -363,6 +370,7 @@ impl Node {
             tasks: Mutex::new(VecDeque::new()),
             scanning: Mutex::new(None),
             drawing: Drawing::of_this_machine(),
+            slices: Drawing::new(1),
             rebuilding: Mutex::new(()),
             base: OnceLock::new(),
             served: OnceLock::new(),

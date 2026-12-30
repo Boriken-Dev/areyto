@@ -690,8 +690,9 @@ answered as it was fetched. At most four are made at once, those of a converter 
 the picture came from (the metadata provider and its key for it, or the content type); the `ETag` is the key, quoted. A
 changed entry has a new key and its picture is made again; a kept one missing is made again; nothing is pruned. A
 thumbnail that cannot be made (an MP3 without a cover, a PDF) leaves `<key>.none` under a key without the edge: the
-item lists no `thumb` and the route answers 404 until the entry changes. One answered `busy` or `unsupported` leaves
-none, since a converter may be free or installed later. A node without an artwork folder
+item lists no `thumb` and the route answers 404 until the entry changes. One answered `busy` or `unsupported`, or whose asker
+left while it waited, leaves none, since a converter may be free or installed later. One chapter's picture is made at a
+time. A node without an artwork folder
 (`Node::set_artwork_dir`; `serve` sets `<state>/artwork`) makes every picture again and keeps no mark.
 
 Worker routes, each [node.work]. A job's answer is taken only from the node holding its claim; any other gets 409 and

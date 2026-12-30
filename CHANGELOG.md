@@ -835,6 +835,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A card whose picture waited for the converter when its viewer left was taken for one that cannot be made, and was never
+  tried again until its file changed.
 - A person's place in an item is written alone (`PUT /api/v1/items/{ref}/state/place`): opened by a link or after a
   reload, or beside another device, playing no longer takes away their favourite, rating, hidden mark or count, and
   the item's page offers Resume. `areyto-core` gains `Store::set_place` and `state::Place`.

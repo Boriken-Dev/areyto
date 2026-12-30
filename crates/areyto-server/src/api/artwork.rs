@@ -67,7 +67,7 @@ const INHERITED_FROM: usize = 3;
 const MAKING: &str = "1";
 
 /// Raised when more thumbnails can be made, so those that could not are tried again.
-const TRIED: &str = "2";
+const TRIED: &str = "3";
 
 /// The edge a picture is made at for `asked`: [`DEFAULT_EDGE`] when not given, else the first of [`EDGES`] at least
 /// as large, at most the last.
@@ -319,6 +319,7 @@ fn made(
             (image?, turn)
         }
         Origin::Slice(slice) => {
+            let _one = making.node.slices().turn();
             let turn = drawing.turn();
             let (asker, edge) = (making.asker.clone(), edge.min(DEFAULT_EDGE));
             let image =
@@ -428,8 +429,17 @@ struct Making<'a> {
     dir: Option<&'a Path>,
 }
 
+/// Whether a thumbnail that failed so would fail again: not when the node was busy, whoever asked left while it waited,
+/// or there is nothing here to make it with.
+fn is_lasting(why: &ProviderError) -> bool {
+    !matches!(
+        why.status,
+        Status::GUATIAO_ERR_BUSY | Status::GUATIAO_ERR_GONE | Status::GUATIAO_ERR_UNSUPPORTED
+    )
+}
+
 /// The picture of `item` in `role` made from `origin`: 304 when the client has it, the one kept, or one made now and
-/// kept. A thumbnail that cannot be made is marked, unless the node was only busy or has nothing to make it with.
+/// kept. A thumbnail that cannot be made is marked where that [lasts](is_lasting).
 fn answer(
     making: &Making<'_>,
     headers: &HeaderMap,
@@ -463,15 +473,25 @@ fn answer(
         }
         Err(e) => {
             if !matches!(origin, Origin::Metadata(_))
-                && !matches!(
-                    e.status,
-                    Status::GUATIAO_ERR_BUSY | Status::GUATIAO_ERR_UNSUPPORTED
-                )
+                && is_lasting(&e)
                 && let Some(dir) = dir
             {
                 let _ = keep(&failed_mark(dir, item, origin), b"");
             }
             Err(e)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_thumbnail_nobody_waited_for_is_tried_again() {
+        assert!(!is_lasting(&error::gone("whoever asked has gone")));
+        assert!(!is_lasting(&error::busy("no place")));
+        assert!(!is_lasting(&error::unsupported("no converter")));
+        assert!(is_lasting(&error::bad_value("no picture in it")));
     }
 }
