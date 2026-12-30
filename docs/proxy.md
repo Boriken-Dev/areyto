@@ -282,6 +282,10 @@ the seconds left (`null` for a key) and no token. A refusal has its own status a
 | 500, 503 | `unavailable` | the node could not find out: the accounts or the directory do not answer |
 | 400, 406, 415 | `bad_request`, `not_acceptable`, `unsupported_media_type` | the request itself |
 
+While a directory is set and does not answer, which names have an account of this node's own can be told: a wrong
+password at one is still 401 `failed`, as the people who have one can still sign in, and any other name is 503
+`unavailable`. Both take the time of a refusal.
+
 ## Browsers
 
 A page served from `public_url` can keep its sign-in in a cookie scripts cannot read: `POST /api/v1/sign-in?cookie=true`,

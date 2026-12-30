@@ -253,8 +253,8 @@ fn told(refused: &throttle::Refused, address: Option<IpAddr>) -> Option<u64> {
 
 /// Runs `judge` as one try from `address` (and the known `device`, when it is one) at `account` with a password, or with
 /// a certificate when `None`, held to the gate's limits: refused unasked past them, slowed when the account is failing,
-/// and answered no sooner than a refusal takes. `Ok(None)` is a refusal, answered as `refused`; a judge that could not
-/// find out is no failure of the caller's and counts no try.
+/// and answered no sooner than a refusal takes, unless it passes. `Ok(None)` is a refusal, answered as `refused`; a judge
+/// that could not find out is no failure of the caller's and counts no try.
 pub(super) async fn tried<T: Send + 'static>(
     gate: &Arc<Gate>,
     address: Option<IpAddr>,
@@ -316,6 +316,8 @@ pub(super) async fn tried<T: Send + 'static>(
                 Ok(())
             })
             .await?;
+            // No sooner than a refusal, as only some accounts need what could not be asked.
+            tokio::time::sleep_until(least).await;
             Err(e)
         }
     }

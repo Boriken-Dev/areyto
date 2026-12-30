@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   with no token, to somebody whose cookie or bearer still stands. Every other route answers as it did.
 - A refused sign-in takes `refusal_s` from when its tries' wait is over, so its time no longer tells an account kept
   here from one of the directory's after the fourth failure.
+- A sign-in that could not be judged (503 `unavailable`) is answered no sooner than a refused one.
 - A sign-in refused for too many tries says how long to wait, in `again_in_s` and in `Retry-After`, where the wait
   tells nothing of other people's tries.
 - The app signs in through coqui-access's Dart client. To a node older than this one it says that the node is older,

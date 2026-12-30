@@ -206,19 +206,31 @@ fn each_way_to_be_refused_is_one_word_and_one_status_in_every_format() {
 }
 
 #[test]
-fn accounts_that_cannot_be_asked_are_unavailable() {
+fn a_directory_that_cannot_be_asked_is_unavailable_and_answers_no_sooner_than_a_refusal() {
     let directory = Directory::start(&[]);
     let accounts = support::ldap::accounts(&directory.url());
     let people = Access::in_memory().with_directory(accounts);
+    people
+        .add_password("ana", PASSWORD, &["readers"])
+        .expect("an account kept here");
     let lab = Lab::over("answers-unavailable", people);
-    behind(&lab, &access());
+    let mut access = access();
+    access.throttle.0.refusal_s = 1;
+    behind(&lab, &access);
     drop(directory);
-    let body = typed("bea", PASSWORD);
-    let answer = in_both(|accept| {
-        let headers = [("X-Forwarded-For", INSIDE), ("Accept", accept)];
-        lab.request("POST", SIGN_IN, None, &headers, &body)
-    });
-    refused(&answer, 503, "unavailable");
+    let least = core::time::Duration::from_secs(1);
+    // An account kept here is judged without the directory, and its people still sign in.
+    for (name, status, reason) in [("bea", 503, "unavailable"), ("ana", 401, "failed")] {
+        let answer = in_both(|accept| {
+            let headers = [("X-Forwarded-For", INSIDE), ("Accept", accept)];
+            let begun = std::time::Instant::now();
+            let answer = lab.request("POST", SIGN_IN, None, &headers, &typed(name, "wrong"));
+            assert!(begun.elapsed() >= least, "{name} is answered sooner");
+            answer
+        });
+        refused(&answer, status, reason);
+    }
+    token(&password(&lab, INSIDE, &typed("ana", PASSWORD)));
 }
 
 #[test]
