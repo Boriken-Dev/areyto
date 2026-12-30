@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use crate::access::Grant;
-use anycfg::{Callbacks, CodecError, Formats, Options, Search};
+use anycfg::{Formats, Options, Search};
 use areyto_api::guatiao::schema::{KindBuilder, SchemaRef};
 use areyto_api::guatiao::{Alloc, FromValue, Map, MapError, Schema, ToValue, Value, ValueError};
 use areyto_core::nodes::Interface;
@@ -599,62 +599,13 @@ impl Config {
     }
 }
 
-/// What a codec passes on: the position and the parser's words, no excerpt of the document.
-fn failure(error: text::Error) -> CodecError {
-    let at = error.position().map_or_else(CodecError::new, |p| {
-        CodecError::new().line(p.line).column(p.column)
-    });
-    at.message(error.to_string())
-}
-
-fn utf8(bytes: &[u8]) -> Result<&str, CodecError> {
-    core::str::from_utf8(bytes)
-        .map_err(|e| CodecError::at_offset(bytes, e.valid_up_to()).message("not valid UTF-8"))
-}
-
-fn never_written(_: &Value) -> Result<Vec<u8>, CodecError> {
-    Err(CodecError::new().message("areyto never writes its configuration"))
-}
-
 /// TOML and JSON over one value, `.cfg` choosing by its first line and then TOML.
 fn formats() -> Result<&'static Formats<Value>, &'static String> {
     static FORMATS: OnceLock<Result<Formats<Value>, String>> = OnceLock::new();
     FORMATS
         .get_or_init(|| {
             let mut formats = Formats::new();
-            formats
-                .register(
-                    text::toml::NAME,
-                    ["toml"],
-                    Callbacks::new(
-                        |bytes: &[u8]| {
-                            text::toml::from_str(
-                                utf8(bytes)?,
-                                Alloc::rust(),
-                                Presentation::default(),
-                            )
-                            .map_err(failure)
-                        },
-                        never_written,
-                    ),
-                )
-                .and_then(|()| {
-                    formats.register(
-                        text::json::NAME,
-                        ["json"],
-                        Callbacks::new(
-                            |bytes: &[u8]| {
-                                text::json::from_str(
-                                    utf8(bytes)?,
-                                    Alloc::rust(),
-                                    Presentation::default(),
-                                )
-                                .map_err(failure)
-                            },
-                            never_written,
-                        ),
-                    )
-                })
+            guatiao_serde::anycfg::register(&mut formats, Presentation::default())
                 .and_then(|()| formats.register_auto(["cfg"], text::toml::NAME))
                 .map(|()| formats)
                 .map_err(|e| e.to_string())

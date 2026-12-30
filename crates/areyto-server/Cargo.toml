@@ -39,7 +39,7 @@ getrandom = { workspace = true }
 guatiao = { workspace = true, features = ["load"] }
 guatiao-builder = { workspace = true }
 guatiao-intake = { workspace = true }
-guatiao-serde = { workspace = true, features = ["json", "toml", "yaml"] }
+guatiao-serde = { workspace = true, features = ["anycfg", "json", "toml", "yaml"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
