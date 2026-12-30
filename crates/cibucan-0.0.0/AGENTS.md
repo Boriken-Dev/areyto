@@ -109,9 +109,11 @@ pub enum Answer {                                       // as a map: tag `answer
   defines the format; a host passes them on unread. A host should always list a rendition's `tracks`: with none, an
   outlet goes by the format's type alone and takes it for one kind, with no error.
 - `Pieces { pieces, making: Option<Making>, ended, even_ms, part_ms, zero_unix_ms, jumps: Option<u64>,
-  longest_ms, aim_ms }` (`jumps`: how many pieces that began the clock again are listed no more; `longest_ms`: the
-  longest a piece has been or will be; `aim_ms`: how long the host means one to be);
-  `Piece { number, start_ms, length_ms, jumped, parts }`; `Making { number, start_ms, parts, full }`; `Part { length_ms, begins }`.
+  longest_ms, aim_ms, ahead_ms: Option<Vec<u64>> }` (`jumps`: how many pieces that began the clock again are listed
+  no more; `longest_ms`: the longest a piece has been or will be; `aim_ms`: how long the host means one to be;
+  `ahead_ms`: how long each piece after the one being made will be, the next first, only beside a
+  `Making::length_ms`); `Piece { number, start_ms, length_ms, jumped, parts }`; `Making { number, start_ms, parts,
+  full, length_ms }` (`length_ms`: how long it will be, where the host knows); `Part { length_ms, begins }`.
 - An item that is whole lists every piece, made or not. Renditions need not be cut at the same places.
 - A client can read a piece with nothing before it but the rendition's start, unless its first part says it does not
   begin. It still begins where a client that starts there cannot read a few units shown before its first whole one,

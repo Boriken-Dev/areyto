@@ -202,6 +202,9 @@ pub struct Pieces {
     /// How long the host means a piece to be, where it cuts at the first place it can from then on: what a client can
     /// plan by while there are few pieces, the first of which is often longer.
     pub aim_ms: Option<u64>,
+    /// How long each piece after the one being made will be, the next first, as far as the host names them before they
+    /// are begun. Only beside a [`Making::length_ms`].
+    pub ahead_ms: Option<Vec<u64>>,
 }
 
 /// One piece of a rendition.
@@ -238,6 +241,9 @@ pub struct Making {
     /// Whether those are taken to be all it will have: the next part begins the next piece.
     #[map(default)]
     pub full: bool,
+    /// How long it will be once it is whole, where the host can say so already. A list that gives each piece its length
+    /// can then have it before any piece is whole.
+    pub length_ms: Option<u64>,
 }
 
 /// A part of a piece.

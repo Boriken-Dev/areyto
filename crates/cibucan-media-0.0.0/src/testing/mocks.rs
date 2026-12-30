@@ -165,6 +165,7 @@ impl Copying {
                 output,
                 device,
                 again: None,
+                clock_keyframes: None,
             },
         }
     }
@@ -303,6 +304,7 @@ impl ByteConverter for MockPictures {
                 },
                 device: Some(device_kind::SOFTWARE.to_string()),
                 again: None,
+                clock_keyframes: None,
             },
         }
         .into_object())

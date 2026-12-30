@@ -53,12 +53,16 @@ before it is refused at load.
 - `Spec::from`, and `Media::format` of a planner's input, may be `video/*` or `audio/*`: an item whose container is not
   known, for an engine whose ability takes that pattern to find out. `Spec::to` is never one.
 - `StreamSpec { input: StreamInfo, keep_clock, starts_at_ms, fragment_ms, deinterlace, keep_size, picture, picture_track,
-  sound_track, every_sound, downmix, input_again, whole }`; `StreamInfo { width, height, rate_kbps, frame_rate, interlaced,
+  sound_track, every_sound, downmix, input_again, whole, clock_keyframes }`; `StreamInfo { width, height, rate_kbps, frame_rate, interlaced,
   has_picture }`.
   `starts_at_ms` is the time of the input's first picture, one a decoder can begin at (of its first sound where it has
   none); with `keep_clock` that picture is shown there, and an input whose times say so already is not moved.
   `keep_size`: every picture is given the size of the first, also in a container that could say a new one.
-- `Media { format, properties: Limits }`, `SessionInfo { output: Media, device, again: Option<Range> }`,
+  `clock_keyframes`: with `keep_clock` and `starts_at_ms`, the keyframes of an encoded picture are the first picture of
+  every two seconds of the item's clock whatever codec the input's is in. Not said, one encoded in the codec it is in may
+  keep the input's own. An engine that does it says so in `SessionInfo::clock_keyframes`, asked for or not; one that does
+  not know the word leaves that unsaid.
+- `Media { format, properties: Limits }`, `SessionInfo { output: Media, device, again: Option<Range>, clock_keyframes }`,
   `Notice { component, version, license, text }`.
 - `seek`: `none`, `by_input`, `by_time`, `by_units`. `downmix::STEREO` is ITU-R BS.775.
 
@@ -97,7 +101,7 @@ before it is refused at load.
   surface may itself be larger, which its own object says.
   - `matrix`, `range`, `primaries`, `transfer`: open names, with constants in `colour::{matrix, range, primaries,
     transfer}`: BT.601 of 625 and 525 lines, BT.709, BT.2020 (and constant luminance), sRGB, PQ, HLG, Display P3,
-    linear, RGB; `range::{FULL, LIMITED}`. A step converting to RGB uses what is stated, and when nothing is, an
+    linear, RGB; `range::{FULL, LIMITED}`: a layout says nothing of the range, and has no second name for full. A step converting to RGB uses what is stated, and when nothing is, an
     option of the host's.
   - `visible: Visible { left, top, width, height }`: the part shown when smaller than the picture (a texture padded
     to whole blocks).

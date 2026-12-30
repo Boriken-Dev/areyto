@@ -1,5 +1,5 @@
 {
-  "cargoLockSha256": "3fc4431329600880ef623a47b6bbe1ef4077d6e742bba21cbfd29a9a33f98707",
+  "cargoLockSha256": "33757f72312f968fe9295b4a7dfb9ed79ccf323d64c86523c539e5370e4e64aa",
   "crates": 460,
   "format": 1,
   "gitSources": 12,
@@ -14,7 +14,7 @@
         "docs": 9,
         "elf executable": 220,
         "example": 2517,
-        "test": 6118,
+        "test": 6127,
         "unrecognised binary": 100,
         "zip": 2
       },
@@ -1329,42 +1329,42 @@
         "mode": "checkout",
         "package": "cabuya",
         "path": "bindings/dart/cabuya",
-        "ref": "8ae5fbe8c9e9ef1893b1d691393b61ede06858d9",
+        "ref": "958a0b4f9a3c65eb849e90abfbd1a59344fa03fa",
         "url": "https://github.com/Boriken-Dev/cabuya.git"
       },
       {
         "mode": "checkout",
         "package": "caney",
         "path": ".",
-        "ref": "036314f2c64d58df23aa7bf4f64c34b0e84ce356",
+        "ref": "4411f99067eec25a80065e58eb2d3f458d33e51a",
         "url": "https://github.com/Boriken-Dev/caney.git"
       },
       {
         "mode": "checkout",
         "package": "caney_access",
         "path": "packages/caney_access",
-        "ref": "036314f2c64d58df23aa7bf4f64c34b0e84ce356",
+        "ref": "4411f99067eec25a80065e58eb2d3f458d33e51a",
         "url": "https://github.com/Boriken-Dev/caney.git"
       },
       {
         "mode": "checkout",
         "package": "caney_core",
         "path": "packages/caney_core",
-        "ref": "036314f2c64d58df23aa7bf4f64c34b0e84ce356",
+        "ref": "4411f99067eec25a80065e58eb2d3f458d33e51a",
         "url": "https://github.com/Boriken-Dev/caney.git"
       },
       {
         "mode": "checkout",
         "package": "coqui_access",
         "path": "bindings/dart/coqui_access",
-        "ref": "b4f64b419fea9aa3fce235a227ec486dd51f9ff8",
+        "ref": "0b5a8d1f158f5b12e287941f40c72b8e8a90eb39",
         "url": "https://github.com/Boriken-Dev/coqui-access.git"
       },
       {
         "mode": "checkout",
         "package": "guatiao",
         "path": "bindings/dart/guatiao",
-        "ref": "66e2cbd98226135d48e1f5af10fb2950e689efd2",
+        "ref": "79c9a64b01e60d3d44edd3fdc5939d329a4fec40",
         "url": "https://github.com/Boriken-Dev/guatiao.git"
       }
     ],
@@ -1547,5 +1547,5 @@
     "require": [],
     "systemPackages": []
   },
-  "sourceCommit": "0379449811739905f5cc3d8c9f89c6e3b60904c8"
+  "sourceCommit": "23295bb047ea8e9aa9f49de74ece25afb0d50399"
 }

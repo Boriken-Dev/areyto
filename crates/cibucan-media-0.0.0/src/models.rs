@@ -160,6 +160,11 @@ pub struct StreamSpec {
     /// those that follow, which is faster and codes them better. Not said, each is coded as it comes, as a live input
     /// needs.
     pub whole: Option<bool>,
+    /// `Some(true)`, with `keep_clock` and `starts_at_ms`: an encoded picture has its keyframes at the first picture of
+    /// every two seconds of the item's clock whatever codec the input's is in. Not said, one encoded in the codec it is
+    /// in may keep the input's own, to be cut where the input itself is. [`SessionInfo::clock_keyframes`] says whether
+    /// it was done.
+    pub clock_keyframes: Option<bool>,
 }
 
 /// What is known of a stream beyond its format. `None` is unknown, never absent.
@@ -199,6 +204,9 @@ pub struct SessionInfo {
     /// Where it wants its input again from, while [`readiness::AGAIN`](crate::readiness::AGAIN) holds: a time or a
     /// unit on the item's own axis.
     pub again: Option<Range>,
+    /// `Some(true)`: the picture is encoded with its keyframes at the first picture of every two seconds of the item's
+    /// clock, asked for or not. Not said, they may be anywhere.
+    pub clock_keyframes: Option<bool>,
 }
 
 /// Something an engine uses that is somebody else's: the core's notice.

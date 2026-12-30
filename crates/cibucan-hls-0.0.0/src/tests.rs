@@ -147,6 +147,7 @@ fn parted(count: u64, made: usize) -> Pieces {
             start_ms: 40_000 + count * 4000,
             parts: four().into_iter().take(made).collect(),
             full: made == 4,
+            ..Making::default()
         }),
         part_ms: Some(1000),
         even_ms: Some(4000),
