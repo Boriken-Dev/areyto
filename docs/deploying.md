@@ -159,9 +159,9 @@ Install a receiver plugin alongside the node's other plugins. The Google Cast pl
 it can reach and, for HTTPS, a certificate it trusts. Install an output provider, converter engine and outlet when
 the device needs a converted listing. Each receiver fetches the selected original or converted item itself.
 
-Grant the person `play`, `play.stream` and `play.cast`. Set their `play_profile` to allow `net.connect` and
-`sends_content`. The default profile already allows `net.connect` and leaves out `sends_content`. The device is
-not authenticated by the Cast plugin. Its access is limited to the ticketed item and its artwork during playback.
+A person needs the right `play.cast` (beside the `play` that all playing needs). The target needs `net.connect`,
+which the default play profile allows. The device is not authenticated by the Cast plugin. Its access is limited to
+the ticketed item and its artwork during playback.
 
 To add a device by address, put a `[[plugins.receivers]]` entry in `areyto.cfg` with `provider = "cibucan_chromecast"`
 and `addresses = ["192.168.1.50"]`, then restart the node. The provider asks the device at that address for its id.

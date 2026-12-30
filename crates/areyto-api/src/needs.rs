@@ -19,7 +19,7 @@ pub const NET_RAW: &str = "net.raw";
 pub const FS_WRITE: &str = "fs.write";
 /// Starts processes.
 pub const PROCESS_SPAWN: &str = "process.spawn";
-/// Sends the item's bytes off this node.
+/// Sends the item's content to a service outside; a receiver the administrator set up is none.
 pub const SENDS_CONTENT: &str = "sends_content";
 
 /// Every need there is.

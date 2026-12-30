@@ -445,25 +445,33 @@ fn a_cast_chooses_and_retries_ticketed_inputs_and_keeps_the_owners_place() {
             .cloned()
     };
 
-    let mut profile = PlayProfile::default();
-    assert!(offered(&lab.admin).is_none());
-    profile
-        .needs
-        .push(areyto_api::needs::SENDS_CONTENT.to_string());
+    // The default profile is enough; one without `net.connect` hides the device.
+    assert!(offered(&lab.admin).is_some());
     let access = &lab.node.access;
     let admin = access.by_key(&lab.admin).unwrap().unwrap().person;
     let reader = access.add_key("reader", &["readers"]).unwrap();
-    let reader_id = access.by_key(&reader).unwrap().unwrap().person;
     access
         .grant("group:readers", &["read", "play", "play.stream"])
         .unwrap();
+    let caster = access.add_key("caster", &["casters"]).unwrap();
+    access
+        .grant("group:casters", &["read", "play.cast"])
+        .unwrap();
+    let profile = |needs: Vec<String>| {
+        let profile = PlayProfile {
+            needs,
+            ..PlayProfile::default()
+        };
+        lab.node
+            .store()
+            .put_setting("play_profile", &admin, &profile.to_value().unwrap())
+            .unwrap();
+    };
+    profile(Vec::new());
+    assert!(offered(&lab.admin).is_none());
+    profile(PlayProfile::default().needs);
     {
         let mut store = lab.node.store();
-        for person in [&admin, &reader_id] {
-            store
-                .put_setting("play_profile", person, &profile.to_value().unwrap())
-                .unwrap();
-        }
         let mut capture = store.item(&id).unwrap().unwrap();
         capture.shape.stream = Some(areyto_api::shape::StreamShape {
             duration_ms: Some(5000),
@@ -593,6 +601,17 @@ fn a_cast_chooses_and_retries_ticketed_inputs_and_keeps_the_owners_place() {
     assert_eq!(loaded().format, LIST);
     assert_eq!(
         lab.delete_as(&format!("/api/v1/sessions/{converted}"), Some(&lab.admin))
+            .status,
+        204
+    );
+
+    let casting = lab.send_as("POST", &path, &caster, &body);
+    assert_eq!(casting.status, 201, "{}", casting.text());
+    let casting = casting.json()["session"].as_str().unwrap().to_string();
+    let listed = loaded();
+    cors(&lab, "GET", local(&lab, &listed.address), 200);
+    assert_eq!(
+        lab.delete_as(&format!("/api/v1/sessions/{casting}"), Some(&caster))
             .status,
         204
     );

@@ -54,9 +54,7 @@ impl PlayTarget for Target {
             title: self.receivers.describe()?.title,
             mode: mode::CAST.to_string(),
             runs_in: runs_in::SERVER.to_string(),
-            needs: [needs::NET_CONNECT, needs::SENDS_CONTENT]
-                .map(String::from)
-                .to_vec(),
+            needs: vec![needs::NET_CONNECT.to_string()],
             right: right::CAST.to_string(),
             ..TargetInfo::default()
         })

@@ -87,7 +87,8 @@ pub const CHUNK: usize = 64 * 1024;
 /// How often the event stream pings a quiet client.
 pub const PING: Duration = Duration::from_secs(30);
 
-/// Whether the account `ticket` was issued to is still there and may still stream. A directory's account is judged by
+/// Whether the account `ticket` was issued to is still there and may still stream or cast, which fetches the same
+/// bytes. A directory's account is judged by
 /// its sign-in, which the ticket's check looked at.
 fn may_still(access: &Access, ticket: &Ticket) -> Result<bool, ApiError> {
     if Access::of_directory(&ticket.person) {
@@ -96,7 +97,9 @@ fn may_still(access: &Access, ticket: &Ticket) -> Result<bool, ApiError> {
     let who = access
         .by_person(&ticket.person)
         .map_err(|why| sign_in::unasked(&why))?;
-    Ok(who.is_some_and(|who| access.allows(&who, rights::STREAM)))
+    Ok(who.is_some_and(|who| {
+        access.allows(&who, rights::STREAM) || access.allows(&who, rights::CAST)
+    }))
 }
 
 /// The API's routes over `node`. The routes answering models refuse an `Accept` they cannot meet before they run;
@@ -1800,9 +1803,6 @@ async fn start_play(
             .ok_or_else(|| ApiError::NotFound(format!("play target {}", body.target)))?;
         person.needs(&target.info.right)?;
         let remote = target.info.mode == areyto_api::names::mode::CAST;
-        if remote {
-            person.needs(rights::STREAM)?;
-        }
         let mut opening = Opening {
             person: person.who.person.clone(),
             rights: person.rights.clone(),

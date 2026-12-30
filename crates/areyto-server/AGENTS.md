@@ -616,7 +616,7 @@ is a `Refusal` `{"error", "code"}` in the negotiated format; every answer has `X
 | `POST /api/v1/items/{ref}/playback` [play.stream] | `{item: {format, structure, tracks, units, duration_ms}, choices: [{how, format, piece_format, takes, changes, limits, seek, url, path}], why}`. Takes an `areyto_api::kinds::output::OutputAsk`, including the established playback request fields. Provider offers follow the existing choices, and each path carries a ticket. Where an output offers the item unit by unit, its offers take the place of the node's choice of units. An output that `accompanies` is not asked: none of its offers is a choice. |
 | `GET /api/v1/conversions` [play] | `{conversions: [{from, to, limits, devices, node}]}`: what the node's converters and converter engines say they make |
 | `GET /api/v1/items/{ref}/targets` [play] | `{targets: [Offer]}`, with the result of choosing what each destination takes |
-| `POST /api/v1/items/{ref}/play` [play and the target's right, also play.stream for cast] | 201 `{session}`; body `{target, destination, options?, start?: {ms?, unit?}}` |
+| `POST /api/v1/items/{ref}/play` [play and the target's right] | 201 `{session}`; body `{target, destination, options?, start?: {ms?, unit?}}` |
 | `GET /api/v1/sessions`, `DELETE /api/v1/sessions/{id}` [play] | the person's own (every one with manage): `{sessions: [{session, item, state}]}`; 204, else 404 |
 | `POST /api/v1/sessions/{id}/commands` [play; owner or manage] | body `Command {name, value?}`; 204 when applied, 409 with the reason when unavailable, 404 when the session is absent or belongs to someone else |
 | `GET /api/v1/map?q=&zoom=&box=w,s,e,n` [list] | `{zoom, clusters: [{x, y, count, lat, lon}], lines: [{from, to, from_point: {lat, lon}, to_point, bytes, items}]}`; lines between placed hosts of the query's items, the same query as the clusters (a box keeps an item with any place in it) |
@@ -755,5 +755,5 @@ pub enum WorkerError { Unprepared(String), Unreachable(String), Refused { status
 
 The plugin host adapts each `cibucan_receivers` provider to one cast target. The target id is the provider id and its
 destinations are the devices it reports. `[[plugins.receivers]]` takes the provider id and device addresses to add at
-startup. Casting needs a play profile allowing `net.connect` and `sends_content`. Session grants cover the item's
+startup. Casting needs the right `play.cast` and a profile allowing `net.connect`, as the default does. Session grants cover the item's
 selected input, alternate choices and artwork. Ticketed bytes answer cross-origin reads and Range preflights.
