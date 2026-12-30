@@ -275,8 +275,7 @@ fn a_name_that_is_not_utf_8_is_told_with_its_folder() {
     }
     for page in [1, 2, 10] {
         let fs = paged(&dir.0, page);
-        let (mut told, mut keys, mut cursor) =
-            (std::collections::BTreeSet::new(), Vec::new(), String::new());
+        let (mut told, mut keys, mut cursor) = (Vec::new(), Vec::new(), String::new());
         loop {
             let listed = fs.list(&cursor).unwrap();
             keys.extend(listed.entries.into_iter().map(|e| e.key));
@@ -287,10 +286,23 @@ fn a_name_that_is_not_utf_8_is_told_with_its_folder() {
             }
         }
         assert_eq!(keys, ["a.jpg", "sub", "sub/b.jpg"], "pages of {page}");
-        assert_eq!(
-            told.into_iter().collect::<Vec<_>>(),
-            ["sub/caf\u{fffd}.jpg"],
-            "pages of {page}"
-        );
+        told.dedup();
+        assert_eq!(told, ["sub/caf\u{fffd}.jpg"], "pages of {page}");
     }
+}
+
+#[test]
+fn macos_notes_beside_a_file_are_no_files_of_their_own() {
+    let dir = Scratch::new("apple-double");
+    std::fs::write(dir.0.join("photo.jpg"), b"x").unwrap();
+    std::fs::write(
+        dir.0.join("._photo.jpg"),
+        b"\x00\x05\x16\x07\x00\x02\x00\x00Mac OS X",
+    )
+    .unwrap();
+    // Named so by a person: a file like any other.
+    std::fs::write(dir.0.join("._mine.jpg"), b"\xff\xd8\xff\xe0").unwrap();
+    std::fs::write(dir.0.join("._short"), b"\x00").unwrap();
+    let (keys, _) = walk(&paged(&dir.0, 10));
+    assert_eq!(keys, ["._mine.jpg", "._short", "photo.jpg"]);
 }

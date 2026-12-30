@@ -858,7 +858,10 @@ fn a_probe_that_fails_on_a_rescan_keeps_the_type_s_parts() {
     fail.store(true, core::sync::atomic::Ordering::SeqCst);
     areyto_api::Source::write(&src, "clip.mock", b"red fox, edited").expect("rewritten");
     let report = run_scan(&mut s, &providers, &library());
-    assert_eq!(report.changed, core::slice::from_ref(&clip));
+    assert!(report.new.is_empty(), "{report:?}");
+    let parts = s.parts(&clip).expect("parts").into_iter().map(|p| p.id);
+    let with_its_parts: Vec<String> = parts.chain([clip.clone()]).collect();
+    assert_eq!(report.changed, with_its_parts);
     assert!(
         report
             .notices
@@ -979,7 +982,10 @@ fn a_rescan_that_reports_chapters_as_navigation_removes_the_chapter_parts_and_ke
     navigation.store(true, core::sync::atomic::Ordering::SeqCst);
     areyto_api::Source::write(&src, "clip.mock", b"red fox, edited").expect("rewritten");
     let report = run_scan(&mut s, &providers, &library());
-    assert_eq!(report.changed, core::slice::from_ref(&clip));
+    assert!(report.new.is_empty(), "{report:?}");
+    let parts = s.parts(&clip).expect("parts").into_iter().map(|p| p.id);
+    let with_its_parts: Vec<String> = parts.chain([clip.clone()]).collect();
+    assert_eq!(report.changed, with_its_parts);
 
     let left = s.parts(&clip).expect("parts");
     assert_eq!(keys(&left), ["1"], "only the person's part is left");

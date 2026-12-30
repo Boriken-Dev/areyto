@@ -33,9 +33,9 @@ const NAMED: usize = 5;
 /// What a scan did.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ScanReport {
-    /// Items made from new entries, and the parts of new or changed ones.
+    /// Items made from new entries, and their parts.
     pub new: Vec<String>,
-    /// Items whose entries changed.
+    /// Items whose entries changed, and their parts.
     pub changed: Vec<String>,
     /// Entries unchanged since the last scan, whose readers are unchanged too: not read again.
     pub unchanged: usize,
@@ -700,9 +700,11 @@ fn index(
         .notices
         .extend(pair::pair(store, providers, library, &item)?);
     // Its parts, from the probe or a paired record, are new or changed with it: their enrichers run again.
-    report
-        .new
-        .extend(store.parts(&id)?.into_iter().map(|p| p.id));
+    let parts = store.parts(&id)?.into_iter().map(|p| p.id);
+    match earlier {
+        Some(_) => report.changed.extend(parts),
+        None => report.new.extend(parts),
+    }
     let mut item = store.item(&id)?.unwrap_or(item);
     item.icon = Some(icon(
         store,

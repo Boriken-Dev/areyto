@@ -1,8 +1,8 @@
 //! Keys and the walk: a key is a path below the root, `/` between components, and the walk visits
 //! keys in the order of their components, so it can resume after any key.
 
-use std::fs::{self, Metadata};
-use std::io;
+use std::fs::{self, File, Metadata};
+use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 
 use areyto_api::error;
@@ -33,6 +33,18 @@ pub fn path_of(root: &Path, key: &str) -> Result<PathBuf, ProviderError> {
         .fold(root.to_path_buf(), |path, part| path.join(part)))
 }
 
+/// Whether the file is macOS's own notes on the file beside it (`._photo.jpg`), which it leaves on disks of other
+/// kinds: it has that file's extension and none of its bytes.
+fn is_apple_double(path: &Path, name: &str, meta: &Metadata) -> bool {
+    const MAGIC: [u8; 4] = [0x00, 0x05, 0x16, 0x07];
+    let mut start = [0; 4];
+    name.starts_with("._")
+        && meta.is_file()
+        && File::open(path)
+            .and_then(|mut file| file.read_exact(&mut start))
+            .is_ok_and(|()| start == MAGIC)
+}
+
 /// A folder's children that are not symbolic links, by name; those not named in UTF-8 go to `skipped`, as near as text
 /// says their names.
 fn children(dir: &Path, skipped: &mut dyn FnMut(&str)) -> io::Result<Vec<(String, Metadata)>> {
@@ -51,7 +63,7 @@ fn children(dir: &Path, skipped: &mut dyn FnMut(&str)) -> io::Result<Vec<(String
             continue;
         }
         let meta = fs::symlink_metadata(item.path())?;
-        if meta.file_type().is_symlink() {
+        if meta.file_type().is_symlink() || is_apple_double(&item.path(), &name, &meta) {
             continue;
         }
         found.push((name, meta));
