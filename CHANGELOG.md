@@ -29,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - A piece of a film or song is made once and served to anyone, after a pause, a seek back or a restart; a piece may be
   up to 256 MiB. A request has 60 seconds in all, and the old `segments` cache is removed at start.
 - `[convert] device` is the default of the video and audio outputs' `device`.
+- `POST /api/v1/items/{ref}/playback` offers a picture at another size through the item's outputs alone; the node itself
+  fits only the pages of a sequence.
 - `areyto-api`: `Choice::limits` and `Size::limits` are maps by measure name, so a measure of any medium reaches the
   client; `OutputInfo::pieces` says an output needs an outlet; `Offer::varies`, for pieces, says whether one made
   again can stand in for the first.
@@ -58,6 +60,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Every photo opens in a browser, at the size of the screen. A camera's raw is shown as the picture its camera put
+  inside it, a TIFF is decoded, and a HEIC is drawn from its tiles by the node's converter engine, a tile at a time. The
+  app asks for a picture as large as the window and for a larger one when it is zoomed; one that cannot be drawn says
+  which kind of file it is and why, and offers the file. The pictures library gives them as an output,
+  `areyto_output_pictures`; what it makes is kept, and what all outputs keep may now take 256 MiB.
+- Camera raws are catalogued under their own formats (`image/x-sony-arw`, `image/x-canon-cr2`, ...) and no longer as
+  `image/tiff`. A scan reads the pictures again.
+- `GET /api/v1/items/{ref}/content` answers an output's offer of one unit without `unit`, with an `ETag`.
+- `areyto-kit`: `picture::Picture`, `Header`, `header`, `fitted` and `check_edge`, `thumbnail::written`; a picture made
+  smaller is turned as its file says and keeps its RGB colour profile; TIFF is read.
 - A film in AVI (OpenDML's too) or in an MPEG program stream (`.mpg`, `.mpeg`, `.vob`, MPEG-1's system streams
   among them) has its tracks and length read, and is converted as it is watched, from any place. Before, such a file
   had no tracks and no length, a `.mpg` was never converted, and a `.vob` was not catalogued at all. A scan reads

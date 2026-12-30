@@ -78,6 +78,12 @@ A content type that can hand out the units of a sequence offers the optional slo
 fitted to an `edge` in a format the client `takes`; a reflowable book's section answers its member's `path`, and a
 member is asked by path, its manifest's alone. A format it lists nothing for answers no units, saying so.
 
+An output whose offer has one unit gives the item whole: `GET /api/v1/items/{ref}/content?limit.max_edge=1024` with an
+`Accept` of what the client draws answers the item as it is, or as the offer makes it, with a validator, or 406 and
+`why`. A picture's output is one: a camera's raw, a TIFF or a HEIC becomes a JPEG of the size asked. A thumbnail its
+content type answers `unsupported` for is asked of the item's outputs in the same way, since only they are lent the
+node's converters.
+
 A client asks a node how to play an item with one contract for every kind (`areyto_api::playback`): what it
 `takes` (media types, with `codecs` or a pattern, each with optional `limits`), its own `limits` (`max_width`,
 `max_height`, `max_edge`, `max_rate_kbps`, `max_frame_rate`, `max_channels`), whether it `prefer`s the `original`
@@ -86,7 +92,7 @@ the original always, then each unit or picture it can fit, then what its convert
 (see [Deploying](deploying.md#films-and-sound-converted-as-they-are-watched)), each saying whether the client takes it,
 what it changes, the `sizes` it holds when a player can move between several, how it seeks (`range`, `time`, `units`)
 and where it is. Nothing is offered that the node cannot
-serve.
+serve. Fitting an item of one unit is its output's to offer: the node fits the pages of a sequence alone.
 
 A converter engine is a library of cibucan's kind `cibucan_converter`, loaded beside the kinds here from the same
 folders, its settings a record of its provider like any other's. It says which formats it reads and writes and on which
