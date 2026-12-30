@@ -1,5 +1,5 @@
 {
-  "cargoLockSha256": "7cb3773fc6c02880d5547dc72cf63bbb659ea0419ee47762c5a80f673922591c",
+  "cargoLockSha256": "e4830a857cae3fedd1151a90d0272fd36bc4973f01a7bbb62f08a4515d3e3fac",
   "crates": 460,
   "format": 1,
   "gitSources": 12,
@@ -14,7 +14,7 @@
         "docs": 9,
         "elf executable": 220,
         "example": 2517,
-        "test": 6127,
+        "test": 6155,
         "unrecognised binary": 100,
         "zip": 2
       },
@@ -1336,21 +1336,21 @@
         "mode": "checkout",
         "package": "caney",
         "path": ".",
-        "ref": "4411f99067eec25a80065e58eb2d3f458d33e51a",
+        "ref": "e2609a2a82cd384577f798ecf1a567bba8cd5d30",
         "url": "https://github.com/Boriken-Dev/caney.git"
       },
       {
         "mode": "checkout",
         "package": "caney_access",
         "path": "packages/caney_access",
-        "ref": "4411f99067eec25a80065e58eb2d3f458d33e51a",
+        "ref": "e2609a2a82cd384577f798ecf1a567bba8cd5d30",
         "url": "https://github.com/Boriken-Dev/caney.git"
       },
       {
         "mode": "checkout",
         "package": "caney_core",
         "path": "packages/caney_core",
-        "ref": "4411f99067eec25a80065e58eb2d3f458d33e51a",
+        "ref": "e2609a2a82cd384577f798ecf1a567bba8cd5d30",
         "url": "https://github.com/Boriken-Dev/caney.git"
       },
       {
@@ -1547,5 +1547,5 @@
     "require": [],
     "systemPackages": []
   },
-  "sourceCommit": "43a582bd340875465b170bf2599338ccb0f06094"
+  "sourceCommit": "947027c03b259fd22e628c6b6b3207d0b606b899"
 }
