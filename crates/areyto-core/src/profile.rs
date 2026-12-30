@@ -12,8 +12,8 @@ pub struct MetadataProfile {
     #[map(default = MetadataProfile::default().name)]
     pub name: String,
     /// Metadata locations (`names::location`) or provider ids, most preferred first; a provider named by neither is
-    /// not asked.
-    #[map(default = MetadataProfile::default().order)]
+    /// not asked. None for [`MetadataProfile::ORDER`], as it is in the build that reads it.
+    #[map(default)]
     pub order: Vec<String>,
     /// A candidate at or above this confidence (0 to 100) is linked without asking; one below waits for a person.
     #[map(default = MetadataProfile::AUTO_ACCEPT)]
@@ -24,12 +24,25 @@ impl MetadataProfile {
     /// The default [`auto_accept`](MetadataProfile::auto_accept).
     pub const AUTO_ACCEPT: u8 = 80;
 
+    /// The order of a library nobody chose one for.
+    pub const ORDER: [&str; 5] = [
+        names::location::SIDECAR,
+        names::location::XATTR,
+        names::location::EMBEDDED,
+        names::location::REMOTE,
+        names::location::ONLINE,
+    ];
+
     /// Where `provider` (with its `location`) ranks: lower is preferred; `None` when the profile does not use it.
     pub fn rank(&self, provider: &str, location: &str) -> Option<usize> {
-        self.order
-            .iter()
-            .position(|o| o == provider)
-            .or_else(|| self.order.iter().position(|o| o == location))
+        let place = |word: &str| {
+            if self.order.is_empty() {
+                MetadataProfile::ORDER.iter().position(|o| *o == word)
+            } else {
+                self.order.iter().position(|o| o == word)
+            }
+        };
+        place(provider).or_else(|| place(location))
     }
 }
 
@@ -37,15 +50,7 @@ impl Default for MetadataProfile {
     fn default() -> MetadataProfile {
         MetadataProfile {
             name: "default".to_string(),
-            order: [
-                names::location::SIDECAR,
-                names::location::XATTR,
-                names::location::EMBEDDED,
-                names::location::REMOTE,
-                names::location::ONLINE,
-            ]
-            .map(str::to_string)
-            .to_vec(),
+            order: Vec::new(),
             auto_accept: MetadataProfile::AUTO_ACCEPT,
         }
     }
@@ -108,5 +113,29 @@ impl Default for ComputeProfile {
             idle_hours: (1..=5).collect(),
             sends_content: false,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_library_nobody_chose_an_order_for_follows_the_builds_and_keeps_none() {
+        let none = MetadataProfile::default();
+        assert_eq!(none.rank("any", names::location::SIDECAR), Some(0));
+        assert_eq!(none.rank("any", names::location::ONLINE), Some(4));
+        assert_eq!(none.rank("any", "elsewhere"), None);
+        let kept = none.to_value().expect("a value");
+        let read = MetadataProfile::from_value(&kept).expect("read");
+        assert!(read.order.is_empty(), "the order it was made with is kept");
+
+        let chosen = MetadataProfile {
+            order: vec!["mine".to_string(), names::location::ONLINE.to_string()],
+            ..MetadataProfile::default()
+        };
+        assert_eq!(chosen.rank("mine", names::location::ONLINE), Some(0));
+        assert_eq!(chosen.rank("any", names::location::ONLINE), Some(1));
+        assert_eq!(chosen.rank("any", names::location::SIDECAR), None);
     }
 }

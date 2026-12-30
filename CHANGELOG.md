@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- A library whose metadata `order` nobody chose keeps none and follows the build's, so a kind of place a later build adds
+  is asked too. It kept the order of the day it was made.
 - A provider's and a source's settings are checked against its schema before they are kept, and a field it marks secret is
   answered as `[redacted]`. Sent back so, it keeps the stored one; where the address it is sent to, or the source's
   provider, changed, it has to be typed again. What no schema describes is hidden too.

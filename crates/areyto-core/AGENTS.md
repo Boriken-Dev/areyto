@@ -428,8 +428,9 @@ pub fn forget(store: &mut dyn Store, providers: &Providers, library: &Library, g
   as written.
 - `Library::content_types` empty enables every registered type. Every profile and setting derives `ToValue`,
   `FromValue` and `Schema` with its defaults, so its form comes from its schema.
-- `MetadataProfile::order` is locations (`names::location`) or provider ids, preferred first (default `sidecar`,
-  `xattr`, `embedded`, `remote`, `online`); `rank(provider, location) -> Option<usize>`; a provider it names neither way is not
+- `MetadataProfile::order` is locations (`names::location`) or provider ids, preferred first; empty, as by default,
+  for `MetadataProfile::ORDER` (`sidecar`, `xattr`, `embedded`, `remote`, `online`), so a location a later build adds
+  is asked in it; `rank(provider, location) -> Option<usize>`; a provider it names neither way is not
   asked.
 - A source says what all it holds with `Providers::said` (the server fills it from each source's setting). Every item
   a scan reads from it is written those values in the layer `library::layer(source)` (`source:<id>`), a rerun
