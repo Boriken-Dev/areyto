@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- macOS's `._` files beside others are no items of their own, and a scan reports the parts of a changed item as changed;
+  a full scan reported every chapter of every film as new.
 - A scan says which files a source passed over because their names are not UTF-8 text; they were skipped in silence.
 - A scan leaves a source that lists no file at all as it was, and says so: a disk not mounted had every one of its files
   marked gone, and read again once it was back. A full scan takes it at its word.
@@ -75,6 +77,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `areyto records check` names what of the catalog's tables is not as this build keeps it.
+- `areyto-kit`: `web::Client::look_up` asks a service whose search takes its question as a body.
 - A library is scanned again by itself a day after its last scan, or as often as its `settings.scan_every_s` says; 0
   turns it off.
 - The capture replay's isolated interfaces, Wireshark's folder of pipes and the picture labels' model folder are settings
