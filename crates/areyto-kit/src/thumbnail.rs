@@ -1,5 +1,5 @@
-//! A picture fitted to an edge: decoded (JPEG, PNG, WebP, GIF, BMP), made no larger than the edge on its longer side,
-//! and encoded as JPEG, or as PNG when it has transparency.
+//! A picture fitted to an edge: decoded (JPEG, PNG, WebP, GIF, BMP, TIFF), turned as it says, made no larger than the
+//! edge on its longer side, and encoded as JPEG, or as PNG when it has transparency.
 
 use std::io::Read;
 
@@ -9,7 +9,8 @@ use areyto_api::models::Image;
 use areyto_api::{ByteStream, error, formats};
 
 pub use crate::picture::{MAX_SIDE, QUALITY};
-use crate::{Reader, from_io, picture};
+use crate::picture::{Picture, format_of};
+use crate::{Reader, from_io};
 
 /// The largest encoded picture read, in bytes.
 pub const MAX_BYTES: u64 = 64 * 1024 * 1024;
@@ -27,23 +28,35 @@ pub fn fit(bytes: &[u8], edge: u32) -> Result<Image, ProviderError> {
     if edge == 0 {
         return Err(error::bad_value("an edge of 0 pixels"));
     }
-    let whole = picture::decoded(bytes)?;
-    let fits = whole.width().max(whole.height()) <= edge;
-    if fits && picture::format_of(bytes) == Some(formats::JPEG) {
+    let whole = Picture::read(bytes)?;
+    let (width, height) = whole.size();
+    if width.max(height) <= edge && format_of(bytes) == Some(formats::JPEG) {
         return Ok(Image {
             mime: formats::JPEG.to_string(),
             bytes: Bytes(bytes.to_vec()),
         });
     }
-    let fitted = picture::within(whole, edge);
-    let mime = if picture::translucent(&fitted) {
+    written(whole, edge)
+}
+
+/// `picture` no larger than `edge` pixels on its longer side, as PNG when a pixel is not fully opaque, else as JPEG.
+///
+/// # Errors
+///
+/// `bad_value` for an `edge` of 0.
+pub fn written(picture: Picture, edge: u32) -> Result<Image, ProviderError> {
+    if edge == 0 {
+        return Err(error::bad_value("an edge of 0 pixels"));
+    }
+    let fitted = picture.within(edge);
+    let mime = if fitted.translucent() {
         formats::PNG
     } else {
         formats::JPEG
     };
     Ok(Image {
         mime: mime.to_string(),
-        bytes: Bytes(picture::written(&fitted, mime)?),
+        bytes: Bytes(fitted.written(mime)?),
     })
 }
 
