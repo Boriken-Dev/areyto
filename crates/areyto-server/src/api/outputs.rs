@@ -602,6 +602,12 @@ fn query_value(text: &str) -> Result<Value, ApiError> {
     }
 }
 
+/// The unit of `offered` a request that names `unit` or none means: an item of one unit is that unit.
+fn unit_of(offered: &Offered, unit: Option<u64>) -> Option<u64> {
+    let one = offered.offer.given == given::UNITS && offered.offer.units == Some(1);
+    unit.or(one.then_some(0))
+}
+
 enum Chosen {
     Original,
     Output(Box<Offered>),
@@ -630,14 +636,14 @@ fn choose(available: &Available, query: &Query, takes: &[Take], constrained: boo
         chosen = Chosen::Original;
     }
     for offered in &available.offers {
+        let unit = unit_of(offered, query.unit);
         if query.output.as_ref().is_some_and(|selected| {
             let (id, key) = selected
                 .split_once(':')
                 .map_or((selected.as_str(), None), |(id, key)| (id, Some(key)));
             id != offered.provider || key.is_some_and(|key| key != offered.offer.key)
-        }) || (offered.offer.given == given::UNITS) != query.unit.is_some()
-            || query
-                .unit
+        }) || (offered.offer.given == given::UNITS) != unit.is_some()
+            || unit
                 .zip(offered.offer.units)
                 .is_some_and(|(unit, count)| unit >= count)
             || (constrained && !exact && !offered.offer.played && !takes.is_empty())
@@ -751,6 +757,21 @@ fn range_matches(headers: &HeaderMap, tag: Option<&str>) -> bool {
     })
 }
 
+/// The validator of what an output makes: the same item, offer, unit and options give the same bytes.
+fn made_tag(stamp: &str, offered: &Offered, unit: Option<u64>, options: &Map) -> String {
+    let mut asked = unit.map_or_else(String::new, |unit| unit.to_string());
+    push_fields(&mut asked, "", options);
+    let made = digest(&[stamp, &offered.provider, &offered.offer.key, &asked]);
+    format!("\"{made}\"")
+}
+
+/// The answer to one who holds the bytes `tag` names.
+fn unchanged(tag: &str) -> Result<Content, ApiError> {
+    let mut response = StatusCode::NOT_MODIFIED.into_response();
+    response.headers_mut().insert(header::ETAG, as_header(tag)?);
+    Ok(Content::Response(Box::new(response)))
+}
+
 /// Whether the item as it is beats whatever could be offered: nothing outranks the best liked of what is taken.
 fn takes_best(format: &str, takes: &[Take]) -> bool {
     let best = takes
@@ -777,11 +798,8 @@ async fn content(
     let query = query(params.as_deref())?;
     let head = method == Method::HEAD;
     let mut headers = headers;
-    // A unit may wait for a place at an engine, and no longer than this request does.
-    let asker = query
-        .unit
-        .and_then(|_| node.outputs.get())
-        .map(|state| state.asker());
+    // What is made may wait for a place at an engine, and no longer than this request does.
+    let asker = node.outputs.get().map(|state| state.asker());
     let waiting = asker.clone().map(Waiting::new);
     let content = blocking({
         let headers = headers.clone();
@@ -862,11 +880,7 @@ async fn content(
                 Chosen::Original => {
                     let tag = format!("\"{}\"", input.stamp);
                     if super::units::fresh(&headers, &tag) {
-                        let mut response = StatusCode::NOT_MODIFIED.into_response();
-                        response
-                            .headers_mut()
-                            .insert(header::ETAG, as_header(&tag)?);
-                        return Ok(Content::Response(Box::new(response)));
+                        return unchanged(&tag);
                     }
                     let source =
                         areyto_core::play::bytes(&*node.store(), built.providers(), &item)?;
@@ -898,14 +912,25 @@ async fn content(
                         .iter()
                         .find(|(info, _)| info.id == offered.provider)
                         .ok_or_else(|| ApiError::NotFound("output".to_string()))?;
+                    let unit = unit_of(&offered, query.unit);
+                    let tag = (!offered.offer.varies)
+                        .then(|| made_tag(&input.stamp, &offered, unit, &ask.options));
+                    if let Some(tag) = &tag
+                        && super::units::fresh(&headers, tag)
+                    {
+                        return unchanged(tag);
+                    }
                     let lent = input.lent_for_unit(&built, state, &offered.provider, asker);
                     let wanted = Wanted {
+                        unit,
                         key: offered.offer.key,
-                        unit: query.unit,
                         options: ask.options,
                     };
+                    // A unit is made as it is opened, whole, in memory.
+                    let turn = (offered.offer.given == given::UNITS).then(|| node.drawing().turn());
                     let source = provider.open(input.item, wanted, lent).map_err(failed)?;
-                    (source, offered.offer.format, None)
+                    drop(turn);
+                    (source, offered.offer.format, tag)
                 }
                 Chosen::Missing => unreachable!("a missing offer is answered above"),
             };

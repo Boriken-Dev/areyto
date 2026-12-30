@@ -100,7 +100,8 @@ impl Engines {
     }
 }
 
-const MEMO_BYTES: u64 = 64 * 1024 * 1024;
+/// What outputs may keep in all: the pictures they made at the sizes asked are most of it.
+const MEMO_BYTES: u64 = 256 * 1024 * 1024;
 const ENTRY_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Debug)]

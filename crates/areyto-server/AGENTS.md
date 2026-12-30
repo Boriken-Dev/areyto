@@ -646,7 +646,7 @@ is a `Refusal` `{"error", "code"}` in the negotiated format; every answer has `X
 **An item's details.** `GET /api/v1/items/{ref}` includes `page: {badges, sections: [{title, lines: [{label, text}]}]}`
 from its content type. If the type gives no sections, the node shows the kind's detail facets and their units.
 
-**What outputs keep.** `output-data` in the state directory holds what providers remember: 64 MiB in all, 4 MiB an
+**What outputs keep.** `output-data` in the state directory holds what providers remember: 256 MiB in all, 4 MiB an
 entry, under the provider, the stamp of the item's bytes and the name. `output-pieces` holds the pieces made, under
 the same stamp, provider, offer key and rendition, within `[convert] cache_mb` (at least 256 MiB). Interchangeable pieces (`varies: false`)
 are found by any viewer, after a restart too, even if a new making would produce different bytes. Each cache drops the
