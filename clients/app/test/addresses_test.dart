@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:areyto_app/api/api.dart';
 import 'package:areyto_app/api/models.dart';
 import 'package:areyto_app/player/player_page.dart';
 import 'package:areyto_app/routes.dart';
@@ -240,6 +241,21 @@ void main() {
     expect(find.byType(PlayerPage), findsNothing);
     expect(find.byType(ItemPage), findsOneWidget);
     expect(address.route, '/item/b');
+  });
+
+  testWidgets('a reload in the player begins at the person\'s place, and not before it is known', (tester) async {
+    const kept = UserState(positionMs: 90000, played: 2, favourite: true);
+    final api = FakeApi()..states['b'] = kept;
+    var fails = true;
+    api.refuse = (call) => call == 'state b' && fails ? const ApiRefusal(503, 'busy') : null;
+    await tester.pumpWidget(catalogApp(api: api, address: TestAddress('/item/b/play')));
+    await tester.pumpAndSettle();
+    expect(find.byType(PlayerPage), findsNothing);
+    fails = false;
+    await tester.tap(find.text(strings.tryAgain));
+    await tester.pumpAndSettle();
+    expect(tester.widget<PlayerPage>(find.byType(PlayerPage)).item.state, same(kept));
+    expect(api.states['b']!.positionMs, 90000);
   });
 
   testWidgets('an address to nothing, to an item gone or to a library not listed says so, with a way home', (

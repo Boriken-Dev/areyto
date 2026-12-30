@@ -796,6 +796,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - A person's place in an item is written alone (`PUT /api/v1/items/{ref}/state/place`): opened by a link or after a
   reload, or beside another device, playing no longer takes away their favourite, rating, hidden mark or count, and
   the item's page offers Resume. `areyto-core` gains `Store::set_place` and `state::Place`.
+- A player opened by its address, as after a reload, begins at the person's place, not at the start.
 - The cards of a container's members on its page keep the top one there when the window's width changes.
 - An item's page says why its detail did not come, with Try again, and a refused action is said in the app's words.
 - A sign-out given up on after ten seconds ends its request, so a late answer does not clear the next person's cookie.

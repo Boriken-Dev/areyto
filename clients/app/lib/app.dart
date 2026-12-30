@@ -723,6 +723,7 @@ class _CatalogHomeState extends State<CatalogHome> {
         api: widget.api,
         pages: _pages,
         onHome: _home,
+        withState: true,
         builder: (item) => DeferredView(
           name: 'player',
           page: true,
@@ -805,6 +806,7 @@ class _ItemAt extends StatefulWidget {
     required this.pages,
     required this.onHome,
     required this.builder,
+    this.withState = false,
   });
 
   final String ref;
@@ -813,6 +815,10 @@ class _ItemAt extends StatefulWidget {
   final AppRouterDelegate pages;
   final VoidCallback onHome;
   final Widget Function(Item item) builder;
+
+  /// Whether the person's state of the item is read with it: a player begins at their place, and one begun without it
+  /// would write over it.
+  final bool withState;
 
   @override
   State<_ItemAt> createState() => _ItemAtState();
@@ -830,9 +836,13 @@ class _ItemAtState extends State<_ItemAt> {
   Future<void> _read() async {
     setState(() => _failed = null);
     try {
+      final reading = widget.withState ? widget.api.state(widget.ref) : null;
+      // Where the item itself does not come, that is what is said.
+      reading?.ignore();
       final detail = await widget.api.item(widget.ref);
+      final state = await reading;
       if (!mounted) return;
-      widget.entry.item = detail.item;
+      widget.entry.item = state == null ? detail.item : detail.item.listed(state: state);
       setState(() {});
       // The tab's title names the item now.
       widget.pages.refresh();
