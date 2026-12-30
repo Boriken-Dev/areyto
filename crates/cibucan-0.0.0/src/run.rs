@@ -511,6 +511,10 @@ impl Link {
         self.producer.wake();
     }
 
+    fn is_closed(&self) -> bool {
+        self.state().closed
+    }
+
     fn clear(&self) {
         let items: VecDeque<Item> = {
             let mut state = self.state();
@@ -1117,6 +1121,11 @@ fn failed(stage: Option<usize>, error: ProviderError) -> Ended {
     }
 }
 
+/// Whether everything that read from `links` is over: what is made for them is made for nobody.
+fn nobody_reads(links: &[Arc<Link>]) -> bool {
+    !links.is_empty() && links.iter().all(|link| link.is_closed())
+}
+
 fn run_feed(
     at: usize,
     mut feed: Box<dyn Feed>,
@@ -1149,6 +1158,9 @@ fn run_feed(
             for link in &links {
                 link.end();
             }
+            break;
+        }
+        if nobody_reads(&links) {
             break;
         }
         if more && slots.is_empty() {
@@ -1257,6 +1269,12 @@ fn run_stage(work: StageWork, shared: &Shared, options: Options) {
     let mailbox = Arc::clone(&shared.stages[at]);
     let mut pending: Vec<Slots> = inputs.iter().map(|_| Slots::new(options.batch)).collect();
     let mut input_ended: Vec<bool> = alloc::vec![false; inputs.len()];
+    let readers: Vec<Arc<Link>> = outputs
+        .iter()
+        .map(|(_, link)| link)
+        .chain(rest.as_ref())
+        .cloned()
+        .collect();
     let mut out_slots = Slots::new(options.batch);
     let mut outs: Vec<Out> = Vec::with_capacity(64);
     // The output whose units in `out_slots` wait for room downstream: they stay there, so nothing is allocated.
@@ -1269,6 +1287,10 @@ fn run_stage(work: StageWork, shared: &Shared, options: Options) {
             for message in mailbox.take() {
                 moved = true;
                 answer(&mut run, message, &sources, shared)?;
+            }
+            if nobody_reads(&readers) {
+                let _ = run.cancel();
+                return Ok(true);
             }
             for (index, link) in inputs.iter().enumerate() {
                 let slots = &mut pending[index];
@@ -1438,7 +1460,12 @@ fn run_stage(work: StageWork, shared: &Shared, options: Options) {
             let _ = run.cancel();
         }
         Some((how, _)) => shared.end(how),
-        None => {}
+        // It may have ended before its input did: whoever fills that is let go.
+        None => {
+            for link in &inputs {
+                link.close();
+            }
+        }
     }
     if shared.stopped() {
         let _ = run.cancel();

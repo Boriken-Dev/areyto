@@ -19,6 +19,8 @@ use crate::model::{Cost, Edge, Edges, Input, Open, Output, Progress};
 use crate::run::{Drain, Feed, Gone, Waker};
 use crate::unit::{Batch, Owner, Part, Pool, RawUnit, Slots, Unit, buffer, flags, unit_of_handle};
 
+pub mod receivers;
+
 /// A bounded queue of units between a run's input and its output: what a test flow is built on. Made once; moving
 /// units through it allocates nothing.
 #[derive(Debug)]

@@ -12,6 +12,9 @@ pools made once. The core never asks what a form means: any format a provider ca
 
 ## Features
 
+- **Receivers** discover devices that fetch an address themselves and report playback state. The host chooses
+  what to send, grants access to it, and owns the queue. The `testing` feature provides a clock-driven receiver.
+
 - **Forms, descriptions and limits are open names.** A form (`acme.scan`, or `bytes` for a file's own bytes) is what a
   flow's units are; a description is a Guatiao map said once when a flow opens and again when it changes; a limit
   compares one described property with a value (`at_most`, `at_least`, `exactly`, `one_of`). The core compares names

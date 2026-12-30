@@ -13,6 +13,27 @@ use core::cmp::Ordering;
 
 use guatiao::{FromValue, Map, Number, Schema, ToValue, TryAsRef, Value};
 
+/// The axes a [`Range`] is on.
+pub mod axis {
+    /// Time on the item's own clock, in milliseconds.
+    pub const TIME: &str = "time";
+    /// Whole units of the item, counted from 0: pages, records.
+    pub const UNITS: &str = "units";
+    /// Bytes of the output.
+    pub const BYTES: &str = "bytes";
+}
+
+/// Which part of an item is wanted, on the item's own axis: [`axis`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+pub struct Range {
+    /// The axis and therefore the unit of both bounds.
+    pub axis: String,
+    /// Where it begins.
+    pub start: u64,
+    /// Where it ends, excluded. Absent means through the item's end.
+    pub end: Option<u64>,
+}
+
 /// How a [`Limit`] compares a property with its value.
 pub mod compare {
     /// The property is at most the value (numbers).

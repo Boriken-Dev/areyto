@@ -380,6 +380,252 @@
           "doc": "The pieces of `rendition`: every one of an item that is whole, made or not, and of a live one those the host\nstill has."
         }
       ]
+    },
+    {
+      "name": "cibucan_receivers",
+      "floor_hash": 2915310128,
+      "object": false,
+      "doc": "Devices a host can ask to play an address.",
+      "slots": [
+        {
+          "name": "describe",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Who provides the devices and what options it takes."
+        },
+        {
+          "name": "found",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Starts discovery on the first call and returns the current list without waiting on the network."
+        },
+        {
+          "name": "watch",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "events",
+              "type": "object",
+              "kind": "cibucan_found_events",
+              "pass": "taken"
+            }
+          ],
+          "answer": {
+            "type": "object",
+            "kind": "cibucan_found_watch"
+          },
+          "doc": "Reports changes after the first call to `found`. The returned object owns the subscription."
+        },
+        {
+          "name": "add",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "address",
+              "type": "str"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Asks a device at this address who it is. The host keeps any addresses it wants to add again."
+        },
+        {
+          "name": "open",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "receiver",
+              "type": "str"
+            },
+            {
+              "name": "events",
+              "type": "object",
+              "kind": "cibucan_remote_events",
+              "pass": "taken"
+            }
+          ],
+          "answer": {
+            "type": "object",
+            "kind": "cibucan_remote"
+          },
+          "doc": "Observes a device by its id without launching or stopping anything."
+        }
+      ]
+    },
+    {
+      "name": "cibucan_found_events",
+      "floor_hash": 1008618378,
+      "object": true,
+      "doc": "Changes to discovery.",
+      "slots": [
+        {
+          "name": "changed",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "found",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "doc": "The whole list now."
+        }
+      ]
+    },
+    {
+      "name": "cibucan_found_watch",
+      "floor_hash": 3614811017,
+      "object": true,
+      "doc": "Keeps a discovery subscription alive.",
+      "slots": [
+        {
+          "name": "leave",
+          "required": true,
+          "fallible": false,
+          "args": [],
+          "doc": "Unsubscribes. Dropping the object also unsubscribes."
+        }
+      ]
+    },
+    {
+      "name": "cibucan_remote_events",
+      "floor_hash": 2110123486,
+      "object": true,
+      "doc": "State and availability, including changes from other controllers.",
+      "slots": [
+        {
+          "name": "changed",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "state",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "doc": "A new state."
+        },
+        {
+          "name": "away",
+          "required": true,
+          "fallible": false,
+          "args": [
+            {
+              "name": "reason",
+              "type": "str"
+            }
+          ],
+          "doc": "The device stopped answering. Playback may continue while the provider tries again."
+        },
+        {
+          "name": "back",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "state",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "doc": "Observation resumed without changing what plays."
+        },
+        {
+          "name": "gone",
+          "required": true,
+          "fallible": false,
+          "args": [
+            {
+              "name": "reason",
+              "type": "str"
+            }
+          ],
+          "doc": "The session is over. This is its last event."
+        }
+      ]
+    },
+    {
+      "name": "cibucan_remote",
+      "floor_hash": 2510913913,
+      "object": true,
+      "doc": "A session on a device. Dropping it leaves whatever is playing there.",
+      "slots": [
+        {
+          "name": "load",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "media",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "doc": "Replaces what is playing. A refusal should also be reported in the state when its cause is known."
+        },
+        {
+          "name": "next",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "media",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "doc": "Queues one item to follow. Unsupported if the device cannot do this. The host owns the rest of the queue."
+        },
+        {
+          "name": "command",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "command",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "doc": "Applies a command the device can carry out now."
+        },
+        {
+          "name": "state",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "The most recent state."
+        },
+        {
+          "name": "leave",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "stop",
+              "type": "bool"
+            }
+          ],
+          "doc": "Releases the session, stopping playback first only when asked."
+        }
+      ]
     }
   ]
 }

@@ -13,6 +13,8 @@ use alloc::string::{String, ToString};
 
 use guatiao::{FromValue, Schema, ToValue};
 
+pub use cibucan::model::{Range, axis};
+
 use crate::formats::medium;
 
 /// The widest picture, in pixels.
@@ -155,27 +157,6 @@ impl FromIterator<(String, u64)> for Limits {
     fn from_iter<I: IntoIterator<Item = (String, u64)>>(items: I) -> Limits {
         Limits(items.into_iter().collect())
     }
-}
-
-/// Which part of an item is wanted, on the item's own axis.
-#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
-pub struct Range {
-    /// The axis: [`axis`].
-    pub axis: String,
-    /// Where it begins, in the axis's unit.
-    pub start: u64,
-    /// Where it ends, not included; to the end when absent.
-    pub end: Option<u64>,
-}
-
-/// The axes a [`Range`] is on.
-pub mod axis {
-    /// Time on the item's own clock, in milliseconds.
-    pub const TIME: &str = "time";
-    /// Whole units of the item, counted from 0: pages, pictures of a sequence, records.
-    pub const UNITS: &str = "units";
-    /// Bytes of the output.
-    pub const BYTES: &str = "bytes";
 }
 
 #[cfg(test)]
