@@ -14,7 +14,7 @@
         "docs": 9,
         "elf executable": 220,
         "example": 2517,
-        "test": 6155,
+        "test": 6157,
         "unrecognised binary": 100,
         "zip": 2
       },
@@ -1336,28 +1336,28 @@
         "mode": "checkout",
         "package": "caney",
         "path": ".",
-        "ref": "c4c07818089a83e6a4be9984ef9c917a061a144e",
+        "ref": "d5d641cff15360467f6a6e7d70e3bc77a3758a21",
         "url": "https://github.com/Boriken-Dev/caney.git"
       },
       {
         "mode": "checkout",
         "package": "caney_access",
         "path": "packages/caney_access",
-        "ref": "c4c07818089a83e6a4be9984ef9c917a061a144e",
+        "ref": "d5d641cff15360467f6a6e7d70e3bc77a3758a21",
         "url": "https://github.com/Boriken-Dev/caney.git"
       },
       {
         "mode": "checkout",
         "package": "caney_core",
         "path": "packages/caney_core",
-        "ref": "c4c07818089a83e6a4be9984ef9c917a061a144e",
+        "ref": "d5d641cff15360467f6a6e7d70e3bc77a3758a21",
         "url": "https://github.com/Boriken-Dev/caney.git"
       },
       {
         "mode": "checkout",
         "package": "caney_player",
         "path": "packages/caney_player",
-        "ref": "c4c07818089a83e6a4be9984ef9c917a061a144e",
+        "ref": "d5d641cff15360467f6a6e7d70e3bc77a3758a21",
         "url": "https://github.com/Boriken-Dev/caney.git"
       },
       {
@@ -1554,5 +1554,5 @@
     "require": [],
     "systemPackages": []
   },
-  "sourceCommit": "bcfe4b4fe305cf7406ef1b4e00fb940cd75a33a8"
+  "sourceCommit": "f86dcd89dfd0ef785722dd543baf0ab69d222d88"
 }
