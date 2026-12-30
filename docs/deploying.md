@@ -218,6 +218,10 @@ that one alone. Names are unique and the numbers above zero, or the settings are
 height or a rate is given one size within it. A player that moves to another size has one conversion still: the size it
 left finishes only the segments already asked of it.
 
+Where no engine has hardware that encodes H.264, or `device` is `software`, a film with more than 1920 on its longer side
+is converted to 1920: a processor makes a 4K picture slower than it plays, and each takes up to 2 GB of memory. One 1080p
+conversion of a 4K film takes about 900 MB; set the service's memory limit to hold `at_once` of them.
+
 A size's rate is what its picture and sound are held to together. The FFmpeg engine takes its sound's rate (its
 `audio_kbps` setting, 160) out of it and gives the picture 200 at least, so a size under about 400 takes more than it
 says. So does a size whose sound is handed on as it is and takes more than that setting.

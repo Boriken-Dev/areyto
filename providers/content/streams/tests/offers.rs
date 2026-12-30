@@ -279,6 +279,47 @@ fn the_picture_is_encoded_again_only_when_nothing_takes_it_as_it_is() {
 }
 
 #[test]
+fn a_large_picture_is_encoded_no_larger_than_a_node_without_hardware_can() {
+    let of = |width: u64, height: u64, sizes: Vec<Size>| {
+        let mut film = item();
+        let stream = film.shape.stream.as_mut().expect("a stream");
+        stream.tracks[0] = track(
+            shape::track::VIDEO,
+            "hevc",
+            "hvc1.2.4.L153",
+            &[(detail::WIDTH, width), (detail::HEIGHT, height)],
+        );
+        // Its few bytes said to be of one second, so that it takes more than the small size.
+        stream.duration_ms = Some(1_000);
+        let settings = Settings {
+            sizes,
+            ..Settings::default()
+        };
+        let ask = takes(&[&playlist("avc1.640034,mp4a.40.2")]);
+        let found = offers("video", &settings, film, ask, node(&ready(), true)).expect("offers");
+        let first = found.offers.first().expect("an offer").clone();
+        let sides = [limit::MAX_WIDTH, limit::MAX_HEIGHT].map(|side| measure(&first, side));
+        (sides, first)
+    };
+    for (width, height, sides) in [
+        (3840, 2160, [Some(1920), Some(1080)]),
+        (2160, 3840, [Some(1080), Some(1920)]),
+        (1920, 1080, [Some(1920), Some(1080)]),
+    ] {
+        assert_eq!(of(width, height, Vec::new()).0, sides, "{width}x{height}");
+    }
+    // The smaller sizes are in its playlist still.
+    let small = Size {
+        name: "480p".to_string(),
+        height: 480,
+        rate_kbps: 20,
+    };
+    let (sides, offer) = of(3840, 2160, vec![small]);
+    assert_eq!(sides, [Some(1920), Some(1080)]);
+    assert!(offer.key.contains(".sizes."), "{}", offer.key);
+}
+
+#[test]
 fn a_limit_leaves_out_what_does_not_meet_it_and_says_why_of_the_original() {
     let mut ask = takes(&[MKV, PLAYLIST]);
     ask.limits.set(limit::MAX_WIDTH, 1280_u64);

@@ -26,7 +26,9 @@ impl Settings { pub fn in_order(self) -> Result<Self, ProviderError>; }
 ```
 
 - `device`: where pictures are encoded: `software`, an engine's device id, or none for the engine's choice. A picture
-  handed on and sound alone are always made with `software`.
+  handed on and sound alone are always made with `software`. Where no engine has hardware that encodes H.264 (or
+  `device` is `software`), a picture whose longer side is over 1920 is encoded with 1920 at most; as it is, it is still
+  handed on.
 - `sizes`: smaller sizes a film is offered in beside its own. `in_order` sorts them largest first; `bad_value` for a
   name that is empty, repeated or holds a control character, and for a zero `height` or `rate_kbps`. Call it when the
   provider is built.

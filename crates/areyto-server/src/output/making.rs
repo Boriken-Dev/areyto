@@ -1,8 +1,8 @@
 //! Starts and joins makings, and keeps provider calls off the request and scheduling threads.
 //!
 //! A making runs a bounded way ahead of who watches
-//! it, ends when nobody asks and makes room after a quiet spell. Who goes elsewhere in a rendition leaves its making
-//! at once, and who goes to another rendition leaves it after [`GONE_ON`] asks.
+//! it, ends when nobody asks and makes room after a quiet spell. Who goes elsewhere in a rendition, or to another
+//! rendition not played with it, leaves its making at once: two of a large film are more than a node may hold.
 
 use alloc::sync::Arc;
 use core::panic::AssertUnwindSafe;
@@ -37,8 +37,6 @@ const AHEAD_MS: u64 = 30_000;
 const IDLE_S: u64 = 30;
 /// How long a making without a request gets to keep its place.
 const ROOM_S: u64 = 10;
-/// Consecutive requests of another rendition before the viewer has gone on.
-const GONE_ON: usize = 3;
 /// Pieces a making can be behind before seeking begins another.
 const REACH: usize = 3;
 /// How long a request waits for a piece.
@@ -127,8 +125,8 @@ struct Running {
 /// One who watches a making.
 struct Watch {
     owner: String,
-    /// The pieces they asked of other renditions since they last asked one of this.
-    away: usize,
+    /// Whether the last piece they asked was of another rendition.
+    away: bool,
 }
 
 struct Live {
@@ -473,6 +471,9 @@ impl Makings {
                 .unwrap_or_else(PoisonError::into_inner);
         };
         state.waiters -= 1;
+        if state.away && state.waiters == 0 && state.end.is_none() {
+            state.end = Some(End::Dropped);
+        }
         shared.changed.notify_all();
         shared.poke();
         answer
@@ -500,7 +501,7 @@ impl Running {
                 && live
                     .viewers
                     .get(&viewer.who)
-                    .is_some_and(|watch| watch.away > 0))
+                    .is_some_and(|watch| watch.away))
             .then(|| Arc::clone(&live.shared))
         })
     }
@@ -587,7 +588,7 @@ impl Running {
     }
 
     /// The viewer asked a piece of `job`'s rendition, in the making `here`: any other making of that rendition they
-    /// have left, and one of a rendition played instead of it they leave after [`GONE_ON`] asks.
+    /// have left, and one of a rendition played instead of it is left once it answered what it was asked.
     fn relocate(&mut self, viewer: &Viewer, job: &Job, here: Option<usize>) {
         for (at, live) in self.live.iter_mut().enumerate() {
             if here == Some(at)
@@ -599,7 +600,7 @@ impl Running {
             let Some(watch) = live.viewers.get_mut(&viewer.who) else {
                 continue;
             };
-            watch.away += 1;
+            watch.away = true;
             if live.key == job.cache_key {
                 live.leave(&viewer.who);
             } else {
@@ -621,7 +622,7 @@ impl Running {
     fn reclaim(&self) {
         let quiet = self.live.iter().filter_map(|live| {
             let state = lock(&live.shared.state);
-            let away = live.viewers.values().all(|watch| watch.away > 0);
+            let away = live.viewers.values().all(|watch| watch.away);
             (state.end.is_none()
                 && state.waiters == 0
                 && (away || live.shared.since(state.asked) >= ROOM))
@@ -660,18 +661,17 @@ impl Live {
     fn watch(&mut self, viewer: &Viewer) {
         let watch = Watch {
             owner: viewer.owner.clone(),
-            away: 0,
+            away: false,
         };
         self.viewers.insert(viewer.who.clone(), watch);
         self.check_away();
     }
 
     fn check_away(&self) {
-        let away = self.viewers.values().all(|watch| watch.away > 0);
-        let gone = self.viewers.values().all(|watch| watch.away >= GONE_ON);
+        let away = self.viewers.values().all(|watch| watch.away);
         let mut state = lock(&self.shared.state);
         state.away = away;
-        if away && gone && state.waiters == 0 && state.end.is_none() {
+        if away && state.waiters == 0 && state.end.is_none() {
             state.end = Some(End::Dropped);
             self.shared.changed.notify_all();
         }

@@ -1329,15 +1329,12 @@ fn who_goes_on_to_another_size_has_one_conversion_and_two_who_watch_two_sizes_tw
         small.segment(n);
     }
     assert_eq!(running(&lab), 1);
-    // Up: the first asks may still be mixed with the last of the size before, and end neither.
+    // Up: the one left ends at once, two of a large film being more than a node may hold. What it made ahead is kept, so
+    // the last asks of it, mixed with the first of the other, begin nothing.
     half.segment(3);
     small.segment(3);
     half.segment(4);
-    assert_eq!(
-        running(&lab),
-        2,
-        "the one left waits for a player to be done"
-    );
+    come_to(&lab, 1);
     for n in 5..8 {
         half.segment(n);
     }
@@ -1354,24 +1351,6 @@ fn who_goes_on_to_another_size_has_one_conversion_and_two_who_watch_two_sizes_tw
         own.segment(n + 8);
     }
     come_to(&lab, 2);
-}
-
-#[test]
-fn a_size_left_ends_by_itself_when_nothing_more_is_asked() {
-    let film = Film::common(300_000);
-    let lab = lab_of_sizes("sizes-left", 2, &[("film.mkv", &film)], &SMALLER);
-    let clock = Clock::on(&lab);
-    let id = lab.ids("kind:video").remove(0);
-    let sizes = watched_in_sizes(&lab, &id);
-    sizes[0].segment(0);
-    clock.pass(5);
-    sizes[1].segment(1);
-    assert_eq!(running(&lab), 2);
-    clock.pass(6);
-    come_to(&lab, 1);
-    // The one that is left is the one watched: it goes on.
-    sizes[1].segment(2);
-    assert_eq!(running(&lab), 1);
 }
 
 /// A library of the film `held` serves, in the sizes of [`SMALLER`].

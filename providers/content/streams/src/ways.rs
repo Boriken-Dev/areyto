@@ -16,9 +16,9 @@ use cibucan_kit::slice::Places;
 use cibucan_media::formats::{codec, family_of, tag_of};
 use cibucan_media::limits::{self, Limits, property};
 use cibucan_media::plan::{self, Accept, Request, change};
-use cibucan_media::{Abilities, Media, Spec, StreamSpec};
+use cibucan_media::{Abilities, Media, Spec, StreamSpec, device_kind};
 
-use crate::{Size, program};
+use crate::{Settings, Size, program};
 
 /// The format of a playlist.
 pub(crate) const PLAYLIST: &str = "application/vnd.apple.mpegurl";
@@ -299,6 +299,20 @@ fn same_again(height: u64) -> u64 {
 /// The least a limit on a side or a rate says: nothing smaller is a picture.
 const LEAST: u64 = 16;
 
+/// The longest side of a picture encoded with no hardware for it: a larger one is made slower than it plays, and takes
+/// some 2 GB.
+const SOFTWARE_EDGE: u64 = 1_920;
+
+/// Whether one of `engines` encodes H.264 on hardware: on `device` where the settings name one, else on any.
+fn on_hardware(engines: &[Abilities], device: Option<&str>) -> bool {
+    engines
+        .iter()
+        .flat_map(|engine| &engine.abilities)
+        .flat_map(|ability| &ability.devices)
+        .filter(|has| has.kind == device_kind::HARDWARE && device.is_none_or(|id| has.id == id))
+        .any(|has| has.encodes.iter().any(|encodes| encodes == codec::H264))
+}
+
 /// Plans `recipe` over `item` with `engines`. `None` when it is not a way the item has: a track it lacks, a codec a
 /// segment does not carry, a file that cannot be begun part of the way through, an engine that makes no such thing.
 pub(crate) fn make(
@@ -551,7 +565,6 @@ pub(crate) fn sizes(
     let less = [
         limits::MAX_WIDTH,
         limits::MAX_HEIGHT,
-        limits::MAX_EDGE,
         limits::MAX_FRAME_RATE,
     ];
     let Some(lines) = own.way.limits.max_height else {
@@ -559,7 +572,9 @@ pub(crate) fn sizes(
     };
     let again = same_again(u64::from(lines));
     let to_a_rate = held(limits::MAX_RATE_KBPS).is_some_and(|rate| rate != again);
-    if less.into_iter().any(|name| held(name).is_some()) || to_a_rate {
+    // The longest side this node encodes is the item's own size here.
+    let edge = held(limits::MAX_EDGE).is_some_and(|edge| edge != SOFTWARE_EDGE);
+    if less.into_iter().any(|name| held(name).is_some()) || edge || to_a_rate {
         return one(own);
     }
     if recipe.picture.is_some_and(|p| p.encoded) && held(limits::MAX_RATE_KBPS).is_none() {
@@ -755,15 +770,17 @@ pub(crate) fn unknown(item: &OutputItem, chosen: Chosen) -> Option<String> {
 
 /// Every way `engines` can give `item`, of its `chosen` tracks, to a client that asks `ask`: its container changed,
 /// its sound alone converted, its picture converted, each held to what is asked only where it is encoded. One not held
-/// to less than the item is a list of it and of the smaller `sizes` the client plays, when there is any.
+/// to less than the item is a list of it and of the smaller sizes of `settings` the client plays, when there is any. With
+/// no hardware to encode on, a picture is encoded no larger than [`SOFTWARE_EDGE`].
 pub(crate) fn offered(
     item: &OutputItem,
     facts: &Facts,
     engines: &[Abilities],
     chosen: Chosen,
     ask: &PlaybackAsk,
-    sizes: &[Size],
+    settings: &Settings,
 ) -> Ways {
+    let sizes = &settings.sizes;
     let asked = asked_limits(ask);
     let mut picture_limits = Limits::new();
     for (name, value) in [
@@ -787,6 +804,19 @@ pub(crate) fn offered(
         && rate_kbps(item, facts).is_none_or(|rate| size.rate_kbps < rate)
     {
         picture_limits.set(limits::MAX_RATE_KBPS, size.rate_kbps);
+    }
+    let picture = of_kind(item, shape::track::VIDEO, chosen.picture);
+    let longest = [detail::WIDTH, detail::HEIGHT]
+        .iter()
+        .filter_map(|side| whole(picture?, side))
+        .max();
+    if longest.is_some_and(|longest| longest > SOFTWARE_EDGE)
+        && !on_hardware(engines, settings.device.as_deref())
+    {
+        let edge = asked
+            .max_edge
+            .map_or(SOFTWARE_EDGE, |edge| SOFTWARE_EDGE.min(edge.into()));
+        picture_limits.set(limits::MAX_EDGE, edge);
     }
     let channels = asked.max_channels.map_or(2, |most| most.clamp(1, 2));
     let mut out = Ways {

@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- A picture whose longer side is over 1920 is encoded with 1920 at most where the node has no hardware that encodes
+  H.264: a 4K one was made at less than half the speed it plays, and could take all of the node's memory. A client that
+  plays the file as it is still gets all of it.
+- A viewer who moves to another size of a film ends the conversion of the one before at once, which ran on beside it for
+  up to three more pieces.
+- The conversion engine's worker is found beside its plugin.
 - **Breaking:** `GET` and `POST /api/v1/sign-in` and `POST /api/v1/sign-in/certificate` answer coqui-access's
   `SignInReply`, refusals included: `{kind: "more", methods, next, certificate}`, `{kind: "done", data}` with the
   token, seconds, name, rights and device in `data`, or `{kind: "refused", reason, ended, again_in_s}` with the status

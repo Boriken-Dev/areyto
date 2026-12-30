@@ -364,7 +364,7 @@ pub fn offers(
                 take.format = format!("{PLAYLIST};{parameters}");
             }
         }
-        let ways = ways::offered(&item, &facts, &abilities, chosen, &ask, &settings.sizes);
+        let ways = ways::offered(&item, &facts, &abilities, chosen, &ask, settings);
         let original = own(&item, chosen, usual, &ask, ways.rate_kbps);
         let mut any = original.played && chosen == usual;
         answer.original = Some(original);

@@ -90,3 +90,32 @@ fn a_playlist_of_sizes_is_named_one_way() {
         assert_eq!(sizes_of(file), None, "{file}");
     }
 }
+
+#[test]
+fn hardware_counts_where_it_encodes_h264_and_the_settings_let_it() {
+    let engine = |kind: &str, encodes: &str| Abilities {
+        abilities: vec![cibucan_media::Ability {
+            devices: vec![cibucan_media::Device {
+                id: "card".to_string(),
+                kind: kind.to_string(),
+                encodes: vec![encodes.to_string()],
+                ..Default::default()
+            }],
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let card = [engine(device_kind::HARDWARE, codec::H264)];
+    assert!(on_hardware(&card, None));
+    assert!(on_hardware(&card, Some("card")));
+    assert!(!on_hardware(&card, Some("software")));
+    assert!(!on_hardware(
+        &[engine(device_kind::HARDWARE, codec::HEVC)],
+        None
+    ));
+    assert!(!on_hardware(
+        &[engine(device_kind::SOFTWARE, codec::H264)],
+        None
+    ));
+    assert!(!on_hardware(&[], None));
+}

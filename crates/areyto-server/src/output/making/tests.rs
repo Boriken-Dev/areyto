@@ -425,9 +425,7 @@ fn renditions_played_together_stay_and_one_left_for_another_goes() {
     assert_eq!(running(&makings), 2);
     assert_eq!(*lock(&provider.begins), [0, 0]);
     // Neither of these is played with the one asked for.
-    for at in 0..GONE_ON {
-        ask("third", "nothing", at);
-    }
+    ask("third", "nothing", 0);
     assert_eq!(running(&makings), 1);
 }
 
