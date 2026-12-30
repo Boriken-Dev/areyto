@@ -6,6 +6,7 @@ use areyto_api::kinds::output::OutputItem;
 use areyto_api::playback::{Limits, Size, Take, TrackChoice, limit};
 use areyto_api::shape::{self, Track, detail};
 use areyto_api::{error, formats};
+use cibucan_media::formats::tag_of;
 
 /// One way the node's converters can give an item, as the node says it.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -76,11 +77,14 @@ fn avc(codec: &str) -> Option<(u8, u8, u8)> {
     Some((byte(0)?, byte(2)?, byte(4)?))
 }
 
-/// Whether a client that names codec `take` plays `codec`: the same string; a bare name (`opus`, `avc1`) for any of
-/// its detail; an AVC profile at a level at least the codec's, with no constraint the codec lacks.
+/// Whether a client that names codec `take` plays `codec`: the same string; another way to write the same name (`mp3`,
+/// `mp4a.6b`); a bare name (`opus`, `avc1`) for any of its detail; an AVC profile at a level at least the codec's, with
+/// no constraint the codec lacks.
 pub(crate) fn codec_takes(take: &str, codec: &str) -> bool {
     let (take, codec) = (take.to_ascii_lowercase(), codec.to_ascii_lowercase());
-    if take == codec || (!take.contains('.') && codec.split('.').next() == Some(take.as_str())) {
+    if tag_of(&take) == tag_of(&codec)
+        || (!take.contains('.') && codec.split('.').next() == Some(take.as_str()))
+    {
         return true;
     }
     match (avc(&take), avc(&codec)) {
@@ -304,6 +308,9 @@ mod tests {
             ("mp4a", "mp4a.40.2", true),
             ("opus", "opus", true),
             ("ac-3", "ec-3", false),
+            ("mp4a.6b", "mp3", true),
+            ("mp3", "mp4a.6B", true),
+            ("mp4a.40.2", "mp3", false),
         ] {
             assert_eq!(codec_takes(take, codec), plays, "{take} plays {codec}");
         }
