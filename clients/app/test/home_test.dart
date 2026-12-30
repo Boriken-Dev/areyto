@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:areyto_app/api/api.dart';
 import 'package:areyto_app/api/models.dart';
+import 'package:areyto_app/player/progress.dart';
 import 'package:areyto_app/sections/home.dart';
 import 'package:areyto_app/strings.dart';
 import 'package:areyto_app/theme.dart';
@@ -240,6 +241,54 @@ void rowsTests() {
       expect(find.byKey(const ValueKey('row:library:two'), skipOffstage: false), findsOneWidget);
     });
   }
+
+  testWidgets('a later reading that fails is said over what was shown, and tried again', (tester) async {
+    final api = RowsApi(items: [fakeItem('a', 'tall')]);
+    Widget home(bool shown) => TickerMode(
+      enabled: shown,
+      child: HomeSection(api: api, libraries: const [one], types: Future.value(fakeCatalog)),
+    );
+    await show(tester, home(true));
+    await tester.pumpAndSettle();
+    expect(find.textContaining(strings.notReadAgain), findsNothing);
+
+    api.refused.add('library:one');
+    await show(tester, home(false));
+    await show(tester, home(true));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('row:library:one'), skipOffstage: false), findsOneWidget, reason: 'kept');
+    expect(find.text('${strings.notReadAgain} ${strings.nodeFailed}'), findsOneWidget);
+
+    api.refused.clear();
+    await tester.tap(find.byKey(const ValueKey('try-again')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining(strings.notReadAgain), findsNothing);
+  });
+
+  testWidgets('a place written after the home has read its rows is shown; one behind a page waits', (tester) async {
+    final far = fakeItem('far', 'broad', shape: stream);
+    final api = RowsApi(items: [far]);
+    Widget home(bool shown) => TickerMode(
+      enabled: shown,
+      child: HomeSection(api: api, libraries: const [one], types: Future.value(fakeCatalog)),
+    );
+    await show(tester, home(true));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('row:continue'), skipOffstage: false), findsNothing);
+
+    final keeper = ProgressKeeper(api: api, item: far);
+    keeper.position(const Duration(seconds: 20), playing: false);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('row:continue'), skipOffstage: false), findsOneWidget);
+
+    await show(tester, home(false));
+    await tester.pumpAndSettle();
+    api.queries.clear();
+    keeper.position(const Duration(seconds: 30), playing: false);
+    await tester.pumpAndSettle();
+    expect(api.queries, isEmpty, reason: 'a home behind a page reads when it is shown again');
+    unawaited(keeper.close());
+  });
 
   testWidgets('what is gone on with is asked of the node, latest first, however far down it is', (tester) async {
     final api = RowsApi(

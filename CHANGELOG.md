@@ -799,6 +799,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - The cards of a container's members on its page keep the top one there when the window's width changes.
 - An item's page says why its detail did not come, with Try again, and a refused action is said in the app's words.
 - A sign-out given up on after ten seconds ends its request, so a late answer does not clear the next person's cookie.
+- A section's header holds large text on a phone and a medium window. A return to it reads again the pages loaded after
+  the first only when the first page or the total changed, so an item that left does not make the list repeat or miss
+  one. The content types are asked again when the node could not be reached for them. The home says when a later reading
+  failed, with Try again, and shows a place written after it read.
 - The app's lists keep their place: turning a phone or opening the filter panel no longer goes back to the top, and the
   item at the top stays there as the columns change. A late answer is dropped, so a list shows what was asked last. A
   page that does not load says so in words with Try again, an item's page shows the new place after playing, and playing

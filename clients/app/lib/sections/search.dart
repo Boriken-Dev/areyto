@@ -47,10 +47,18 @@ class _SearchPageState extends State<SearchPage> {
   void initState() {
     super.initState();
     if (widget.text.trim().isNotEmpty) Future.microtask(() => mounted ? _search(widget.text) : null);
-    widget.types.then((c) {
-      if (mounted) setState(() => _catalog = c);
-    }, onError: (Object _) {});
+    _takeTypes();
   }
+
+  @override
+  void didUpdateWidget(SearchPage old) {
+    super.didUpdateWidget(old);
+    if (old.types != widget.types) _takeTypes();
+  }
+
+  void _takeTypes() => widget.types.then((c) {
+    if (mounted) setState(() => _catalog = c);
+  }, onError: (Object _) {});
 
   @override
   void dispose() {

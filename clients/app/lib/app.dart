@@ -471,9 +471,36 @@ class _CatalogHomeState extends State<CatalogHome> {
   /// What each section showed last, so that choosing it again shows that, at an address that says so.
   final Map<String, ListState> _lists = {};
 
-  /// The node's types, asked once for the session (this widget lives as long as one) and shared by every section.
-  late final Future<Catalog> _types = describedTypes(widget.api);
+  /// The node's types, shared by every section: asked once for the session (this widget lives as long as one), and
+  /// again every [_typesWait] while the node could not be asked.
+  late Future<Catalog> _types = describedTypes(widget.api, missed: _askTypesLater);
   Catalog? _catalog;
+  Timer? _typesAgain;
+  static const Duration _typesWait = Duration(seconds: 15);
+
+  void _askTypesLater() {
+    if (mounted) _typesAgain = Timer(_typesWait, () => unawaited(_readTypes()));
+  }
+
+  Future<void> _readTypes() async {
+    try {
+      var missed = false;
+      final types = await describedTypes(
+        widget.api,
+        missed: () {
+          missed = true;
+          _askTypesLater();
+        },
+      );
+      if (!mounted || missed) return;
+      setState(() {
+        _types = Future.value(types);
+        _catalog = types;
+      });
+    } on ApiRefusal {
+      // The node no longer takes the sign-in: the app is told by the client itself.
+    }
+  }
 
   AppRouterDelegate get _pages => widget.pages;
 
@@ -496,6 +523,12 @@ class _CatalogHomeState extends State<CatalogHome> {
     _types.then((c) {
       if (mounted) setState(() => _catalog = c);
     }, onError: (Object _) {});
+  }
+
+  @override
+  void dispose() {
+    _typesAgain?.cancel();
+    super.dispose();
   }
 
   /// Opens [item]: a still straight in the viewer, stepping through the stills of [among]; anything else on its page.

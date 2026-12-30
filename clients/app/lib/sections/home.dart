@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api/api.dart';
 import '../api/models.dart';
+import '../player/progress.dart' show placesKept;
 import '../shell/scaffold_shell.dart';
 import '../strings.dart';
 import '../views/card.dart' show cardAspect;
@@ -99,6 +100,8 @@ class _HomeSectionState extends State<HomeSection> with ShownAgain {
   /// Completed to drop what is still asked when the home goes or reads again.
   Completer<void> _cancel = Completer();
 
+  late StreamSubscription<(String, UserState)> _places;
+
   /// The libraries a row each, or one row of everything when there are none.
   List<LibraryInfo> get _libraries =>
       widget.libraries.isEmpty ? [LibraryInfo(id: '', name: strings.everything)] : widget.libraries;
@@ -117,14 +120,32 @@ class _HomeSectionState extends State<HomeSection> with ShownAgain {
     _hero = kept.hero;
     _scroll = ScrollController(initialScrollOffset: kept.offset);
     _scroll.addListener(() => _store.offset = _scroll.offset);
+    _places = placesKept(widget.api).listen(_placed);
     unawaited(_load());
+  }
+
+  /// A player's last write may land after the home has read its rows, which are then read again. One behind another
+  /// page reads when it is shown again.
+  void _placed((String, UserState) kept) {
+    if (mounted && isShown) unawaited(_load());
   }
 
   @override
   void didUpdateWidget(HomeSection old) {
     super.didUpdateWidget(old);
-    if (old.libraries != widget.libraries || old.api != widget.api) unawaited(_load());
+    if (old.api != widget.api) {
+      _places.cancel();
+      _places = placesKept(widget.api).listen(_placed);
+    }
+    if (old.libraries != widget.libraries || old.api != widget.api) {
+      unawaited(_load());
+    } else if (old.types != widget.types) {
+      _takeTypes();
+    }
   }
+
+  void _takeTypes() =>
+      unawaited(widget.types.then((c) => mounted ? setState(() => _catalog = c) : null, onError: (_) => null));
 
   @override
   void shownAgain() => unawaited(_load());
@@ -132,6 +153,7 @@ class _HomeSectionState extends State<HomeSection> with ShownAgain {
   @override
   void dispose() {
     if (!_cancel.isCompleted) _cancel.complete();
+    _places.cancel();
     _scroll.dispose();
     super.dispose();
   }
@@ -141,7 +163,7 @@ class _HomeSectionState extends State<HomeSection> with ShownAgain {
   Future<void> _load() {
     if (!_cancel.isCompleted) _cancel.complete();
     final cancel = _cancel = Completer();
-    unawaited(widget.types.then((c) => mounted ? setState(() => _catalog = c) : null, onError: (_) => null));
+    _takeTypes();
     return Future.wait([
       _row(continueKey, () async {
         final page = await widget.api.items(
@@ -176,8 +198,8 @@ class _HomeSectionState extends State<HomeSection> with ShownAgain {
       if (!mounted || cancel != _cancel) return;
       setState(() {
         final kept = _rows[key]?.items;
-        // A failed refresh keeps what was shown; a failed first read says so.
-        _rows[key] = row.error != null && kept != null ? HomeRow(items: kept) : row;
+        // A failed refresh keeps what was shown, and why it is not newer; a failed first read says so.
+        _rows[key] = row.error != null && kept != null ? HomeRow(items: kept, error: row.error) : row;
         if (row.items != null) _store.rows[key] = row.items!;
         _hero = _heroNow() ?? _pickHero() ?? _hero;
         _store.hero = _hero;
@@ -242,8 +264,7 @@ class _HomeSectionState extends State<HomeSection> with ShownAgain {
       if (key == continueKey && !_store.rows.containsKey(key)) return const SizedBox.shrink();
       return RowSkeleton(key: ValueKey('row-skeleton:$key'), title: title, aspect: _aspectOf(key, library, catalog));
     }
-    final error = row.error;
-    if (error != null) {
+    if (row.items == null) {
       return Padding(
         key: ValueKey('row-failed:$key'),
         padding: const EdgeInsets.fromLTRB(16, 20, 16, 8),
@@ -275,16 +296,18 @@ class _HomeSectionState extends State<HomeSection> with ShownAgain {
     final catalog = _catalog;
     final hero = _hero;
     final settled = _rows.length > _libraries.length && _rows.values.every((r) => !r.loading);
-    if (settled && hero == null && _rows.values.every((r) => r.error != null)) {
+    if (settled && hero == null && _rows.values.every((r) => r.items == null)) {
       return LoadFailed(error: _rows.values.first.error!, onRetry: () => unawaited(_load()));
     }
     if (settled && hero == null) return Center(child: Text(strings.empty));
     final going = _rows[continueKey]?.items ?? const <Item>[];
     final open = widget.onOpen == null ? null : (Item i) => _openIn(i, const []);
     final bottom = MediaQuery.paddingOf(context).bottom;
-    return RefreshIndicator(
+    // Why a row shown could not be read again.
+    final stale = _rows.values.where((r) => r.items != null && r.error != null).map((r) => r.error!).firstOrNull;
+    final rows = RefreshIndicator(
       onRefresh: _load,
-      edgeOffset: MediaQuery.paddingOf(context).top,
+      edgeOffset: stale == null ? MediaQuery.paddingOf(context).top : 0,
       child: ListView(
         key: const ValueKey('home'),
         controller: _scroll,
@@ -306,6 +329,23 @@ class _HomeSectionState extends State<HomeSection> with ShownAgain {
           for (final l in _libraries) _rowOf('library:${l.id}', l.name, library: l),
         ],
       ),
+    );
+    return Column(
+      children: [
+        if (stale != null)
+          SafeArea(
+            bottom: false,
+            child: FailedLine(
+              words: '${strings.notReadAgain} ${failureWords(stale)}',
+              onRetry: () => unawaited(_load()),
+            ),
+          ),
+        // Keyed, so that the line coming and going does not build the rows anew.
+        Expanded(
+          key: const ValueKey('home-rows'),
+          child: MediaQuery.removePadding(context: context, removeTop: stale != null, child: rows),
+        ),
+      ],
     );
   }
 }

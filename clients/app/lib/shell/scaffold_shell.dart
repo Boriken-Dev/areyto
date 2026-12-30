@@ -412,6 +412,9 @@ mixin ShownAgain<T extends StatefulWidget> on State<T> {
   /// Reads again what the section shows, keeping it on screen meanwhile.
   void shownAgain();
 
+  /// Whether the section is on screen now, with no page over it.
+  bool get isShown => _shown ?? true;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();

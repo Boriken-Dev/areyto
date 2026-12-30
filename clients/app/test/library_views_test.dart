@@ -1,7 +1,13 @@
+import 'dart:async';
+
+import 'package:areyto_app/api/api.dart';
 import 'package:areyto_app/api/models.dart';
 import 'package:areyto_app/layout_store.dart';
+import 'package:areyto_app/player/progress.dart';
+import 'package:areyto_app/routes.dart';
 import 'package:areyto_app/sections/library.dart';
 import 'package:areyto_app/shell/scaffold_shell.dart';
+import 'package:areyto_app/views/card.dart';
 import 'package:areyto_app/strings.dart';
 import 'package:areyto_app/views/facets.dart';
 import 'package:material_ui/material_ui.dart';
@@ -17,6 +23,8 @@ double aspectOf(WidgetTester tester, String ref) =>
 
 void main() {
   fallbackTests();
+  headerTests();
+  laterPagesTests();
 
   testWidgets('filters leave out what only names items again, and show the commonest values first', (tester) async {
     final many = [for (var i = 0; i < 20; i++) FacetCount(facet: 'maker', value: 'maker $i', count: i + 1)];
@@ -260,5 +268,237 @@ void fallbackTests() {
     await tester.pumpAndSettle();
     expect(aspectOf(tester, 'a'), closeTo(1.0, 1e-9));
     expect(find.descendant(of: find.byKey(const ValueKey('card:a')), matching: find.text('a')), findsWidgets);
+  });
+
+  testWidgets('types the node could not be asked for are asked again, and the cards take their shapes', (tester) async {
+    final api = UnreachedTypes(0);
+    await tester.pumpWidget(
+      catalogApp(api: api, address: TestAddress('/all'), layout: MemoryLayoutStore({'view:all': 'card'})),
+    );
+    await tester.pumpAndSettle();
+    expect(aspectOf(tester, 'a'), closeTo(1.0, 1e-9), reason: 'square until the types come');
+    final asked = api.pages.length;
+
+    await tester.pump(const Duration(seconds: 16));
+    await tester.pumpAndSettle();
+    expect(aspectOf(tester, 'a'), closeTo(2 / 3, 1e-9));
+    expect(api.typesAsked, 2);
+    expect(api.pages.length, asked, reason: 'the items shown are not read again');
+    await tester.pump(const Duration(minutes: 1));
+    expect(api.typesAsked, 2, reason: 'they came: asked no more');
+  });
+
+  testWidgets('a node with no types to describe is asked once', (tester) async {
+    final api = UnreachedTypes(404);
+    await tester.pumpWidget(catalogApp(api: api, address: TestAddress('/all')));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(minutes: 1));
+    expect(api.typesAsked, 1);
+  });
+}
+
+/// A node whose first answer for its types is a refusal of [status].
+class UnreachedTypes extends FakeApi {
+  UnreachedTypes(this.status) : super(views: const ['card', 'list']);
+
+  final int status;
+  int typesAsked = 0;
+
+  @override
+  Future<Catalog> catalog() async {
+    if (++typesAsked == 1) throw ApiRefusal(status, 'no types');
+    return super.catalog();
+  }
+}
+
+void headerTests() {
+  for (final (name, size) in const [('a phone', Size(360, 780)), ('a medium window', Size(640, 900))]) {
+    testWidgets('the section\'s header holds text at twice its size on $name', (tester) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpWidget(
+        host(LibrarySection(api: FakeApi(), layout: MemoryLayoutStore(), section: 'all', title: 'Everything')),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      final controls = [
+        find.byKey(const ValueKey('sort-filter')),
+        find.byKey(const ValueKey('view-menu')),
+        for (final v in const ['list', 'card', 'map', 'timeline', 'graph']) find.byKey(ValueKey('view-tab:$v')),
+      ];
+      for (final control in controls.where((c) => c.evaluate().isNotEmpty)) {
+        expect(tester.getRect(control).right, lessThanOrEqualTo(size.width), reason: '$control is on screen');
+      }
+    });
+  }
+}
+
+void laterPagesTests() {
+  List<String> shown(WidgetTester tester) => [
+    for (final i in tester.widget<CardView>(find.byType(CardView)).items) i.ref,
+  ];
+
+  Item shownItem(WidgetTester tester, String ref) =>
+      tester.widget<CardView>(find.byType(CardView)).items.firstWhere((i) => i.ref == ref);
+
+  /// A section of [count] items on a phone, scrolled until [loaded] of them are, or more (one drag can ask for two
+  /// pages here); what it answers comes back to it from behind another page.
+  Future<(FakeApi, Future<void> Function())> scrolled(
+    WidgetTester tester,
+    int count,
+    int loaded, {
+    ListState list = ListState.none,
+  }) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final api = FakeApi(views: const ['card'], items: [for (var i = 0; i < count; i++) fakeItem('i$i', 'even')]);
+    Widget section(bool front) => host(
+      TickerMode(
+        enabled: front,
+        child: LibrarySection(api: api, layout: MemoryLayoutStore(), section: 'all', list: list),
+      ),
+    );
+    await tester.pumpWidget(section(true));
+    await tester.pumpAndSettle();
+    for (var i = 0; i < 80 && shown(tester).length < loaded; i++) {
+      await tester.drag(find.byType(CardView), const Offset(0, -900));
+      await tester.pumpAndSettle();
+    }
+    expect(shown(tester).length, greaterThanOrEqualTo(loaded));
+    return (
+      api,
+      () async {
+        await tester.pumpWidget(section(false));
+        await tester.pumpWidget(section(true));
+        await tester.pump();
+      },
+    );
+  }
+
+  Future<void> toTheEnd(WidgetTester tester) async {
+    for (var i = 0; i < 40; i++) {
+      await tester.drag(find.byType(CardView), const Offset(0, -900));
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+  }
+
+  void expectAsTheNode(WidgetTester tester, FakeApi api) {
+    final refs = shown(tester);
+    expect(refs.toSet(), hasLength(refs.length), reason: 'none twice');
+    expect(refs, [for (final i in api.itemList.take(refs.length)) i.ref], reason: 'none missed');
+  }
+
+  testWidgets('a return reads only the first page when it and the total are as shown', (tester) async {
+    final (api, comeBack) = await scrolled(tester, 250, 250);
+    api.pages.clear();
+    await comeBack();
+    await tester.pumpAndSettle();
+    expect([for (final p in api.pages) p.$2], [0]);
+    expect(shown(tester), [for (var i = 0; i < 250; i++) 'i$i']);
+
+    // A place a player left is shown on an item of a later page, which was not read again.
+    final keeper = ProgressKeeper(api: api, item: shownItem(tester, 'i220'));
+    keeper.position(const Duration(seconds: 20), playing: false);
+    await tester.pumpAndSettle();
+    expect(shownItem(tester, 'i220').state?.positionMs, 20000);
+    await comeBack();
+    await tester.pumpAndSettle();
+    expect(shownItem(tester, 'i220').state?.positionMs, 20000);
+    unawaited(keeper.close());
+  });
+
+  testWidgets('a place kept while the pages are read again is not lost with the old ones', (tester) async {
+    final (api, comeBack) = await scrolled(tester, 250, 250);
+    final held = Completer<void>();
+    // The last page is read before the place is kept, and the answer to the one before it comes after.
+    api.answerAfter = (call) => call.endsWith('@200') ? held.future : null;
+    api.itemList.removeAt(3);
+    await comeBack();
+    final keeper = ProgressKeeper(api: api, item: shownItem(tester, 'i50'));
+    keeper.position(const Duration(seconds: 20), playing: false);
+    await tester.pump(const Duration(seconds: 3));
+    held.complete();
+    await tester.pumpAndSettle();
+    expect(shownItem(tester, 'i50').state?.positionMs, 20000);
+    unawaited(keeper.close());
+  });
+
+  testWidgets('an item of a later page hidden from its menu is marked, with hidden items listed', (tester) async {
+    final (api, _) = await scrolled(tester, 250, 250, list: const ListState(hidden: true));
+    await toTheEnd(tester);
+    api.pages.clear();
+    await tester.longPress(find.byKey(const ValueKey('card:i249')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('hide:me:hide')));
+    await tester.pumpAndSettle();
+    // Neither the first page nor the total moved: the later pages are read again for the item's sake.
+    expect([for (final p in api.pages) p.$2], [0, 100, 200]);
+    expect(shownItem(tester, 'i249').hiddenForMe, isTrue);
+  });
+
+  for (final (name, change) in <(String, void Function(List<Item>))>[
+    ('one more at the top', (items) => items.insert(0, fakeItem('new', 'even'))),
+    ('one left the first page', (items) => items.removeAt(3)),
+  ]) {
+    testWidgets('a return reads the later pages again, with $name', (tester) async {
+      final (api, comeBack) = await scrolled(tester, 250, 250);
+      api.pages.clear();
+      change(api.itemList);
+      await comeBack();
+      await tester.pumpAndSettle();
+      expect([for (final p in api.pages) p.$2], [0, 100, 200]);
+      expect(shown(tester).length, greaterThanOrEqualTo(249), reason: 'what was loaded stays loaded');
+      expectAsTheNode(tester, api);
+    });
+  }
+
+  testWidgets('a person scrolling while the pages are read again gets the next page', (tester) async {
+    final (api, comeBack) = await scrolled(tester, 550, 200);
+    final had = shown(tester).length;
+    final held = Completer<void>();
+    var holding = true;
+    // Only the reading again is held: the first ask for the second page.
+    api.answerAfter = (call) {
+      if (!holding || !call.endsWith('@100')) return null;
+      holding = false;
+      return held.future;
+    };
+    api.itemList.removeAt(3);
+    await comeBack();
+    await toTheEnd(tester);
+    expect(shown(tester).length, greaterThan(had), reason: 'the next page is not held up');
+    final now = shown(tester).length;
+    held.complete();
+    await tester.pumpAndSettle();
+    expect(shown(tester).length, greaterThanOrEqualTo(now), reason: 'what came meanwhile stays loaded');
+    expectAsTheNode(tester, api);
+  });
+
+  testWidgets('a next page still on its way when the pages are read again is asked again', (tester) async {
+    final (api, comeBack) = await scrolled(tester, 550, 200);
+    final had = shown(tester).length;
+    final again = Completer<void>();
+    final next = Completer<void>();
+    api.answerAfter = (call) => call.endsWith('@100')
+        ? again.future
+        : call.endsWith('@$had')
+        ? next.future
+        : null;
+    api.itemList.removeAt(3);
+    await comeBack();
+    await toTheEnd(tester);
+    api.pages.clear();
+    again.complete();
+    await tester.pump();
+    await tester.pump();
+    expect([for (final p in api.pages) p.$2], contains(had), reason: 'asked again, with no more scrolling');
+    next.complete();
+    await tester.pumpAndSettle();
+    expect(shown(tester).length, greaterThan(had));
+    expectAsTheNode(tester, api);
   });
 }

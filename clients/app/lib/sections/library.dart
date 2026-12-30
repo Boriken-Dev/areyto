@@ -8,6 +8,7 @@ import '../api/api.dart';
 import '../api/models.dart';
 import '../deferred.dart';
 import '../layout_store.dart';
+import '../player/progress.dart' show placesKept;
 import '../routes.dart';
 import '../shell/scaffold_shell.dart';
 import '../strings.dart';
@@ -22,12 +23,14 @@ import '../views/map.dart' deferred as map;
 import '../views/timeline.dart';
 
 /// The node's content types (`GET /api/v1/types`); none when it does not describe them, so cards are square and lists
-/// show titles. A refusal of the token is passed on.
-Future<Catalog> describedTypes(AreytoApi api) async {
+/// show titles. A refusal of the token is passed on. [missed] is told when the node could not be asked, or could not
+/// answer just then, so that it may be asked again.
+Future<Catalog> describedTypes(AreytoApi api, {VoidCallback? missed}) async {
   try {
     return await api.catalog();
   } on ApiRefusal catch (e) {
     if (e.unauthorized) rethrow;
+    if (e.status == 0 || e.status == 429 || e.status >= 500) missed?.call();
     return const Catalog([]);
   }
 }
@@ -144,14 +147,27 @@ class _LibrarySectionState extends State<LibrarySection> with ShownAgain {
 
   @override
   void dispose() {
+    _places.cancel();
     _reading.complete();
     _next.complete();
     _drawn.dispose();
     super.dispose();
   }
 
+  late StreamSubscription<(String, UserState)> _places;
+
+  /// The places kept since the last reading began, which its pages may have been read before.
+  final Map<String, UserState> _told = {};
+
+  /// Whether an item was changed here since the pages were read: they are read again, though the first looks the same.
+  bool _stale = false;
+
   Catalog? _catalog;
   ItemsPage? _page;
+
+  /// How many the node last said there are. A next page may say fewer than [_page] did: asking past them would not
+  /// end.
+  int _total = 0;
   List<Item> _items = const [];
 
   /// The query [_page] answers, and the last one asked.
@@ -206,12 +222,10 @@ class _LibrarySectionState extends State<LibrarySection> with ShownAgain {
 
   /// Asks for the next page when the end of what is loaded comes near.
   bool _scrolled(ScrollNotification n) {
-    final page = _page;
     if (n.metrics.axis == Axis.vertical &&
         n.metrics.extentAfter < 800 &&
-        page != null &&
         _answered == _query &&
-        _items.length < page.total &&
+        _items.length < _total &&
         _moreError == null) {
       _more();
     }
@@ -221,12 +235,30 @@ class _LibrarySectionState extends State<LibrarySection> with ShownAgain {
   @override
   void initState() {
     super.initState();
+    _places = placesKept(widget.api).listen(_placed);
     _load();
+  }
+
+  void _placed((String, UserState) kept) {
+    final (ref, state) = kept;
+    _told[ref] = state;
+    final at = _items.indexWhere((i) => i.ref == ref);
+    if (at >= 0) setState(() => _items = [..._items]..[at] = _items[at].listed(state: state));
   }
 
   @override
   void didUpdateWidget(LibrarySection old) {
     super.didUpdateWidget(old);
+    if (old.api != widget.api) {
+      _places.cancel();
+      _places = placesKept(widget.api).listen(_placed);
+    }
+    // Types that came late are taken as they are: the items shown need not be read again.
+    if (old.types != widget.types) {
+      widget.types?.then((c) {
+        if (mounted) setState(() => _catalog = c);
+      }, onError: (Object _) {});
+    }
     if (widget.list != old.list && widget.list != _list) {
       setState(() => _list = widget.list);
       _load();
@@ -240,14 +272,22 @@ class _LibrarySectionState extends State<LibrarySection> with ShownAgain {
     if (mounted) _load(keep: true);
   }
 
-  /// Reads the first page of what is shown now; a reading still on its way is given up. With [keep], the pages loaded
-  /// after it stay, so a return from an item keeps the place.
+  /// Whether [page], a first page, and its total are as what is shown begins.
+  bool _startsAs(ItemsPage page) =>
+      page.total == _page?.total &&
+      page.items.length <= _items.length &&
+      Iterable<int>.generate(page.items.length).every((i) => page.items[i].ref == _items[i].ref);
+
+  /// Reads the first page of what is shown now; a reading still on its way is given up. With [keep], so that a return
+  /// from an item keeps the place, the pages loaded after it stay while the first and the total are as shown, and are
+  /// read again when they are not.
   Future<void> _load({bool keep = false}) async {
     final query = _query;
     _reading.complete();
     final reading = _reading = Completer();
     if (!keep || query != _asked) _dropNext();
     _asked = query;
+    _told.clear();
     setState(() {
       _asking = true;
       _error = null;
@@ -258,14 +298,38 @@ class _LibrarySectionState extends State<LibrarySection> with ShownAgain {
       _catalog = catalog;
       final page = await widget.api.items(query: query, counts: true, cancel: reading.future);
       if (!mounted || reading != _reading) return;
+      final back = keep && query == _answered;
+      final same = back && !_stale && _startsAs(page);
+      var items = page.items;
+      // Where the list moved, later pages kept as they were could repeat an item or miss one. The next page may be
+      // asked meanwhile, so this reads until it covers that too.
+      while (back && !same && items.length < _items.length && items.length < page.total) {
+        final next = await widget.api.items(query: query, offset: items.length, cancel: reading.future);
+        if (!mounted || reading != _reading) return;
+        if (next.items.isEmpty) break;
+        items = [...items, ...next.items];
+      }
+      // A next page still on its way follows what was shown: where that changed, it is asked again.
+      final awaited = !same && _loadingMore;
+      if (same) {
+        items = [...items, ..._items.skip(items.length)];
+      } else {
+        _dropNext();
+      }
+      _stale = false;
       setState(() {
         _page = page;
-        _items = keep && query == _answered ? [...page.items, ..._items.skip(page.items.length)] : page.items;
+        _total = page.total;
+        _items = [
+          for (final i in items)
+            if (_told[i.ref] case final UserState state) i.listed(state: state) else i,
+        ];
         _answered = query;
         _asking = false;
         _unanswered = false;
         _moreError = null;
       });
+      if (awaited && _items.length < _total) unawaited(_more());
     } on ApiRefusal catch (e) {
       if (!mounted || reading != _reading) return;
       setState(() {
@@ -297,6 +361,7 @@ class _LibrarySectionState extends State<LibrarySection> with ShownAgain {
       if (!mounted || next != _next) return;
       setState(() {
         _items = [..._items, ...page.items];
+        _total = page.items.isEmpty ? _items.length : page.total;
         _loadingMore = false;
       });
     } on ApiRefusal catch (e) {
@@ -330,9 +395,18 @@ class _LibrarySectionState extends State<LibrarySection> with ShownAgain {
 
   void _setShowHidden(bool show) => _change(_list.copyWith(hidden: show));
 
-  /// An item's menu: hiding it, or showing it again, for the person or everyone; the page is read again after.
-  void _menu(Item item, Offset at) =>
-      showItemMenu(context, widget.api, item, at, forEveryone: true, onChanged: (_, _) => _load(keep: true));
+  /// An item's menu: hiding it, or showing it again, for the person or everyone; what is loaded is read again after.
+  void _menu(Item item, Offset at) => showItemMenu(
+    context,
+    widget.api,
+    item,
+    at,
+    forEveryone: true,
+    onChanged: (_, _) {
+      _stale = true;
+      _load(keep: true);
+    },
+  );
 
   /// The facets a page can be sorted by: those its kinds show as list columns.
   List<String> _sortable(Catalog catalog) => listColumns(_items, catalog);
@@ -395,66 +469,77 @@ class _LibrarySectionState extends State<LibrarySection> with ShownAgain {
         children: [
           if (widget.title != null)
             Text(widget.title!, style: theme.textTheme.headlineMedium, maxLines: 1, overflow: TextOverflow.ellipsis),
-          Row(
-            children: [
-              Text(
-                page == null || failed || _unanswered ? '' : strings.itemsShown(_items.length, page.total),
-                style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-              ),
-              const SizedBox(width: 12),
-              const Spacer(),
-              if (layout == LayoutClass.compact && (views.length > 1 || page == null))
-                PopupMenuButton<String>(
-                  key: const ValueKey('view-menu'),
-                  tooltip: strings.view,
-                  initialValue: view,
-                  onSelected: _choose,
-                  itemBuilder: (_) => [
-                    for (final v in views)
-                      PopupMenuItem(
-                        key: ValueKey('view-tab:$v'),
-                        value: v,
-                        child: ListTile(leading: Icon(viewIcon(v)), title: Text(strings.viewName(v))),
-                      ),
-                  ],
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(viewIcon(view), size: 20),
-                        const SizedBox(width: 6),
-                        Text(strings.viewName(view)),
-                        const Icon(Icons.arrow_drop_down),
-                      ],
-                    ),
-                  ),
-                )
-              else
-                for (final v in views)
-                  Padding(
-                    padding: const EdgeInsets.only(left: 6),
-                    child: ChoiceChip(
-                      key: ValueKey('view-tab:$v'),
-                      avatar: Icon(viewIcon(v), size: 18),
-                      showCheckmark: false,
-                      label: Text(strings.viewName(v)),
-                      selected: v == view,
-                      onSelected: (_) => _choose(v),
-                    ),
-                  ),
-              IconButton(
-                key: const ValueKey('sort-filter'),
-                tooltip: wide ? (side ? strings.hideFilters : strings.showFilters) : strings.sortAndFilter,
-                isSelected: side,
-                icon: Badge(
-                  isLabelVisible: _picked.isNotEmpty || _showHidden,
-                  label: Text('${_picked.length + (_showHidden ? 1 : 0)}'),
-                  child: const Icon(Icons.tune),
+          // The count at one end and the controls at the other; where both do not fit a line, as with large text, the
+          // controls go below, and on to as many lines as they need.
+          SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 12,
+              children: [
+                Text(
+                  page == null || failed || _unanswered ? '' : strings.itemsShown(_items.length, page.total),
+                  style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
                 ),
-                onPressed: wide ? _togglePanel : _sheet,
-              ),
-            ],
+                Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    if (layout == LayoutClass.compact && (views.length > 1 || page == null))
+                      PopupMenuButton<String>(
+                        key: const ValueKey('view-menu'),
+                        tooltip: strings.view,
+                        initialValue: view,
+                        onSelected: _choose,
+                        itemBuilder: (_) => [
+                          for (final v in views)
+                            PopupMenuItem(
+                              key: ValueKey('view-tab:$v'),
+                              value: v,
+                              child: ListTile(leading: Icon(viewIcon(v)), title: Text(strings.viewName(v))),
+                            ),
+                        ],
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(viewIcon(view), size: 20),
+                              const SizedBox(width: 6),
+                              Flexible(child: Text(strings.viewName(view), overflow: TextOverflow.ellipsis)),
+                              const Icon(Icons.arrow_drop_down),
+                            ],
+                          ),
+                        ),
+                      )
+                    else
+                      for (final v in views)
+                        Padding(
+                          padding: const EdgeInsets.only(left: 6),
+                          child: ChoiceChip(
+                            key: ValueKey('view-tab:$v'),
+                            avatar: Icon(viewIcon(v), size: 18),
+                            showCheckmark: false,
+                            label: Text(strings.viewName(v)),
+                            selected: v == view,
+                            onSelected: (_) => _choose(v),
+                          ),
+                        ),
+                    IconButton(
+                      key: const ValueKey('sort-filter'),
+                      tooltip: wide ? (side ? strings.hideFilters : strings.showFilters) : strings.sortAndFilter,
+                      isSelected: side,
+                      icon: Badge(
+                        isLabelVisible: _picked.isNotEmpty || _showHidden,
+                        label: Text('${_picked.length + (_showHidden ? 1 : 0)}'),
+                        child: const Icon(Icons.tune),
+                      ),
+                      onPressed: wide ? _togglePanel : _sheet,
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ],
       ),

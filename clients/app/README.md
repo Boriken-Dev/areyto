@@ -54,9 +54,14 @@ with a way home. A middle click on a card or a row, or a click with Ctrl or Cmd,
 `openLink`, in the click); the parts of an item's page and the home's hero do not yet.
 
 A section's cards and list keep the item at the top there when the window's width, the filter panel or the rail changes
-the columns. Only the last question's answer is shown: a page, a filter or a search asked since drops the earlier one
-and ends its request. A page that did not load says why in the app's words, with Try again, under the header and its
-filters; a later reading that failed keeps what is shown, and a next page that failed waits at the end of the list.
+the columns, and so do the cards of a container's members on its page. A return from an item reads the first page: the
+pages loaded after it stay while it and the total are as they were, and are read again when they are not, so none
+repeats an item or misses one of what moved them. Where large text leaves no line for both, a section's controls go below
+its count. Only the last question's answer is shown: a page, a filter or a search asked since drops the earlier one and
+ends its request. A page that did not load says why in the app's words, with Try again, under the header and its filters;
+a later reading that failed keeps what is shown, and a next page that failed waits at the end of the list. The
+home says so too over its rows, and reads them again when a player's last write lands after it read. An item's page
+whose detail did not come says why, and a refused action says so in the app's words, never the refusal's text.
 
 ## Layout
 
@@ -79,11 +84,11 @@ filters; a later reading that failed keeps what is shown, and a next page that f
 | Route | What it drives |
 | --- | --- |
 | `GET /api/v1/account` | asked first when the page opens: whether the browser's cookie still signs it in, whose it is and the seconds it has left; asked again when the app's count of them runs out |
-| `GET /api/v1/sign-in`, `POST /api/v1/sign-in?cookie=true`, `POST /api/v1/sign-in/certificate?cookie=true`, `DELETE /api/v1/sign-in` | in coqui-access's `SignInReply`: what methods the node offers from where the caller is, or that the cookie still signs somebody in (an answer of another shape is said to be an older node's, a newer one's or no sign-in), signing in with a password or the browser's or system's client certificate for the browser's cookie on the web (`?cookie` left out elsewhere, or where the node sets no cookie: a token sent as the bearer and kept in memory); sign-out, which takes the cookie back |
+| `GET /api/v1/sign-in`, `POST /api/v1/sign-in?cookie=true`, `POST /api/v1/sign-in/certificate?cookie=true`, `DELETE /api/v1/sign-in` | in coqui-access's `SignInReply`: what methods the node offers from where the caller is, or that the cookie still signs somebody in (an answer of another shape is said to be an older node's, a newer one's or no sign-in), signing in with a password or the browser's or system's client certificate for the browser's cookie on the web (`?cookie` left out elsewhere, or where the node sets no cookie: a token sent as the bearer and kept in memory); sign-out, which takes the cookie back (its request is ended after ten seconds with no answer) |
 | `GET /api/v1/account/sessions`, `DELETE /api/v1/account/sessions/{id}` | the devices page: each sign-in of the account, this one first and marked, the rest latest used first, each signed out by its button (this one's is signing out here) |
 | `POST /api/v1/sign-out?others=true`, `POST /api/v1/sign-out?everywhere=true` | the devices page's Sign out all others, and the menu's Sign out everywhere, each once the person says so again |
 | `GET /api/v1/libraries` | the sections, and the check that a key typed in the password field is accepted |
-| `GET /api/v1/types` | card shapes, list columns and facet titles, asked once a session |
+| `GET /api/v1/types` | card shapes, list columns and facet titles, asked once a session; again every 15 s while the node cannot be reached or cannot answer just then |
 | `GET /api/v1/items` | a section's page, 100 at a time (`library:<id> -parent:exists` until a search or filter): its items with their list values, the person's `state` (cards' progress, the home's row of what was begun) and `art`, the views that apply, and with the first page the facet values to filter by (`counts=true`); `visibility:any` added by "Show hidden" |
 | `GET /api/v1/items/{ref}`, `/parts`, `/targets` | an item's page: its facet values and chapters, a container's parts, the node's targets that fit |
 | `GET /api/v1/items/{ref}/artwork/{role}?edge=N` | the pictures of cards, rows, the hero and an item's page, only in the roles the item's `art` names, at 256, 512, 1024 or 2048 pixels |
