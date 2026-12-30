@@ -46,7 +46,8 @@ folder, and a location is printed with its password hidden.
 
 ### Roles
 
-- **`web`** serves the HTTP API, the event stream and the health routes, and runs the scans it is asked for.
+- **`web`** serves the HTTP API, the event stream and the health routes, and runs the scans it is asked for. The scans
+  nobody asks for run on the process that holds the `leader` lease, whatever its roles.
 - **`worker`** claims queued jobs (hashes, enrichers) and runs them on this host's `[node] devices`, asking again
   every `[worker] idle_s` seconds (default 5) when none is left. It also runs the lookups of the metadata providers
   that reach a service or another catalog, each at its own pace ([Metadata from other catalogs](metadata.md)). Idle-priority jobs wait for the compute profile's

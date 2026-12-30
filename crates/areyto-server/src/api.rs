@@ -47,6 +47,7 @@ use crate::forms::Group;
 use crate::negotiate::{Format, Model, answer, answer_with};
 use crate::node::{Audience, Happening, Kept, Node, SourceSetting, family};
 use crate::plugins::{PluginProvider, ScanSummary};
+use crate::schedule;
 use crate::tickets::{Holder, Ticket};
 use crate::tls::{Tls, TlsListener};
 
@@ -739,7 +740,9 @@ async fn delete_library(
     blocking(move || {
         let library = node.library(&id)?;
         forget(&node, &library, Gone::Library, || {
-            node.store().remove_setting(family::LIBRARY, &id)?;
+            let mut store = node.store();
+            store.remove_setting(family::SCANNED, &id)?;
+            store.remove_setting(family::LIBRARY, &id)?;
             Ok(())
         })?;
         crate::output::lock(&node.named_outputs).invalidate(None);
@@ -796,6 +799,26 @@ struct Started {
     task: String,
 }
 
+/// Records a scan of `library` as a task that runs, by the id answered.
+fn scan_started(node: &Node, library: &str, options: &ScanOptions) -> Result<String, ApiError> {
+    let task = node.new_id()?;
+    let mut about = Map::new();
+    about.set("library", library);
+    about.set("full", options.full);
+    node.task_started(&task, "scan", about);
+    Ok(task)
+}
+
+/// Scans `library` on this thread, as a task like one asked for.
+pub(crate) fn scan_unasked(node: &Node, library: &Library) -> Result<(), ApiError> {
+    let options = ScanOptions::default();
+    let task = scan_started(node, &library.id, &options)?;
+    let outcome = run_scan(node, library, &options);
+    let failed = outcome.as_ref().err().map(ToString::to_string);
+    node.task_finished(&task, outcome.map_err(|e| e.to_string()));
+    failed.map_or(Ok(()), |why| Err(ApiError::Internal(why)))
+}
+
 /// The body is a [`ScanOptions`], or nothing for its defaults: `{"full": true}` reads every entry again.
 async fn scan(
     State(node): State<Shared>,
@@ -809,11 +832,7 @@ async fn scan(
         let node = Arc::clone(&node);
         move || {
             let library = node.library(&id)?;
-            let task = node.new_id()?;
-            let mut about = Map::new();
-            about.set("library", id.as_str());
-            about.set("full", options.full);
-            node.task_started(&task, "scan", about);
+            let task = scan_started(&node, &id, &options)?;
             let worker = Arc::clone(&node);
             let named = task.clone();
             std::thread::Builder::new()
@@ -906,6 +925,8 @@ fn run_scan(node: &Node, library: &Library, options: &ScanOptions) -> Result<Val
     let library = &node.library(&library.id)?;
     let built = node.built();
     let providers = built.providers();
+    // Before it runs too: one that never ends is not begun again at every look.
+    schedule::scanned(node, &library.id)?;
     let (report, queued, run) = match own.as_mut() {
         Some(store) => {
             // This connection learns of a provider's tables here: a rebuild declares them on the node's own.
@@ -914,6 +935,7 @@ fn run_scan(node: &Node, library: &Library, options: &ScanOptions) -> Result<Val
         }
         None => scan_through(&mut node.store(), node, providers, library, options)?,
     };
+    schedule::scanned(node, &library.id)?;
     // A source's values changed while it ran: its items read with the earlier ones take the new.
     let now = node.built();
     if !Arc::ptr_eq(&built, &now) {

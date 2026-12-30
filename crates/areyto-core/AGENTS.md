@@ -408,7 +408,8 @@ impl Providers {
 pub struct Library { pub id: String, pub name: String, pub sources: Vec<String>, pub content_types: Vec<String>,
                      pub metadata: MetadataProfile, pub settings: LibrarySettings }
 impl Library { pub fn new(id: &str, sources: &[&str]) -> Library; pub fn enables(&self, type_id: &str) -> bool; }
-pub struct LibrarySettings { pub write_metadata: bool /* false */, pub grace_s: u64 /* a week */ }
+pub struct LibrarySettings { pub write_metadata: bool /* false */, pub grace_s: u64 /* a week */,
+                             pub scan_every_s: u64 /* a day; 0: never; LEAST_SCAN_EVERY_S, 300, or more */ }
 pub struct MetadataProfile { pub name: String, pub order: Vec<String>, pub auto_accept: u8 /* 80 */ }
 pub struct ComputeProfile { pub name: String, pub devices: Vec<DeviceLimit>, pub idle_hours: Vec<u8>,
                             pub sends_content: bool }
@@ -460,7 +461,8 @@ unknown keys refused); `ScanReport { new, changed, kept: Vec<String>, unchanged,
 Vec<String>, notices: Vec<Notice> }`.
 
 - Each source is walked whole and diffed with `entries` by key and stamp. An unchanged entry is skipped: no type is
-  asked again, recognised or not. An entry no longer listed is marked gone; its item stays.
+  asked again, recognised or not. An entry no longer listed is marked gone; its item stays. A source that lists no file
+  though it had some is left as it was, with a warning: a disk not mounted looks so. A `full` scan takes it at its word.
 - An unchanged entry is read again, as a changed one (its item in `changed`, or in `new` when it now has one), when
   the scan is `full`, or when a reader covering it moved: a type or metadata provider declaring a `reader_version`
   above the one the source's entries were last read with. A type covers the entries its `name_hints` match (all,

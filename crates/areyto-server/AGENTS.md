@@ -281,6 +281,10 @@ pub fn follow_settings(node: Arc<Node>, every: Duration) -> Result<(), String>; 
   last true in the compute profile's idle hours (UTC), then sleeps the `idle` argument (`[worker] idle_s`,
   default 5 s); forever. Errors are logged.
 - `follow_settings`: `node.refresh()` every `every`; `serve` runs it (every 2 s) in a `web` process on a database that listens.
+- `schedule::scan_due(&Node) -> Result<Vec<String>, ApiError>` scans, on the calling thread and as tasks, each library whose
+  `scan_every_s` has passed since its last scan ended (setting `family::SCANNED`, seconds, whoever asked for the scan),
+  while the node leads; one with no scan on record is counted from that look. `keep_scanning(node, every)` does so on a
+  thread; `serve` looks every minute.
 - A process without `worker` still scans: items are entered and jobs queued, none run (`Node::works`).
 
 ## Events across processes (`events`)

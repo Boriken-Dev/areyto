@@ -123,7 +123,10 @@ records in its catalog.
   Both are refused (409) while a scan of the library runs here, and hold scans until they end; a scan that waited
   reads the library again when its turn comes, so it scans nothing back. A job already running on an item removed
   finds its claim gone and drops its answer.
-- **Scans run as tasks**, one at a time; the request answers at once and the report follows. A scan reads an entry
+- **Scans run as tasks**, one at a time; the request answers at once and the report follows. A library is also scanned
+  by itself, by the leading node, a day after its last scan ended, or as long as its `settings.scan_every_s` says (five
+  minutes at least; 0 turns it off); starting a server scans nothing. A source that lists no file at all where it had some,
+  as a disk that is not mounted does, is left as it was unless the scan is full. A scan reads an entry
   that is new or whose stamp changed; an unchanged one is read again when a content type or metadata provider covering
   it declares a newer `reader_version` than the one its source's entries were last read with, so a provider's fix
   reaches the files it failed on or declined. Each source keeps the highest version every scan declared, so a node of

@@ -31,6 +31,7 @@ mod output;
 pub mod plugins;
 pub mod records;
 pub mod roles;
+pub mod schedule;
 pub mod settings;
 pub mod signins;
 pub mod tickets;

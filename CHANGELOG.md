@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- A scan leaves a source that lists no file at all as it was, and says so: a disk not mounted had every one of its files
+  marked gone, and read again once it was back. A full scan takes it at its word.
 - A stream ticket is coqui-access-kit's. One asked for under a sign-in names the session and no longer the account, and
   those given out before open nothing.
 - A library whose metadata `order` nobody chose keeps none and follows the build's, so a kind of place a later build adds
@@ -72,6 +74,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- A library is scanned again by itself a day after its last scan, or as often as its `settings.scan_every_s` says; 0
+  turns it off.
 - The capture replay's isolated interfaces, Wireshark's folder of pipes and the picture labels' model folder are settings
   of their providers. The environment variables stand where a setting is absent; what names a program or a library to
   run (`AREYTO_REPLAY_HELPER`, `ORT_DYLIB_PATH`) is no setting.

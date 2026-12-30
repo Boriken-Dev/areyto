@@ -53,7 +53,8 @@ pub struct ScanReport {
 #[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
 #[map(crate = ::areyto_api::guatiao, deny_unknown_fields)]
 pub struct ScanOptions {
-    /// Reads every entry again, unchanged ones included, as if each had changed.
+    /// Reads every entry again, unchanged ones included, as if each had changed, and takes a source that lists no file
+    /// at its word.
     #[map(default)]
     pub full: bool,
 }
@@ -268,6 +269,15 @@ pub fn scan_with(
             .into_iter()
             .map(|e| (e.key.clone(), e))
             .collect();
+        // A disk not mounted lists as an empty folder: taken at its word, every file would be read again once it is back.
+        let standing = known.values().filter(|e| e.gone.is_none()).count();
+        if standing > 0 && !options.full && listed.iter().all(|e| e.dir) {
+            report.notices.push(Notice::warning(
+                source_id,
+                format!("lists no files now: its {standing} are kept as they are unless the scan is full"),
+            ));
+            continue;
+        }
         let seen_readers = readers_seen(store, source_id)?;
         let moved: Vec<&Reader<'_>> = current
             .iter()

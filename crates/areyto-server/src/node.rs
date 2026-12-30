@@ -17,7 +17,7 @@ use areyto_api::guatiao::{FromValue, Map, Schema, ToValue, Value};
 use areyto_api::kinds::play_target::{Command, SessionState};
 use areyto_api::names;
 use areyto_api::{PlaySession, Source};
-use areyto_core::library::{Library, SourceValue};
+use areyto_core::library::{Library, LibrarySettings, SourceValue};
 use areyto_core::play::PlayProfile;
 use areyto_core::profile::ComputeProfile;
 use areyto_core::registry::Providers;
@@ -47,6 +47,8 @@ pub mod family {
     pub const PROVIDER: &str = "provider";
     /// A person's play profile, by account id: [`areyto_core::play::PlayProfile`].
     pub const PLAY_PROFILE: &str = "play_profile";
+    /// When a library was last scanned, by its id: seconds since the Unix epoch.
+    pub const SCANNED: &str = "library_scanned";
 }
 
 /// A refusal, said of `id`.
@@ -649,12 +651,18 @@ impl Node {
         Ok(kept)
     }
 
-    /// Checks a library: every source and content type it names exists.
+    /// Checks a library: every source and content type it names exists, and it is not scanned all the time.
     ///
     /// # Errors
     ///
-    /// [`ApiError::BadRequest`] naming the first unknown one.
+    /// [`ApiError::BadRequest`] naming the first unknown one, or the least time between scans.
     pub fn check_library(&self, library: &Library) -> Result<(), ApiError> {
+        let least = LibrarySettings::LEAST_SCAN_EVERY_S;
+        if (1..least).contains(&library.settings.scan_every_s) {
+            return Err(ApiError::BadRequest(format!(
+                "`scan_every_s` is {least} or more, or 0 for never"
+            )));
+        }
         let built = self.built();
         let providers = built.providers();
         if let Some(missing) = library

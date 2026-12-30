@@ -17,7 +17,7 @@ use areyto_server::gate::Gate;
 use areyto_server::node::Node;
 use areyto_server::plugins::PluginHost;
 use areyto_server::worker::{self, Worker};
-use areyto_server::{events, roles};
+use areyto_server::{events, roles, schedule};
 use clap::{Parser, Subcommand};
 use core::sync::atomic::AtomicBool;
 
@@ -202,6 +202,8 @@ fn hold_alone(catalog: &Location, state: &std::path::Path) -> Result<std::fs::Fi
 
 /// How often a web process on a shared catalog looks for settings another process changed.
 const FOLLOW: Duration = Duration::from_secs(2);
+/// How often the libraries due a scan are looked for.
+const LOOK_FOR_SCANS: Duration = Duration::from_secs(60);
 
 fn serve(loaded: &Loaded) -> Result<(), String> {
     let tls = loaded.tls().map_err(|e| e.to_string())?;
@@ -261,6 +263,7 @@ fn serve(loaded: &Loaded) -> Result<(), String> {
         }
     }
     hold_leader(Arc::clone(&node), opener.open()?, identity.id.clone(), ttl)?;
+    schedule::keep_scanning(Arc::clone(&node), LOOK_FOR_SCANS)?;
     if roles::has(served, roles::WORKER) {
         let idle = Duration::from_secs(loaded.config.worker.idle_s.unwrap_or(5).max(1));
         roles::work(Arc::clone(&node), opener.open()?, idle)?;

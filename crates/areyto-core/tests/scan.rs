@@ -249,6 +249,33 @@ fn a_changed_entry_keeps_its_item_and_a_removed_one_is_gone() {
 }
 
 #[test]
+fn a_source_that_lists_no_file_loses_none_until_a_full_scan() {
+    let src = source(&FILES);
+    let providers = providers(&src);
+    let mut s = store();
+    run_scan(&mut s, &providers, &library());
+    for (key, _) in FILES {
+        src.remove(key).expect("a removal");
+    }
+    let standing = |s: &areyto_core::DbStore| {
+        let entries = s.entries(SOURCE).expect("entries");
+        entries.iter().filter(|e| e.gone.is_none()).count()
+    };
+    let report = run_scan(&mut s, &providers, &library());
+    assert_eq!((report.gone, standing(&s)), (0, FILES.len()), "{report:?}");
+    assert!(
+        report
+            .notices
+            .iter()
+            .any(|n| n.text.contains("lists no files")),
+        "{report:?}"
+    );
+    let full =
+        scan::scan_with(&mut s, &providers, &library(), &ScanOptions { full: true }).expect("full");
+    assert_eq!((full.gone, standing(&s)), (FILES.len(), 0), "{full:?}");
+}
+
+#[test]
 fn equal_confidence_is_a_notice_naming_both() {
     let src = source(&FILES);
     let mut providers = providers(&src);

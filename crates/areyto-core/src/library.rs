@@ -64,11 +64,18 @@ pub struct LibrarySettings {
     /// How long a gone entry keeps its item, in seconds, so a source away for a moment loses nothing.
     #[map(default = LibrarySettings::GRACE_S)]
     pub grace_s: u64,
+    /// How long after a scan of it ended it is scanned again unasked, in seconds; 0 for never.
+    #[map(default = LibrarySettings::SCAN_EVERY_S)]
+    pub scan_every_s: u64,
 }
 
 impl LibrarySettings {
     /// The default [`grace_s`](LibrarySettings::grace_s): a week.
     pub const GRACE_S: u64 = 7 * 24 * 3600;
+    /// The default [`scan_every_s`](LibrarySettings::scan_every_s): a day.
+    pub const SCAN_EVERY_S: u64 = 24 * 3600;
+    /// The least [`scan_every_s`](LibrarySettings::scan_every_s) but 0: five minutes.
+    pub const LEAST_SCAN_EVERY_S: u64 = 5 * 60;
 }
 
 impl Default for LibrarySettings {
@@ -76,6 +83,7 @@ impl Default for LibrarySettings {
         LibrarySettings {
             write_metadata: false,
             grace_s: LibrarySettings::GRACE_S,
+            scan_every_s: LibrarySettings::SCAN_EVERY_S,
         }
     }
 }
