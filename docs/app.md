@@ -119,8 +119,8 @@ the filters, lists hidden items too, each marked hidden.
 ## An item's page
 
 An item's page shows its backdrop behind its title, its poster, its year, its length or count of pages and the facts
-its kind shows first, the overview, then Play (Resume when begun). Its chapters are a strip of cards to jump to, its
-parts (tracks, episodes, issues) a list, and every facet value is listed with where it came from. "Make an entry" picks
+its kind shows first, the overview, then Play (Resume when begun). Its chapters are a strip of cards to jump to, each
+with its own picture where the node makes one, its parts (tracks, episodes, issues) a list, and every facet value is listed with where it came from. "Make an entry" picks
 the first and last of a run of chapters and a name, and makes the person an entry spanning them.
 
 Its facts include the audience's rating and the age rating when its metadata gives them, and the people its metadata
@@ -147,7 +147,8 @@ whole by a screen reader.
 ## Playing
 
 Play opens the item over the whole window. In a browser the app's own controls drive the media element: play and
-pause, back 10 and forward 30 seconds, a scrubber with each chapter's start marked on it, and the list of chapters;
+pause, back 10 and forward 30 seconds, a scrubber with each chapter's start marked on it, and the list of chapters
+with their pictures;
 a tap in the middle hides and shows them, and they hide by themselves only over a moving picture. A picture opens in
 the still view with the next and previous of the set it was opened from.
 

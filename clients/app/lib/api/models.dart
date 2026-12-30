@@ -423,15 +423,18 @@ class Selector {
 
 /// A chapter of an item, in order: what it is called and the slice it is.
 class Chapter {
-  const Chapter({required this.title, required this.selector});
+  const Chapter({required this.title, required this.selector, this.art});
 
-  factory Chapter.of(Object? value) {
+  factory Chapter.of(Object? value, {int? art}) {
     final f = Fields.of(value);
-    return Chapter(title: f.text('title'), selector: Selector.of(f.map['selector']));
+    return Chapter(title: f.text('title'), selector: Selector.of(f.map['selector']), art: art);
   }
 
   final String title;
   final Selector selector;
+
+  /// Its place among its item's chapters, from 0, by which its picture is asked for; null when it can have none.
+  final int? art;
 }
 
 /// An item with its facet values, parts and chapters.
@@ -448,11 +451,13 @@ class ItemDetail {
 
   factory ItemDetail.of(Object? value) {
     final f = Fields.of(value);
+    final pictured = f.flag('chapter_art');
+    var place = 0;
     return ItemDetail(
       item: Item.of(f.map['item']),
       values: f.list('values', FacetValue.of),
       parts: f.list('parts', (p) => Fields.of(p).text('ref')),
-      chapters: f.list('chapters', Chapter.of),
+      chapters: f.list('chapters', (c) => Chapter.of(c, art: pictured ? place++ : null)),
       people: f.list('people', Credit.of),
       notices: f.list('notices', (n) => Fields.of(n).text('text')).where((t) => t.isNotEmpty).toList(),
       media: MediaInfo.of(f.map['media']),

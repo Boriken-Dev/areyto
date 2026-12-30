@@ -278,6 +278,8 @@ class _PlayerPageState extends State<PlayerPage> {
       if (widget.chapters.isNotEmpty)
         _chapterListId: list(
           (_) => ChapterList(
+            item: widget.item,
+            api: widget.api,
             chapters: widget.chapters,
             current: chapterAt(widget.chapters, _desk.position),
             onPick: (chapter) {
@@ -671,8 +673,17 @@ class PlayOptionList extends StatelessWidget {
 
 /// An item's chapters as a list to pick one from, the one playing marked.
 class ChapterList extends StatelessWidget {
-  const ChapterList({super.key, required this.chapters, this.current, required this.onPick});
+  const ChapterList({
+    super.key,
+    required this.item,
+    required this.api,
+    required this.chapters,
+    this.current,
+    required this.onPick,
+  });
 
+  final Item item;
+  final AreytoApi api;
   final List<Chapter> chapters;
   final int? current;
   final ValueChanged<Chapter> onPick;
@@ -681,12 +692,28 @@ class ChapterList extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     Widget row(int i) {
+      final number = Text('${i + 1}', style: theme.textTheme.titleMedium);
       return ListTile(
         key: ValueKey('chapter-row:$i'),
         minTileHeight: 56,
         selected: i == current,
         autofocus: i == current,
-        leading: Text('${i + 1}', style: theme.textTheme.titleMedium),
+        leading: switch (chapters[i].art) {
+          null => number,
+          final int place => SizedBox(
+            width: 96,
+            height: 54,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(6),
+              child: ChapterArt(
+                item: item,
+                api: api,
+                place: place,
+                fallback: Center(child: number),
+              ),
+            ),
+          ),
+        },
         title: Text(chapters[i].title.isEmpty ? strings.chapterNumber(i + 1) : chapters[i].title),
         trailing: switch (chapters[i].selector.start) {
           final Duration at => Text(clockText(at)),

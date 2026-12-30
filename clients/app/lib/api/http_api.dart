@@ -246,6 +246,10 @@ class HttpAreytoApi implements AreytoApi {
       '${_uri('/api/v1/items/$ref/artwork/${Uri.encodeComponent(role)}', {'edge': '$edge'})}';
 
   @override
+  String chapterArtUrl(String ref, int place, {int edge = 512}) =>
+      '${_uri('/api/v1/items/$ref/artwork/thumb', {'chapter': '$place', 'edge': '$edge'})}';
+
+  @override
   String contentUrl(String ref, {int? maxEdge}) =>
       '${_uri('/api/v1/items/$ref/content', maxEdge == null ? null : {'limit.max_edge': '$maxEdge'})}';
 

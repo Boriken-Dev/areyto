@@ -597,6 +597,23 @@ void main() {
       api.artworkUrl('bGli', 'poster', edge: 256),
       'http://node.test:8650/base/api/v1/items/bGli/artwork/poster?edge=256',
     );
+    expect(
+      api.chapterArtUrl('bGli', 3),
+      'http://node.test:8650/base/api/v1/items/bGli/artwork/thumb?chapter=3&edge=512',
+    );
+  });
+
+  test('chapters are asked their pictures by their place, where the node says they have some', () {
+    Map<String, Object?> answer({required bool art}) => {
+      'item': {'ref': 'w'},
+      'chapters': [
+        {'title': 'One'},
+        {'title': 'Two'},
+      ],
+      'chapter_art': art,
+    };
+    expect(ItemDetail.of(answer(art: true)).chapters.map((c) => c.art), [0, 1]);
+    expect(ItemDetail.of(answer(art: false)).chapters.map((c) => c.art), [null, null]);
   });
 
   test('what an item is given in is asked by its address, and a refusal says why nothing fits', () async {

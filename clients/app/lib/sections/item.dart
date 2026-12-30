@@ -867,7 +867,8 @@ class _OverviewState extends State<_Overview> {
   );
 }
 
-/// The chapters as a strip of cards to jump to: the item's picture dimmed, the chapter's number, title and start.
+/// The chapters as a strip of cards to jump to: the chapter's picture, else the item's dimmed under its number, and its
+/// title and start.
 class ChapterStrip extends StatelessWidget {
   const ChapterStrip({
     super.key,
@@ -900,6 +901,26 @@ class ChapterStrip extends StatelessWidget {
           final c = chapters[i];
           final start = c.selector.start;
           final unit = c.selector.firstUnit;
+          final numbered = Stack(
+            fit: StackFit.expand,
+            children: [
+              Opacity(
+                opacity: 0.45,
+                child: ItemArt(
+                  item: item,
+                  api: api,
+                  roles: ArtUse.wide,
+                  fallback: KindTile(item: item, iconSize: 0),
+                ),
+              ),
+              Center(
+                child: Text(
+                  '${i + 1}',
+                  style: theme.textTheme.displaySmall?.copyWith(fontWeight: FontWeight.w800, color: scheme.onSurface),
+                ),
+              ),
+            ],
+          );
           return SizedBox(
             width: width,
             child: InkWell(
@@ -916,31 +937,27 @@ class ChapterStrip extends StatelessWidget {
                       child: Stack(
                         fit: StackFit.expand,
                         children: [
-                          Opacity(
-                            opacity: 0.45,
-                            child: ItemArt(
-                              item: item,
-                              api: api,
-                              roles: ArtUse.wide,
-                              fallback: KindTile(item: item, iconSize: 0),
-                            ),
-                          ),
-                          Center(
-                            child: Text(
-                              '${i + 1}',
-                              style: theme.textTheme.displaySmall?.copyWith(
-                                fontWeight: FontWeight.w800,
-                                color: scheme.onSurface,
-                              ),
-                            ),
-                          ),
+                          if (c.art case final int place)
+                            ChapterArt(item: item, api: api, place: place, fallback: numbered)
+                          else
+                            numbered,
                           if (start != null || unit != null)
                             Positioned(
-                              right: 8,
+                              right: 6,
                               bottom: 6,
-                              child: Text(
-                                start != null ? clockText(start) : '${unit! + 1}',
-                                style: theme.textTheme.labelMedium,
+                              child: DecoratedBox(
+                                // Read over any picture.
+                                decoration: BoxDecoration(
+                                  color: scheme.surface.withValues(alpha: 0.75),
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                                  child: Text(
+                                    start != null ? clockText(start) : '${unit! + 1}',
+                                    style: theme.textTheme.labelMedium,
+                                  ),
+                                ),
                               ),
                             ),
                         ],

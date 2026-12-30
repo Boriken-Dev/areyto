@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../api/api.dart';
@@ -94,6 +96,77 @@ class ItemArt extends StatelessWidget {
       },
     );
   }
+}
+
+/// Runs what it is given one after another, each once the one before has ended or taken [atMost].
+class OneByOne {
+  OneByOne({this.atMost = const Duration(seconds: 30)});
+
+  final Duration atMost;
+  Future<void> _last = Future.value();
+
+  Future<void> run(Future<void> Function() work) => _last = _last.then((_) async {
+    try {
+      await work().timeout(atMost);
+    } on Object {
+      // Whoever gave it knows; the next one's turn comes all the same.
+    }
+  });
+}
+
+/// The pictures of chapters are asked for one at a time: the node makes each when it is first asked for, and a browser
+/// has only so many connections to it, which what plays needs too.
+final OneByOne _chapterArt = OneByOne();
+
+/// The picture of the chapter of [item] at [place], filling its box once it comes; [fallback] until then, and when none
+/// does.
+class ChapterArt extends StatefulWidget {
+  const ChapterArt({super.key, required this.item, required this.api, required this.place, required this.fallback});
+
+  final Item item;
+  final AreytoApi api;
+  final int place;
+  final Widget fallback;
+
+  @override
+  State<ChapterArt> createState() => _ChapterArtState();
+}
+
+class _ChapterArtState extends State<ChapterArt> {
+  late final ImageProvider _picture = NetworkImage(
+    widget.api.chapterArtUrl(widget.item.ref, widget.place),
+    headers: widget.api.headers,
+  );
+  bool _there = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_chapterArt.run(_fetch));
+  }
+
+  Future<void> _fetch() async {
+    // Scrolled past before its turn came.
+    if (!mounted) return;
+    var failed = false;
+    await precacheImage(_picture, context, onError: (_, _) => failed = true);
+    if (mounted && !failed) setState(() => _there = true);
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedSwitcher(
+    duration: const Duration(milliseconds: 220),
+    layoutBuilder: (now, before) => Stack(fit: StackFit.expand, children: [...before, ?now]),
+    child: _there
+        ? Image(
+            key: ValueKey('chapter-art:${widget.item.ref}:${widget.place}'),
+            image: _picture,
+            fit: BoxFit.cover,
+            gaplessPlayback: true,
+            errorBuilder: (_, _, _) => widget.fallback,
+          )
+        : widget.fallback,
+  );
 }
 
 /// A card's face when the item has no picture: a tint chosen by its kind and its symbol, and its [label] when given.

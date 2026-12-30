@@ -96,6 +96,10 @@ abstract interface class AreytoApi {
   /// side; [headers] open it. Ask only for a role the item's `art` names.
   String artworkUrl(String ref, String role, {int edge = 512});
 
+  /// The address of the picture of [ref]'s chapter at [place] ([Chapter.art]); [headers] open it. The node makes it when
+  /// it is first asked for.
+  String chapterArtUrl(String ref, int place, {int edge = 512});
+
   /// What the node's lookups found [ref] may be, by provider, and whether the asking person may choose.
   Future<ItemMatches> matches(String ref);
 

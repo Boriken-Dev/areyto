@@ -352,6 +352,10 @@ class FakeApi implements AreytoApi {
       'http://node.invalid/api/v1/items/$ref/artwork/$role?edge=$edge';
 
   @override
+  String chapterArtUrl(String ref, int place, {int edge = 512}) =>
+      'http://node.invalid/api/v1/items/$ref/artwork/thumb?chapter=$place&edge=$edge';
+
+  @override
   String contentUrl(String ref, {int? maxEdge}) =>
       'http://node.invalid/api/v1/items/$ref/content${maxEdge == null ? '' : '?limit.max_edge=$maxEdge'}';
 

@@ -10,6 +10,7 @@ import 'package:areyto_app/targets/picture.dart';
 import 'package:areyto_app/targets/registry.dart';
 import 'package:areyto_app/targets/system.dart';
 import 'package:areyto_app/theme.dart';
+import 'package:areyto_app/views/artwork.dart';
 import 'package:caney_player/caney_player.dart';
 import 'package:caney_player/testing.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -144,6 +145,41 @@ void main() {
     expect(find.text('First part'), findsOneWidget);
     await tester.scrollUntilVisible(find.text('North'), 200, scrollable: find.byType(Scrollable).first);
     expect(find.textContaining('nfo'), findsNothing, reason: 'a provider is no concern of a reader');
+  });
+
+  testWidgets('a chapter the node makes a picture of asks for it, and shows its number until it comes', (tester) async {
+    await showPage(
+      tester,
+      node: (api) => api.chapterLists['w'] = [
+        for (final (i, c) in chapters.indexed) Chapter(title: c.title, selector: c.selector, art: i),
+      ],
+    );
+    final first = find.descendant(of: find.byKey(const ValueKey('chapter:0')), matching: find.byType(ChapterArt));
+    expect(tester.widget<ChapterArt>(first).place, 0);
+    expect(
+      find.descendant(of: first, matching: find.text('1')),
+      findsOneWidget,
+      reason: 'no picture comes in a test',
+    );
+  });
+
+  test('pictures are asked for one after another, and one that fails or hangs holds up none', () async {
+    final told = <String>[];
+    final turns = OneByOne(atMost: const Duration(milliseconds: 20));
+    Future<void> of(String name, Future<void> Function() work) => turns.run(() {
+      told.add(name);
+      return work();
+    });
+    final first = Completer<void>();
+    unawaited(of('first', () => first.future));
+    unawaited(of('fails', () async => throw StateError('no')));
+    unawaited(of('hangs', () => Completer<void>().future));
+    final last = of('last', () async {});
+    await Future<void>.delayed(Duration.zero);
+    expect(told, ['first']);
+    first.complete();
+    await last;
+    expect(told, ['first', 'fails', 'hangs', 'last']);
   });
 
   testWidgets('a page whose item came with no state reads it, and offers Resume', (tester) async {

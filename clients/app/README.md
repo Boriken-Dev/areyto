@@ -93,6 +93,7 @@ whose detail did not come says why, and a refused action says so in the app's wo
 | `GET /api/v1/items` | a section's page, 100 at a time (`library:<id> -parent:exists` until a search or filter): its items with their list values, the person's `state` (cards' progress, the home's row of what was begun) and `art`, the views that apply, and with the first page the facet values to filter by (`counts=true`); `visibility:any` added by "Show hidden" |
 | `GET /api/v1/items/{ref}`, `/parts`, `/targets` | an item's page: its facet values and chapters, a container's parts, the node's targets that fit |
 | `GET /api/v1/items/{ref}/artwork/{role}?edge=N` | the pictures of cards, rows, the hero and an item's page, only in the roles the item's `art` names, at 256, 512, 1024 or 2048 pixels |
+| `GET /api/v1/items/{ref}/artwork/thumb?chapter=N&edge=512` | the picture of a chapter, on the item's page and in the player's list, where the item says `chapter_art`; one at a time |
 | `POST /api/v1/items/{ref}/parts` | an entry made from a run of chapters (`title`, `first`, `last`) |
 | `POST /api/v1/items/{ref}/playback` | how the node can give the item to this browser, by what the shared player says this browser plays, the sound track and quality picked: the player tries the choices it takes in order |
 | `POST /api/v1/items/{ref}/ticket` | the stream the picture target reads |
