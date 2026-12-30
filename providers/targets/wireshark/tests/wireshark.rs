@@ -16,7 +16,7 @@ use areyto_api::models::ItemRecord;
 use areyto_api::testing::http::{Route, Server};
 use areyto_api::{PlayEvents as _, PlayTarget, error, formats, names, needs};
 use areyto_kit::capture::{self, Frame, write};
-use areyto_target_wireshark::{Pace, Wireshark, stream};
+use areyto_target_wireshark::{Pace, Wireshark, WiresharkConfig, stream};
 
 fn data(n: u8) -> Vec<u8> {
     let mut f = vec![0xff; 6];
@@ -285,4 +285,13 @@ fn the_target_writes_the_capture_into_the_pipe_wireshark_reads() {
         areyto_api::testing::suites::EventLog::default().into_object(),
     );
     assert!(refused.is_err(), "a plain file is never written");
+}
+
+#[test]
+fn the_folder_of_pipes_is_a_setting() {
+    let target = Wireshark::try_from(WiresharkConfig {
+        pipes: Some("the/pipes".to_string()),
+    })
+    .expect("set up");
+    assert!(format!("{target:?}").contains("the/pipes"));
 }

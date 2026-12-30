@@ -61,13 +61,24 @@ pub struct Options {
     pub profile: Option<String>,
 }
 
+/// How the replay target is set up. The helper is a program this node runs, so it is no setting: [`HELPER_ENV`] alone
+/// names another.
+#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(crate = ::areyto_api::guatiao)]
+pub struct ReplayConfig {
+    /// The network interfaces that are isolated, which a replay may send on by default: a veth, a tap, a lab
+    /// namespace's dummy; absent, those [`ISOLATED_ENV`] names.
+    pub isolated: Option<Vec<String>>,
+}
+
 /// The replay target.
 #[derive(Debug, Clone, Provider)]
 #[provider(
     PlayTarget,
     crate = ::areyto_api::guatiao,
     id = "areyto_target_replay",
-    name = "Capture replay"
+    name = "Capture replay",
+    config = ReplayConfig
 )]
 pub struct Replay {
     helper: PathBuf,
@@ -96,6 +107,24 @@ impl Default for Replay {
             .map(String::from)
             .collect();
         Replay::new(helper, isolated)
+    }
+}
+
+impl TryFrom<ReplayConfig> for Replay {
+    type Error = ProviderError;
+
+    /// Its `isolated`, else [`ISOLATED_ENV`]'s.
+    fn try_from(config: ReplayConfig) -> Result<Replay, ProviderError> {
+        let mut replay = Replay::default();
+        if let Some(isolated) = config.isolated {
+            if let Some(bad) = isolated.iter().find(|name| name.trim().is_empty()) {
+                return Err(error::bad_value(&format!(
+                    "isolated: {bad:?} is not an interface's name"
+                )));
+            }
+            replay.isolated = isolated;
+        }
+        Ok(replay)
     }
 }
 

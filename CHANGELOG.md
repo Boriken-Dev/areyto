@@ -65,6 +65,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- The capture replay's isolated interfaces, Wireshark's folder of pipes and the picture labels' model folder are settings
+  of their providers. The environment variables stand where a setting is absent; what names a program or a library to
+  run (`AREYTO_REPLAY_HELPER`, `ORT_DYLIB_PATH`) is no setting.
 - Every photo opens in a browser, at the size of the screen. A camera's raw is shown as the picture its camera put
   inside it, a TIFF is decoded, and a HEIC is drawn from its tiles by the node's converter engine, a tile at a time. The
   app asks for a picture as large as the window and for a larger one when it is zoomed; one that cannot be drawn says

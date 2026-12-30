@@ -10,7 +10,7 @@ use areyto_api::guatiao::{Map, Status, ToValue, Value};
 use areyto_api::kinds::play_target::{PlayRequest, SessionState};
 use areyto_api::models::ItemRecord;
 use areyto_api::{PlayEvents, PlayTarget, error, formats, names, needs};
-use areyto_target_replay::{Options, Pacer, Replay, Timing, profile, wire};
+use areyto_target_replay::{Options, Pacer, Replay, ReplayConfig, Timing, profile, wire};
 
 /// A file laid out as `/proc/net/dev`, listing `lo`, `eth0` and `v0`.
 struct Interfaces(PathBuf);
@@ -265,4 +265,18 @@ fn an_interface_not_marked_isolated_is_refused_under_the_isolated_profile() {
         e.status != Status::GUATIAO_ERR_REFUSED,
         "the profile `any` passes the gate, and only the missing helper stops it: {e:?}"
     );
+}
+
+#[test]
+fn the_isolated_interfaces_are_set_by_name() {
+    let set = |isolated: Option<Vec<&str>>| {
+        Replay::try_from(ReplayConfig {
+            isolated: isolated.map(|names| names.into_iter().map(String::from).collect()),
+        })
+    };
+    let replay = set(Some(vec!["veth0"])).expect("set up");
+    assert!(format!("{replay:?}").contains(r#"isolated: ["veth0"]"#));
+    let refused = set(Some(vec!["veth0", " "])).expect_err("no name");
+    assert_eq!(refused.status, Status::GUATIAO_ERR_BAD_VALUE);
+    assert!(set(None).is_ok(), "absent, the environment's");
 }

@@ -55,6 +55,7 @@ assert_eq!(pacer.due(500_000_000, now).unwrap() - now, std::time::Duration::from
 | item | what |
 | --- | --- |
 | `Replay` | the play target `replay` (a Guatiao provider): `new`, `with_interfaces`, `Default` from the environment |
+| `ReplayConfig` | its settings: `isolated`, the interfaces a replay may send on by default |
 | `Options`, `profile` | a replay's options: its timing and its profile, `isolated` or `any` |
 | `Timing`, `Pacer` | how fast it sends, and when each frame is due |
 | `wire` | the frames on the helper's standard input: `write`, `read`, `nanos`, `MAX_FRAME` |

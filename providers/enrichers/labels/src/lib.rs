@@ -260,7 +260,8 @@ struct Runtime {
     environment: Environment,
     library: PathBuf,
     classes: Vec<String>,
-    sessions: BTreeMap<String, Session>,
+    /// By the model's file and the device.
+    sessions: BTreeMap<(PathBuf, String), Session>,
 }
 
 /// One environment per process, as ONNX Runtime allows; a failed load is tried again by the next
@@ -347,16 +348,15 @@ fn failed(text: &str, e: impl core::fmt::Display) -> ProviderError {
 }
 
 /// Opens the session for a device on first use, from the model, which must be the pinned one.
-fn open(runtime: &mut Runtime, text: &str, device: Device) -> Result<(), ProviderError> {
-    if !runtime.sessions.contains_key(text) {
-        let models = paths::models_dir().ok_or_else(|| {
-            error::unsupported(&format!(
-                "{} is not set: {}",
-                paths::MODELS_ENV,
-                fetch_hint()
-            ))
-        })?;
-        let (model_path, labels_path) = paths::model_files(&models);
+fn open(
+    runtime: &mut Runtime,
+    text: &str,
+    device: Device,
+    models: &Path,
+) -> Result<(PathBuf, String), ProviderError> {
+    let (model_path, labels_path) = paths::model_files(models);
+    let key = (model_path.clone(), text.to_string());
+    if !runtime.sessions.contains_key(&key) {
         for path in [&model_path, &labels_path] {
             if !path.is_file() {
                 return Err(error::unsupported(&format!(
@@ -388,15 +388,43 @@ fn open(runtime: &mut Runtime, text: &str, device: Device) -> Result<(), Provide
         let made = builder
             .commit_from_file(&model_path)
             .map_err(|e| failed(text, e))?;
-        runtime.sessions.insert(text.to_string(), made);
+        runtime.sessions.insert(key.clone(), made);
     }
-    Ok(())
+    Ok(key)
+}
+
+/// How the labeller is set up. ONNX Runtime is code this node runs, so it is no setting: [`paths::runtime_library`] says
+/// where it is found.
+#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(crate = ::areyto_api::guatiao)]
+pub struct LabelsConfig {
+    /// The folder the model was fetched into; absent, the one [`paths::MODELS_ENV`] names.
+    pub models: Option<String>,
 }
 
 /// The picture labeller, as an enricher.
 #[derive(Debug, Clone, Default, Provider)]
-#[provider(Enricher, crate = ::areyto_api::guatiao, id = "areyto_enricher_labels", name = "Picture labels")]
-pub struct Labels;
+#[provider(
+    Enricher,
+    crate = ::areyto_api::guatiao,
+    id = "areyto_enricher_labels",
+    name = "Picture labels",
+    config = LabelsConfig
+)]
+pub struct Labels {
+    /// `None` for the folder the environment names when a job runs.
+    models: Option<PathBuf>,
+}
+
+impl TryFrom<LabelsConfig> for Labels {
+    type Error = ProviderError;
+
+    fn try_from(config: LabelsConfig) -> Result<Labels, ProviderError> {
+        Ok(Labels {
+            models: config.models.map(PathBuf::from),
+        })
+    }
+}
 
 impl Enricher for Labels {
     fn describe(&self) -> Result<EnricherInfo, ProviderError> {
@@ -443,11 +471,22 @@ impl Enricher for Labels {
         let device = device(text)?;
         let mut state = runtime();
         let runtime = ready(&mut state, text, device)?;
-        open(runtime, text, device)?;
+        let models = self
+            .models
+            .clone()
+            .or_else(paths::models_dir)
+            .ok_or_else(|| {
+                error::unsupported(&format!(
+                    "neither this enricher's `models` nor {} is set: {}",
+                    paths::MODELS_ENV,
+                    fetch_hint()
+                ))
+            })?;
+        let key = open(runtime, text, device, &models)?;
         let Runtime {
             sessions, classes, ..
         } = runtime;
-        let session = sessions.get_mut(text).expect("opened above");
+        let session = sessions.get_mut(&key).expect("opened above");
         let spec = |edge| FrameSpec {
             edge,
             count: Some(1),

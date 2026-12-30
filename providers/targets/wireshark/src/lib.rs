@@ -164,13 +164,23 @@ pub struct Options {
     pub pace: Option<String>,
 }
 
+/// How the Wireshark target is set up.
+#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(crate = ::areyto_api::guatiao)]
+pub struct WiresharkConfig {
+    /// The folder of named pipes a capture may be written into, each made there beforehand; absent, the one
+    /// [`PIPES_ENV`] names.
+    pub pipes: Option<String>,
+}
+
 /// The Wireshark target.
 #[derive(Debug, Clone, Provider)]
 #[provider(
     PlayTarget,
     crate = ::areyto_api::guatiao,
     id = "areyto_target_wireshark",
-    name = "Wireshark"
+    name = "Wireshark",
+    config = WiresharkConfig
 )]
 pub struct Wireshark {
     pipes: Option<PathBuf>,
@@ -180,6 +190,18 @@ impl Default for Wireshark {
     /// The pipes in the folder [`PIPES_ENV`] names.
     fn default() -> Wireshark {
         Wireshark::new(std::env::var_os(PIPES_ENV).map(PathBuf::from))
+    }
+}
+
+impl TryFrom<WiresharkConfig> for Wireshark {
+    type Error = ProviderError;
+
+    /// Its `pipes`, else [`PIPES_ENV`]'s.
+    fn try_from(config: WiresharkConfig) -> Result<Wireshark, ProviderError> {
+        Ok(match config.pipes {
+            Some(pipes) => Wireshark::new(Some(PathBuf::from(pipes))),
+            None => Wireshark::default(),
+        })
     }
 }
 
@@ -203,7 +225,9 @@ impl Wireshark {
     /// The named pipes in the folder, by name, sorted.
     fn pipe_names(&self) -> Result<Vec<String>, ProviderError> {
         let dir = self.pipes.as_ref().ok_or_else(|| {
-            error::unsupported(&format!("no folder of named pipes: {PIPES_ENV} is not set"))
+            error::unsupported(&format!(
+                "no folder of named pipes: neither this target's `pipes` nor {PIPES_ENV} is set"
+            ))
         })?;
         let entries = std::fs::read_dir(dir).map_err(|e| {
             error::unsupported(&format!(

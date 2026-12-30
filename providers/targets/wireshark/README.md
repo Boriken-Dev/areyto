@@ -45,6 +45,7 @@ assert_eq!(out, capture);
 | item | what |
 | --- | --- |
 | `Wireshark` | the play target `wireshark` (a Guatiao provider): `new`, `Default` from the environment |
+| `WiresharkConfig` | its settings: `pipes`, the folder of named pipes |
 | `stream`, `Pace` | a capture written for Wireshark, as it is or as recorded |
 | `Options` | a stream's options: its pace |
 

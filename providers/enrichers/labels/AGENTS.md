@@ -44,7 +44,8 @@ impl LabelScore { pub fn declaration() -> Result<RecordDecl, ProviderError>; }  
 pub fn labelled(ranked: Vec<(String, u8)>) -> Result<Enrichment, ProviderError>;
 
 #[derive(Debug, Clone, Default, Provider)]   // Guatiao provider id `areyto_enricher_labels`, kind Enricher
-pub struct Labels;
+pub struct Labels;                                    // `Default`: the folder of $AREYTO_MODELS
+pub struct LabelsConfig { pub models: Option<String> } // its settings; ONNX Runtime's library is none
 ```
 
 - `edge`: the longer side to ask frames at so the shorter is `SIDE`, rounded up; at least `SIDE`, at most `4 * SIDE`
@@ -78,9 +79,9 @@ pub struct Labels;
      `QnnHtp.dll` or `libQnnHtp.so`, device N) and `gpu:N` (DirectML on Windows, else CUDA, device N), a runtime
      built without that provider is `unsupported`: `<device> is not available: the ONNX Runtime at <path> has no
      <provider name>`. A provider that fails to register fails the job; it never falls back to the CPU.
-  3. The session for the device is opened on first use: `$AREYTO_MODELS` unset or the model or class names missing
-     are `unsupported` with the fetch command; a model of another digest, or class names that are not 1000, are
-     `refused`.
+  3. The session for the device is opened on first use: no `models` set and `$AREYTO_MODELS` unset, or the model or
+     class names missing are `unsupported` with the fetch command; a model of another digest, or class names that are
+     not 1000, are `refused`.
   4. Frames: one frame at edge `SIDE`, then, if its shape needs it, again at `edge(width, height)`. No frame answers
      no labels and a warning notice `frames`. A frame whose bytes are not `width × height × 4` is `bad_value`.
   5. `progress(0.5)`; `false` is `gone` (cancelled). Then the model runs, and `progress(1.0)`.

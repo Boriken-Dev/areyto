@@ -13,6 +13,7 @@ program `areyto-replay`, which alone sends frames.
 ```rust
 #[derive(Debug, Clone, Provider)]   // Guatiao provider id `areyto_target_replay`, kind PlayTarget
 pub struct Replay { /* private */ }
+impl TryFrom<ReplayConfig> for Replay;   // its settings; BAD_VALUE for a blank interface name
 impl Default for Replay;            // helper from AREYTO_REPLAY_HELPER or beside current_exe; isolated from AREYTO_REPLAY_ISOLATED
 impl Replay {
     pub fn new(helper: impl Into<PathBuf>, isolated: Vec<String>) -> Replay;
@@ -23,6 +24,8 @@ pub const HELPER: &str = "areyto-replay";
 pub const HELPER_ENV: &str = "AREYTO_REPLAY_HELPER";
 pub const ISOLATED_ENV: &str = "AREYTO_REPLAY_ISOLATED";   // comma-separated interface names
 pub mod profile { pub const ISOLATED: &str = "isolated"; pub const ANY: &str = "any"; }
+pub struct ReplayConfig { pub isolated: Option<Vec<String>> }   // absent, ISOLATED_ENV's; the helper is no setting
+
 #[derive(Debug, Clone, Default, PartialEq, ToValue, FromValue, Schema)]
 pub struct Options { pub timing: Option<String>, pub profile: Option<String> }
 ```

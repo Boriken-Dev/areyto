@@ -15,8 +15,8 @@ use areyto_api::{ByteStream, names};
 use areyto_core::registry::Providers;
 use areyto_core::{DbStore, Item, LayerWrite, Store};
 use areyto_enricher_labels::{
-    LabelScore, Labels, SCORE_RECORD, SIDE, TOP, class_names, edge, labelled, model, ranked,
-    tensor, verify_model,
+    LabelScore, Labels, LabelsConfig, SCORE_RECORD, SIDE, TOP, class_names, edge, labelled, model,
+    ranked, tensor, verify_model,
 };
 
 /// A picture `width` by `height`, offered as frames scaled to the edge asked: a pattern of
@@ -172,7 +172,7 @@ fn ranks_by_softmax_highest_first_in_percent() {
 
 #[test]
 fn describes_its_model_and_where_it_runs() {
-    let info = Labels.describe().unwrap();
+    let info = Labels::default().describe().unwrap();
     let model_info = info.model.expect("a model");
     assert_eq!(
         (model_info.name.as_str(), model_info.version.as_str()),
@@ -190,7 +190,7 @@ fn a_device_it_does_not_run_on_is_a_bad_value() {
     let source = source();
     let (width, height) = (224, 224);
     for device in ["tpu:0", "npu:x"] {
-        let error = Labels
+        let error = Labels::default()
             .enrich(job(device), &mut picture(&source, width, height))
             .unwrap_err();
         assert_eq!(error.status, Status::GUATIAO_ERR_BAD_VALUE, "{device}");
@@ -201,7 +201,7 @@ fn a_device_it_does_not_run_on_is_a_bad_value() {
 fn asking_for_an_npu_where_there_is_none_fails_with_the_reason() {
     let source = source();
     let (width, height) = (224, 224);
-    let error = Labels
+    let error = Labels::default()
         .enrich(job("npu:0"), &mut picture(&source, width, height))
         .unwrap_err();
     assert_eq!(
@@ -245,7 +245,7 @@ fn a_model_that_is_not_the_pinned_one_is_refused() {
 fn passes_the_enricher_suite() {
     let source = source();
     let (width, height) = (320, 240);
-    areyto_api::testing::suites::enricher(&Labels, &mut picture(&source, width, height))
+    areyto_api::testing::suites::enricher(&Labels::default(), &mut picture(&source, width, height))
         .assert_ok();
 }
 
@@ -258,7 +258,9 @@ fn labels_a_generated_picture_with_sorted_confidences_and_the_model() {
     let source = source();
     let (width, height) = (448, 224);
     let mut picture = picture(&source, width, height);
-    let found = Labels.enrich(job("cpu"), &mut picture).expect("labels");
+    let found = Labels::default()
+        .enrich(job("cpu"), &mut picture)
+        .expect("labels");
     assert_eq!(
         picture.asked,
         [SIDE, 448],
@@ -282,7 +284,7 @@ fn labels_a_generated_picture_with_sorted_confidences_and_the_model() {
 
 #[test]
 fn the_enricher_declares_the_score_table_keyed_by_label() {
-    let info = Labels.describe().unwrap();
+    let info = Labels::default().describe().unwrap();
     let names: Vec<&str> = info.records.iter().map(|r| r.name.as_str()).collect();
     assert_eq!(names, [SCORE_RECORD]);
     let decl = &info.records[0];
@@ -335,7 +337,7 @@ fn each_label_is_a_value_and_a_score_row_a_name_held_twice_once() {
 fn a_pictures_scores_read_back_from_the_table_each_label_a_value_once() {
     let mut providers = Providers::default();
     providers
-        .add_enricher(Arc::new(Labels))
+        .add_enricher(Arc::new(Labels::default()))
         .expect("the enricher");
     let mut store = DbStore::in_memory(areyto_core::Settings::default()).expect("a store");
     // As a server does once its providers are loaded.
@@ -409,4 +411,13 @@ fn a_pictures_scores_read_back_from_the_table_each_label_a_value_once() {
         ["labels=seashore", "labels=tabby"],
         "each label one value; its score only in the table"
     );
+}
+
+#[test]
+fn the_models_folder_is_a_setting() {
+    let labels = Labels::try_from(LabelsConfig {
+        models: Some("the/models".to_string()),
+    })
+    .expect("set up");
+    assert!(format!("{labels:?}").contains("the/models"));
 }

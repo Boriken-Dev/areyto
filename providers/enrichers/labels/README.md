@@ -63,6 +63,7 @@ the test.
 | item | what |
 | --- | --- |
 | `Labels` | the enricher `labels` (a Guatiao provider) |
+| `LabelsConfig` | its settings: `models`, the folder the model was fetched into, else `$AREYTO_MODELS` |
 | `facet::LABELS` | the facet it fills |
 | `LabelScore`, `SCORE_RECORD`, `labelled` | the enricher's own table, a score per label, and the answer it builds |
 | `model` | the pinned model: name, version, licence, addresses, digests, sizes |
