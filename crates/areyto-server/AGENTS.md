@@ -676,14 +676,17 @@ paired), and `thumb` when its content type makes thumbnails of its format (`Cont
 (neither a container nor a part), and its type has not failed to make one from the entry as it is now. The picture of a
 role is the most preferred metadata layer's naming one, fetched by its provider's `artwork`; for `thumb` with none,
 the type's `thumbnail` of the item's bytes, a container's being that of the first member able (at most four
-are tried, JPEG and PNG first). `edge` (default `api::DEFAULT_EDGE`, 512) is rounded up to one of
-`api::EDGES` (64, 128, 256, 512, 1024, 2048; past the last is the last), and a picture is never enlarged; a JPEG that
-already fits is answered as it was fetched. Each picture made is kept under `<state>/artwork/<k>/<key>.jpg` (or `.png`),
+are tried, JPEG and PNG first). A type that answers `unsupported` leaves it to the item's outputs, asked for a JPEG or
+PNG given as one unit, with the node's converters lent; `max_edge` is then the edge or 512, whichever is less, so that
+no card needs a large picture decoded. `edge` (default `api::DEFAULT_EDGE`, 512) is rounded up to one of `api::EDGES`
+(64, 128, 256, 512, 1024, 2048; past the last is the last), and a picture is never enlarged; a JPEG that already fits is
+answered as it was fetched. At most four are made at once, those of a converter among them. Each picture made is kept under `<state>/artwork/<k>/<key>.jpg` (or `.png`),
 `<k>` the key's first two characters, the key a digest of the item's id, the role, the edge, its source stamp and what
 the picture came from (the metadata provider and its key for it, or the content type); the `ETag` is the key, quoted. A
 changed entry has a new key and its picture is made again; a kept one missing is made again; nothing is pruned. A
-thumbnail the type cannot make (an MP3 without a cover, a PDF) leaves `<key>.none` under a key without the edge: the
-item lists no `thumb` and the route answers 404 until the entry changes. A node without an artwork folder
+thumbnail that cannot be made (an MP3 without a cover, a PDF) leaves `<key>.none` under a key without the edge: the
+item lists no `thumb` and the route answers 404 until the entry changes. One answered `busy` or `unsupported` leaves
+none, since a converter may be free or installed later. A node without an artwork folder
 (`Node::set_artwork_dir`; `serve` sets `<state>/artwork`) makes every picture again and keeps no mark.
 
 Worker routes, each [node.work]. A job's answer is taken only from the node holding its claim; any other gets 409 and

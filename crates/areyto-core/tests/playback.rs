@@ -272,10 +272,13 @@ fn a_type_that_answers_no_units_of_a_format_is_offered_none() {
 }
 
 #[test]
-fn a_limit_fits_a_picture_and_a_page_and_says_why_an_original_is_not_taken() {
+fn a_limit_fits_a_page_and_what_is_whole_is_its_outputs_to_fit() {
     let mut ask = takes(&["image/webp", "image/jpeg"]);
     ask.limits.max_edge = Some(800);
-    let planned = plan(&picture(), &ask, &units()).expect("a plan");
+    let whole = plan(&picture(), &ask, &units()).expect("a plan");
+    assert_eq!(whole.choices.len(), 1, "{whole:?}");
+    assert_eq!(whole.choices[0].choice.how, how::ORIGINAL);
+    let planned = plan(&comic(), &ask, &units()).expect("a plan");
     let first = &planned.choices[0];
     assert_eq!(first.choice.how, how::CONVERTED);
     assert_eq!(first.choice.format, "image/webp");
@@ -297,10 +300,6 @@ fn a_limit_fits_a_picture_and_a_page_and_says_why_an_original_is_not_taken() {
         }
     );
     assert_eq!(planned.choices[1].choice.how, how::ORIGINAL);
-    assert!(
-        planned.choices[1].choice.takes,
-        "a picture of unknown size is taken, after one known to fit"
-    );
 
     let per_take = PlaybackAsk {
         takes: vec![Take {

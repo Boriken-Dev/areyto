@@ -13,7 +13,7 @@ pub const SECTION_FORMAT: &str = "application/xhtml+xml";
 /// The formats a client that shows documents names; a section is taken by either.
 const DOCUMENTS: [&str; 2] = [SECTION_FORMAT, "text/html"];
 
-/// The formats a picture is written in, as the units of a picture or a page are.
+/// The formats a page is written in, when its type answers its units as pictures.
 pub const PICTURE_WRITES: [&str; 3] = [formats::JPEG, formats::PNG, "image/webp"];
 
 /// Where a choice is served from.
@@ -60,8 +60,8 @@ fn edge_of(limits: &Limits) -> Option<u32> {
         })
 }
 
-/// The picture choices of an item whose units are pictures: `page` for a sequence's pages, else one picture.
-fn pictures(ask: &PlaybackAsk, page: bool, original_taken: bool) -> Option<Planned> {
+/// The choice that gives a sequence by its pages, each a picture.
+fn pages(ask: &PlaybackAsk) -> Planned {
     // The first take naming a format pictures are written in, and that format.
     let found = ask.takes.iter().find_map(|t| {
         PICTURE_WRITES
@@ -74,31 +74,32 @@ fn pictures(ask: &PlaybackAsk, page: bool, original_taken: bool) -> Option<Plann
         None => (ask.limits.clone(), formats::JPEG, false),
     };
     let edge = edge_of(&limits);
-    if !page && edge.is_none() && original_taken {
-        return None;
-    }
     let mut changes = Vec::new();
-    let (how, serve) = match (page, edge) {
-        (true, None) => {
+    let (how, serve) = match edge {
+        None => {
             changes.push(format!(
                 "each page on its own, as it is when its format is taken, else written as {format}"
             ));
             (how::CONTAINER, Serve::Units { edge, format: None })
         }
-        _ => {
-            if let Some(edge) = edge {
-                changes.push(format!("fitted to {edge} pixels on its longer side"));
-            }
+        Some(edge) => {
+            changes.push(format!("fitted to {edge} pixels on its longer side"));
             changes.push(format!("written as {format}"));
             let format = Some(format.to_string());
-            (how::CONVERTED, Serve::Units { edge, format })
+            (
+                how::CONVERTED,
+                Serve::Units {
+                    edge: Some(edge),
+                    format,
+                },
+            )
         }
     };
     let mut measures = Map::new();
     if let Some(edge) = edge {
         measures.set(limit::MAX_EDGE, edge);
     }
-    Some(Planned {
+    Planned {
         choice: Choice {
             how: how.to_string(),
             format: format.to_string(),
@@ -109,7 +110,7 @@ fn pictures(ask: &PlaybackAsk, page: bool, original_taken: bool) -> Option<Plann
             ..Choice::default()
         },
         serve,
-    })
+    }
 }
 
 /// How an item can be given as it is or in its units.
@@ -182,9 +183,8 @@ pub fn plan(item: &Item, ask: &PlaybackAsk, unit_formats: &[String]) -> Result<P
                     format: None,
                 },
             });
-        } else if structure == shape::structure::SEQUENCE || structure == shape::structure::SINGLE {
-            let page = structure == shape::structure::SEQUENCE;
-            choices.extend(pictures(ask, page, original_taken));
+        } else if structure == shape::structure::SEQUENCE {
+            choices.push(pages(ask));
         }
     }
 

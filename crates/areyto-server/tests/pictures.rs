@@ -1,11 +1,27 @@
 //! A picture asked at a size by its item's own address: the file itself where it fits, else one made of it.
 
+extern crate alloc;
+
+#[path = "../../../providers/content/pictures/tests/support/heif.rs"]
+mod heif;
 mod support;
+#[path = "../../../providers/content/pictures/tests/support/tiles.rs"]
+mod tiles;
 
+use core::sync::atomic::Ordering;
+use core::time::Duration;
 use std::io::Cursor;
+use std::sync::LazyLock;
 
+use areyto_api::guatiao::Provider;
+use areyto_api::guatiao::library::{Object, ProviderError};
+use areyto_server::config::Convert;
+use areyto_server::plugins::PluginHost;
+use cibucan::{Edges, Open, Run, Signal, Step};
+use heif::Heif;
 use serde_json::json;
 use support::{Answer, Lab};
+use tiles::Tiles;
 
 fn jpeg(width: u32, height: u32) -> Vec<u8> {
     let pixels = image::RgbImage::from_fn(width, height, |x, _| image::Rgb([x as u8, 9, 9]));
@@ -105,4 +121,170 @@ fn a_raw_is_the_picture_its_camera_made_and_one_without_says_so() {
     assert_eq!(said["code"], "not_acceptable");
     let why = said["why"][0].as_str().expect("a reason");
     assert!(why.starts_with("Fujifilm raw (RAF)"), "{why}");
+}
+
+/// A converter that decodes the tiles these tests make, one for each test that counts what it did.
+macro_rules! decoder {
+    ($name:ident, $tiles:expr) => {
+        mod $name {
+            use super::*;
+
+            pub static TILES: LazyLock<Tiles> = LazyLock::new(|| $tiles);
+
+            #[derive(Default, Provider)]
+            #[provider(Step, crate = ::areyto_api::guatiao, id = "test_tiles", name = "Tiles")]
+            pub struct Decoder;
+
+            impl Step for Decoder {
+                fn edges(&self) -> Result<Edges, ProviderError> {
+                    TILES.edges()
+                }
+
+                fn open(
+                    &self,
+                    open: Open,
+                    wake: Object<dyn Signal>,
+                ) -> Result<Object<dyn Run>, ProviderError> {
+                    TILES.open(open, wake)
+                }
+            }
+
+            mod linked {
+                use super::Decoder;
+
+                areyto_api::guatiao::local_providers!(
+                    id = "areyto-picture-tests",
+                    version = "0.0.0",
+                    providers = [Decoder]
+                );
+            }
+
+            pub fn link(host: &mut PluginHost) {
+                host.register_local("picture-tests", linked::library)
+                    .expect("linked");
+            }
+
+            pub fn decoded() -> usize {
+                TILES.decoded.load(Ordering::SeqCst)
+            }
+        }
+    };
+}
+
+decoder!(one, Tiles::default());
+decoder!(small, Tiles::default());
+decoder!(
+    many,
+    Tiles {
+        rest: Duration::from_millis(40),
+        ..Tiles::default()
+    }
+);
+
+#[test]
+fn a_picture_only_a_converter_decodes_is_shown_and_has_a_card() {
+    let file = Heif::grid(2, 2, &[[200, 0, 0], [0, 200, 0], [0, 0, 200], [200; 3]]).bytes();
+    let lab = Lab::converting("pictures-tiles", Convert::default(), one::link);
+    lab.library(&[("a.heic", &file)]);
+    lab.scan();
+    shows(
+        &asked(&lab, BROWSER, Some(100), &[]),
+        "image/jpeg",
+        (100, 100),
+    );
+    assert_eq!(one::decoded(), 4);
+    shows(
+        &asked(&lab, BROWSER, Some(100), &[]),
+        "image/jpeg",
+        (100, 100),
+    );
+    assert_eq!(one::decoded(), 4, "made once");
+
+    let item = only(&lab, "kind:photo");
+    let detail = lab.get(&format!("/api/v1/items/{item}")).json();
+    assert_eq!(detail["item"]["art"], json!(["thumb"]), "{detail}");
+    let card = format!("/api/v1/items/{item}/artwork/thumb?edge=64");
+    shows(&lab.get(&card), "image/jpeg", (64, 64));
+    shows(&lab.get(&card), "image/jpeg", (64, 64));
+    assert_eq!(one::decoded(), 8, "made once");
+}
+
+#[test]
+fn a_card_is_made_of_the_small_picture_inside_however_large_it_is_asked() {
+    let file = Heif {
+        size: (4096, 4096),
+        tile: (2048, 2048),
+        thumbnail: Some(((512, 512), heif::tile([0, 0, 200]))),
+        ..Heif::grid(2, 2, &[[200, 0, 0]; 4])
+    };
+    let lab = Lab::converting("pictures-small", Convert::default(), small::link);
+    lab.library(&[("a.heic", &file.bytes())]);
+    lab.scan();
+    let item = only(&lab, "kind:photo");
+    for (edge, side, decoded) in [(256, 256, 1), (512, 512, 2), (2048, 512, 2)] {
+        let card = lab.get(&format!("/api/v1/items/{item}/artwork/thumb?edge={edge}"));
+        shows(&card, "image/jpeg", (side, side));
+        assert_eq!(
+            small::decoded(),
+            decoded,
+            "{edge}: one decoded for each, and one kept"
+        );
+    }
+}
+
+#[test]
+fn many_cards_asked_at_once_wait_their_turn_at_the_converter() {
+    const CARDS: u8 = 24;
+    /// The most pictures the server makes at once.
+    const TURNS: usize = 4;
+    let lab = Lab::converting("pictures-many", Convert::default(), many::link);
+    let files: Vec<(String, Vec<u8>)> = (0..CARDS)
+        .map(|n| {
+            (
+                format!("{n}.heic"),
+                Heif::grid(1, 1, &[[n * 10, 0, 90]]).bytes(),
+            )
+        })
+        .collect();
+    let files: Vec<(&str, &[u8])> = files
+        .iter()
+        .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
+        .collect();
+    lab.library(&files);
+    lab.scan();
+    let items = lab.ids("kind:photo");
+    assert_eq!(items.len(), usize::from(CARDS));
+    std::thread::scope(|threads| {
+        for item in &items {
+            let card = format!(
+                "/api/v1/items/{}/artwork/thumb?edge=64",
+                support::item_ref(item)
+            );
+            let lab = &lab;
+            threads.spawn(move || shows(&lab.get(&card), "image/jpeg", (64, 64)));
+        }
+    });
+    assert_eq!(many::decoded(), usize::from(CARDS));
+    let most = many::TILES.most.load(Ordering::SeqCst);
+    assert!(most <= TURNS, "{most} at once");
+}
+
+#[test]
+fn without_a_converter_it_says_so_and_its_card_waits_for_one() {
+    let file = Heif::grid(1, 1, &[[200, 0, 0]]).bytes();
+    let lab = Lab::with("pictures-no-tiles", &[("a.heic", &file)]);
+    let refused = asked(&lab, BROWSER, Some(100), &[]);
+    assert_eq!(refused.status, 406, "{}", refused.text());
+    let said = refused.json();
+    let why = said["why"][0].as_str().expect("a reason");
+    assert!(why.contains("no converter on this node"), "{why}");
+    let item = only(&lab, "kind:photo");
+    let card = lab.get(&format!("/api/v1/items/{item}/artwork/thumb?edge=64"));
+    assert_eq!(card.status, 404, "{}", card.text());
+    let detail = lab.get(&format!("/api/v1/items/{item}")).json();
+    assert_eq!(
+        detail["item"]["art"],
+        json!(["thumb"]),
+        "not given up on: {detail}"
+    );
 }

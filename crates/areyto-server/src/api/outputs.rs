@@ -14,8 +14,10 @@ use areyto_api::guatiao::library::{Object, ProviderError};
 use areyto_api::guatiao::schema::FieldRef;
 use areyto_api::guatiao::{FromValue, Map, Status, ToValue, Value};
 use areyto_api::kinds::output::{
-    Offer, Original, OutputAsk, OutputInfo, OutputTake, Wanted, given, is_key,
+    Offer, Original, Output, OutputAsk, OutputInfo, OutputTake, Wanted, given, is_key,
 };
+use areyto_api::models::Image;
+use areyto_api::playback::limit;
 use areyto_core::{Item, Store};
 use axum::body::Body;
 use axum::extract::RawQuery;
@@ -31,7 +33,7 @@ use super::{
 };
 use crate::negotiate::{answer, answer_with};
 use crate::node::{Built, Node};
-use crate::output::{Input, Job, PieceRequest, Viewer, Waiting, digest, lock};
+use crate::output::{Asker, Input, Job, PieceRequest, Viewer, Waiting, digest, lock};
 use crate::tickets::Ticket;
 
 const RAW: &str = "application/octet-stream";
@@ -351,6 +353,70 @@ fn available(
         }
     }
     Ok(available)
+}
+
+/// The most bytes of a picture an output makes for a card.
+const MAX_DRAWN: u64 = 64 * 1024 * 1024;
+
+/// `item` as a picture no larger than `edge`, from the first of its outputs that gives it as one whole; `None` when
+/// none does.
+///
+/// # Errors
+///
+/// What the first output that failed answers, when no other gives one.
+pub(super) fn drawn(
+    node: &Node,
+    built: &Arc<Built>,
+    item: &Item,
+    edge: u32,
+    asker: Option<Arc<Asker>>,
+) -> Result<Option<Image>, ProviderError> {
+    let input =
+        input(node, built, item).map_err(|why| areyto_api::error::internal(&why.to_string()))?;
+    let state = node.outputs.get();
+    let mut ask = OutputAsk {
+        takes: super::artwork::DRAWN
+            .map(|format| OutputTake {
+                format: format.to_string(),
+                ..OutputTake::default()
+            })
+            .to_vec(),
+        ..OutputAsk::default()
+    };
+    ask.limits.set(limit::MAX_EDGE, edge);
+    let made = |info: &OutputInfo, provider: &dyn Output| {
+        let lent = input.lent(built, state, &info.id);
+        let offers = provider.offers(input.item.clone(), ask.clone(), lent)?;
+        let whole =
+            |offer: &Offer| offer.played && offer.given == given::UNITS && offer.units == Some(1);
+        let Some(offer) = offers.offers.into_iter().find(whole) else {
+            return Ok(None);
+        };
+        let wanted = Wanted {
+            key: offer.key,
+            unit: Some(0),
+            ..Wanted::default()
+        };
+        let lent = input.lent_for_unit(built, state, &info.id, asker.clone());
+        let mut source = provider.open(input.item.clone(), wanted, lent)?;
+        let reader = areyto_kit::Reader::new(&mut *source);
+        Ok(Some(Image {
+            mime: offer.format,
+            bytes: areyto_kit::thumbnail::read_capped(reader, MAX_DRAWN)?.into(),
+        }))
+    };
+    let mut failed = None;
+    for (info, provider) in &built.assembled.outputs {
+        if info.accompanies || !takes_item(info, item) || !ask_fits(info, &ask) {
+            continue;
+        }
+        match made(info, &**provider) {
+            Ok(Some(image)) => return Ok(Some(image)),
+            Ok(None) => {}
+            Err(why) => failed = failed.or(Some(why)),
+        }
+    }
+    failed.map_or(Ok(None), Err)
 }
 
 async fn outputs(State(node): State<Shared>, person: Person, Path(id): Path<String>) -> Answer {

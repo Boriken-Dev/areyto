@@ -1,12 +1,18 @@
 //! Items' pictures: `GET /api/v1/items/{ref}/artwork/{role}?edge=N`, and the roles an answered item lists in `art`.
 //!
 //! A role's picture is its metadata's (the most preferred layer naming one), else, for `thumb`, its content type's
-//! thumbnail, a container's being one of its members'. It is fitted to the edge asked, rounded up to one of [`EDGES`], and kept under the node's artwork
-//! folder as `<k>/<key>.jpg` or `.png` (`<k>` the key's first two characters). The key digests the item, the role, the
-//! edge and what the picture is made from (the item's source stamp, the provider and its key for the picture, or the
-//! content type), so a changed entry makes a new one; it is also the picture's `ETag`. A thumbnail its type cannot make
-//! leaves `<key>.none` under a key without the edge, and is not tried again until the entry changes.
+//! thumbnail, a container's being one of its members'; what the type does not draw itself (`unsupported`) is asked of
+//! the item's outputs, which are lent this node's converters, at [`DEFAULT_EDGE`] at most. It is fitted to the edge
+//! asked, rounded up to one of [`EDGES`], and kept under the node's artwork folder as `<k>/<key>.jpg` or `.png` (`<k>`
+//! the key's first two characters). The key digests the item, the role, the edge and what the picture is made from (the
+//! item's source stamp, the provider and its key for the picture, or the content type), so a changed entry makes a new
+//! one; it is also the picture's `ETag`. A thumbnail that cannot be made
+//! leaves `<key>.none` under a key without the edge, and is not tried again until the entry changes; one this node
+//! merely has nothing to make with leaves none, since a converter may be installed later.
 
+extern crate alloc;
+
+use alloc::sync::Arc;
 use core::sync::atomic::{AtomicU64, Ordering};
 use std::path::{Path, PathBuf};
 
@@ -28,9 +34,9 @@ use axum::response::Response;
 use sha2::{Digest as _, Sha256};
 
 use super::{Answer, Person, Shared, blocking, item_id, known, rights};
-use crate::drawing::Drawing;
 use crate::error::ApiError;
-use crate::node::Node;
+use crate::node::{Built, Node};
+use crate::output::{Asker, Waiting};
 
 /// The edges a picture is made at, in pixels on its longer side: an edge asked is rounded up to the next, and one past
 /// the last is the last.
@@ -46,6 +52,9 @@ pub const KEPT_FOR: u64 = 24 * 3600;
 /// How many of a container's members are tried for a picture to stand for it.
 pub const MOST_TRIED: usize = 4;
 
+/// The formats every browser draws.
+pub(super) const DRAWN: [&str; 2] = [formats::JPEG, formats::PNG];
+
 /// The roles an item lacking one shows from the container it is in: a series' backdrop stands behind its episodes.
 const INHERITED: [&str; 1] = [BACKDROP];
 
@@ -54,6 +63,9 @@ const INHERITED_FROM: usize = 3;
 
 /// Raised when pictures are made differently, so those kept are made again.
 const MAKING: &str = "1";
+
+/// Raised when more thumbnails can be made, so those that could not are tried again.
+const TRIED: &str = "2";
 
 /// The edge a picture is made at for `asked`: [`DEFAULT_EDGE`] when not given, else the first of [`EDGES`] at least
 /// as large, at most the last.
@@ -107,7 +119,7 @@ fn key(item: &Item, role: &str, edge: u32, origin: &Origin) -> String {
 /// Where the mark that `item`'s type could not make its thumbnail is kept.
 fn failed_mark(dir: &Path, item: &Item) -> PathBuf {
     let key = digest(&[
-        MAKING,
+        TRIED,
         &item.id,
         THUMB,
         stamp(item),
@@ -144,11 +156,7 @@ fn standing_in(providers: &Providers, dir: Option<&Path>, members: Vec<Item>) ->
         .into_iter()
         .filter(|m| thumbnail_kept(providers, dir, m))
         .collect();
-    able.sort_by_key(|m| {
-        !m.format
-            .as_deref()
-            .is_some_and(|f| [formats::JPEG, formats::PNG].contains(&f))
-    });
+    able.sort_by_key(|m| !m.format.as_deref().is_some_and(|f| DRAWN.contains(&f)));
     able.truncate(MOST_TRIED);
     able
 }
@@ -274,14 +282,15 @@ fn kept_picture(dir: &Path, key: &str) -> Option<(&'static str, Vec<u8>)> {
 }
 
 /// The picture `origin` names, made from what its provider or type answers and fitted to `edge`. What a service sends
-/// is waited for before a turn at drawing is taken, so a slow one holds up nobody's thumbnails.
+/// is waited for before a turn at drawing is taken, so a slow one holds up nobody's thumbnails. What an output makes for
+/// a card is at most [`DEFAULT_EDGE`], whatever is asked: past it a converter may have to read the whole file.
 fn made(
-    drawing: &Drawing,
-    providers: &Providers,
+    making: &Making<'_>,
     item: &Item,
     origin: &Origin,
     edge: u32,
 ) -> Result<Image, ProviderError> {
+    let (providers, drawing) = (making.built.providers(), making.node.drawing());
     let (image, _turn) = match origin {
         Origin::Metadata(named) => {
             let mut named = named.clone();
@@ -291,7 +300,15 @@ fn made(
         }
         Origin::Type => {
             let turn = drawing.turn();
-            (art::thumbnail(providers, item, edge)?, turn)
+            let image = match art::thumbnail(providers, item, edge) {
+                Err(why) if why.status == Status::GUATIAO_ERR_UNSUPPORTED => {
+                    let asker = making.asker.clone();
+                    let edge = edge.min(DEFAULT_EDGE);
+                    super::outputs::drawn(making.node, making.built, item, edge, asker)?.ok_or(why)
+                }
+                made => made,
+            };
+            (image?, turn)
         }
     };
     if image.bytes.as_ref().is_empty() {
@@ -314,7 +331,10 @@ pub(super) async fn artwork(
     let Params(param) = param?;
     let id = item_id(&reference)?;
     let edge = edge(param.edge);
-    blocking(move || {
+    // One made with a converter may wait for a place at it, and no longer than this request does.
+    let asker = node.outputs.get().map(|state| state.asker());
+    let waiting = asker.clone().map(Waiting::new);
+    let answered = blocking(move || {
         let item = known(&node, &id)?;
         let built = node.built();
         let providers = built.providers();
@@ -346,8 +366,9 @@ pub(super) async fn artwork(
         };
         let mut why = lacks();
         let making = Making {
-            drawing: node.drawing(),
-            providers,
+            node: &node,
+            built: &built,
+            asker,
             dir: dir.as_deref(),
         };
         for (item, origin) in tries {
@@ -358,18 +379,23 @@ pub(super) async fn artwork(
         }
         Err(why)
     })
-    .await
+    .await;
+    if let Some(waiting) = waiting {
+        waiting.answered();
+    }
+    answered
 }
 
-/// What a picture is made with: the turns at it, the providers, and where the made ones are kept.
+/// What a picture is made with, for whom, and where the made ones are kept.
 struct Making<'a> {
-    drawing: &'a Drawing,
-    providers: &'a Providers,
+    node: &'a Node,
+    built: &'a Arc<Built>,
+    asker: Option<Arc<Asker>>,
     dir: Option<&'a Path>,
 }
 
 /// The picture of `item` in `role` made from `origin`: 304 when the client has it, the one kept, or one made now and
-/// kept. A thumbnail its type cannot make is marked, unless it was only busy.
+/// kept. A thumbnail that cannot be made is marked, unless the node was only busy or has nothing to make it with.
 fn answer(
     making: &Making<'_>,
     headers: &HeaderMap,
@@ -378,11 +404,7 @@ fn answer(
     edge: u32,
     origin: &Origin,
 ) -> Result<Response, ProviderError> {
-    let &Making {
-        drawing,
-        providers,
-        dir,
-    } = making;
+    let dir = making.dir;
     let key = key(item, role, edge, origin);
     let etag = format!("\"{key}\"");
     if matches(headers, &etag) {
@@ -391,7 +413,7 @@ fn answer(
     if let Some((mime, bytes)) = dir.and_then(|dir| kept_picture(dir, &key)) {
         return Ok(picture(StatusCode::OK, Some(mime), &etag, bytes));
     }
-    match made(drawing, providers, item, origin, edge) {
+    match made(making, item, origin, edge) {
         Ok(image) => {
             let bytes = image.bytes.0;
             if let Some(dir) = dir {
@@ -407,7 +429,10 @@ fn answer(
         }
         Err(e) => {
             if matches!(origin, Origin::Type)
-                && e.status != Status::GUATIAO_ERR_BUSY
+                && !matches!(
+                    e.status,
+                    Status::GUATIAO_ERR_BUSY | Status::GUATIAO_ERR_UNSUPPORTED
+                )
                 && let Some(dir) = dir
             {
                 let _ = keep(&failed_mark(dir, item), b"");

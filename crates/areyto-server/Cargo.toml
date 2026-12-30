@@ -56,6 +56,8 @@ cibucan-hls-plugin = { workspace = true }
 areyto-api = { workspace = true, features = ["testing"] }
 # An engine that copies what it is given, so the rules of converting are tested where there is no real one.
 areyto-content-streams = { path = "../../providers/content/streams", features = ["testing"] }
+# What the tests' decoder of pictures takes and gives.
+cibucan-media = { workspace = true }
 # A schema of the test's own on the PostgreSQL server `AREYTO_TEST_POSTGRES_URL` names.
 coqui-db = { workspace = true, features = ["testing"] }
 # The directory stand-in the tests sign in through.
