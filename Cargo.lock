@@ -233,6 +233,8 @@ version = "0.0.0"
 dependencies = [
  "areyto-api",
  "areyto-kit",
+ "cibucan",
+ "cibucan-media",
  "image",
  "kamadak-exif",
 ]
@@ -549,6 +551,7 @@ dependencies = [
  "base64 0.22.1",
  "cibucan",
  "cibucan-hls-plugin",
+ "cibucan-media",
  "clap",
  "coqui-access",
  "coqui-access-acl",

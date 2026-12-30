@@ -11,22 +11,24 @@ and its EXIF read for when it was taken, where, and with what. Documentation: <h
 
 ## Features
 
-- **Told by their first bytes**: JPEG, PNG, TIFF and the RAW formats built on it (DNG, CR2, NEF, ARW, ...), Canon's
-  CR3, WebP, HEIF and AVIF, and GIF.
+- **Told by their first bytes**: JPEG, PNG, TIFF, WebP, HEIF and AVIF, GIF, and the camera raws each by its own name
+  (ARW, NEF, CR2, CR3, DNG, RAF, ORF, RW2, PEF, SRW).
 - **Stacks**: a picture with a sibling of the same name and another picture extension (`IMG_0001.CR2` beside
   `IMG_0001.JPG`) is grouped into a `photo_stack`.
 - **When and with what**: the probe answers the time taken, UTC with the offset it was written at, and camera, lens,
   focal length, aperture and ISO as facets.
 - **Where**: the embedded `Exif` metadata provider answers the same, with the GPS point (and altitude and accuracy)
   as the place the picture was taken, reading the picture through the source the core lends.
-- **Fitted for a browser**: a JPEG, PNG, WebP or GIF answered as it is, or fitted to an edge in a format the client
-  draws.
+- **Drawn by any browser, at the size asked**: a picture is given as its file where the client draws it and it fits, else
+  made smaller as JPEG, PNG or WebP. A raw is the picture its camera put inside it, turned as the raw says.
+- **HEIC through the node's converter**: its container is read here, its tiles are decoded by the converter the node
+  lends, one at a time, so a picture of 200 million pixels never lies in memory.
 - **Bounded reads**: the EXIF is looked for in the first 64 MiB, and a file that holds none there is refused.
-- **Thumbnails**: a JPEG, PNG, WebP, GIF or BMP is its own thumbnail, made no larger than the edge asked.
+- **Thumbnails** of all of these, no larger than the edge asked; AVIF and CR3 have none yet.
 
 ## Installation
 
-areyto loads the `plugin/` library beside this crate; it exports both providers. To use them in Rust:
+areyto loads the `plugin/` library beside this crate; it exports the three providers. To use them in Rust:
 
 ```toml
 [dependencies]
@@ -49,6 +51,7 @@ assert_eq!(sniff(b"%PDF-1.7"), None);
 | item | what |
 | --- | --- |
 | `Pictures` | the content type `pictures` (a Guatiao provider): item kinds `photo` and `photo_stack` |
+| `PictureOutput` | the output `pictures`: a picture in a format and at a size the client draws |
 | `Exif` | the embedded metadata provider `exif`: time, place and camera facets |
 | `sniff` | the picture format of a file's first bytes |
 | `shot::read`, `Shot` | the EXIF of a picture read through `std::io` |

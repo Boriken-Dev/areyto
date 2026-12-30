@@ -98,6 +98,20 @@ fn sized(width: u32, height: u32, turn: Orientation) -> (u32, u32) {
     }
 }
 
+/// The size of a picture of `width` by `height` made no longer than `edge` on its longer side; never enlarged.
+pub fn fitted((width, height): (u32, u32), edge: u32) -> (u32, u32) {
+    let longer = width.max(height).max(1);
+    let to = |side: u32| {
+        let side = (u64::from(side) * u64::from(edge) + u64::from(longer) / 2) / u64::from(longer);
+        u32::try_from(side).unwrap_or(edge).max(1)
+    };
+    if longer <= edge {
+        (width, height)
+    } else {
+        (to(width), to(height))
+    }
+}
+
 /// What a picture's header says.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Header {

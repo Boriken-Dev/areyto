@@ -11,6 +11,10 @@
 
 #![forbid(unsafe_code)]
 
+extern crate alloc;
+
+mod heic;
+mod heif;
 mod look;
 mod output;
 mod raw;
@@ -370,6 +374,12 @@ impl ContentType for Pictures {
             // Raised whenever recognising or probing reads a file differently, so the next scan reads its files again.
             reader_version: Some(2),
             thumbnails: true,
+            // Of a HEIC its outputs make one, with a converter of the node's.
+            thumbnail_formats: format::ALL
+                .into_iter()
+                .filter(|format| !matches!(*format, format::AVIF | format::CR3))
+                .map(String::from)
+                .collect(),
             ..ContentTypeInfo::default()
         })
     }

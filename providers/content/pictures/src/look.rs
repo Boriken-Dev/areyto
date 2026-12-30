@@ -8,6 +8,7 @@ use areyto_api::{error, formats};
 use areyto_kit::from_io;
 use areyto_kit::picture::{Header, Picture, header};
 
+use crate::heif::Heif;
 use crate::raw::{self, Inner};
 use crate::{MAX_PICTURE, format, sniff};
 
@@ -21,6 +22,8 @@ pub(crate) enum Holds {
     Own(Header),
     /// It is a raw with a finished JPEG inside, shown at this size once turned.
     Raw(Inner, (u32, u32)),
+    /// It is a HEIF picture, whose tiles are decoded by a step the node lends.
+    Tiled(Box<Heif>),
     /// Nothing, and why: `unsupported` for what this does not draw, else what is wrong with the file; in words.
     Nothing(Status, String),
 }
@@ -39,6 +42,7 @@ impl Look {
         match &self.holds {
             Holds::Own(header) => Some((header.width, header.height)),
             Holds::Raw(_, size) => Some(*size),
+            Holds::Tiled(heif) => Some(heif.picture.shown()),
             Holds::Nothing(..) => None,
         }
     }
@@ -67,7 +71,7 @@ pub(crate) fn look(
         return tiff(from, format, known);
     }
     let holds = match format {
-        format::HEIC => not_drawn("HEIC pictures are not drawn here"),
+        format::HEIC => heif(from)?,
         format::AVIF => not_drawn("AVIF pictures are not made smaller here"),
         _ => own(from, &head)?,
     };
@@ -76,6 +80,26 @@ pub(crate) fn look(
 
 fn not_drawn(why: &str) -> Holds {
     Holds::Nothing(Status::GUATIAO_ERR_UNSUPPORTED, why.to_string())
+}
+
+/// A HEIF picture, by what its boxes say; one that makes no sense is nothing, and says why.
+fn heif(from: &mut (impl Read + Seek)) -> Result<Holds, ProviderError> {
+    let read = crate::heif::read(from).and_then(|heif| {
+        crate::heic::drawable(&heif)?;
+        Ok(heif)
+    });
+    match read {
+        Ok(heif) => Ok(Holds::Tiled(Box::new(heif))),
+        Err(why)
+            if matches!(
+                why.status,
+                Status::GUATIAO_ERR_BAD_VALUE | Status::GUATIAO_ERR_UNSUPPORTED
+            ) =>
+        {
+            Ok(Holds::Nothing(why.status, why.message().to_string()))
+        }
+        Err(why) => Err(why),
+    }
 }
 
 /// A TIFF, or a raw: which of them is said by directories that may lie anywhere in the file.
@@ -153,6 +177,9 @@ pub(crate) fn picture(
     match &look.holds {
         Holds::Own(_) => Picture::read(&whole(from)?),
         Holds::Raw(inner, _) => Picture::read_turned(&raw::bytes(from, inner)?, inner.turn),
+        Holds::Tiled(_) => Err(error::unsupported(
+            "HEIC: it is decoded by a converter of the node's, which only its outputs are lent",
+        )),
         Holds::Nothing(status, why) => Err(ProviderError::new(*status, why)),
     }
 }

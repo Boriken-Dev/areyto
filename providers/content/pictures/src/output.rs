@@ -4,18 +4,18 @@
 //! the same size is made once and found again.
 
 use areyto_api::guatiao::library::{Object, ProviderError};
-use areyto_api::guatiao::{FromValue, Map, Provider};
+use areyto_api::guatiao::{FromValue, Map, Provider, Status};
 use areyto_api::kinds::output::{
     Lent, Measure, Offer, Offers, Original, Output, OutputAsk, OutputInfo, OutputItem, Wanted,
     given,
 };
 use areyto_api::playback::{how, limit, seek};
 use areyto_api::{ByteStream, error, formats, shape};
-use areyto_kit::picture::{MAX_EDGE, WEBP};
+use areyto_kit::picture::{MAX_EDGE, WEBP, fitted};
 use areyto_kit::{Memory, Reader};
 
 use crate::look::{self, Holds, Look};
-use crate::{ID, OUTPUT_ID, format};
+use crate::{ID, OUTPUT_ID, format, heic};
 
 /// What a made picture is kept under begins with; raised when the same key would give other bytes.
 const KEPT: &str = "picture-1";
@@ -66,20 +66,6 @@ impl Made {
         };
         let fits = (1..=longer.min(MAX_EDGE)).contains(&made.edge);
         (fits && made.key() == key).then_some(made)
-    }
-}
-
-/// `width` by `height` made no longer than `edge` on its longer side.
-fn fitted((width, height): (u32, u32), edge: u32) -> (u32, u32) {
-    let longer = width.max(height).max(1);
-    let to = |side: u32| {
-        let side = (u64::from(side) * u64::from(edge) + u64::from(longer) / 2) / u64::from(longer);
-        u32::try_from(side).unwrap_or(edge).max(1)
-    };
-    if longer <= edge {
-        (width, height)
-    } else {
-        (to(width), to(height))
     }
 }
 
@@ -185,6 +171,15 @@ fn keep(lent: &mut dyn Lent, name: &str, bytes: &[u8]) -> Result<(), ProviderErr
     lent.remember(name, &(bytes.len() as u64).to_le_bytes())
 }
 
+/// Whether the node lends what decodes tiles; one that does not know yet is taken to, and is asked again on opening.
+fn decodes(lent: &mut dyn Lent) -> Result<bool, ProviderError> {
+    match heic::decoder(lent) {
+        Ok(found) => Ok(found.is_some()),
+        Err(why) if why.status == Status::GUATIAO_ERR_BUSY => Ok(true),
+        Err(why) => Err(why),
+    }
+}
+
 impl Output for PictureOutput {
     fn describe(&self) -> Result<OutputInfo, ProviderError> {
         Ok(OutputInfo {
@@ -214,7 +209,15 @@ impl Output for PictureOutput {
         if !supported(&item) {
             return Ok(answer);
         }
-        let look = looked(&item, &mut *lent)?;
+        let mut look = looked(&item, &mut *lent)?;
+        if let Holds::Tiled(_) = look.holds
+            && !decodes(&mut *lent)?
+        {
+            look.holds = Holds::Nothing(
+                Status::GUATIAO_ERR_UNSUPPORTED,
+                heic::NO_DECODER.to_string(),
+            );
+        }
         let size = look.size();
         if let Some(key) = &ask.key {
             if let Some(size) = size
@@ -303,8 +306,11 @@ impl Output for PictureOutput {
         let look = look::look(&mut from, item.format.as_deref())?;
         let size = look.size().ok_or_else(none)?;
         let made = Made::of(&wanted.key, size.0.max(size.1)).ok_or_else(none)?;
-        let picture = look::picture(&mut from, &look)?;
-        let bytes = picture.within(made.edge).written(made.format)?;
+        let picture = match &look.holds {
+            Holds::Tiled(heif) => heic::draw(&mut *lent, &mut from, heif, made.edge)?,
+            _ => look::picture(&mut from, &look)?.within(made.edge),
+        };
+        let bytes = picture.written(made.format)?;
         // One not kept is made again.
         let _ = keep(&mut *lent, &kept, &bytes);
         Ok(Memory::new(bytes).into_object())

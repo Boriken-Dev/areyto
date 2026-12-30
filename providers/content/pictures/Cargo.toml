@@ -13,6 +13,9 @@ exclude = [".*", "*.local.*"]
 areyto-api = { workspace = true }
 areyto-kit = { workspace = true, features = ["pictures", "thumbnail"] }
 kamadak-exif = { workspace = true }
+# The flow a HEIF picture's tiles take through the decoder a node lends.
+cibucan = { workspace = true }
+cibucan-media = { workspace = true }
 
 [dev-dependencies]
 areyto-api = { workspace = true, features = ["testing"] }

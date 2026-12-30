@@ -45,7 +45,7 @@ areyto-kit = { git = "https://github.com/Boriken-Dev/areyto" }
 Feature `http` (off by default) adds the `http` module, with `ureq`, `rustls` and `coqui-syshttp`. Features `fetch` and
 `web` (off by default) turn it on and add the `fetch` module, with `sha2`, and the `web` module, with `sha2` and
 `httpdate`. Feature `capture` (off by default) adds the `capture` module, with `pcap-parser`. Feature `thumbnail` (off by default) adds the `thumbnail`
-module, with `image` (JPEG, PNG, WebP, GIF and BMP).
+module, with `image` (JPEG, PNG, WebP, GIF, BMP and TIFF).
 
 ## Quick start
 

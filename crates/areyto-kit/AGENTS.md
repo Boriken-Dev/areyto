@@ -267,21 +267,23 @@ pub const MAX_BYTES: u64 = 64 * 1024 * 1024;   // the largest encoded picture re
 pub const MAX_SIDE: u32 = 16_384;              // the widest or tallest picture decoded
 pub const QUALITY: u8 = 85;                    // JPEG written at
 pub fn fit(bytes: &[u8], edge: u32) -> Result<Image, ProviderError>;
+pub fn written(picture: Picture, edge: u32) -> Result<Image, ProviderError>;
 pub fn fit_stream(stream: &mut dyn ByteStream, edge: u32) -> Result<Image, ProviderError>;
 pub fn read_capped(reader: impl Read, max: u64) -> Result<Vec<u8>, ProviderError>;
 ```
 
-- `fit`: a picture (JPEG, PNG, WebP, GIF, BMP, told by its bytes) made no larger than `edge` on its longer side, its
+- `fit`: a picture (JPEG, PNG, WebP, GIF, BMP, TIFF, told by its bytes) made no larger than `edge` on its longer side, its
   proportions kept; a smaller one is not enlarged. A JPEG that already fits is answered as it is (`image/jpeg`);
   anything else is encoded again, as PNG (`image/png`) when a pixel is not fully opaque, else as JPEG at `QUALITY`.
   `bad_value` for an `edge` of 0, another format, a picture that does not decode or one past `MAX_SIDE`.
 - `fit_stream`: the stream read whole (`refused` past `MAX_BYTES`), then `fit`. `read_capped`: a reader read to its
-  end, `refused` past `max`, an io error as `from_io` turns it.
+  end, `refused` past `max`, an io error as `from_io` turns it. `written`: a `picture::Picture`, fitted and encoded so.
+- Turned upright as the file says, and its RGB colour profile kept.
 
 ## `picture` (feature `pictures`)
 
 ```rust
-pub const WEBP: &str; pub const GIF: &str;
+pub const WEBP: &str; pub const GIF: &str; pub const TIFF: &str;
 pub const WRITES: [&str; 3];        // image/jpeg, image/png, image/webp
 pub const MAX_EDGE: u32;            // 8192
 pub const MAX_DECODED: u64;         // 512 MiB
@@ -290,7 +292,26 @@ pub const QUALITY: u8;              // 85, JPEG written at
 pub fn format_of(bytes: &[u8]) -> Option<&'static str>;
 pub fn taken(takes: &[String], format: &str) -> bool;
 pub fn fit(bytes: &[u8], edge: Option<u32>, takes: &[String]) -> Result<Unit, ProviderError>;
+pub fn check_edge(edge: Option<u32>) -> Result<(), ProviderError>;      // refused for 0 or over MAX_EDGE
+pub fn fitted(size: (u32, u32), edge: u32) -> (u32, u32);               // never enlarged, no side under 1
+pub struct Header { pub format: &'static str, pub width: u32, pub height: u32, pub alpha: bool }   // size upright
+pub fn header(reader: impl BufRead + Seek) -> Result<Header, ProviderError>;                        // no pixel decoded
+pub struct Picture;                                                     // decoded, upright, with its profile
+impl Picture {
+    pub fn read(bytes: &[u8]) -> Result<Picture, ProviderError>;
+    pub fn read_turned(bytes: &[u8], turn: Option<u8>) -> Result<Picture, ProviderError>;
+    pub fn of_rgb(width: u32, height: u32, pixels: Vec<u8>, profile: Option<Vec<u8>>) -> Result<Picture, ProviderError>;
+    pub fn size(&self) -> (u32, u32);
+    pub fn within(self, edge: u32) -> Picture;
+    pub fn translucent(&self) -> bool;                                  // a pixel is not fully opaque
+    pub fn written(&self, format: &str) -> Result<Vec<u8>, ProviderError>;   // one of WRITES; anything else is JPEG
+    pub fn unit(self, edge: Option<u32>, takes: &[String]) -> Result<Unit, ProviderError>;
+}
 ```
+
+- `Picture::read` turns the pixels as the file's EXIF says; `read_turned` as `turn` (an EXIF orientation, 1 to 8) says
+  in its place, for a picture inside another file. A profile goes along when it is of RGB and at most 1 MiB; a CMYK
+  picture's is dropped with its CMYK.
 
 - `fit` answers a content type's `unit` for a picture: the bytes as they are, with their size, when no `edge` is asked
   and their format (by signature) is one of `takes` (patterns allowed; empty takes any); else decoded, made no larger
