@@ -1,75 +1,46 @@
 import 'package:areyto_app/api/models.dart';
-import 'package:areyto_app/player/control.dart';
+import 'package:areyto_app/player/desk.dart';
 import 'package:areyto_app/player/outside.dart';
 import 'package:areyto_app/player/player_page.dart';
 import 'package:areyto_app/player/reader.dart';
 import 'package:areyto_app/strings.dart';
 import 'package:areyto_app/targets/pages.dart';
 import 'package:areyto_app/targets/picture.dart';
-import 'package:areyto_app/targets/platform_viewers.dart';
 import 'package:areyto_app/targets/registry.dart';
 import 'package:areyto_app/targets/system.dart';
 import 'package:areyto_app/theme.dart';
 import 'package:caney/caney.dart' show PlayingInfo, PlayingKeys, WindowFullscreen;
+import 'package:caney/playback.dart';
+import 'package:caney_player/caney_player.dart';
+import 'package:caney_player/testing.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'support/fake_api.dart';
+import 'support/player.dart';
 
-/// A platform player that plays anything, takes the page's control and remembers what it was told.
-class FakeViewers implements PlatformViewers {
-  MediaControl? control;
-  final List<String> told = [];
-  Duration? started;
+/// The player the page plays through, as a stand-in a test drives.
+class Film {
+  Film(this.players, this.choice);
 
-  @override
-  bool plays(String? format) => true;
+  final Players players;
+  final PlaybackChoice choice;
 
-  @override
-  bool hosts(String? format) => true;
+  StandInPlayer get player => players.last;
 
-  @override
-  List<String> get takes => const [];
+  /// What it was asked to do since it was opened.
+  List<String> get told => [
+    for (final ask in player.told)
+      if (!ask.startsWith('open')) ask,
+  ];
 
-  @override
-  int? get linkKbps => null;
+  void at(Duration position) => player.at(position);
 
-  @override
-  Widget player(
-    String url, {
-    String? format,
-    Duration? start,
-    PositionCallback? onPosition,
-    MediaControl? control,
-    ValueChanged<String>? onFailed,
-    List<PlaySize> sizes = const [],
-  }) {
-    started = start;
-    this.control = control;
-    // As a browser's element does, the player takes the control once it is made, after the frame that drew it.
-    if (control != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        control.attach(
-          play: () {
-            told.add('play');
-            control.report(position: control.position, playing: true);
-          },
-          pause: () {
-            told.add('pause');
-            control.report(position: control.position, playing: false);
-          },
-          seek: (to) => told.add('seek ${to.inSeconds}'),
-        );
-        control.report(position: start ?? Duration.zero, duration: const Duration(minutes: 100), playing: true);
-      });
-    }
-    // A browser's element is a platform view, which can take the keyboard's focus over the whole picture.
-    return const Focus(
-      child: ColoredBox(key: ValueKey('fake-player'), color: Colors.black),
-    );
-  }
+  void paused() => player.shows(choice, phase: PlayerPhase.paused);
+
+  void plays() => player.shows(choice);
 }
 
 /// A window that fills the screen when asked, unless it [refuses].
@@ -158,6 +129,8 @@ bool focused(WidgetTester tester, String key) {
   return Focus.of(tester.element(inside.first)).hasPrimaryFocus;
 }
 
+PlayerDesk desk(WidgetTester tester) => tester.widget<PlayerDeskScope>(find.byType(PlayerDeskScope)).desk;
+
 /// Lets the bars' time over a moving picture pass.
 Future<void> waitOut(WidgetTester tester) async {
   await tester.pump(const Duration(seconds: 4));
@@ -200,36 +173,43 @@ Future<void> show(WidgetTester tester, Widget page, {bool pushed = false}) async
   await tester.pumpAndSettle();
 }
 
-Future<FakeViewers> play(
+Future<Film> play(
   WidgetTester tester, {
   Size size = const Size(390, 844),
   WindowFullscreen? window,
   FakeSystem? system,
-  String format = 'x/moving',
+  String format = 'video/x-moving',
   List<Chapter>? marks,
   bool pushed = false,
 }) async {
   sized(tester, size);
-  final viewers = FakeViewers();
+  final players = standInPlayers();
   final item = fakeItem(
     'v',
     'broad',
     format: format,
     shape: const Shape(temporality: 'recorded', structure: 'stream', stream: StreamShape(durationMs: 6000000)),
   );
+  final api = FakeApi(items: [item]);
+  final film = Film(
+    players,
+    PlaybackChoice(how: 'original', format: format, url: 'http://node.invalid/api/v1/items/v/stream', takes: true),
+  );
   await show(
     tester,
     PlayerPage(
       item: item,
-      api: FakeApi(items: [item]),
-      registry: TargetRegistry([SystemTarget(viewers: viewers)]),
+      api: api,
+      registry: TargetRegistry([SystemTarget()]),
       chapters: marks ?? chapters,
       fullscreenOf: (_) => window,
       system: system ?? FakeSystem(),
     ),
     pushed: pushed,
   );
-  return viewers;
+  film.plays();
+  await tester.pumpAndSettle();
+  return film;
 }
 
 /// The player on a sequence of six pages.
@@ -268,9 +248,8 @@ void main() {
     tester,
   ) async {
     final system = FakeSystem();
-    final viewers = await play(tester, system: system);
-    expect(byKey('fake-player'), findsOneWidget);
-    expect(viewers.control, isNotNull, reason: 'the page handed the player its control');
+    final film = await play(tester, system: system);
+    expect(find.byType(PictureSurface), findsOneWidget);
     expect(barsShown(), isTrue);
     await tester.pump(const Duration(seconds: 2));
     expect(barsShown(), isTrue, reason: 'not before their time');
@@ -284,15 +263,20 @@ void main() {
     expect(barsShown(), isTrue);
     await tester.tap(byKey('player-play'));
     await tester.pump();
-    expect(viewers.told, ['pause']);
+    expect(film.told, ['pause']);
+    film.paused();
     await tester.pump(const Duration(seconds: 10));
     await tester.pumpAndSettle();
     expect(barsShown(), isTrue, reason: 'paused, they stay');
 
     system.keys!.play!();
+    expect(film.told.last, 'play');
+    film.plays();
     await waitOut(tester);
     expect(barsShown(), isFalse);
     system.keys!.pause!();
+    expect(film.told.last, 'pause');
+    film.paused();
     await tester.pumpAndSettle();
     expect(barsShown(), isTrue, reason: 'paused by the system\'s key, they come back');
   });
@@ -348,24 +332,29 @@ void main() {
     tester,
   ) async {
     final system = FakeSystem();
-    final viewers = await play(tester, system: system);
+    final film = await play(tester, system: system);
     expect(system.told.sublist(system.told.length - 2), ['show ${system.info!.title}', 'plays 0 of 6000']);
     expect(system.awake, 1);
     system.told.clear();
 
-    viewers.control!.report(position: const Duration(seconds: 1), playing: true);
+    film.at(const Duration(seconds: 1));
+    await tester.pump();
     expect(system.told, isEmpty, reason: 'the system counts on by itself');
 
     system.keys!.skip!(system.keys!.skipForward);
-    expect(viewers.told, ['seek 31']);
+    expect(film.told, ['seek 0:00:31.000000']);
     expect(system.told.last, 'plays 31 of 6000');
     system.keys!.seek!(const Duration(minutes: 50));
     expect(system.told.last, 'plays 3000 of 6000');
 
     system.keys!.pause!();
+    film.paused();
+    await tester.pump();
     expect(system.told.last, 'paused 3000 of 6000');
     expect(system.awake, 0, reason: 'a paused picture lets the screen go off');
     system.keys!.play!();
+    film.plays();
+    await tester.pump();
     expect(system.awake, 1);
 
     await tester.pumpWidget(const SizedBox());
@@ -380,34 +369,45 @@ void main() {
     expect(system.awake, 0);
   });
 
-  testWidgets('what has no length has no keys to move in it, and nothing playing takes the keys off', (tester) async {
+  testWidgets('what cannot be sought has no keys to move in it, and nothing playing takes the keys off', (
+    tester,
+  ) async {
     final system = FakeSystem();
-    final control = MediaControl()..attach(play: () {}, pause: () {}, seek: (_) {});
-    final outside = PlayerOutside(system: system, control: control);
+    final player = StandInPlayer()
+      ..show(const PlayerState(phase: PlayerPhase.playing, can: {PlayerAction.pause}))
+      ..at(const Duration(seconds: 5));
+    final desk = PlayerDesk()..take(player);
+    final outside = PlayerOutside(system: system, desk: desk);
     void tell() => outside.tell(
       opened: 0,
       info: () => const PlayingInfo(title: 'Now'),
       awake: true,
       why: 'a test',
     );
-    control.report(position: const Duration(seconds: 5), playing: true);
     tell();
     expect(system.keys!.play, isNotNull);
     expect(system.keys!.skip, isNull);
     expect(system.keys!.seek, isNull);
-    control.report(position: const Duration(seconds: 5), duration: const Duration(minutes: 1), playing: true);
+    player.show(
+      const PlayerState(
+        phase: PlayerPhase.playing,
+        length: Duration(minutes: 1),
+        can: {PlayerAction.pause, PlayerAction.seek},
+      ),
+    );
     tell();
     expect(system.keys!.seek, isNotNull, reason: 'the length came later');
-    control.stop();
+    desk.stop();
     tell();
     expect(system.told.last, 'clear');
     outside.dispose();
+    desk.dispose();
     expect(system.told.where((t) => t == 'clear'), hasLength(1));
     expect(system.awake, 0);
   });
 
   testWidgets('the scrubber marks each chapter, and the list from the foot of a phone jumps to one', (tester) async {
-    final viewers = await play(tester);
+    final film = await play(tester);
     final scrubber = tester.widget<ChapterScrubber>(find.byType(ChapterScrubber));
     expect(scrubber.marks, hasLength(3));
     expect(find.text('Opening'), findsOneWidget, reason: 'the chapter playing is named over the scrubber');
@@ -418,7 +418,7 @@ void main() {
     expect(tester.getRect(byKey('chapter-row:2')).bottom, greaterThan(700), reason: 'from the foot');
     await tester.tap(byKey('chapter-row:2'));
     await tester.pumpAndSettle();
-    expect(viewers.told, ['seek 3000']);
+    expect(film.told, ['seek 0:50:00.000000']);
     expect(byKey('chapter-row:2'), findsNothing);
     expect(find.text('End'), findsOneWidget);
   });
@@ -426,12 +426,12 @@ void main() {
   testWidgets('a list lies at the side of a wide window, the row that is on marked, focused and in sight', (
     tester,
   ) async {
-    final viewers = await play(tester, size: const Size(1440, 900), marks: manyChapters);
-    final film = tester.element(byKey('fake-player'));
-    viewers.control!.report(position: const Duration(minutes: 30, seconds: 5), playing: true);
+    final film = await play(tester, size: const Size(1440, 900), marks: manyChapters);
+    final surface = tester.element(find.byType(PictureSurface));
+    film.at(const Duration(minutes: 30, seconds: 5));
     await tester.tap(byKey('player-chapters'));
     await tester.pumpAndSettle();
-    expect(tester.element(byKey('fake-player')), same(film), reason: 'a list builds no player again');
+    expect(tester.element(find.byType(PictureSurface)), same(surface), reason: 'a list builds no player again');
     final on = byKey('chapter-row:30');
     expect(on.hitTestable(), findsOneWidget, reason: 'in sight');
     expect(tester.widget<ListTile>(on).selected, isTrue);
@@ -442,7 +442,7 @@ void main() {
     tester.view.physicalSize = const Size(500, 900);
     await tester.pumpAndSettle();
     expect(tester.getRect(on).left, 0);
-    expect(tester.element(byKey('fake-player')), same(film), reason: 'a resize builds no player again');
+    expect(tester.element(find.byType(PictureSurface)), same(surface), reason: 'a resize builds no player again');
     tester.view.physicalSize = const Size(1440, 900);
     await tester.pumpAndSettle();
 
@@ -452,60 +452,60 @@ void main() {
     await tester.pumpAndSettle();
     expect(on, findsNothing, reason: 'a tap outside closes it');
     expect(barsShown(), isTrue);
-    expect(tester.element(byKey('fake-player')), same(film));
+    expect(tester.element(find.byType(PictureSurface)), same(surface));
     await waitOut(tester);
     expect(barsShown(), isFalse);
-    expect(tester.element(byKey('fake-player')), same(film));
+    expect(tester.element(find.byType(PictureSurface)), same(surface));
   });
 
   testWidgets('how it plays is a list with what is on focused, gone when there is nothing to pick any more', (
     tester,
   ) async {
-    final viewers = await play(tester, size: const Size(1440, 900));
-    final film = tester.element(byKey('fake-player'));
+    await play(tester, size: const Size(1440, 900));
+    final surface = tester.element(find.byType(PictureSurface));
     final picked = <PlayPick>[];
     PlayOptions options(PlayPick on) => PlayOptions(picked: on, onPick: picked.add, heights: const [720, 480]);
-    viewers.control!.options = options(const PlayPick(height: 480));
+    desk(tester).options = options(const PlayPick(height: 480));
     await tester.pumpAndSettle();
 
     await tester.tap(byKey('player-options'));
     await tester.pumpAndSettle();
-    expect(tester.element(byKey('fake-player')), same(film), reason: 'a list builds no player again');
+    expect(tester.element(find.byType(PictureSurface)), same(surface), reason: 'a list builds no player again');
     expect(tester.widget<ListTile>(byKey('play-height:480')).selected, isTrue);
     expect(focused(tester, 'play-height:480'), isTrue);
     await tester.tap(byKey('play-height:720'));
     await tester.pumpAndSettle();
     expect(picked.single.height, 720);
     expect(byKey('play-height:720'), findsNothing);
-    expect(tester.element(byKey('fake-player')), same(film));
+    expect(tester.element(find.byType(PictureSurface)), same(surface));
 
     await tester.tap(byKey('player-options'));
     await tester.pumpAndSettle();
-    viewers.control!.options = null;
+    desk(tester).options = null;
     await tester.pumpAndSettle();
     expect(byKey('play-height:720'), findsNothing);
     expect(byKey('player-options'), findsNothing);
     expect(barsShown(), isTrue);
-    expect(tester.element(byKey('fake-player')), same(film));
+    expect(tester.element(find.byType(PictureSurface)), same(surface));
   });
 
   testWidgets('a remote alone: OK brings the bars with the focus on play, arrows reach a list, and Back closes it, '
       'then the bars, then leaves', (tester) async {
-    final viewers = await play(tester, size: const Size(960, 540), pushed: true);
-    viewers.control!.report(position: const Duration(minutes: 20), playing: true);
+    final film = await play(tester, size: const Size(960, 540), pushed: true);
+    film.at(const Duration(minutes: 20));
     await waitOut(tester);
     expect(barsShown(), isFalse);
 
     await key(tester, LogicalKeyboardKey.select);
     expect(barsShown(), isTrue);
     expect(focused(tester, 'player-play'), isTrue);
-    expect(viewers.told, isEmpty, reason: 'the press that brings them presses nothing');
+    expect(film.told, isEmpty, reason: 'the press that brings them presses nothing');
     await waitOut(tester);
     expect(barsShown(), isFalse, reason: 'they go by themselves with the focus in them');
     await key(tester, LogicalKeyboardKey.select);
     expect(barsShown(), isTrue);
     expect(focused(tester, 'player-play'), isTrue);
-    expect(viewers.told, isEmpty);
+    expect(film.told, isEmpty);
 
     await key(tester, LogicalKeyboardKey.arrowUp);
     for (var i = 0; i < 4 && !focused(tester, 'player-chapters'); i++) {
@@ -526,6 +526,43 @@ void main() {
     expect(find.byType(PlayerPage), findsNothing);
   });
 
+  testWidgets('Escape closes a list, then the bars, then leaves, as Back does', (tester) async {
+    await play(tester, size: const Size(960, 540), pushed: true);
+    await waitOut(tester);
+    await key(tester, LogicalKeyboardKey.select);
+    await key(tester, LogicalKeyboardKey.arrowUp);
+    for (var i = 0; i < 4 && !focused(tester, 'player-chapters'); i++) {
+      await key(tester, LogicalKeyboardKey.arrowRight);
+    }
+    await key(tester, LogicalKeyboardKey.select);
+    await key(tester, LogicalKeyboardKey.escape);
+    expect(byKey('chapter-row:1'), findsNothing);
+    expect(barsShown(), isTrue);
+    await key(tester, LogicalKeyboardKey.escape);
+    expect(barsShown(), isFalse);
+    expect(find.byType(PlayerPage), findsOneWidget);
+    await key(tester, LogicalKeyboardKey.escape);
+    expect(find.byType(PlayerPage), findsNothing);
+  });
+
+  testWidgets('a still makes no player', (tester) async {
+    final players = standInPlayers();
+    sized(tester, const Size(390, 844));
+    final item = fakeItem('one', 'even', format: 'image/png');
+    await show(
+      tester,
+      PlayerPage(
+        item: item,
+        api: FakeApi(items: [item]),
+        registry: TargetRegistry([SystemTarget(), const PictureTarget()]),
+      ),
+    );
+    expect(players.made, isEmpty);
+    await tester.pumpWidget(const SizedBox());
+    await read(tester);
+    expect(players.made, isEmpty, reason: 'nor do pages');
+  });
+
   testWidgets('arrows walk the bar at the foot from end to end, never onto the player behind it', (tester) async {
     await play(tester, size: const Size(1280, 720), window: FakeFullscreen());
     await waitOut(tester);
@@ -539,12 +576,12 @@ void main() {
   });
 
   testWidgets('a remote whose OK types Enter has the bars with the focus on play too', (tester) async {
-    final viewers = await play(tester, size: const Size(960, 540));
+    final film = await play(tester, size: const Size(960, 540));
     await waitOut(tester);
     await key(tester, LogicalKeyboardKey.enter);
     expect(focused(tester, 'player-play'), isTrue);
     await key(tester, LogicalKeyboardKey.enter);
-    expect(viewers.told, ['pause']);
+    expect(film.told, ['pause']);
   });
 
   testWidgets('a reader turns its pages by the arrows, with the bars or without, and OK brings the bars', (
@@ -591,14 +628,14 @@ void main() {
   ) async {
     final window = FakeFullscreen();
     await play(tester, window: window);
-    final film = tester.element(byKey('fake-player'));
+    final surface = tester.element(find.byType(PictureSurface));
     final button = byKey('player-fullscreen');
     expect(find.descendant(of: button, matching: find.byIcon(Icons.fullscreen)), findsOneWidget);
 
     await tester.tap(button);
     await tester.pumpAndSettle();
     expect(window.asked, [true]);
-    expect(tester.element(byKey('fake-player')), same(film), reason: 'full screen builds no player again');
+    expect(tester.element(find.byType(PictureSurface)), same(surface), reason: 'full screen builds no player again');
     expect(find.descendant(of: button, matching: find.byIcon(Icons.fullscreen_exit)), findsOneWidget);
     await tester.tap(button);
     await tester.pumpAndSettle();
@@ -636,11 +673,11 @@ void main() {
   });
 
   testWidgets('a tap on the scrubber seeks to where it falls', (tester) async {
-    final viewers = await play(tester, size: const Size(1440, 900));
+    final film = await play(tester, size: const Size(1440, 900));
     final box = tester.getRect(byKey('scrubber'));
     await tester.tapAt(Offset(box.left + 16 + (box.width - 32) / 2, box.center.dy));
     await tester.pump();
-    expect(viewers.told, ['seek 3000'], reason: 'half of 100 minutes');
+    expect(film.told, ['seek 0:50:00.000000'], reason: 'half of 100 minutes');
   });
 
   testWidgets('over a still the bars stay until a tap in the middle, which shows them again; the set steps on', (

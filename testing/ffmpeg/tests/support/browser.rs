@@ -5,7 +5,7 @@ use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use core::time::Duration;
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::net::{TcpListener, TcpStream};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Mutex, PoisonError};
 use std::time::Instant;
@@ -29,11 +29,8 @@ hls.on('hlsError', (_, d) => note((d.fatal ? 'FATAL ' : 'error ') + d.details));
 hls.loadSource(new URLSearchParams(location.search).get('list'));
 hls.attachMedia(v);
 hls.on('hlsFragLoading', (_, d) => note('ask ' + d.frag.level + '/' + d.frag.sn));
-// As the app does: up only with 10 s in hand, and a size's late start not counted against the link.
-hls.on('hlsFragLoaded', (_, d) => {
-  note('got ' + d.frag.level + '/' + d.frag.sn + ' at ' + Math.round(hls.bandwidthEstimate / 1000));
-  d.frag.stats.loading.start = d.frag.stats.loading.first;
-});
+// As the app's player does: up only with 10 s in hand.
+hls.on('hlsFragLoaded', (_, d) => note('got ' + d.frag.level + '/' + d.frag.sn + ' at ' + Math.round(hls.bandwidthEstimate / 1000)));
 hls.on('hlsFragBuffered', (_, d) => {
   const ahead = v.buffered.length ? v.buffered.end(v.buffered.length - 1) - v.currentTime : 0;
   hls.autoLevelCapping = ahead < 10 ? d.frag.level : -1;
@@ -163,13 +160,31 @@ impl Drop for Browser {
 /// holds of one size to have played.
 const TURNS: [u64; 3] = [40, 60, 60];
 
+/// The hls.js the app comes with: in its player's package, where `flutter pub get` put it.
+fn app_hls() -> Vec<u8> {
+    let tool = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../clients/app/.dart_tool");
+    let config = std::fs::read(tool.join("package_config.json"))
+        .expect("the app's packages: run `flutter pub get` in clients/app");
+    let config: Json = serde_json::from_slice(&config).expect("a package config");
+    let root = config["packages"]
+        .as_array()
+        .and_then(|all| all.iter().find(|package| package["name"] == "caney_player"))
+        .and_then(|package| package["rootUri"].as_str())
+        .expect("the player's package");
+    let root = match root.strip_prefix("file://") {
+        // A slash comes before a Windows drive.
+        Some(path) if cfg!(windows) => PathBuf::from(path.trim_start_matches('/')),
+        Some(path) => PathBuf::from(path),
+        None => tool.join(root),
+    };
+    std::fs::read(root.join("assets/hls/hls.min.js")).expect("the player's hls.js")
+}
+
 #[test]
 #[ignore = "needs a browser: AREYTO_TEST_BROWSER is Chrome's program"]
 fn a_browser_moves_between_sizes_as_its_link_allows() {
     let program = std::env::var_os("AREYTO_TEST_BROWSER").expect("AREYTO_TEST_BROWSER is set");
-    // The player the app comes with.
-    let player = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../clients/app/web/hls.js");
-    let player = std::fs::read(player).expect("the player's file");
+    let player = app_hls();
     let sample = Sample {
         sound_encoder: "ac3".to_string(),
         channels: 6,

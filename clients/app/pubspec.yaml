@@ -26,6 +26,12 @@ dependencies:
       url: https://github.com/Boriken-Dev/caney.git
       ref: c4c07818089a83e6a4be9984ef9c917a061a144e
       path: packages/caney_access
+  # The player of the system target: the browser's element, with hls.js loaded only for a playlist.
+  caney_player:
+    git:
+      url: https://github.com/Boriken-Dev/caney.git
+      ref: c4c07818089a83e6a4be9984ef9c917a061a144e
+      path: packages/caney_player
   # Values and the wire encoding the node answers in, at the commit the node's own guatiao is pinned to.
   guatiao:
     git:

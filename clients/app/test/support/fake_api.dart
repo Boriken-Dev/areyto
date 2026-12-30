@@ -3,10 +3,7 @@ import 'dart:typed_data';
 
 import 'package:areyto_app/api/api.dart';
 import 'package:areyto_app/api/models.dart';
-import 'package:areyto_app/player/control.dart';
-import 'package:areyto_app/targets/platform_viewers.dart';
 import 'package:caney_access/caney_access.dart' show SignInCall, SignInRequest;
-import 'package:flutter/widgets.dart';
 
 Shape still() => const Shape(temporality: 'static', structure: 'single');
 
@@ -512,32 +509,4 @@ class FakeApi implements AreytoApi {
     asked.add('sign-out others');
     signInList.removeWhere((s) => !s.current);
   }
-}
-
-/// A platform with a player for everything, which draws nothing.
-class PlayingViewers implements PlatformViewers {
-  const PlayingViewers();
-
-  @override
-  bool plays(String? format) => true;
-
-  @override
-  bool hosts(String? format) => true;
-
-  @override
-  List<String> get takes => const [];
-
-  @override
-  int? get linkKbps => null;
-
-  @override
-  Widget player(
-    String url, {
-    String? format,
-    Duration? start,
-    PositionCallback? onPosition,
-    MediaControl? control,
-    ValueChanged<String>? onFailed,
-    List<PlaySize> sizes = const [],
-  }) => const SizedBox(key: ValueKey('fake-player'));
 }

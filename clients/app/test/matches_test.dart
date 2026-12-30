@@ -9,8 +9,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'support/fake_api.dart';
+import 'support/player.dart';
 
-final TargetRegistry playing = TargetRegistry([SystemTarget(viewers: const PlayingViewers()), const PictureTarget()]);
+final TargetRegistry playing = TargetRegistry([SystemTarget(), const PictureTarget()]);
 
 const ItemMatch pending = ItemMatch(
   provider: 'lookup-one',
@@ -68,6 +69,8 @@ Future<void> reach(WidgetTester tester, Finder target) async {
 }
 
 void main() {
+  setUp(standInPlayers);
+
   testWidgets('the page shows people, ratings and the notice its metadata asks for', (tester) async {
     await showPage(tester, mayChoose: false);
     final facts = tester.widget<Text>(find.byKey(const ValueKey('item-facts'))).data!;

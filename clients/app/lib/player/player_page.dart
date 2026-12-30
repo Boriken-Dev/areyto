@@ -17,7 +17,7 @@ import '../targets/picture.dart';
 import '../targets/registry.dart';
 import '../views/artwork.dart';
 import 'companion.dart';
-import 'control.dart';
+import 'desk.dart';
 import 'outside.dart';
 import 'picture_keys.dart';
 import 'sizes.dart';
@@ -95,8 +95,8 @@ class PlayerPage extends StatefulWidget {
 }
 
 class _PlayerPageState extends State<PlayerPage> {
-  final MediaControl _control = MediaControl();
-  late final PlayerOutside _outside = PlayerOutside(system: widget.system, control: _control);
+  final PlayerDesk _desk = PlayerDesk();
+  late final PlayerOutside _outside = PlayerOutside(system: widget.system, desk: _desk);
   late Item _item = widget.item;
   int _opened = 0;
   WindowFullscreen? _fullscreen;
@@ -123,8 +123,8 @@ class _PlayerPageState extends State<PlayerPage> {
   /// What plays the item, made once per opening: built again, a browser's player would be a new element.
   late Widget _player = _makePlayer();
 
-  Widget _makePlayer() => MediaControlScope(
-    control: _control,
+  Widget _makePlayer() => PlayerDeskScope(
+    desk: _desk,
     child: StillSetScope(
       onNext: _step(1),
       onPrevious: _step(-1),
@@ -159,8 +159,8 @@ class _PlayerPageState extends State<PlayerPage> {
   });
 
   void _accompany() {
-    _companion = widget.accompany(item: _item, api: widget.api, control: _control, covered: _covered, layout: _layout);
-    _control.over = _companion.overlay;
+    _companion = widget.accompany(item: _item, api: widget.api, desk: _desk, covered: _covered, layout: _layout);
+    _desk.over = _companion.overlay;
   }
 
   /// What the frame says is covered (the bars and their fade, or a list), less the safe area, which the picture's space
@@ -174,14 +174,14 @@ class _PlayerPageState extends State<PlayerPage> {
   }
 
   /// Whether a picture moves under the bars: a stream the page drives, playing, that is not sound alone.
-  bool get _moving => _control.attached && _control.playing && !_sound;
+  bool get _moving => _desk.controls != null && _desk.playing && !_sound;
 
   bool get _sound => (_item.format ?? '').toLowerCase().startsWith('audio/');
 
   void _changed() {
     _moves.value = _moving;
     // Nothing plays, and words with a button say why: the bars stay, as there may be nothing to bring them back.
-    _layers.holdControls(_control.stopped);
+    _layers.holdControls(_desk.stopped);
     _outside.tell(opened: _opened, info: _info, awake: _moving, why: strings.keepAwakeReason);
   }
 
@@ -198,7 +198,7 @@ class _PlayerPageState extends State<PlayerPage> {
   void initState() {
     super.initState();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
-    _control.addListener(_changed);
+    _desk.addListener(_changed);
     _layers.covered.addListener(_cover);
     _accompany();
   }
@@ -215,7 +215,7 @@ class _PlayerPageState extends State<PlayerPage> {
     if (_filled) _fullscreen?.request(false);
     _outside.dispose();
     _companion.dispose();
-    _control
+    _desk
       ..removeListener(_changed)
       ..dispose();
     _layers.covered.removeListener(_cover);
@@ -262,8 +262,8 @@ class _PlayerPageState extends State<PlayerPage> {
   /// Moves to [chapter]: a seek when the controls drive a stream, else the item opened again at its start.
   void _jump(Chapter chapter) {
     final start = chapter.selector.start;
-    if (start != null && _control.attached) {
-      _control.seek(start);
+    if (start != null && _desk.controls != null) {
+      _desk.seek(start);
     } else {
       _open(atChapter(_item, chapter));
     }
@@ -271,14 +271,15 @@ class _PlayerPageState extends State<PlayerPage> {
 
   /// The lists over the picture, each while there is something in it: the frame closes one that goes.
   Map<String, PictureList> _lists(CompanionList? along) {
-    final options = _control.options;
+    final options = _desk.options;
+    final state = _desk.state;
     PictureList list(WidgetBuilder builder) => PictureList(edge: PictureEdge.end, builder: builder);
     return {
       if (widget.chapters.isNotEmpty)
         _chapterListId: list(
           (_) => ChapterList(
             chapters: widget.chapters,
-            current: chapterAt(widget.chapters, _control.position),
+            current: chapterAt(widget.chapters, _desk.position),
             onPick: (chapter) {
               _layers.close();
               _jump(chapter);
@@ -289,7 +290,7 @@ class _PlayerPageState extends State<PlayerPage> {
         _optionListId: list(
           (_) => PlayOptionList(
             options: options,
-            playing: _control.size,
+            playing: state == null ? null : playingSize(options.sizes, state),
             onPick: (pick) {
               _layers.close();
               options.onPick(pick);
@@ -307,7 +308,7 @@ class _PlayerPageState extends State<PlayerPage> {
     child: Scaffold(
       backgroundColor: Colors.black,
       body: ListenableBuilder(
-        listenable: Listenable.merge([_control, _companion]),
+        listenable: Listenable.merge([_desk, _companion]),
         builder: (context, player) => _frame(context, player!),
         child: _player,
       ),
@@ -315,7 +316,7 @@ class _PlayerPageState extends State<PlayerPage> {
   );
 
   Widget _frame(BuildContext context, Widget player) {
-    final drives = _control.attached;
+    final drives = _desk.controls != null;
     final along = _companion.list(_layers.close);
     return PictureFrame(
       layers: _layers,
@@ -372,7 +373,7 @@ class _PlayerPageState extends State<PlayerPage> {
             style: Theme.of(context).textTheme.titleMedium,
           ),
         ),
-        if (_control.options != null)
+        if (_desk.options != null)
           IconButton(
             key: const ValueKey('player-options'),
             tooltip: strings.playback,
@@ -387,15 +388,15 @@ class _PlayerPageState extends State<PlayerPage> {
             onPressed: () => _layers.open(_chapterListId),
           ),
         // Beside the time where there is a transport.
-        if (!_control.attached) ?_fillButton(),
+        if (_desk.controls == null) ?_fillButton(),
       ],
     ),
   );
 
   Widget _transport(BuildContext context, CompanionList? along) {
     final theme = Theme.of(context);
-    final c = _control;
-    final length = c.duration;
+    final c = _desk;
+    final length = c.length;
     final current = chapterAt(widget.chapters, c.position);
     final note = c.options?.note;
     return Padding(

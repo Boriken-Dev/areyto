@@ -5,84 +5,65 @@ import 'package:areyto_app/api/api.dart';
 import 'package:areyto_app/api/models.dart';
 import 'package:areyto_app/api/wire.dart';
 import 'package:areyto_app/layout_store.dart';
-import 'package:areyto_app/player/control.dart';
+import 'package:areyto_app/player/desk.dart';
 import 'package:areyto_app/player/player_page.dart';
 import 'package:areyto_app/players/cues.dart';
 import 'package:areyto_app/players/subtitle_overlay.dart';
 import 'package:areyto_app/players/subtitle_tracks.dart';
 import 'package:areyto_app/players/subtitle_words.dart';
 import 'package:areyto_app/strings.dart';
-import 'package:areyto_app/targets/platform_viewers.dart';
 import 'package:areyto_app/targets/registry.dart';
 import 'package:areyto_app/targets/system.dart';
 import 'package:areyto_app/theme.dart';
+import 'package:caney/playback.dart';
+import 'package:caney_player/caney_player.dart';
+import 'package:caney_player/testing.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'support/fake_api.dart';
+import 'support/player.dart';
 
-/// A platform's player whose place and picture a test sets.
-class Screen implements PlatformViewers {
+const PlaybackChoice film = PlaybackChoice(
+  how: 'original',
+  format: 'video/x-film',
+  url: 'http://node.invalid/film',
+  takes: true,
+);
+
+/// A player whose place and picture a test sets.
+class Screen {
   Screen({this.picture = const Size(1920, 1080), this.starts = true});
 
   /// The size of the picture it shows.
-  Size picture;
+  final Size picture;
 
   /// Whether it plays once it is made.
   final bool starts;
 
   /// Where it stands at this instant, told to the app only by [tell].
-  Duration at = Duration.zero;
-  bool playing = false;
-  int made = 0;
-  MediaControl? control;
+  final FakeElement element = FakeElement();
+  Duration get at => element.at ?? Duration.zero;
+  set at(Duration value) => element.at = value;
 
-  void tell() => control!.report(position: at, duration: const Duration(minutes: 100), playing: playing);
+  late bool playing = starts;
+  final Players players = standInPlayers();
 
-  @override
-  bool plays(String? format) => true;
+  StandInPlayer get player => players.last;
 
-  @override
-  bool hosts(String? format) => true;
+  /// How often a way was opened.
+  int get made => player.told.where((ask) => ask.startsWith('open')).length;
 
-  @override
-  List<String> get takes => const [];
+  /// The player shows its picture, as it does once made.
+  void start() {
+    player.knows = {PlayerDetail.pictureSize: '${picture.width.toInt()}x${picture.height.toInt()}'};
+    tell();
+  }
 
-  @override
-  int? get linkKbps => null;
-
-  @override
-  Widget player(
-    String url, {
-    String? format,
-    Duration? start,
-    PositionCallback? onPosition,
-    MediaControl? control,
-    ValueChanged<String>? onFailed,
-    List<PlaySize> sizes = const [],
-  }) {
-    made++;
-    this.control = control;
-    at = start ?? at;
-    playing = starts;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      control?.attach(
-        play: () {
-          playing = true;
-          tell();
-        },
-        pause: () {
-          playing = false;
-          tell();
-        },
-        seek: (to) => at = to,
-        now: () => at,
-      );
-      tell();
-      control?.reportPicture(picture);
-    });
-    return const ColoredBox(key: ValueKey('film'), color: Colors.black);
+  void tell() {
+    player.at(at);
+    player.shows(film, phase: playing ? PlayerPhase.playing : PlayerPhase.paused);
   }
 }
 
@@ -224,12 +205,12 @@ Future<Opened> open(
   final item = fakeItem(
     'v',
     'broad',
-    format: 'x/film',
+    format: 'video/x-film',
     shape: const Shape(temporality: 'recorded', structure: 'stream', stream: StreamShape(durationMs: 6000000)),
   );
   final api = FakeApi(items: [item])
     ..playbacks['v'] = Playback(
-      choices: const [PlaybackChoice(how: 'original', format: 'x/film', url: 'original', takes: true)],
+      choices: const [film],
       sounds: sounds,
       width: coded?.width.toInt(),
       height: coded?.height.toInt(),
@@ -245,10 +226,12 @@ Future<Opened> open(
         layout: store,
         // The bars stay, unless a test takes them away.
         hideAfter: const Duration(hours: 1),
-        registry: TargetRegistry([SystemTarget(viewers: viewers)]),
+        registry: TargetRegistry([SystemTarget(element: viewers.element)]),
       ),
     ),
   );
+  await frames(tester);
+  viewers.start();
   await frames(tester);
   return Opened(viewers, api, nodes, store);
 }
@@ -289,6 +272,8 @@ bool marked(WidgetTester tester, String key) => tester.widget<ListTile>(find.byK
 bool focused(WidgetTester tester, String key) =>
     Focus.of(tester.element(find.descendant(of: find.byKey(ValueKey(key)), matching: find.byType(Text)).first))
         .hasPrimaryFocus;
+
+PlayerDesk desk(WidgetTester tester) => tester.widget<PlayerDeskScope>(find.byType(PlayerDeskScope)).desk;
 
 /// Whether the player's bars are there to be pressed.
 bool barsShown() => find.byKey(const ValueKey('player-play')).hitTestable().evaluate().isNotEmpty;
@@ -398,18 +383,21 @@ void main() {
     final item = fakeItem(
       'a',
       'broad',
-      format: 'x/film',
+      format: 'video/x-film',
       shape: const Shape(temporality: 'recorded', structure: 'stream'),
     );
+    final screen = Screen();
     await tester.pumpWidget(
       MaterialApp(
         home: PlayerPage(
           item: item,
           api: old,
-          registry: TargetRegistry([SystemTarget(viewers: Screen())]),
+          registry: TargetRegistry([SystemTarget(element: screen.element)]),
         ),
       ),
     );
+    await frames(tester);
+    screen.start();
     await frames(tester);
     expect(old.asked, contains('outputs a'));
     expect(button, findsNothing);
@@ -439,7 +427,7 @@ void main() {
       ];
     final opened = await open(tester, units: units);
     await go(tester, opened.screen, const Duration(seconds: 2));
-    final film = tester.element(find.byKey(const ValueKey('film')));
+    final film = tester.element(find.byType(PictureSurface));
     expect(units.asks, isEmpty);
 
     await choose(tester, 'subtitles-track:0');
@@ -455,7 +443,7 @@ void main() {
     expect(units.asks, hasLength(asked));
     expect(opened.screen.made, 1);
     expect(opened.api.playbackAsks, hasLength(1));
-    expect(tester.element(find.byKey(const ValueKey('film'))), same(film));
+    expect(tester.element(find.byType(PictureSurface)), same(film));
   });
 
   testWidgets('a screen shows from its time until the next, or until its end, followed each frame', (tester) async {
@@ -695,7 +683,7 @@ void main() {
       ..screens['en-forced/0'] = [
         said(0, ['sign']),
       ];
-    final opened = await open(tester, offers: offers, layout: layout, units: units);
+    await open(tester, offers: offers, layout: layout, units: units);
     expectLine('sign');
     await openList(tester);
     expect(marked(tester, 'subtitles-track:1'), isTrue);
@@ -704,18 +692,14 @@ void main() {
     await frames(tester);
 
     // Another sound, another forced track.
-    opened.screen.control!.options = const PlayOptions(
-      picked: PlayPick(sound: 1),
-      onPick: _nothing,
-      sounds: [english, french],
-    );
+    desk(tester).options = const PlayOptions(picked: PlayPick(sound: 1), onPick: _nothing, sounds: [english, french]);
     await frames(tester);
     expect(units.asked, contains('fr-forced/0'));
     expect(tooltip(tester), subtitleWords.button('French · Forced'));
 
     await choose(tester, 'subtitles-off');
     expectNoLine('sign');
-    opened.screen.control!.options = const PlayOptions(picked: PlayPick(), onPick: _nothing, sounds: [english, french]);
+    desk(tester).options = const PlayOptions(picked: PlayPick(), onPick: _nothing, sounds: [english, french]);
     await frames(tester);
     expect(tooltip(tester), subtitleWords.button('Off'), reason: 'off for this film, whatever the sound');
     expect(layout.read('captions'), 'off');
@@ -810,18 +794,14 @@ void main() {
       offer('en-forced', language: 'eng', forced: true),
       offer('fr-forced', language: 'fra', forced: true),
     ];
-    final opened = await open(tester, offers: offers);
+    await open(tester, offers: offers);
     await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
     await frames(tester);
     expect(tooltip(tester), subtitleWords.button('Off'));
     await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
     await frames(tester);
     expect(tooltip(tester), subtitleWords.button('English · Forced'));
-    opened.screen.control!.options = const PlayOptions(
-      picked: PlayPick(sound: 1),
-      onPick: _nothing,
-      sounds: [english, french],
-    );
+    desk(tester).options = const PlayOptions(picked: PlayPick(sound: 1), onPick: _nothing, sounds: [english, french]);
     await frames(tester);
     expect(tooltip(tester), subtitleWords.button('French · Forced'));
   });

@@ -10,13 +10,16 @@ import 'package:areyto_app/targets/picture.dart';
 import 'package:areyto_app/targets/registry.dart';
 import 'package:areyto_app/targets/system.dart';
 import 'package:areyto_app/theme.dart';
+import 'package:caney_player/caney_player.dart';
+import 'package:caney_player/testing.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'support/fake_api.dart';
+import 'support/player.dart';
 
 /// The targets of a platform that plays any stream.
-final TargetRegistry playing = TargetRegistry([SystemTarget(viewers: const PlayingViewers()), const PictureTarget()]);
+final TargetRegistry playing = TargetRegistry([SystemTarget(), const PictureTarget()]);
 
 const Shape stream = Shape(temporality: 'recorded', structure: 'stream', stream: StreamShape(durationMs: 6000000));
 
@@ -44,7 +47,16 @@ Future<FakeApi> showPage(
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
-  final whole = item ?? fakeItem('w', 'broad', title: 'The whole', shape: stream, art: const ['backdrop', 'poster']);
+  final whole =
+      item ??
+      fakeItem(
+        'w',
+        'broad',
+        title: 'The whole',
+        shape: stream,
+        format: 'video/x-film',
+        art: const ['backdrop', 'poster'],
+      );
   final api = FakeApi(
     items: [whole],
     values: {
@@ -69,6 +81,8 @@ Future<FakeApi> showPage(
 }
 
 void main() {
+  setUp(standInPlayers);
+
   testWidgets('a page whose detail cannot be read says why, and Try again reads it', (tester) async {
     var down = true;
     await showPage(
@@ -86,7 +100,7 @@ void main() {
   });
 
   test('a time chapter opens the player at its start, a units chapter at its first unit', () {
-    final item = fakeItem('w', 'broad', shape: stream);
+    final item = fakeItem('w', 'broad', shape: stream, format: 'video/x-film');
     expect(atChapter(item, chapters[1]).state!.positionMs, 600000);
     final pages = atChapter(
       item,
@@ -101,7 +115,7 @@ void main() {
   });
 
   test('the facts are the year, the length, then the kind\'s own', () {
-    final item = fakeItem('w', 'broad', shape: stream);
+    final item = fakeItem('w', 'broad', shape: stream, format: 'video/x-film');
     expect(
       factsOf(item, const [
         FacetValue(facet: 'year', value: 2001),
@@ -138,7 +152,13 @@ void main() {
   });
 
   testWidgets('a page whose item came with its state does not ask for it', (tester) async {
-    final item = fakeItem('w', 'broad', shape: stream, state: const UserState(positionMs: 600000));
+    final item = fakeItem(
+      'w',
+      'broad',
+      shape: stream,
+      format: 'video/x-film',
+      state: const UserState(positionMs: 600000),
+    );
     final api = await showPage(tester, item: item);
     expect(api.asked, isNot(contains('read-state w')));
     expect(find.widgetWithText(FilledButton, strings.resume), findsOneWidget);
@@ -152,7 +172,7 @@ void main() {
         ..states['w'] = const UserState(positionMs: 600000)
         ..answerAfter = (call) => call == 'state w' ? read.future : null,
     );
-    final item = fakeItem('w', 'broad', shape: stream);
+    final item = fakeItem('w', 'broad', shape: stream, format: 'video/x-film');
     final keeper = ProgressKeeper(api: api, item: item);
     api.answerAfter = null;
     keeper.finished();
@@ -213,6 +233,7 @@ void main() {
   });
 
   testWidgets('an item nothing here plays says what it is and why in one line, with no Play', (tester) async {
+    addTearDown(standIn(use: (_) => const PackagingUse(reads: false)));
     final api = FakeApi(
       items: [fakeItem('x', 'broad', title: 'Odd', shape: stream, format: 'video/x-odd')],
     );
@@ -238,9 +259,15 @@ void main() {
     addTearDown(tester.view.reset);
     const box = Shape(temporality: 'static', structure: 'container');
     final members = [
-      fakeItem('m1', 'broad', title: 'One', shape: stream).listed(state: const UserState(played: 1)),
-      fakeItem('m2', 'broad', title: 'Two', shape: stream),
-      fakeItem('m3', 'broad', title: 'Three', shape: stream),
+      fakeItem(
+        'm1',
+        'broad',
+        title: 'One',
+        shape: stream,
+        format: 'video/x-film',
+      ).listed(state: const UserState(played: 1)),
+      fakeItem('m2', 'broad', title: 'Two', shape: stream, format: 'video/x-film'),
+      fakeItem('m3', 'broad', title: 'Three', shape: stream, format: 'video/x-film'),
     ];
     final api = FakeApi(
       items: [fakeItem('c', 'even', title: 'The set', shape: box)],

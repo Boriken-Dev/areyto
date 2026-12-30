@@ -10,7 +10,7 @@ import '../api/api.dart';
 import '../api/models.dart';
 import '../layout_store.dart';
 import '../player/companion.dart';
-import '../player/control.dart';
+import '../player/desk.dart';
 import 'cues.dart';
 import 'subtitle_list.dart';
 import 'subtitle_overlay.dart';
@@ -34,20 +34,14 @@ typedef _Unit = ({String track, int n});
 /// The subtitles of one opening of an item: the tracks the node offers, the one showing, its units as the film comes to
 /// them, and the screen due now. While none shows it asks for nothing and draws nothing.
 class Subtitles extends Companion {
-  Subtitles({
-    required this.item,
-    required this.api,
-    required this.control,
-    required this.covered,
-    required this.layout,
-  }) {
-    control.addListener(_follow);
+  Subtitles({required this.item, required this.api, required this.desk, required this.covered, required this.layout}) {
+    desk.addListener(_follow);
     _follow();
   }
 
   final Item item;
   final AreytoApi api;
-  final MediaControl control;
+  final PlayerDesk desk;
   final ValueListenable<EdgeInsets> covered;
   final LayoutStore layout;
 
@@ -98,7 +92,7 @@ class Subtitles extends Companion {
 
   /// The language of the sound that plays, as far as the player says.
   String? _sound() {
-    final options = control.options;
+    final options = desk.options;
     if (options == null || options.sounds.isEmpty) return null;
     final sounds = options.sounds;
     final first = max(0, sounds.indexWhere((t) => t.isDefault));
@@ -152,7 +146,7 @@ class Subtitles extends Companion {
 
   /// Asks what the item comes with, once, and only when its own playing is under way.
   Future<void> _ask() async {
-    if (_asking != null || !control.attached || (control.duration == null && !control.playing)) return;
+    if (_asking != null || desk.controls == null || (desk.length == null && !desk.playing)) return;
     final asking = _asking = Completer<void>();
     List<OutputOffer> offers;
     try {
@@ -176,7 +170,7 @@ class Subtitles extends Companion {
   void _follow() {
     if (_gone) return;
     unawaited(_ask());
-    _shape.value = (shown: control.picture, coded: control.options?.coded);
+    _shape.value = (shown: desk.picture, coded: desk.options?.coded);
     final track = showing;
     if (track?.id != _showing?.id) {
       _showing = track;
@@ -184,7 +178,7 @@ class Subtitles extends Companion {
       _now = null;
       notifyListeners();
     }
-    final ticks = track != null && control.attached && control.playing;
+    final ticks = track != null && desk.controls != null && desk.playing;
     if (ticks && !_ticker.isActive) {
       _ticker.start();
     } else if (!ticks && _ticker.isActive) {
@@ -196,12 +190,12 @@ class Subtitles extends Companion {
   /// Puts up the screen due now and sees to the units it needs.
   void _look() {
     final track = _showing;
-    if (_gone || track == null || !control.attached) {
+    if (_gone || track == null || desk.controls == null) {
       _screen.value = null;
       _drop();
       return;
     }
-    final at = control.now;
+    final at = desk.now;
     final unit = (track: track.id, n: at.inMilliseconds ~/ cueUnitMs);
     if (unit != _now) {
       _now = unit;
@@ -218,7 +212,7 @@ class Subtitles extends Companion {
   bool _has(SubtitleTrack track, int n) {
     final units = track.units;
     if (units != null) return n < units;
-    final length = control.duration;
+    final length = desk.length;
     return length == null || n * cueUnitMs < length.inMilliseconds;
   }
 
@@ -337,7 +331,7 @@ class Subtitles extends Companion {
   @override
   void dispose() {
     _gone = true;
-    control.removeListener(_follow);
+    desk.removeListener(_follow);
     final asking = _asking;
     if (asking != null && !asking.isCompleted) asking.complete();
     _drop();

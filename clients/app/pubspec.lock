@@ -69,6 +69,15 @@ packages:
       url: "https://github.com/Boriken-Dev/caney.git"
     source: git
     version: "0.0.0-alpha.0"
+  caney_player:
+    dependency: "direct main"
+    description:
+      path: "packages/caney_player"
+      ref: c4c07818089a83e6a4be9984ef9c917a061a144e
+      resolved-ref: c4c07818089a83e6a4be9984ef9c917a061a144e
+      url: "https://github.com/Boriken-Dev/caney.git"
+    source: git
+    version: "0.0.0-alpha.0"
   characters:
     dependency: transitive
     description:

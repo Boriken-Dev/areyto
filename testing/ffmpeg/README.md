@@ -24,7 +24,8 @@ cargo test --release --manifest-path testing/ffmpeg/Cargo.toml -- --ignored --no
 ```
 
 A film of several sizes is played in a real browser, over a link slowed and let go again, by a test asked for by name
-too. It starts Chrome without a window, in a profile of its own, with the hls.js the app comes with:
+too. It starts Chrome without a window, in a profile of its own, with the hls.js the app comes with (fetch the app's
+packages first, `flutter pub get` in `clients/app`):
 
 ```sh
 export AREYTO_TEST_BROWSER=/usr/bin/google-chrome

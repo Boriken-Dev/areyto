@@ -4,7 +4,7 @@ import 'package:flutter/widgets.dart';
 import '../api/api.dart';
 import '../api/models.dart';
 import '../layout_store.dart';
-import 'control.dart';
+import 'desk.dart';
 
 /// A list a companion's button opens over the picture, by a name of its own among the player's lists.
 typedef CompanionList = ({String id, WidgetBuilder builder});
@@ -26,12 +26,12 @@ abstract class Companion extends ChangeNotifier {
   Map<ShortcutActivator, VoidCallback> get keys;
 }
 
-/// Makes the [Companion] of one opening of [item], played by what drives [control]. [covered] is how far the player's
+/// Makes the [Companion] of one opening of [item], played by what is at [desk]. [covered] is how far the player's
 /// bars, or a list over the foot, reach into the picture's space from its top and its foot.
 typedef CompanionMaker = Companion Function({
   required Item item,
   required AreytoApi api,
-  required MediaControl control,
+  required PlayerDesk desk,
   required ValueListenable<EdgeInsets> covered,
   required LayoutStore layout,
 });

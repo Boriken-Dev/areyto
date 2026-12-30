@@ -1,7 +1,8 @@
 import 'package:caney/playback.dart';
+import 'package:caney_player/caney_player.dart';
 import 'package:flutter/foundation.dart';
 
-import 'control.dart';
+import 'desk.dart';
 
 /// What the system does for a player: its media keys and what it shows of what plays, and a screen that stays on.
 class PlayerSystem {
@@ -22,15 +23,15 @@ class PlayerSystem {
 const Duration skipsBack = Duration(seconds: 10);
 const Duration skipsForward = Duration(seconds: 30);
 
-/// Tells the system what a [MediaControl] says, each thing only when it changed.
+/// Tells the system what the player at a [PlayerDesk] says, each thing only when it changed.
 class PlayerOutside {
-  PlayerOutside({required this.system, required this.control});
+  PlayerOutside({required this.system, required this.desk});
 
   /// How far the place may be from where the system counts it to before it is told again.
   static const Duration _drift = Duration(seconds: 2);
 
   final PlayerSystem system;
-  final MediaControl control;
+  final PlayerDesk desk;
 
   VoidCallback? _release;
   (Object, bool)? _shown;
@@ -44,26 +45,26 @@ class PlayerOutside {
     } else {
       _letSleep();
     }
-    if (!control.attached) return _clear();
-    final length = control.duration;
-    // A stream with no length has no place to go to.
-    final seeks = length != null && length > Duration.zero;
+    final controls = desk.controls;
+    if (controls == null) return _clear();
+    final length = desk.length;
+    final seeks = controls.state.value.can.contains(PlayerAction.seek);
     if (_shown != (opened, seeks)) {
       _shown = (opened, seeks);
       _told = null;
       system.show(
         info(),
         PlayingKeys(
-          play: control.play,
-          pause: control.pause,
-          skip: seeks ? (by) => control.seek(control.position + by) : null,
+          play: desk.play,
+          pause: desk.pause,
+          skip: seeks ? (by) => desk.seek(desk.position + by) : null,
           skipBack: skipsBack,
           skipForward: skipsForward,
-          seek: seeks ? control.seek : null,
+          seek: seeks ? desk.seek : null,
         ),
       );
     }
-    final now = (at: control.position, length: length, playing: control.playing);
+    final now = (at: desk.position, length: length, playing: desk.playing);
     if (_counted(now)) return;
     _told = now;
     _since

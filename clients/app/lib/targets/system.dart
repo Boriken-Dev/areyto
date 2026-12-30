@@ -1,23 +1,40 @@
 import 'dart:async';
 
+import 'package:caney/playback.dart';
+import 'package:caney_player/caney_player.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api/api.dart';
 import '../api/models.dart';
-import '../player/control.dart';
+import '../layout_store.dart';
+import '../player/desk.dart';
 import '../player/progress.dart';
 import '../player/sizes.dart';
 import '../strings.dart';
 import '../views/failed.dart';
-import 'platform_viewers.dart';
+import 'element.dart';
+import 'takes.dart';
 import 'target.dart';
 
-/// The platform's own player (output `platform`): over the item as it is where the platform plays it, else over what
-/// the node converts it to as it is watched.
-class SystemTarget implements RenderTarget {
-  SystemTarget({PlatformViewers? viewers}) : viewers = viewers ?? PlatformViewers.current;
+/// Where what the link carried last is kept, in kilobits a second.
+const String linkKey = 'link';
 
-  final PlatformViewers viewers;
+/// How long a converted choice is given to show: a node may be long over its first piece.
+const Duration conversionPatience = Duration(seconds: 60);
+
+/// The shared player (output `platform`): over the item as it is where this device plays it, else over what the node
+/// converts it to as it is watched.
+class SystemTarget implements RenderTarget {
+  SystemTarget({this._links, this.element = const PictureElement()});
+
+  final LayoutStore? _links;
+  final PictureElement element;
+
+  /// What the link to the node carried is kept here.
+  late final LayoutStore links = _links ?? LayoutStore.lasting();
+
+  /// The formats this device plays, as the node is told them, each with every codec of it.
+  late final Future<List<String>> takes = takesOf(AppPlayer.plays, playlists: AppPlayer.use(Packaging.hls).reads);
 
   @override
   String get id => 'system';
@@ -27,43 +44,60 @@ class SystemTarget implements RenderTarget {
 
   @override
   Fit fit(Item item) {
-    if (item.shape.structure == 'stream') {
-      if (viewers.plays(item.format)) return const Fit(direct: true);
-      if (viewers.hosts(item.format)) return const Fit(needsFormat: playlistFormat);
+    final family = (item.format ?? '').split('/').first.toLowerCase();
+    if (item.shape.structure == 'stream' &&
+        (family == 'video' || family == 'audio') &&
+        (AppPlayer.use(Packaging.file).reads || AppPlayer.use(Packaging.hls).reads)) {
+      return const Fit(direct: true);
     }
     return Fit(reason: item.format == null ? strings.noFormat : strings.noPlayer(item.format!));
   }
 
   @override
-  Widget open(BuildContext context, Item item, AreytoApi api, {ProgressKeeper? progress}) => SystemPlayer(
-    item: item,
-    api: api,
-    viewers: viewers,
-    progress: progress,
-    control: MediaControlScope.maybeOf(context),
+  Widget open(BuildContext context, Item item, AreytoApi api, {ProgressKeeper? progress}) =>
+      SystemPlayer(item: item, api: api, target: this, progress: progress, desk: PlayerDeskScope.maybeOf(context));
+}
+
+/// The way [choice] is opened. [asSaid] false tries it whatever the device says of its codecs.
+PlayerWay wayFor(PlaybackChoice choice, {bool asSaid = true}) {
+  final list = isPlaylist(choice.format);
+  // A playlist's codecs are asked of the player as what its segments are.
+  final segments = choice.format.contains('codecs=')
+      ? 'video/mp4${choice.format.substring(choice.format.indexOf(';'))}'
+      : null;
+  return PlayerWay(
+    name: choice.how,
+    address: Uri.base.resolve(choice.url),
+    packaging: list ? Packaging.hls : Packaging.file,
+    codecs: !asSaid
+        ? null
+        : list
+        ? segments
+        : choice.format,
+    patience: choice.original ? null : conversionPatience,
   );
 }
 
 /// The heights a picture can be made smaller to.
 const List<int> _heights = [1080, 720, 480];
 
-/// The platform's player over the node's best choice for it. When one cannot be played the next one is tried, and what
-/// a person picks in the player's menu is asked of the node anew; the place in the item is kept over both.
+/// The player over the node's choices for it, tried in order. What a person picks in the player's menu is asked of the
+/// node anew; the place in the item is kept over both.
 class SystemPlayer extends StatefulWidget {
   const SystemPlayer({
     super.key,
     required this.item,
     required this.api,
-    required this.viewers,
+    required this.target,
     this.progress,
-    this.control,
+    this.desk,
   });
 
   final Item item;
   final AreytoApi api;
-  final PlatformViewers viewers;
+  final SystemTarget target;
   final ProgressKeeper? progress;
-  final MediaControl? control;
+  final PlayerDesk? desk;
 
   @override
   State<SystemPlayer> createState() => _SystemPlayerState();
@@ -76,16 +110,24 @@ class _SystemPlayerState extends State<SystemPlayer> {
   int _asked = 0;
   Playback? _answer;
 
-  /// The choices still to try, the one playing first.
-  List<PlaybackChoice> _choices = const [];
+  /// The player, made at the first way to open.
+  AppPlayer? _player;
+
+  /// The choices the player was given, in its order.
+  List<(PlaybackChoice, PlayerWay)> _ways = const [];
+
+  /// The way the menu was last told of.
+  PlayerWay? _offered;
+  PlayerPhase _phase = PlayerPhase.idle;
+
+  /// Set while the player is told to open or close: what it says then is of no place in the item.
+  bool _busy = false;
+  bool _hushed = false;
   String? _failed;
   Duration? _at;
 
   /// The sizes the item is given in, as last answered.
   List<PlaySize> _sizes = const [];
-
-  /// The player, made once for each choice: built again, a browser's would be a new element.
-  Widget? _player;
 
   @override
   void initState() {
@@ -94,109 +136,215 @@ class _SystemPlayerState extends State<SystemPlayer> {
     _ask();
   }
 
+  @override
+  void dispose() {
+    final player = _player;
+    if (player != null) {
+      player.state.removeListener(_told);
+      player.position.removeListener(_moved);
+      widget.desk?.drop(player);
+      unawaited(player.dispose());
+    }
+    super.dispose();
+  }
+
+  int? get _linkKbps => int.tryParse(widget.target.links.read(linkKey) ?? '');
+
   Future<void> _ask() async {
     final asked = ++_asked;
     final pick = _pick;
     final size = pick.size;
-    final ask = PlaybackAsk(
-      takes: widget.viewers.takes,
-      sound: pick.sound,
-      maxHeight: pick.height ?? size?.height,
-      maxRateKbps: size?.rateKbps,
-    );
     try {
+      final ask = PlaybackAsk(
+        takes: await widget.target.takes,
+        sound: pick.sound,
+        maxHeight: pick.height ?? size?.height,
+        maxRateKbps: size?.rateKbps,
+      );
+      if (!mounted || asked != _asked) return;
       final answer = await widget.api.playback(widget.item.ref, ask);
+      final choices = await _toTry(answer, pick);
       if (!mounted || asked != _asked) return;
       _answer = answer;
-      _choices = _toTry(answer, pick);
-      _failed = _choices.isEmpty ? answer.why ?? strings.playFailed : null;
+      if (choices.isEmpty) {
+        _fail(answer.why ?? strings.playFailed);
+      } else {
+        _open(choices, asSaid: !pick.original);
+      }
     } on ApiRefusal catch (e) {
       if (!mounted || asked != _asked) return;
-      _choices = const [];
-      _failed = failureWords(e);
+      _fail(failureWords(e));
     }
-    _start();
   }
 
   /// What to try of [answer], in order. The node judges by codecs: an item whose codecs it does not know is as good as
   /// the player says its container is.
-  List<PlaybackChoice> _toTry(Playback answer, PlayPick pick) {
+  Future<List<PlaybackChoice>> _toTry(Playback answer, PlayPick pick) async {
     final original = answer.original;
     if (pick.original) return [?original];
     final taken = [
       for (final c in answer.choices)
         if (c.takes) c,
     ];
-    final unsaid = original != null && !original.takes && !original.format.contains('codecs=');
-    final link = widget.viewers.linkKbps;
-    return [
-      ...pick.automatic ? inOrder(taken, link) : taken,
-      if (unsaid && widget.viewers.plays(original.format)) original,
-    ];
+    final unsaid =
+        original != null &&
+        !original.takes &&
+        !original.format.contains('codecs=') &&
+        await AppPlayer.plays(Packaging.file, original.format) != Plays.no;
+    return [...pick.automatic ? inOrder(taken, _linkKbps) : taken, if (unsaid) original];
   }
 
-  void _start() {
-    final choice = _choices.firstOrNull;
+  AppPlayer _make() {
+    final player = AppPlayer();
+    widget.target.element.noRemote(player.host);
+    player.state.addListener(_told);
+    player.position.addListener(_moved);
+    return player;
+  }
+
+  void _open(List<PlaybackChoice> choices, {required bool asSaid}) {
+    final player = _player ??= _make();
+    widget.desk?.take(player, hear: player.hear, now: () => widget.target.element.now(player.host));
+    widget.desk?.opening(_at);
+    final kbps = _linkKbps;
     setState(() {
-      _player = choice == null
-          ? null
-          : KeyedSubtree(
-              key: ValueKey('play:$_asked:${_choices.length}'),
-              child: widget.viewers.player(
-                choice.url,
-                format: choice.format,
-                sizes: choice.sizes,
-                start: _at,
-                onPosition: _moved,
-                control: widget.control,
-                onFailed: (why) => _next(choice, why),
-              ),
-            );
+      _failed = null;
+      _ways = [for (final c in choices) (c, wayFor(c, asSaid: asSaid))];
     });
-    _offer(choice);
+    _offered = _ways.first.$2;
+    _phase = PlayerPhase.opening;
+    _busy = true;
+    unawaited(
+      player.open(
+        [for (final (_, way) in _ways) way],
+        start: _at == Duration.zero ? null : _at,
+        hasPicture: !(widget.item.format ?? '').toLowerCase().startsWith('audio/'),
+        linkBitsPerSecond: kbps == null ? null : kbps * 1000,
+      ),
+    );
+    _busy = false;
+    _offer(_ways.first.$1);
   }
 
-  void _moved(Duration at, bool playing, [Duration? length]) {
-    _at = at;
-    widget.progress?.position(at, playing: playing, length: length);
+  /// Nothing plays, and [why].
+  void _fail(String why) {
+    final player = _player;
+    if (player != null && player.state.value.phase != PlayerPhase.failed) {
+      _busy = true;
+      unawaited(player.close());
+      _busy = false;
+    }
+    setState(() {
+      _failed = why;
+      _ways = const [];
+    });
+    widget.desk?.stop();
+    _offer(null);
   }
 
-  /// [choice] cannot be played, and [why]: the next one is tried, from the same place.
-  void _next(PlaybackChoice choice, String why) {
-    if (!mounted || _choices.firstOrNull != choice) return;
-    _choices = _choices.sublist(1);
-    if (_choices.isEmpty) _failed = why;
-    _start();
+  /// The choice the player plays, or tries now.
+  PlaybackChoice? get _choice {
+    final way = _player?.state.value.way;
+    return (_ways.where((w) => w.$2 == way).firstOrNull ?? _ways.firstOrNull)?.$1;
+  }
+
+  String _whyNot(List<PlayerFailure> failures) {
+    final last = failures.lastOrNull;
+    // The player says a library that did not load only in its words.
+    return last != null && last.way?.packaging == Packaging.hls && last.detail.contains('script did not load')
+        ? strings.noPlaylistPlayer
+        : strings.playFailed;
+  }
+
+  void _told() {
+    if (_busy) return;
+    final player = _player!;
+    final state = player.state.value;
+    final before = _phase;
+    _phase = state.phase;
+    if (state.phase == PlayerPhase.failed) {
+      if (_failed == null) _fail(_whyNot(state.failures));
+      return;
+    }
+    if (state.way != null && state.way != _offered) {
+      _offered = state.way;
+      _offer(_choice);
+    }
+    // A browser that withholds the sound until a press is left paused, for that press to start.
+    if (state.silenced && !_hushed) unawaited(player.pause());
+    _hushed = state.silenced;
+    if (state.phase != before && (state.phase == PlayerPhase.paused || state.phase == PlayerPhase.ended)) _moved();
+    unawaited(_picture(player));
+  }
+
+  Future<void> _picture(AppPlayer player) async {
+    final phase = player.state.value.phase;
+    if (phase == PlayerPhase.opening || phase == PlayerPhase.idle) return;
+    final size = (await player.details())[PlayerDetail.pictureSize]?.split('x');
+    if (!mounted || size == null || size.length != 2) return;
+    final width = int.tryParse(size[0]), height = int.tryParse(size[1]);
+    if (width != null && height != null) widget.desk?.picture = Size(width.toDouble(), height.toDouble());
+  }
+
+  void _moved() {
+    if (_busy) return;
+    final player = _player!;
+    final state = player.state.value;
+    final playing = switch (state.phase) {
+      PlayerPhase.playing || PlayerPhase.waiting => true,
+      PlayerPhase.paused || PlayerPhase.ended => false,
+      _ => null,
+    };
+    if (playing == null) return;
+    _measured(player, state);
+    final at = _at = player.position.value;
+    // A stream whose length was never learned still ends: its end is its length.
+    widget.progress?.position(
+      at,
+      playing: playing,
+      length: state.length ?? (state.phase == PlayerPhase.ended ? at : null),
+    );
+  }
+
+  /// Keeps what the link carries, over visits, for the next item to begin with.
+  void _measured(AppPlayer player, PlayerState state) {
+    final way = state.way;
+    if (way == null) return;
+    final bits = player.linkTo(way.address)?.bitsPerSecond;
+    if (bits != null && bits >= 1000) widget.target.links.write(linkKey, '${bits ~/ 1000}');
   }
 
   void _picked(PlayPick pick) {
     final before = _pick;
     _pick = pick;
-    final choice = _choices.firstOrNull, control = widget.control;
+    final player = _player, choice = _choice, state = player?.state.value;
     // Another of the sizes playing, or none held any more: the player goes on where it is.
     final goesOn =
         choice != null &&
-        control != null &&
-        control.holds &&
+        state != null &&
+        state.can.contains(PlayerAction.hold) &&
+        state.sizes.length > 1 &&
+        choice.sizes.isNotEmpty &&
         pick.sound == before.sound &&
         !pick.original &&
         pick.height == null &&
         (pick.size == null || choice.sizes.contains(pick.size));
     if (!goesOn) return unawaited(_ask());
-    control.hold(pick.size);
+    final size = pick.size;
+    unawaited(player!.hold(size == null ? null : sizeAmong(size, state.sizes)));
     _offer(choice);
   }
 
-  /// Tells the page's menu what can be picked, after the frame: the page draws this under itself.
+  /// Tells the page's menu what can be picked.
   void _offer(PlaybackChoice? choice) {
-    final control = widget.control, answer = _answer;
-    if (control == null) return;
+    final desk = widget.desk, answer = _answer;
+    if (desk == null) return;
     final height = answer?.height ?? 0, width = answer?.width ?? 0;
     // A size held may be asked of the node alone: the others are still there to pick.
     if (answer != null && _pick.size == null && _pick.height == null) {
       _sizes = answer.choices.where((c) => c.takes && c.sizes.isNotEmpty).firstOrNull?.sizes ?? const [];
     }
-    final options = PlayOptions(
+    desk.options = PlayOptions(
       picked: _pick,
       onPick: _picked,
       asItIs: choice?.original ?? false,
@@ -215,24 +363,21 @@ class _SystemPlayerState extends State<SystemPlayer> {
               asked: _pick.height != null || _pick.size != null || _pick.sound != null,
             ),
     );
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      control.options = options;
-      if (choice == null) control.stop();
-    });
   }
 
   @override
   Widget build(BuildContext context) {
     final failed = _failed;
-    if (_player case final Widget player) {
-      final over = widget.control?.over;
-      if (over == null) return player;
-      // The player stays where it is in the tree, whatever comes and goes over it.
+    final player = _player;
+    if (player != null && _ways.isNotEmpty) {
+      final picture = PictureSurface(host: player.host);
+      final over = widget.desk?.over;
+      if (over == null) return picture;
+      // The picture stays where it is in the tree, whatever comes and goes over it.
       return Stack(
         fit: StackFit.expand,
         children: [
-          player,
+          picture,
           IgnorePointer(child: Builder(builder: over)),
         ],
       );
