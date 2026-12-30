@@ -1,4 +1,4 @@
-# coqui-access/providers/access/ldap at a6aded0e30090f36f854e8456c96ee172179100c, with what it inherits written out.
+# coqui-access/providers/access/ldap at b4f64b419fea9aa3fce235a227ec486dd51f9ff8, with what it inherits written out.
 test = [{ name = "pool", required-features = ["test-support"] }, { name = "timeouts", required-features = ["test-support"] }, { name = "test_support", required-features = ["test-support"] }]
 [package]
 name = "coqui-access-ldap"
@@ -28,13 +28,13 @@ rev = "c51fa9448ba0ea33826528b3fdd27d0a22512c63"
 features = ["derive", "zeroize"]
 [dependencies.guatiao-builder]
 git = "https://github.com/Boriken-Dev/guatiao"
-rev = "846de4a43e17be6b7e3c146279be2c799d2128c2"
+rev = "66e2cbd98226135d48e1f5af10fb2950e689efd2"
 [dependencies.coqui-access-kit]
 path = "crates/coqui-access-kit"
 features = ["cache"]
 [dependencies.coqui-peer-tls]
 git = "https://github.com/Boriken-Dev/coqui-peer-tls"
-rev = "c3d665a5821a415fb6d83a488282bab2baca1e9a"
+rev = "e00885ec1f05eeec7f9b7ddceaefa9070b15f76f"
 [dependencies.ldap3]
 version = "0.12"
 default-features = false
