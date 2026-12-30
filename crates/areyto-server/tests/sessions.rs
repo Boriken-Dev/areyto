@@ -502,6 +502,25 @@ fn a_cookie_from_before_sessions_is_taken_once_and_an_old_bearer_stands_unlisted
     assert_eq!(sessions[0]["by"], "password");
 }
 
+#[test]
+fn the_first_question_of_a_sign_in_renews_the_cookie_as_the_account_does() {
+    let (lab, clock) = open("sessions-first-question", idle(30));
+    let cookie = legacy(&lab, "ana", 3600);
+    let taken = with_cookie(&lab, "GET", "/api/v1/sign-in", &cookie);
+    assert_eq!(taken.json()["kind"], "done", "{}", taken.text());
+    let (fresh, age) = set_cookie(&taken).expect("a session's cookie in place of the old one");
+    assert_ne!(fresh, cookie);
+    assert_eq!(age, 30 * DAY);
+    clock.pass(10 * DAY);
+    let later = with_cookie(&lab, "GET", "/api/v1/sign-in", &fresh);
+    assert_eq!(later.json()["data"]["seconds"], 30 * DAY);
+    assert_eq!(
+        set_cookie(&later),
+        Some((fresh, 30 * DAY)),
+        "as long as it is told"
+    );
+}
+
 /// A key's and a sign-in's stream tickets for an item that runs three hours: long enough to play it once, pauses
 /// included, ending with the sign-in's session.
 #[test]

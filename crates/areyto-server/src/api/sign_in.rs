@@ -30,6 +30,7 @@ use coqui_access::{methods, purposes};
 use coqui_access_kit::throttle::{self, Device, Limit, Origin, Subject};
 use coqui_access_signin::{Refusal, SignInReply};
 
+use super::account::{renewed, with_cookie};
 use super::{
     Answer, ApiError, Asked, Model, Shared, State, answer, answer_with, blocking, cookie,
     identified, valued,
@@ -184,9 +185,13 @@ async fn offered(
     asked: Result<Asked, ApiError>,
 ) -> Reply {
     if let Ok(asked) = asked
-        && let Some(standing) = standing(node.clone(), asked).await?
+        && let Some((standing, cookie)) = standing(node.clone(), asked).await?
     {
-        return Ok(answer(SignInReply::done_with(valued(&standing)?)));
+        let response = answer(SignInReply::done_with(valued(&standing)?));
+        return Ok(match cookie {
+            Some(set) => with_cookie(response, set),
+            None => response,
+        });
     }
     let carried = caller.certificate != Forwarded::Absent;
     let offered = node.gate().offered(purposes::SIGN_IN, caller.address);
@@ -195,14 +200,21 @@ async fn offered(
     )))
 }
 
-/// Who `asked` carries a key or a sign-in of; `None` for nobody, as one that ended.
-async fn standing(node: Shared, asked: Asked) -> Result<Option<Standing>, ApiError> {
-    blocking(move || match identified(&node, &asked) {
-        Ok((person, signed)) => Ok(Some(Standing {
-            seconds: signed.map(|signed| signed.left.as_secs()),
-            name: person.who.name,
-            rights: person.rights,
-        })),
+/// Who `asked` carries a key or a sign-in of, and the browser's cookie to set again when it came in it; `None` for
+/// nobody, as one that ended.
+async fn standing(
+    node: Shared,
+    asked: Asked,
+) -> Result<Option<(Standing, Option<HeaderValue>)>, ApiError> {
+    blocking(move || match renewed(&node, &asked) {
+        Ok((person, signed, cookie)) => {
+            let standing = Standing {
+                seconds: signed.map(|signed| signed.left.as_secs()),
+                name: person.who.name,
+                rights: person.rights,
+            };
+            Ok(Some((standing, cookie)))
+        }
         Err(ApiError::Unauthorized) => Ok(None),
         Err(why) => Err(why),
     })

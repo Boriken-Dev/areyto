@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   token, seconds, name, rights and device in `data`, or `{kind: "refused", reason, ended, again_in_s}` with the status
   they had. The reasons are that library's words: `failed` (was `unauthorized`), `certificate_expired` (`expired`),
   `certificate_not_enrolled` (`unpinned`), `too_many_attempts` (`too_many_tries`). The first question answers `done`,
-  with no token, to somebody whose cookie or bearer still stands. Every other route answers as it did.
+  with no token, to somebody whose cookie or bearer still stands, and renews the cookie. Every other route answers as it did.
 - A refused sign-in takes `refusal_s` from when its tries' wait is over, so its time no longer tells an account kept
   here from one of the directory's after the fourth failure.
 - A sign-in that could not be judged (503 `unavailable`) is answered no sooner than a refused one.

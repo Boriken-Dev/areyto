@@ -249,9 +249,10 @@ threshold. The answer says how long to wait (`again_in_s`, and the same number i
 `per_address`, `per_device` and `held_most`, which count the visitor's own tries. Past `per_network`, `per_account_all`
 or `per_unknown`, and past `per_account` for a visitor whose address is unknown, it names no time, which would tell when
 other people tried. One case is not kept apart: once `records_most` are held and none can be dropped, new visitors are
-counted together, and the wait one of them is told may come from another's tries. An IPv6 client counts by its /64, and clients whose address is unknown count as one. Accounts
-are remembered as digests under a key of the catalog's, never by name. Where several processes share the catalog
-(PostgreSQL) they count together on a table of it; otherwise the one process counts for itself.
+counted together, and the wait one of them is told may come from another's tries. An IPv6 client counts by its /64, and
+clients whose address is unknown count as one. Accounts are remembered as digests under a key of the catalog's, never by
+name. Where several processes share the catalog (PostgreSQL) they count together on a table of it; otherwise the one
+process counts for itself.
 
 A sign-in answers `device` in its `data`, a mark of the device it came from (a browser that asked for the cookie keeps
 it as `__Host-areyto-device`). A password presented with it again counts against `per_device` alone: guessers elsewhere
@@ -271,7 +272,8 @@ removing the account.
 ```
 
 The first question (`GET`) answers `done` to somebody whose cookie or bearer still stands, with their name, rights and
-the seconds left (`null` for a key) and no token. A refusal has its own status and one of these reasons:
+the seconds left (`null` for a key) and no token, and sets the cookie again for those seconds. A refusal has its own
+status and one of these reasons:
 
 | Status | `reason` | Why |
 | --- | --- | --- |

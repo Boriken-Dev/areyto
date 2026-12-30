@@ -441,7 +441,8 @@ fn somebody_signed_in_already_is_told_so_without_what_they_hold() {
     let bearer = format!("Bearer {token}");
     let cookie = format!("__Host-areyto={token}");
     for header in [("Authorization", &*bearer), ("Cookie", &*cookie)] {
-        let answer = asked(&[header]);
+        let inside = ("X-Forwarded-For", INSIDE);
+        let answer = lab.request("GET", SIGN_IN, None, &[header, inside], &Value::Null);
         let (status, reply) = (answer.status, answer.json());
         assert_eq!((status, &reply["kind"]), (200, &json!("done")), "{reply}");
         let data = reply["data"].as_object().expect("a map");
@@ -453,7 +454,11 @@ fn somebody_signed_in_already_is_told_so_without_what_they_hold() {
         let seconds = data["seconds"].as_u64().expect("seconds");
         assert!((43_100..=43_200).contains(&seconds), "{seconds}");
         assert!(!answer.text().contains(&token));
-        assert_eq!(answer.header("set-cookie"), None);
+        // A browser's cookie is set again for as long as the page is told, and nothing is set for a bearer.
+        let again =
+            format!("{cookie}; Max-Age={seconds}; Path=/; Secure; HttpOnly; SameSite=Strict");
+        let set = (header.0 == "Cookie").then_some(&*again);
+        assert_eq!(answer.header("set-cookie"), set);
     }
     let keyed = format!("Bearer {}", lab.admin);
     let keyed = asked(&[("Authorization", &keyed)]).json();
@@ -469,6 +474,52 @@ fn somebody_signed_in_already_is_told_so_without_what_they_hold() {
         ("Authorization", "Bearer none"),
     ] {
         assert_eq!(asked(&[header]).json(), offer);
+    }
+}
+
+#[test]
+fn a_sign_in_whose_account_was_closed_or_signed_out_everywhere_is_asked_to_sign_in() {
+    let catalog = support::Folder::new("answers-closed-catalog");
+    let open = || {
+        let file = Location::file(&catalog.0.join("catalog.db"));
+        DbStore::open(file, Settings::default()).expect("a catalog")
+    };
+    let people = Access::open(open(), None).expect("people");
+    for name in ["ana", "eva"] {
+        people
+            .add_password(name, PASSWORD, &["readers"])
+            .expect("an account");
+    }
+    let lab = Lab::over("answers-closed", people);
+    behind(&lab, &access());
+    let signed = |name: &str| token(&password(&lab, INSIDE, &typed(name, PASSWORD)));
+    let kind = |header: (&str, &str)| {
+        let headers = [("X-Forwarded-For", INSIDE), header];
+        let answer = lab.request("GET", SIGN_IN, None, &headers, &Value::Null);
+        assert_eq!(answer.status, 200, "{}", answer.text());
+        assert_eq!(answer.header("set-cookie"), None);
+        let reply = answer.json();
+        assert_eq!(reply.get("data").is_some(), reply["kind"] == "done");
+        reply["kind"].as_str().expect("a kind").to_owned()
+    };
+
+    let (ana, elsewhere, eva) = (signed("ana"), signed("ana"), signed("eva"));
+    let bearer = |token: &str| format!("Bearer {token}");
+    for token in [&ana, &elsewhere, &eva] {
+        assert_eq!(kind(("Authorization", &bearer(token))), "done");
+    }
+    let everywhere = "/api/v1/sign-out?everywhere=true";
+    let inside = [("X-Forwarded-For", INSIDE)];
+    let out = lab.request("POST", everywhere, Some(&ana), &inside, &Value::Null);
+    assert_eq!(out.status, 204, "{}", out.text());
+    let records = open().into_people();
+    let passwords = records.tables().table::<AccountRecord>("password");
+    let mut record = passwords.get("eva").expect("read").expect("eva");
+    record.disabled = true;
+    passwords.put(record).expect("disabled");
+    for token in [&ana, &elsewhere, &eva] {
+        assert_eq!(kind(("Authorization", &bearer(token))), "more");
+        assert_eq!(kind(("Cookie", &format!("__Host-areyto={token}"))), "more");
     }
 }
 

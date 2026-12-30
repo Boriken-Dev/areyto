@@ -8,10 +8,10 @@ use core::time::Duration;
 
 use areyto_api::guatiao::ToValue;
 use axum::extract::Path;
-use axum::http::{StatusCode, header};
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::IntoResponse as _;
 
-use super::{Answer, ApiError, Asked, Shared, State, answer, blocking, cookie, identified};
+use super::{Answer, ApiError, Asked, Person, Shared, State, answer, blocking, cookie, identified};
 use crate::node::{Node, Proof, SignIn};
 use crate::signins::Made;
 
@@ -43,35 +43,13 @@ struct Asking {
 
 async fn asking(State(node): State<Shared>, asked: Asked) -> Answer {
     blocking(move || {
-        let (person, signed) = identified(&node, &asked)?;
-        let (by, seconds, cookie) = match signed {
-            None => (KEY, None, None),
-            Some(signed) => {
-                let cookie = if !asked.cookie {
-                    None
-                } else if signed.session.is_some() {
-                    Some(cookie::set(&asked.token, signed.left)?)
-                } else {
-                    let (token, made) = taken_once(&node, &asked, &person.who, &signed)?;
-                    let set = cookie::set(&token, made.left)?;
-                    return Ok(with_cookie(
-                        answer(Asking {
-                            name: person.who.name,
-                            rights: person.rights,
-                            by: made.proof.method().to_owned(),
-                            seconds: Some(made.left.as_secs()),
-                        }),
-                        set,
-                    ));
-                };
-                (signed.proof.method(), Some(signed.left.as_secs()), cookie)
-            }
-        };
+        let (person, signed, cookie) = renewed(&node, &asked)?;
+        let by = signed.as_ref().map_or(KEY, |signed| signed.proof.method());
         let response = answer(Asking {
             name: person.who.name,
             rights: person.rights,
             by: by.to_owned(),
-            seconds,
+            seconds: signed.map(|signed| signed.left.as_secs()),
         });
         Ok(match cookie {
             Some(set) => with_cookie(response, set),
@@ -81,9 +59,34 @@ async fn asking(State(node): State<Shared>, asked: Asked) -> Answer {
     .await
 }
 
-fn with_cookie(
+/// Who `asked` is, and the sign-in it carries (none for a key), as [`identified`]. One that came in the browser's cookie
+/// comes with that cookie to set again, for as long as the sign-in now lasts: whoever tells a page how long that is
+/// sends it, so the cookie never ends first.
+pub(super) fn renewed(
+    node: &Node,
+    asked: &Asked,
+) -> Result<(Person, Option<SignIn>, Option<HeaderValue>), ApiError> {
+    let (person, signed) = identified(node, asked)?;
+    let Some(signed) = signed else {
+        return Ok((person, None, None));
+    };
+    if !asked.cookie {
+        return Ok((person, Some(signed), None));
+    }
+    let (signed, set) = if signed.session.is_some() {
+        let set = cookie::set(&asked.token, signed.left)?;
+        (signed, set)
+    } else {
+        let (token, made) = taken_once(node, asked, &person.who, &signed)?;
+        let set = cookie::set(&token, made.left)?;
+        (made, set)
+    };
+    Ok((person, Some(signed), Some(set)))
+}
+
+pub(super) fn with_cookie(
     mut response: axum::response::Response,
-    set: axum::http::HeaderValue,
+    set: HeaderValue,
 ) -> axum::response::Response {
     response.headers_mut().insert(header::SET_COOKIE, set);
     response
