@@ -203,6 +203,11 @@ impl fmt::Debug for Client {
 /// How long a request may take, whole.
 pub const TIMEOUT: Duration = Duration::from_secs(60);
 
+/// `path` as a failure names it: without its query, which may hold a key.
+fn shown(path: &str) -> &str {
+    path.split_once('?').map_or(path, |(p, _)| p)
+}
+
 impl Client {
     /// A client of the service at `base` (`https://emby.lan:8920`, no slash after it), checked against `trust`,
     /// sending `headers` with every request.
@@ -321,7 +326,7 @@ impl Client {
         path: &str,
         extra: &[(&str, &str)],
     ) -> Result<(ureq::http::Response<ureq::Body>, u16), Failure> {
-        let shown = path.split_once('?').map_or(path, |(p, _)| p);
+        let shown = shown(path);
         let mut url = format!("{}{path}", self.base);
         let mut left = REDIRECTS;
         loop {
@@ -360,8 +365,43 @@ impl Client {
     ///
     /// [`Failure`]: naming the path without its query, never a header.
     pub fn get(&self, path: &str, limit: u64) -> Result<Answer, Failure> {
-        let shown = path.split_once('?').map_or(path, |(p, _)| p);
-        let (mut response, status) = self.send(path, &[])?;
+        let (response, status) = self.send(path, &[])?;
+        Client::read(shown(path), response, status, limit)
+    }
+
+    /// What this service finds for a question too long or too shaped for an address: `question`, of type `mime`
+    /// (`application/json`), sent as the body of a `POST` to `path`. Only to ask with, as a search is; never to change
+    /// anything there. No redirect is followed, wherever it leads: the question goes to this address alone.
+    ///
+    /// # Errors
+    ///
+    /// As [`Client::get`]'s; the question is in none of them.
+    pub fn look_up(
+        &self,
+        path: &str,
+        mime: &str,
+        question: &[u8],
+        limit: u64,
+    ) -> Result<Answer, Failure> {
+        let mut request = self.agent.post(format!("{}{path}", self.base));
+        for (name, value) in &self.headers {
+            request = request.header(name.as_str(), value.as_str());
+        }
+        let response = request
+            .content_type(mime)
+            .send(question)
+            .map_err(|e| Failure::Other(format!("{}: {}", shown(path), plain(&e))))?;
+        let status = response.status().as_u16();
+        Client::read(shown(path), response, status, limit)
+    }
+
+    /// The body of an answer that is one, up to `limit`; else what its status says. `shown` names what was asked.
+    fn read(
+        shown: &str,
+        mut response: ureq::http::Response<ureq::Body>,
+        status: u16,
+        limit: u64,
+    ) -> Result<Answer, Failure> {
         if status == 429 || status == 503 {
             let wait = response
                 .headers()
@@ -402,7 +442,7 @@ impl Client {
     /// [`Failure::TooLarge`] when its body is past `limit`, [`Failure::Other`] when no answer came, or not all of it;
     /// each names the path without its query.
     pub fn ask(&self, path: &str, extra: &[(&str, &str)], limit: u64) -> Result<Reply, Failure> {
-        let shown = path.split_once('?').map_or(path, |(p, _)| p);
+        let shown = shown(path);
         let (mut response, status) = self.send(path, extra)?;
         let headers = response
             .headers()

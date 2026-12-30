@@ -39,19 +39,34 @@ fn serve<S: Read + Write>(stream: S, canned: &Canned, seen: &Mutex<Vec<String>>)
     if reader.read_line(&mut first).is_err() {
         return;
     }
-    let mut keyed = "";
+    let (mut keyed, mut kind, mut length) = ("", String::new(), 0);
     loop {
         let mut line = String::new();
         match reader.read_line(&mut line) {
             Ok(0) | Err(_) => return,
             Ok(_) if line == "\r\n" => break,
             Ok(_) if line.contains(SECRET) => keyed = " with the key",
-            Ok(_) => {}
+            Ok(_) => {
+                let (name, value) = line.split_once(':').unwrap_or_default();
+                match name.to_ascii_lowercase().as_str() {
+                    "content-type" => kind = value.trim().to_string(),
+                    "content-length" => length = value.trim().parse().unwrap_or(0),
+                    _ => {}
+                }
+            }
         }
     }
+    let mut asked = vec![0; length];
+    if reader.read_exact(&mut asked).is_err() {
+        return;
+    }
+    let asked = match length {
+        0 => String::new(),
+        _ => format!(" {kind}: {}", String::from_utf8_lossy(&asked)),
+    };
     seen.lock()
         .expect("seen")
-        .push(format!("{}{keyed}", first.trim()));
+        .push(format!("{}{keyed}{asked}", first.trim()));
     let mut head = format!(
         "HTTP/1.1 {} X\r\nContent-Length: {}\r\nConnection: close\r\n",
         canned.status,
@@ -215,6 +230,56 @@ fn a_redirect_is_not_followed_and_only_gets_are_sent() {
     assert!(matches!(client.get("/x", 10), Err(Failure::Other(_))));
     let seen = seen.lock().expect("seen");
     assert_eq!(seen.as_slice(), ["GET /x HTTP/1.1"]);
+}
+
+#[test]
+fn a_question_goes_as_a_body_to_the_service_alone() {
+    let headers = vec![("X-Key".to_string(), SECRET.to_string())];
+    let (address, seen) = plain(ok("[1,2]"));
+    let client = Client::new(&address, &Trust::System, headers.clone()).expect("a client");
+    let ask = |client: &Client, limit| {
+        client.look_up(
+            "/search?page=1",
+            "application/json",
+            b"{\"q\":\"private\"}",
+            limit,
+        )
+    };
+    let found = ask(&client, 10).expect("an answer");
+    assert_eq!(found.body, b"[1,2]");
+    assert_eq!(found.mime.as_deref(), Some("application/json"));
+    assert_eq!(
+        seen.lock().expect("seen").as_slice(),
+        ["POST /search?page=1 HTTP/1.1 with the key application/json: {\"q\":\"private\"}"]
+    );
+    assert!(ask(&client, 4).is_err(), "past the bound");
+
+    // A redirect takes it nowhere, not even where a picture may be fetched from.
+    let (there, elsewhere) = plain(ok("moved"));
+    for status in [302, 307, 308] {
+        let (address, _) = plain(Canned {
+            status,
+            headers: vec![("Location", format!("{there}/search"))],
+            body: "",
+        });
+        let client = Client::new(&address, &Trust::System, headers.clone())
+            .expect("a client")
+            .following(core::slice::from_ref(&there));
+        let failure = ask(&client, 10).expect_err("not followed").to_string();
+        assert!(
+            !failure.contains("private") && !failure.contains("page"),
+            "{failure}"
+        );
+    }
+    assert!(elsewhere.lock().expect("seen").is_empty());
+
+    let (busy, _) = plain(Canned {
+        status: 429,
+        headers: vec![("Retry-After", "7".to_string())],
+        body: "",
+    });
+    let client = Client::new(&busy, &Trust::System, Vec::new()).expect("a client");
+    assert!(matches!(ask(&client, 10), Err(Failure::Wait(7, _))));
 }
 
 #[test]

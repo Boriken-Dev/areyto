@@ -241,6 +241,7 @@ impl Client {
     pub fn following(self, addresses: &[String]) -> Client;   // redirects to these, or within its own address
     pub fn base(&self) -> &str;
     pub fn get(&self, path: &str, limit: u64) -> Result<Answer, Failure>;
+    pub fn look_up(&self, path: &str, mime: &str, question: &[u8], limit: u64) -> Result<Answer, Failure>;
     pub fn ask(&self, path: &str, extra: &[(&str, &str)], limit: u64) -> Result<Reply, Failure>;
 }
 pub struct Answer { pub mime: Option<String>, pub body: Vec<u8> }
@@ -259,7 +260,9 @@ pub fn query_value(value: &str) -> String;   // percent-encoded for a query or a
   `following` names where: then at most `REDIRECTS`, the headers sent to `base` alone; 60 s at most whole; the
   body read up to `limit`. `429` and `503` are `Wait(Retry-After seconds, else WAIT_UNSAID)`, `404` `NotFound`, any
   other status outside 2xx `Other`. Every failure names the path without its query.
-- `ask`: the same request (redirects as `get` follows them), `extra` headers added to it alone and only where the
+- `look_up`: `POST {base}{path}` with the question as its body, for a service whose search takes one; the headers, the
+  60 s, the bound and the failures are `get`'s, and no redirect is followed, whatever `following` names. For asking only.
+- `ask`: the same request as `get` (redirects as `get` follows them), `extra` headers added to it alone and only where the
   client's own go, answered whatever its status: its headers (names lower-case, values that are not text left out)
   and its body up to `limit`. `Other` only when no answer came or the body is past `limit`.
 - `Reply::fresh_s`: seconds the answer may be used without asking again, as a client's own cache reads it (RFC
