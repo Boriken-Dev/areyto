@@ -108,7 +108,8 @@ records in its catalog.
   play target holds; stopping a session revokes it. An item is named in a path by its ref, an encoding of its id, so
   no source path reaches a URL.
 - **Settings are forms.** A provider's settings, a library and a source are edited as values; each form comes from its
-  schema, so the server never hand-writes a settings screen.
+  schema, so the server never hand-writes a settings screen. A field the schema marks as secret is shown as `[redacted]`,
+  and saving the form so keeps the one stored, unless where it is sent to changed: then it is typed again.
 - **A library names its sources; a source may say what all it holds.** Films kept in a folder of their own need no
   library of their own: the folder is a second source of the same library, and its setting's `values`
   (`[{"facet": "genre", "value": "kids"}]`) are carried by every item read from it, in a layer of the source's own

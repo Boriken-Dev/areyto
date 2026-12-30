@@ -187,7 +187,8 @@ pub struct BuiltEngine { pub id: String, pub settings: Option<Value>, pub step: 
   One that refuses its settings with `areyto_api::error::off` (`enabled = false`) is `Off`, not `Unavailable`.
 - `assemble` builds content types, metadata, enrichers, the geocoder, play targets, converters, tiles and
   vocabularies (not sources); a provider that cannot be built is a notice `<id>: <why>`, one turned off by its
-  settings goes in `off` with no notice (so `Node::check_provider` takes such settings). The core files each under
+  settings goes in `off` with no notice (so `Node::kept_provider` takes such settings). `refused(id, settings)` is that
+  notice for one provider, building no other. The core files each under
   the id it describes (`pcap`, `replay`), not its provider id (`areyto_content_pcap`). `tiles` are ordered: those
   built from a settings record first, then those whose `describe` says `offline`, each group in registry order; the
   app draws the first, so a file someone set up comes before a service that works with no settings.
@@ -413,9 +414,12 @@ impl Access {
   `areyto_core::library::SourceValue { facet, value }`, empty when absent, put in `Providers::said`), provider
   settings from `family::PROVIDER`.
   Families: `LIBRARY`, `SOURCE`, `PROVIDER`, `PLAY_PROFILE` (by account id; else `PlayProfile::default()`).
-- `check_source` refuses an unknown provider, a key its schema does not name, or settings it will not build;
-  `check_provider(id, settings)` the same for a provider's own settings (`NotFound` for an unknown one);
-  `check_library` an unknown source or content type; `libraries_using(source)`. `store()` locks the node's
+- `kept_source(id, given)` answers the setting to store: a secret left as `settings::HIDDEN` (`"[redacted]"`) is the
+  stored one's, and it refuses one nothing is stored for or whose destination (the provider too) changed, an unknown
+  provider, a key or a value its schema does not take, and settings it will not build. `kept_provider(id, given)` the
+  same for a provider's own settings (`NotFound` for an unknown one). `shown_sources()` and `shown_provider(id)` are the
+  stored ones with every secret hidden, and whatever no schema describes. `check_library` refuses an unknown source or
+  content type; `libraries_using(source)`. `store()` locks the node's
   catalog connection; `set_scan_store(DbStore)` gives scans one of their own, as `serve` does, so requests are
   answered while one runs.
 - `set_roles(&[String])` / `roles()` (default both) and `works()` (holds `worker`): a scan runs its jobs only when the
@@ -579,8 +583,8 @@ is a `Refusal` `{"error", "code"}` in the negotiated format; every answer has `X
 | Route | Answer |
 | --- | --- |
 | `GET /api/v1/plugins` [manage] | `{scan, providers, notices}` |
-| `PUT /api/v1/providers/{id}/settings` [manage] | 204, checked like a source's; the providers are rebuilt |
-| `GET /api/v1/providers/{id}/form` [manage] | `{form, schema, layout, settings}`; `form` null when it takes none |
+| `PUT /api/v1/providers/{id}/settings` [manage] | 204, checked like a source's; the providers are rebuilt. A secret sent back as it was shown (`"[redacted]"`) keeps the stored one; 400 naming it when where it is sent to changed |
+| `GET /api/v1/providers/{id}/form` [manage] | `{form, schema, layout, settings}`; `form` null when it takes none; the secrets in `settings` are `"[redacted]"` |
 | `GET /api/v1/forms/{library,source,play_profile}` [manage] | `{form, schema, layout}` |
 | `GET /api/v1/sources`, `PUT`/`DELETE /api/v1/sources/{id}` [manage] | `{sources, notices}`; 204; 409 while a library names it. A `PUT` checks its `values` (400 naming a facet no loaded provider fills) and gives them to the items already read from it, and the containers above them, from the catalog alone (`library::say`) |
 | `GET /api/v1/libraries` [list], `GET`/`PUT`/`DELETE /api/v1/libraries/{id}` [list/manage/manage] | a `Library` value; 204; 204. A `PUT` that no longer names a source first takes that source's items and the containers left empty (`library::forget` with `Gone::Sources`), then writes the setting. `DELETE` takes every item, then the entries of the sources no other library names (another library's are cleared for its next scan), then the setting: 404 when unknown, 409 while a scan of it runs here (as for a `PUT` that drops a source), scans held until it ends. Sources and files stay |

@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError, RwLock};
 
 use areyto_api::guatiao::library::Object;
+use areyto_api::guatiao::schema::read::SchemaRef;
 use areyto_api::guatiao::{FromValue, Map, Schema, ToValue, Value};
 use areyto_api::kinds::play_target::{Command, SessionState};
 use areyto_api::names;
@@ -29,6 +30,7 @@ use crate::error::ApiError;
 use crate::events::Feed;
 use crate::gate::Gate;
 use crate::plugins::{Assembled, PluginHost};
+use crate::settings::Shape;
 use crate::signins::{Clock, SignIns};
 pub use crate::signins::{Proof, SIGN_IN_LASTS, SignIn};
 use crate::tickets::{Ticket, Tickets};
@@ -45,6 +47,14 @@ pub mod family {
     pub const PROVIDER: &str = "provider";
     /// A person's play profile, by account id: [`areyto_core::play::PlayProfile`].
     pub const PLAY_PROFILE: &str = "play_profile";
+}
+
+/// A refusal, said of `id`.
+fn under(id: &str, e: ApiError) -> ApiError {
+    match e {
+        ApiError::BadRequest(why) => ApiError::BadRequest(format!("{id}: {why}")),
+        other => other,
+    }
 }
 
 /// A source as a library names it: which provider serves it, with what settings.
@@ -532,69 +542,111 @@ impl Node {
 
     /// Refuses `settings` for provider `id` when a key is one its schema does not name.
     fn check_keys(&self, id: &str, settings: &Value) -> Result<(), ApiError> {
-        let known = self
-            .host
-            .settings_keys(id)
-            .ok_or_else(|| ApiError::NotFound(format!("provider {id}")))?;
         let map = Map::try_from(settings.clone())
             .map_err(|_| ApiError::BadRequest("settings must be a map".to_string()))?;
-        if let Some(keys) = known
-            && let Some(unknown) = map.keys().find(|k| !keys.iter().any(|known| known == k))
-        {
-            return Err(ApiError::BadRequest(format!(
-                "{id}: unknown key `{unknown}`; it takes {}",
-                keys.join(", ")
-            )));
-        }
-        Ok(())
-    }
-
-    /// Checks a provider's settings before they are kept: every key is one its schema names, and
-    /// the provider builds from them.
-    ///
-    /// # Errors
-    ///
-    /// [`ApiError::NotFound`] for an unknown provider, [`ApiError::BadRequest`] naming the key or
-    /// why it would not build.
-    pub fn check_provider(&self, id: &str, settings: &Value) -> Result<(), ApiError> {
-        self.check_keys(id, settings)?;
-        let mut all: BTreeMap<String, Value> = self
-            .store()
-            .settings(family::PROVIDER)?
-            .into_iter()
-            .collect();
-        all.insert(id.to_string(), settings.clone());
-        let prefix = format!("{id}: ");
-        match self
+        let (schema, _) = self
             .host
-            .assemble(&all)
-            .notices
-            .into_iter()
-            .find(|n| n.starts_with(&prefix))
-        {
-            Some(notice) => Err(ApiError::BadRequest(notice)),
+            .provider_schema(id)
+            .ok_or_else(|| ApiError::NotFound(format!("provider {id}")))?;
+        let Some(schema) = schema.as_ref().and_then(SchemaRef::new) else {
+            return Ok(());
+        };
+        let known: Vec<&str> = schema.fields().map(|field| field.key()).collect();
+        match map.keys().find(|key| !known.contains(key)) {
+            Some(unknown) => Err(ApiError::BadRequest(format!(
+                "{id}: unknown key `{unknown}`; it takes {}",
+                known.join(", ")
+            ))),
             None => Ok(()),
         }
     }
 
-    /// Checks a source's settings before they are kept: the provider exists and serves sources,
-    /// every key is one its schema names, and it builds.
+    /// Provider `id`'s settings, `null` when none are kept, their secrets hidden ([`HIDDEN`](crate::settings::HIDDEN)).
     ///
     /// # Errors
     ///
-    /// [`ApiError::BadRequest`] naming the provider or the key.
-    pub fn check_source(&self, setting: &SourceSetting) -> Result<(), ApiError> {
-        self.check_keys(&setting.provider, &setting.settings)
+    /// When the store fails.
+    pub fn shown_provider(&self, id: &str) -> Result<Value, ApiError> {
+        let Some(stored) = self.store().setting(family::PROVIDER, id)? else {
+            return Ok(Value::null());
+        };
+        let schema = self.host.provider_schema(id).and_then(|(schema, _)| schema);
+        Shape::of(schema.as_ref())?.shown(&stored)
+    }
+
+    /// Every source's setting by its id, its secrets hidden as [`Node::shown_provider`]'s.
+    ///
+    /// # Errors
+    ///
+    /// When the store fails.
+    pub fn shown_sources(&self) -> Result<BTreeMap<String, Value>, ApiError> {
+        let stored = self.store().settings(family::SOURCE)?;
+        stored
+            .into_iter()
+            .map(|(id, setting)| {
+                let shown = self.source_shape(&setting)?.shown(&setting)?;
+                Ok((id, shown))
+            })
+            .collect()
+    }
+
+    /// The schema of a source's setting, with its provider's own for what sets that up.
+    fn source_shape(&self, setting: &Value) -> Result<Shape, ApiError> {
+        let schema = <&Map>::try_from(setting)
+            .ok()
+            .and_then(|map| map.get("provider"))
+            .and_then(|id| String::from_value(id).ok())
+            .and_then(|id| self.host.provider_schema(&id))
+            .and_then(|(schema, _)| schema);
+        Shape::of_source(schema.as_ref())
+    }
+
+    /// A provider's settings as they are to be kept: the secrets `given` leaves hidden put back, every field as its
+    /// schema says, and the provider built from them once.
+    ///
+    /// # Errors
+    ///
+    /// [`ApiError::NotFound`] for an unknown provider, [`ApiError::BadRequest`] naming the key, the secrets to type
+    /// again, or why it would not build.
+    pub fn kept_provider(&self, id: &str, given: &Value) -> Result<Value, ApiError> {
+        self.check_keys(id, given)?;
+        let stored = self.store().setting(family::PROVIDER, id)?;
+        let schema = self.host.provider_schema(id).and_then(|(schema, _)| schema);
+        let kept = Shape::of(schema.as_ref())?
+            .kept(given, stored.as_ref())
+            .map_err(|e| under(id, e))?;
+        match self.host.refused(id, &kept) {
+            Some(notice) => Err(ApiError::BadRequest(notice)),
+            None => Ok(kept),
+        }
+    }
+
+    /// Source `id`'s setting as it is to be kept, as [`Node::kept_provider`]'s: its provider exists and serves
+    /// sources. Another provider than the stored one's takes none of its secrets.
+    ///
+    /// # Errors
+    ///
+    /// [`ApiError::BadRequest`] naming the provider, the key or the secrets to type again.
+    pub fn kept_source(&self, id: &str, given: &SourceSetting) -> Result<SourceSetting, ApiError> {
+        self.check_keys(&given.provider, &given.settings)
             .map_err(|e| match e {
                 ApiError::NotFound(_) => {
-                    ApiError::BadRequest(format!("no provider {}", setting.provider))
+                    ApiError::BadRequest(format!("no provider {}", given.provider))
                 }
                 other => other,
             })?;
+        let failed = |e: String| ApiError::Internal(format!("source {id}: {e}"));
+        let stored = self.store().setting(family::SOURCE, id)?;
+        let given = given.to_value().map_err(|e| failed(e.to_string()))?;
+        let kept = self
+            .source_shape(&given)?
+            .kept(&given, stored.as_ref())
+            .map_err(|e| under(id, e))?;
+        let kept = SourceSetting::from_value(&kept).map_err(|e| failed(e.to_string()))?;
         self.host
-            .build::<dyn Source>(&setting.provider, Some(&setting.settings))
-            .map(|_| ())
-            .map_err(|e| ApiError::BadRequest(e.to_string()))
+            .build::<dyn Source>(&kept.provider, Some(&kept.settings))
+            .map_err(|e| ApiError::BadRequest(e.to_string()))?;
+        Ok(kept)
     }
 
     /// Checks a library: every source and content type it names exists.

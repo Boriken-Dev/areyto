@@ -235,19 +235,6 @@ impl PluginHost {
         Some((provider.config_schema().cloned(), provider.meta().cloned()))
     }
 
-    /// The top-level settings keys provider `id`'s schema names: `None` when there is no such
-    /// provider, `Some(None)` when it describes none to check against.
-    pub fn settings_keys(&self, id: &str) -> Option<Option<Vec<String>>> {
-        let provider = self.registry.all().iter().find(|p| p.id() == id)?;
-        let keys = provider
-            .config_schema()
-            .and_then(|schema| Map::try_from(schema.clone()).ok())
-            .and_then(|schema| schema.get("properties").cloned())
-            .and_then(|properties| Map::try_from(properties).ok())
-            .map(|properties| properties.keys().map(str::to_string).collect());
-        Some(keys)
-    }
-
     /// Provider `id` as kind `K`: its own instance, or one built from `settings` (an empty map
     /// when `None`) when it is built from settings.
     ///
@@ -308,10 +295,29 @@ impl PluginHost {
     /// entry when it has one. Sources are not built here: a library names its sources with their
     /// settings ([`PluginHost::build`]).
     pub fn assemble(&self, settings: &BTreeMap<String, Value>) -> Assembled {
+        self.assembled(settings, None)
+    }
+
+    /// Why provider `id` is not built from `settings`, as [`PluginHost::assemble`] would say it; `None` when it is, or
+    /// when they turn it off.
+    pub fn refused(&self, id: &str, settings: &Value) -> Option<String> {
+        let settings = BTreeMap::from([(id.to_string(), settings.clone())]);
+        let prefix = format!("{id}: ");
+        self.assembled(&settings, Some(id))
+            .notices
+            .into_iter()
+            .find(|notice| notice.starts_with(&prefix))
+    }
+
+    /// [`PluginHost::assemble`], of the provider `only` alone when it is given.
+    fn assembled(&self, settings: &BTreeMap<String, Value>, only: Option<&str>) -> Assembled {
         let mut out = Assembled::default();
         let mut configured_tiles = Vec::new();
         for provider in self.registry.all() {
             let id = provider.id();
+            if only.is_some_and(|only| only != id) {
+                continue;
+            }
             let priority = provider.priority();
             let config = settings.get(id);
             for kind in provider.kinds() {

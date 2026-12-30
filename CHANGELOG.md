@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- A provider's and a source's settings are checked against its schema before they are kept, and a field it marks secret is
+  answered as `[redacted]`. Sent back so, it keeps the stored one; where the address it is sent to, or the source's
+  provider, changed, it has to be typed again. What no schema describes is hidden too.
 - A picture whose longer side is over 1920 is encoded with 1920 at most where the node has no hardware that encodes
   H.264: a 4K one was made at less than half the speed it plays, and could take all of the node's memory. A client that
   plays the file as it is still gets all of it.

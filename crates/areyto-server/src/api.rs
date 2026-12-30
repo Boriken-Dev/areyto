@@ -481,7 +481,7 @@ async fn put_provider_settings(
     person.needs(rights::MANAGE)?;
     let Model(value) = body?;
     blocking(move || {
-        node.check_provider(&id, &value)?;
+        let value = node.kept_provider(&id, &value)?;
         node.store().put_setting(family::PROVIDER, &id, &value)?;
         node.rebuild()?;
         Ok(StatusCode::NO_CONTENT.into_response())
@@ -507,8 +507,7 @@ async fn provider_form(
 ) -> Answer {
     person.needs(rights::MANAGE)?;
     blocking(move || {
-        let current = node.store().setting(family::PROVIDER, &id)?;
-        let settings = Some(current.unwrap_or_else(Value::null));
+        let settings = Some(node.shown_provider(&id)?);
         let form = match crate::forms::provider(node.host(), &id)? {
             Some((form, schema)) => Form {
                 layout: crate::forms::layout(&schema, &form),
@@ -555,7 +554,7 @@ struct Sources {
 async fn sources(State(node): State<Shared>, person: Person) -> Answer {
     person.needs(rights::MANAGE)?;
     blocking(move || {
-        let sources = node.store().settings(family::SOURCE)?.into_iter().collect();
+        let sources = node.shown_sources()?;
         let notices = node.built().notices.clone();
         Ok(answer(Sources { sources, notices }))
     })
@@ -571,7 +570,7 @@ async fn put_source(
     person.needs(rights::MANAGE)?;
     let Model(setting) = body?;
     blocking(move || {
-        node.check_source(&setting)?;
+        let setting = node.kept_source(&id, &setting)?;
         areyto_core::library::check(node.built().providers(), &setting.values)?;
         let value = valued(&setting)?;
         node.store().put_setting(family::SOURCE, &id, &value)?;
