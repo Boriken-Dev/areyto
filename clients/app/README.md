@@ -71,7 +71,7 @@ whose detail did not come says why, and a refused action says so in the app's wo
 | `lib/api/` | the typed client: `AreytoApi`, `HttpAreytoApi` over the wire encoding, the models it reads |
 | `lib/sections/` | the home (a hero and rows), a section of the catalog (its views, sort and filters), search, an item's page (chapters, parts, facets, an entry made from chapters), and the devices signed in |
 | `lib/views/` | cards and their pictures, rows and the hero, the list, map, timeline and graph views, the facet filters, the item icon, the rows that keep their place and what a page that did not load shows |
-| `lib/player/` | the full-screen player and the controls it drives a platform player with; the chrome by shape: the reader, the transport and live bars, the still view, the parts browser, the keeper of the person's place |
+| `lib/player/` | the full-screen player, the bars' and keys' hold on the shared player; the chrome by shape: the reader, the transport and live bars, the still view, the parts browser, the keeper of the person's place |
 | `lib/players/` | what only some media have, which the rest of the app does not name: a link's sizes, the sound and quality picks, a picture's enhancement, subtitles |
 | `lib/targets/` | the render targets the app hosts (`system`, `picture`, `pages`, `records`), the node's render targets drawn from a session, and the registry that picks one |
 | `lib/shell/` | the adaptive frame (bottom bar, rail, extended rail, by width), knowing nothing of the catalog, standing in for caney's shell |
@@ -94,7 +94,7 @@ whose detail did not come says why, and a refused action says so in the app's wo
 | `GET /api/v1/items/{ref}`, `/parts`, `/targets` | an item's page: its facet values and chapters, a container's parts, the node's targets that fit |
 | `GET /api/v1/items/{ref}/artwork/{role}?edge=N` | the pictures of cards, rows, the hero and an item's page, only in the roles the item's `art` names, at 256, 512, 1024 or 2048 pixels |
 | `POST /api/v1/items/{ref}/parts` | an entry made from a run of chapters (`title`, `first`, `last`) |
-| `POST /api/v1/items/{ref}/playback` | how the node can give the item to this browser, by what `canPlayType` says it plays, the sound track and quality picked: the browser's player takes the first choice it can play |
+| `POST /api/v1/items/{ref}/playback` | how the node can give the item to this browser, by what the shared player says this browser plays, the sound track and quality picked: the player tries the choices it takes in order |
 | `POST /api/v1/items/{ref}/ticket` | the stream the picture target reads |
 | `GET /api/v1/items/{ref}/outputs` | what accompanies the item, asked once its playing is under way: the player takes the offers in `application/vnd.areyto.cues` as subtitle tracks |
 | an offer's `path`, `unit=N` | 30 seconds of the track showing, the unit for the time now and then the next; `503` is asked again after its `Retry-After` |
@@ -145,18 +145,20 @@ turns subtitles off and on wherever the keyboard is.
 
 ## Targets
 
-A target the app hosts draws one output: `platform` (the browser's media element on the web; none elsewhere yet),
+A target the app hosts draws one output: `platform` (the shared player, on the web; none elsewhere yet),
 `image`, `pages` (a reader in the item's direction, a double page alone across a spread) and `records` (a virtual table
 that follows the clock when the item is live). A `render` target of the node's is drawn the same way from a session:
 its rows or its pages. The node's other targets (replay, export, casting) are offered beside them. An item nothing
 fits says "No way to play this here".
 
-The `platform` target asks the node for choices and tries those the browser takes in order, keeping the place. A choice
-that is a playlist (`application/vnd.apple.mpegurl`) is played by [hls.js](https://github.com/video-dev/hls.js), loaded
-from beside the page the first time it is needed: `web/hls.js` is its release 1.7.3 (`hls.light.min.js`), Apache-2.0 as
-`web/hls.js.LICENSE` says. Only a browser hls.js does not run in, as on an iPhone, is left to play one itself: others
-say they may and then fail on the segments. Of a choice of several sizes it begins with one the link carried last (kept
-in the browser's local storage under `areyto.link`) and moves by itself; the menu holds one through `MediaControl.hold`.
+The `platform` target is `AppPlayer` of caney's `caney_player`: the browser's own element for a file, and
+[hls.js](https://github.com/video-dev/hls.js) for a choice that is a playlist (`application/vnd.apple.mpegurl`). The app
+asks the node for choices and gives the player those it takes, in order, as the ways of one opening: when one fails the
+next is tried from the same place, and a converted one is given 60 s to show. hls.js is an asset of the package
+(`assets/packages/caney_player/assets/hls/hls.min.js` in a web build), fetched when a playlist is first played. Of a
+choice of several sizes it begins by what the link carried last (kept in the browser's local storage under
+`areyto.layout.link`) and moves by itself; the menu holds one through `PlayerControls.hold`. A browser with neither
+`MediaSource` nor `ManagedMediaSource` (an iPhone before iOS 17.1) plays files only.
 
 ## Subtitles
 

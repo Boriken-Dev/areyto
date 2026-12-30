@@ -164,11 +164,12 @@ node which formats and codecs the browser says it plays, and takes the first of 
 on to the next when one fails. A line under the controls says what is being converted ("sound converted from AC-3 to
 AAC"). The player's menu has the sound tracks, the quality and "As it is", which asks for the file untouched. The
 place is the item's own either way, so resuming, chapters and the scrubber are the same. What is converted is a playlist
-(HLS), played by the `hls.js` the app carries, and by the browser itself where that does not run, as on an iPhone.
+(HLS), played with `hls.js`, which the app fetches only when it first plays one. An iPhone needs iOS 17.1 or later for
+it.
 
 Where the node is set up with [several sizes](deploying.md#films-and-sound-converted-as-they-are-watched), "Automatic"
-moves between them as the link allows, and says which plays now. It begins with the largest the link carried when last
-measured, a modest one when nothing is known. Picking a size stays in it, without starting the film again. "Automatic"
+moves between them as the link allows, and says which plays now. It begins by what the link carried when last measured,
+and small when nothing is known. Picking a size stays in it, without starting the film again. "Automatic"
 prefers these sizes to a file the browser plays as it is, unless the link last carried that file's rate with room to
 spare. Where the playlist holds one size, the menu has heights to make the picture smaller to.
 
