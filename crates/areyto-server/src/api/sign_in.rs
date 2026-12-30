@@ -286,11 +286,13 @@ pub(super) async fn tried<T: Send + 'static>(
             return Err(ApiError::TooManyTries(told(&refusal, address)));
         }
     };
-    let refusal = Duration::from_secs(gate.throttle().limits().refusal_s);
-    let least = tokio::time::Instant::now() + refusal;
     if attempt.wait > Duration::ZERO {
         tokio::time::sleep(attempt.wait).await;
     }
+    // From here, or the wait would use it up and the answer would come as soon as it is judged, which takes as long as
+    // the kind of account does.
+    let refusal = Duration::from_secs(gate.throttle().limits().refusal_s);
+    let least = tokio::time::Instant::now() + refusal;
     let judged = blocking(judge).await;
     let gate = Arc::clone(gate);
     match judged {
@@ -700,6 +702,38 @@ mod tests {
         assert_eq!(after, None);
         assert!(body.contains(r#""reason":"unavailable""#), "{body}");
         assert!(!body.contains("why"), "{body}");
+    }
+
+    /// How long a refusal takes at an account whose tries wait a second, judged for `judging`.
+    async fn refused_in(judging: Duration) -> Duration {
+        let mut limits = coqui_access_kit::ThrottleLimits::DEFAULT;
+        (limits.slow_after, limits.slow_s, limits.refusal_s) = (0, 1, 1);
+        let access = crate::config::Access {
+            throttle: crate::config::Throttle(limits),
+            ..crate::config::Access::default()
+        };
+        let gate = Arc::new(Gate::new(&access).expect("a gate"));
+        let judge = move || {
+            std::thread::sleep(judging);
+            Ok(None::<()>)
+        };
+        let begun = std::time::Instant::now();
+        let refused = ApiError::Unauthorized;
+        let address = Some(IpAddr::from([10, 1, 2, 3]));
+        let answer = tried(&gate, address, Some("ana"), None, refused, judge).await;
+        assert_eq!(answer, Err(ApiError::Unauthorized));
+        begun.elapsed()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn where_tries_wait_a_refusal_does_not_show_how_long_judging_took() {
+        let judging = Duration::from_millis(800);
+        let (at_once, late) = tokio::join!(refused_in(Duration::ZERO), refused_in(judging));
+        // A second's wait, then a refusal's second.
+        let least = Duration::from_secs(2);
+        assert!(at_once >= least, "{at_once:?}");
+        assert!(late >= least, "{late:?}");
+        assert!(late.abs_diff(at_once) < judging / 2, "{at_once:?} {late:?}");
     }
 
     #[test]

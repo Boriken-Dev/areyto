@@ -239,7 +239,7 @@ per_unknown = 100       # failures of every client whose address is unknown, tog
 slow_after = 4          # failures at one account, from anywhere, after which tries wait
 slow_s = 2              # how much longer each waits
 slow_most_s = 30        # the longest wait
-refusal_s = 2           # the least time a refusal takes
+refusal_s = 2           # the least time a refusal takes, after any wait
 held_most = 64          # tries waiting at once in a process; past it a try is refused at once
 records_most = 10000    # addresses, networks and accounts remembered
 ```
