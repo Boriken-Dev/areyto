@@ -150,7 +150,15 @@ whole by a screen reader.
 Play opens the item over the whole window. In a browser the app's own controls drive the media element: play and
 pause, back 10 and forward 30 seconds, a scrubber with each chapter's start marked on it, and the list of chapters;
 a tap in the middle hides and shows them, and they hide by themselves only over a moving picture. A picture opens in
-the still view with the next and previous of the set it was opened from; one that fails to load says so, with a retry.
+the still view with the next and previous of the set it was opened from.
+
+A picture is asked of the node at the size of the window in pixels, rounded up to a step of 256 so the node keeps few
+sizes, in a format the browser draws: a photo of 7 MB comes as a few hundred kilobytes, and a camera's raw, a TIFF or a
+HEIC as a JPEG. Zooming in asks for the next larger one, up to the picture's own size, and the one shown stays until it
+comes. Until the first one is there the item's small picture stands in its place, at the size the list had already read,
+with a small ring that says a sharper one is on its way. When the node has nothing the browser draws (a raw with no
+picture inside, a HEIC where no converter is installed) the page says which kind of file it is and why, and offers the
+file. A retry is there only for what may pass: a node that was busy or not reached.
 
 A film or a sound the browser cannot play as it is plays all the same when the node can convert it: the app tells the
 node which formats and codecs the browser says it plays, and takes the first of the node's answers it can play, going

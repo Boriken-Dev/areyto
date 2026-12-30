@@ -45,6 +45,29 @@ Future<void> zoom(WidgetTester tester, double scale) async {
   await tester.pump(const Duration(milliseconds: 300));
 }
 
+/// Has the small picture of the item in the cache at [edge], as a list that showed it leaves it.
+Future<ui.Image> listed(WidgetTester tester, int edge) async {
+  final image = (await tester.runAsync(() async {
+    final recorder = ui.PictureRecorder();
+    Canvas(recorder).drawColor(const Color(0xff996633), BlendMode.src);
+    return recorder.endRecording().toImage(edge, edge * 3 ~/ 4);
+  }))!;
+  final api = FakeApi();
+  imageCache.putIfAbsent(
+    NetworkImage(api.artworkUrl('p', 'thumb', edge: edge), headers: api.headers),
+    () => OneFrameImageStreamCompleter(SynchronousFuture(ImageInfo(image: image))),
+  );
+  addTearDown(() {
+    imageCache
+      ..clear()
+      ..clearLiveImages();
+  });
+  return image;
+}
+
+String shownSmall(WidgetTester tester) =>
+    (tester.widget<Image>(key('still-small')).image as NetworkImage).url.split('/').last;
+
 typedef Reader = Future<Uint8List> Function(String path, Future<void>? cancel);
 
 Future<FakeApi> show(
@@ -52,6 +75,7 @@ Future<FakeApi> show(
   Reader reader, {
   String? format = 'image/jpeg',
   double ratio = 1,
+  List<String> art = const ['thumb'],
   ApiRefusal? Function(String call)? refuse,
 }) async {
   tester.view.physicalSize = Size(800 * ratio, 600 * ratio);
@@ -65,7 +89,7 @@ Future<FakeApi> show(
     shape: const Shape(temporality: 'static', structure: 'single'),
     title: 'p',
     format: format,
-    art: const ['thumb'],
+    art: art,
   );
   final api = FakeApi(items: [item])
     ..reader = reader
@@ -201,6 +225,49 @@ void main() {
       imageCache
         ..clear()
         ..clearLiveImages();
+    }
+  });
+
+  testWidgets('the small picture a list has stands in the same place until the first one comes', (tester) async {
+    await listed(tester, 256);
+    final picture = Completer<Uint8List>();
+    await show(tester, (_, _) => picture.future);
+    expect(shownSmall(tester), 'thumb?edge=256', reason: 'the size already read, not another');
+    expect(tester.widget<Image>(key('still-small')).fit, BoxFit.contain);
+    expect(key('still-coming'), findsOneWidget);
+    expect(key('still-waiting'), findsNothing);
+    final place = tester.getRect(key('still-small'));
+    picture.complete(await file(tester, 1024, 768));
+    await come(tester);
+    expect(tester.getRect(key('still-screen')), place);
+    expect(tester.widget<Image>(key('still-screen')).fit, BoxFit.contain);
+    expect(key('still-small'), findsNothing);
+    expect(key('still-coming'), findsNothing);
+  });
+
+  testWidgets('the small picture stays under the words when the picture cannot be had', (tester) async {
+    for (final (status, said) in [(406, 'still-not-drawn'), (503, 'still-failed')]) {
+      await listed(tester, 512);
+      await show(tester, (_, _) async => throw ApiRefusal(status, 'not given'));
+      await come(tester);
+      expect(shownSmall(tester), 'thumb?edge=512');
+      expect(key(said), findsOneWidget);
+      expect(key('still-coming'), findsNothing, reason: 'nothing is on its way');
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
+  testWidgets('with no small picture, or one that may move, the page waits without one', (tester) async {
+    await listed(tester, 512);
+    for (final (art, format) in [
+      (const <String>[], 'image/jpeg'),
+      (const ['thumb'], 'image/gif'),
+    ]) {
+      await show(tester, never, art: art, format: format);
+      expect(key('still-small'), findsNothing);
+      expect(key('still-coming'), findsNothing);
+      expect(key('still-waiting'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
     }
   });
 

@@ -262,6 +262,7 @@ class AppStrings {
   String get leaveFullScreen => 'Leave full screen';
   String back10() => 'Back 10 seconds';
   String forward30() => 'Forward 30 seconds';
+  String get sharperComing => 'A sharper picture is on its way';
   String get pictureFailed => 'This picture did not load.';
   String pictureNotDrawn(String? format) => '${fileKind(format)}: this picture cannot be shown here.';
 
