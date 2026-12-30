@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:areyto_app/api/api.dart';
 import 'package:areyto_app/api/models.dart';
+import 'package:areyto_app/deferred.dart';
 import 'package:areyto_app/player/player_page.dart';
 import 'package:areyto_app/routes.dart';
 import 'package:areyto_app/sections/item.dart';
@@ -48,6 +49,8 @@ Future<void> wide(WidgetTester tester) async {
 FakeApi many() => FakeApi(items: [for (var i = 0; i < 60; i++) fakeItem('i$i', 'even', title: 'Item $i')]);
 
 void main() {
+  setUp(DeferredView.forgetLoads);
+
   test('every page\'s address reads back as that page', () {
     const routes = <AppRoute>[
       SectionRoute(SectionRoute.home),

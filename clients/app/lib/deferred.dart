@@ -32,6 +32,10 @@ class DeferredView extends StatefulWidget {
     },
   );
 
+  /// Forgets the parts loaded: a test's future never completes in the next test, whose clock is another.
+  @visibleForTesting
+  static void forgetLoads() => _loads.clear();
+
   @override
   State<DeferredView> createState() => _DeferredViewState();
 }
