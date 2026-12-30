@@ -43,8 +43,8 @@ use crate::store::layers::{self, Owns, Placed};
 use crate::store::own::{self, Change, OwnTable};
 use crate::store::queue;
 use crate::store::tables::{
-    self, AUDIT_ID, EVENT_ID, LeaseRow, Member, OLDEST, PlaceRow, ROW_ID, RelationRow, Setting,
-    StaleRow, Tables, TimeRow, ValueRow, column, words_of,
+    self, AUDIT_ID, EVENT_ID, LeaseRow, Member, PlaceRow, ROW_ID, RelationRow, Setting, StaleRow,
+    Tables, TimeRow, ValueRow, column, words_of,
 };
 use crate::store::visible;
 use crate::store::{
@@ -96,17 +96,13 @@ fn epoch_ms(at: Timestamp) -> i64 {
         .saturating_add(i64::from(at.nanoseconds() / 1_000_000))
 }
 
-/// What a refusal of an older catalog tells its keeper to do.
-const UPGRADE_WITH: &str = "open it once with an areyto build of main at commit 03c5d7e, the last that upgrades it, \
-                            then with this build";
-
-/// `e` from bringing the record tables to `records`' version, said as a refusal of an older catalog when the tables
-/// are older than the oldest this build opens, or lack what its version holds: this build has no step from one.
+/// `e` from opening the catalog's records, said as a refusal of the catalog when they are older than the oldest this
+/// build opens, or lack what their version holds; `e` names the version they are at.
 fn older_records(e: coqui_db::Error, records: &RecordSchema) -> Error {
     if matches!(e.kind(), ErrorKind::SchemaLacking | ErrorKind::Unsupported) {
         Error::Invalid(format!(
-            "the catalog's records are older than the oldest this build opens (version {OLDEST}, this build's is {}), or \
-             lack what that version holds ({e}): {UPGRADE_WITH}",
+            "the catalog's records are not as this build keeps them, at version {} ({e}): a catalog at version 4 to 13 \
+             is brought up by opening it once with an areyto build of main at commit 103d36ae, then with this build",
             records.version()
         ))
     } else {
@@ -206,8 +202,8 @@ impl DbStore {
     /// # Errors
     ///
     /// [`Error::Database`] when the database cannot be reached or its tables cannot be made or are newer than this
-    /// build's; [`Error::Invalid`] for a catalog older than the oldest this build opens (records version 4), left as
-    /// it was.
+    /// build's; [`Error::Invalid`] for a catalog older than the oldest this build opens (records version 14), left
+    /// as it was.
     pub fn open(location: Location, settings: Settings) -> Result<DbStore> {
         DbStore::at(location, None, settings)
     }
@@ -252,13 +248,6 @@ impl DbStore {
             held: Vec::new(),
         };
         store.open_owns()?;
-        let t = &store.tables;
-        if store.records.read(|tx| visible::behind(tx, t))? {
-            store.records.write(|tx| visible::catch_up_in(tx, t))?;
-        }
-        if store.records.read(|tx| queue::behind(tx, t))? {
-            store.records.write(|tx| queue::catch_up_in(tx, t))?;
-        }
         Ok(store)
     }
 
@@ -2341,334 +2330,167 @@ impl Store for DbStore {
 
 #[cfg(test)]
 mod tests {
-    use areyto_api::guatiao::{Bytes, FromValue, Map, Schema, ToValue};
-    use coqui_db::records::Table;
     use coqui_db::testing::{Alone, Scratch};
 
     use super::*;
-    use crate::store::tables::{EventBlob, JobRow};
+    use crate::store::tables::JobRow;
 
     /// The variable naming the server the tests run on instead of a file.
     const SERVER: &str = "AREYTO_TEST_POSTGRES_URL";
 
-    /// How many events the old catalog keeps before the test empties it, or not.
-    const KEPT: i64 = 3;
+    /// A catalog of records version 14 with rows in every table, as the build of main at commit 103d36ae wrote it to a
+    /// SQLite file: its statements, then its rows.
+    const CATALOG_14: &str = include_str!("../../tests/data/catalog_14.sql");
 
-    /// An event of `n`.
-    fn event(n: i64) -> Value {
-        let mut event = Map::new();
-        event.set("n", n);
-        event.into()
-    }
+    /// The catalog's tables the test of it reads as no model: the people's, which their own crate reads, the counters, a
+    /// provider's own and SQLite's.
+    const OTHER_TABLES: [&str; 5] = [
+        "access_records",
+        "access_revisions",
+        "coqui_db_revisions",
+        "r_metadata_sidecar_shot",
+        "sqlite_sequence",
+    ];
 
-    /// The catalog as the build before records version 8 left it: the other tables as they are, the events one table
-    /// of each event whole in the wire encoding, keyed by the id the database assigns. `emptied` removes the events
-    /// again, as the pruning of an hour's age does.
-    fn catalog_before_eight(location: &Location, emptied: bool) {
-        let old = Tables::legacy_events();
-        let schema = Tables::new()
-            .builder(OLDEST)
-            .table(&old)
-            .build()
-            .expect("the old schema");
-        let store = records::Store::open(location.clone(), &schema, coqui_db::Settings::default())
-            .expect("the old catalog");
-        store
-            .write(|tx| {
-                for n in 1..=KEPT {
-                    let row = EventBlob {
-                        audience: format!("audience-{n}"),
-                        event: Bytes(wire::encode(&event(n))?),
-                        at: 1_700_000_000_000 + n,
-                    };
-                    tx.insert_assigned(&old, &row)?;
-                }
-                if emptied {
-                    tx.delete_all(&old)?;
-                }
-                Ok::<_, Error>(())
-            })
-            .expect("the old events");
-        without_art(location);
-    }
-
-    /// Drops `items.art`, which version 9 added: a catalog made by an older build has no such column.
-    fn without_art(location: &Location) {
-        Database::builder(location.clone())
-            .open()
-            .expect("the old catalog")
-            .write(|tx| tx.batch("ALTER TABLE items DROP COLUMN art"))
-            .expect("the items as an older build made them");
-    }
-
-    /// The catalog as the build before records version 9 left it, holding one item.
-    fn catalog_before_nine(location: &Location, item: &Item) {
-        let tables = Tables::new();
-        let schema = tables
-            .builder(8)
-            .table(&tables.events)
-            .build()
-            .expect("the old schema");
-        let store = records::Store::open(location.clone(), &schema, coqui_db::Settings::default())
-            .expect("the old catalog");
-        store
-            .write(|tx| {
-                tx.put(&tables.items, item)?;
-                Ok::<_, Error>(())
-            })
-            .expect("the old item");
-        drop(store);
-        without_art(location);
-    }
-
-    /// Opens the old catalog with this build, and keeps one event more.
-    fn upgraded(emptied: bool) -> (Vec<EventRow>, i64) {
-        let scratch =
-            Scratch::new(SERVER, Alone::File("catalog.db")).expect("a database of the test's own");
-        catalog_before_eight(&scratch.location(), emptied);
-        let mut store = DbStore::open(scratch.location(), Settings::default()).expect("upgraded");
-        let kept = store.events_after(0, 100).expect("the events");
-        let next = store
-            .put_event("audience-new", &event(KEPT + 1))
-            .expect("kept");
-        (kept, next)
-    }
-
-    #[test]
-    fn the_events_of_an_older_catalog_keep_their_ids_and_the_next_id_follows_them() {
-        let (kept, next) = upgraded(false);
-        let ids: Vec<i64> = kept.iter().map(|e| e.id).collect();
-        assert_eq!(ids, [1, 2, 3]);
-        for (n, row) in (1..).zip(&kept) {
-            assert_eq!(row.audience, format!("audience-{n}"));
-            assert_eq!(row.event, event(n), "read back as written");
-            assert_eq!(row.at, 1_700_000_000_000 + n);
-        }
-        assert!(next > KEPT, "the next id is {next}, after {KEPT}");
-    }
-
-    #[test]
-    fn the_items_of_an_older_catalog_name_no_pictures_until_written_again() {
-        let scratch =
-            Scratch::new(SERVER, Alone::File("catalog.db")).expect("a database of the test's own");
-        let item = Item {
-            title: Some("Kept".to_string()),
-            ..Item::new(
-                "lib:src:kept.mock",
-                "mock",
-                "mockstill",
-                areyto_api::shape::Shape::default(),
-            )
+    /// Every row of every table but the text and bounds indexes' own and the digest of the schemas, as SQL writes it.
+    fn raw_rows(db: &Database) -> BTreeMap<String, Vec<String>> {
+        let texts = |sql: &str| -> Vec<String> {
+            let rows = db.read_one(sql, &[]).expect("an answer");
+            rows.iter().map(|r| r.text(0).expect("a text")).collect()
         };
-        catalog_before_nine(&scratch.location(), &item);
-        let mut store = DbStore::open(scratch.location(), Settings::default()).expect("upgraded");
-        assert_eq!(store.item(&item.id).expect("read"), Some(item.clone()));
-        let named = Item {
-            art: vec![names::art::POSTER.to_string()],
-            ..item
-        };
-        store.put_item(&named).expect("written");
-        assert_eq!(store.item(&named.id).expect("read"), Some(named));
-    }
-
-    /// An item as a build before records version 12 kept it: no visibility, nothing out of view.
-    #[derive(Debug, Clone, ToValue, FromValue, Schema)]
-    #[map(crate = ::areyto_api::guatiao)]
-    struct ItemV11 {
-        id: String,
-        content_type: String,
-        item_kind: String,
-        shape: areyto_api::shape::Shape,
-        title: Option<String>,
-        library: Option<String>,
-        parent: Option<String>,
-        part_of: Option<crate::model::PartOf>,
-        source: Option<crate::model::SourceRef>,
-        format: Option<String>,
-        hash: Option<String>,
-        icon: Option<areyto_api::models::IconRef>,
-        #[map(default)]
-        positions: Vec<areyto_api::shape::Position>,
-        #[map(default)]
-        art: Vec<String>,
-    }
-
-    fn kept_before_twelve(id: &str, parent: Option<&str>) -> ItemV11 {
-        ItemV11 {
-            id: id.to_string(),
-            content_type: "mock".to_string(),
-            item_kind: "mockstill".to_string(),
-            shape: areyto_api::shape::Shape::default(),
-            title: Some(id.to_string()),
-            library: None,
-            parent: parent.map(str::to_string),
-            part_of: None,
-            source: None,
-            format: None,
-            hash: None,
-            icon: None,
-            positions: Vec::new(),
-            art: Vec::new(),
-        }
-    }
-
-    #[test]
-    fn the_items_of_a_version_11_catalog_are_in_view_and_its_hidden_states_hide_them() {
-        let scratch =
-            Scratch::new(SERVER, Alone::File("catalog.db")).expect("a database of the test's own");
-        let tables = Tables::new();
-        let items = Table::new::<ItemV11>("items")
-            .key(&["id"])
-            .flatten("shape")
-            .flatten("part_of")
-            .flatten("part_of_selector")
-            .flatten("source")
-            .index(&["hash"])
-            .index(&["parent"]);
-        let schema = tables
-            .builder_of(11, &items)
-            .table(&tables.events)
-            .build()
-            .expect("the old schema");
-        let old = records::Store::open(scratch.location(), &schema, coqui_db::Settings::default())
-            .expect("the old catalog");
-        old.write(|tx| {
-            tx.put(&items, &kept_before_twelve("c", None))?;
-            tx.put(&items, &kept_before_twelve("m", Some("c")))?;
-            tx.put(&items, &kept_before_twelve("x", None))?;
-            tx.put(
-                &tables.user_state,
-                &UserState {
-                    person: "person:a".to_string(),
-                    item: "c".to_string(),
-                    hidden: true,
-                    ..UserState::default()
-                },
-            )?;
-            Ok::<_, Error>(())
+        texts(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'coqui_db_text%' \
+             AND name NOT LIKE 'coqui_db_bounds%' AND name <> 'coqui_db_schema'",
+        )
+        .into_iter()
+        .map(|table| {
+            let columns = texts(&format!(
+                "SELECT 'quote(\"' || name || '\")' FROM pragma_table_info('{table}')"
+            ));
+            let rows = texts(&format!(
+                "SELECT {} FROM \"{table}\" ORDER BY 1",
+                columns.join(" || ', ' || ")
+            ));
+            (table, rows)
         })
-        .expect("the old rows");
-        drop(old);
-        let store = DbStore::open(scratch.location(), Settings::default()).expect("upgraded");
-        let c = store.item("c").expect("read").expect("kept");
-        assert_eq!((c.visibility, c.out_of_view), (Visibility::default(), None));
-        assert_eq!(c.title.as_deref(), Some("c"));
-        assert_eq!(
-            store.query(&Query::default()).expect("a query").ids,
-            ["c", "m", "x"]
-        );
-        assert_eq!(
-            store
-                .query(&Query::seen_by(Some("person:a")))
-                .expect("a query")
-                .ids,
-            ["x"],
-            "the state kept hidden hides the container and its member"
-        );
+        .collect()
     }
 
+    /// The live form of the catalog: this build opens it changing no row, reads each as its model, and finds by the
+    /// indexes what the other build put in them.
     #[test]
-    fn an_emptied_older_events_table_never_gives_an_id_again() {
-        let (kept, next) = upgraded(true);
-        assert!(kept.is_empty(), "{kept:?}");
-        assert!(
-            next > KEPT,
-            "the next id is {next}, after the {KEPT} given before"
-        );
-    }
-
-    /// A job as a build of records version 13 kept it.
-    fn job_of_13(id: i64, item: &str, task: &str, job_state: &str, requires: &[&str]) -> Job {
-        Job {
-            id,
-            item: item.to_string(),
-            task: task.to_string(),
-            device: Some("cpu".to_string()),
-            state: job_state.to_string(),
-            priority: crate::jobs::priority::INGEST,
-            attempts: 2,
-            model_version: Some("v1".to_string()),
-            reason: Some(format!("{job_state} for a reason")),
-            needs: Needs {
-                devices: vec!["gpu".to_string(), "cpu".to_string()],
-                source: Some("files".to_string()),
-                service: (job_state == state::FAILED).then(|| "tmdb".to_string()),
-                ..Needs::default()
-            },
-            requires: requires.iter().map(|r| (*r).to_string()).collect(),
-            node: Some("node-a".to_string()),
-            lease_until: Some(1_766_000_000_123 + id),
-            not_before: (id % 2 == 0).then_some(1_766_000_000_999 - id),
-        }
-    }
-
-    /// A catalog of records version 13 keeps every job across the step to 14: its id, state, node, attempts, reason and
-    /// times to the millisecond, what it needs as its lane, and a queued job whose required task is still queued is
-    /// waiting once the catalog opens.
-    #[test]
-    fn the_jobs_of_a_version_13_catalog_are_kept_and_sorted_into_queued_and_waiting() {
-        let scratch =
-            Scratch::new(SERVER, Alone::File("catalog.db")).expect("a database of the test's own");
-        let tables = Tables::new();
-        let schema = tables
-            .builder(13)
-            .table(&tables.events)
-            .build()
-            .expect("the old schema");
-        let old = Tables::jobs_before_14();
-        let kept = vec![
-            job_of_13(4, "a", "hash", state::QUEUED, &[]),
-            job_of_13(5, "a", "enricher:geo", state::QUEUED, &["hash"]),
-            job_of_13(6, "b", "enricher:geo", state::QUEUED, &["hash"]),
-            job_of_13(7, "c", "hash", state::RUNNING, &[]),
-            job_of_13(8, "c", "enricher:geo", state::QUEUED, &["hash"]),
-            job_of_13(9, "d", "hash", state::DONE, &[]),
-            job_of_13(10, "d", "enricher:geo", state::FAILED, &["hash"]),
-            job_of_13(11, "d", "enricher:faces", state::STALE, &[]),
-            job_of_13(12, "d", "enricher:words", state::BLOCKED, &[]),
-        ];
-        let store =
-            records::Store::open(scratch.location(), &schema, coqui_db::Settings::default())
-                .expect("the old catalog");
-        store
-            .write(|tx| {
-                for job in &kept {
-                    tx.put(&old, job)?;
-                }
-                Ok::<_, Error>(())
-            })
-            .expect("the old jobs");
-        drop(store);
-        let mut store = DbStore::open(scratch.location(), Settings::default()).expect("upgraded");
-        let sorted = |job: &Job| Needs {
-            devices: vec!["cpu".to_string(), "gpu".to_string()],
-            ..job.needs.clone()
-        };
-        let expected: Vec<Job> = kept
+    fn a_catalog_of_version_14_opens_with_every_row() {
+        // A file whatever server the run names: the catalog is written in SQLite's words.
+        let scratch = Scratch::new("AREYTO_TEST_ALWAYS_A_FILE", Alone::File("catalog.db"))
+            .expect("a database of the test's own");
+        let raw = Database::builder(scratch.location())
+            .open()
+            .expect("a database");
+        raw.write(|tx| tx.batch(CATALOG_14)).expect("the catalog");
+        let before = raw_rows(&raw);
+        let empty: Vec<&String> = before
             .iter()
-            .map(|job| Job {
-                needs: sorted(job),
-                state: if [5, 8].contains(&job.id) {
-                    state::WAITING.to_string()
-                } else {
-                    job.state.clone()
-                },
-                ..job.clone()
-            })
+            .filter(|(_, rows)| rows.is_empty())
+            .map(|(table, _)| table)
             .collect();
-        let mut read = store.jobs(None).expect("the jobs");
-        read.sort_by_key(|j| j.id);
-        assert_eq!(read, expected);
-        let next = store
-            .put_job(&job_of_13(0, "e", "hash", state::QUEUED, &[]))
-            .expect("a new job");
-        assert!(next > 12, "the next id {next} follows the kept ones");
-        // Sorted once: a waiting job made queued by hand stays as written the next time the catalog opens.
-        drop(store);
-        let store = DbStore::open(scratch.location(), Settings::default()).expect("again");
+        assert!(empty.is_empty(), "no rows to lose in {empty:?}");
+
+        let store = DbStore::open(scratch.location(), Settings::default()).expect("opened");
+        assert_eq!(raw_rows(&raw), before);
+
+        let t = &store.tables;
+        macro_rules! read_as_models {
+            ($tx:ident, $($table:ident),*) => {
+                [$((
+                    t.$table.name().to_string(),
+                    $tx.find(&t.$table, &Filter::all(), &Order::by_key(), usize::MAX)?.len(),
+                )),*]
+            };
+        }
+        let read = store
+            .records
+            .read(|tx| {
+                Ok::<_, Error>(read_as_models!(
+                    tx,
+                    nodes,
+                    playlists,
+                    settings,
+                    facet_defs,
+                    entries,
+                    audit,
+                    collections,
+                    items,
+                    entities,
+                    relations,
+                    places,
+                    links,
+                    user_state,
+                    veils,
+                    stale,
+                    members,
+                    leases,
+                    facet_values,
+                    times,
+                    record_layers,
+                    layer_fields,
+                    external_ids,
+                    people,
+                    layer_positions,
+                    artwork,
+                    layer_children,
+                    record_tables,
+                    events,
+                    jobs
+                ))
+            })
+            .expect("every row reads as its model");
+        for (table, rows) in &read {
+            assert_eq!(*rows, before[table].len(), "{table}");
+        }
+        let read: BTreeSet<&str> = read.iter().map(|(table, _)| table.as_str()).collect();
+        let others: Vec<&str> = before
+            .keys()
+            .map(String::as_str)
+            .filter(|table| !read.contains(table))
+            .collect();
         assert_eq!(
-            store.job(5).expect("read").map(|j| j.state).as_deref(),
-            Some(state::WAITING)
+            others, OTHER_TABLES,
+            "each table is read above or named here"
+        );
+
+        let found = |term: Term| {
+            let query = Query {
+                all: vec![term],
+                ..Query::default()
+            };
+            store.query(&query).expect("a query").ids
+        };
+        assert!(found(Term::new(field::ANY_TEXT, op::TEXT, "東京")).contains(&"a".to_string()));
+        let own = store.record("c", "metadata:sidecar").expect("read");
+        assert_eq!(own.map(|record| record.own.len()), Some(1));
+        assert_eq!(
+            store.item("c").expect("read").and_then(|c| c.out_of_view),
+            Some("hidden".to_string())
+        );
+        let mut seen: Vec<String> = store
+            .jobs(None)
+            .expect("the jobs")
+            .into_iter()
+            .map(|job| job.state)
+            .collect();
+        seen.sort();
+        seen.dedup();
+        assert_eq!(
+            seen,
+            [
+                state::BLOCKED,
+                state::DONE,
+                state::FAILED,
+                state::QUEUED,
+                state::RUNNING,
+                state::STALE,
+                state::WAITING
+            ]
         );
     }
 

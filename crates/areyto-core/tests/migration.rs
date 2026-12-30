@@ -1,5 +1,6 @@
-//! The oldest catalog the store opens has its records at version 4: an older one is refused with what to open it with
-//! first, and left as it was. A new catalog keeps each model as a column per field. Runs on the backend the run chose (`AREYTO_TEST_POSTGRES_URL`).
+//! A catalog older than the oldest the store opens (records version 14) is refused, naming its version and what brings it
+//! up, and left as it was. A new catalog keeps each model as a column per field. Runs on the backend the run chose
+//! (`AREYTO_TEST_POSTGRES_URL`).
 
 mod common;
 
@@ -8,7 +9,7 @@ use common::*;
 use coqui_db::Database;
 
 /// The build a refusal names, the last that upgrades an older catalog.
-const UPGRADES: &str = "03c5d7e";
+const UPGRADES: &str = "103d36ae";
 
 /// The first number `sql` answers.
 fn number(db: &Database, sql: &str) -> i64 {
@@ -34,25 +35,30 @@ fn refusal(db: &TempDb) -> String {
     }
 }
 
-/// Records at version 2, as a catalog of version 7 could keep them: without `record_tables`, which version 3 added.
 #[test]
-fn a_catalog_whose_records_are_older_than_version_4_is_refused_and_left_as_it_was() {
+fn a_catalog_older_than_version_14_is_refused_by_its_version_and_left_as_it_was() {
     let db = TempDb::new("older-records");
-    drop(db.open());
+    let mut store = db.open();
+    add(&mut store, &["a"]);
+    drop(store);
     let raw = db.raw();
-    raw.write(|tx| {
-        tx.batch(
-            "DROP TABLE record_tables; \
-             UPDATE coqui_db_schema SET version = 2 WHERE name = 'areyto-catalog'",
-        )
-    })
-    .expect("the records as version 2 left them");
-    let message = refusal(&db);
-    assert!(
-        message.contains("version 4") && message.contains(UPGRADES),
-        "{message}"
-    );
-    assert_eq!(records_version(&raw), 2, "left as it was");
+    for version in [2, 13] {
+        raw.write(|tx| {
+            tx.batch(&format!(
+                "UPDATE coqui_db_schema SET version = {version} WHERE name = 'areyto-catalog'"
+            ))
+        })
+        .expect("the version an older build left");
+        let message = refusal(&db);
+        assert!(
+            message.contains(&format!("areyto-catalog are at version {version};"))
+                && message.contains("at version 14 (")
+                && message.contains(UPGRADES),
+            "{message}"
+        );
+        assert_eq!(records_version(&raw), version, "left as it was");
+        assert_eq!(number(&raw, "SELECT count(*) FROM items"), 1);
+    }
 }
 
 /// Every column of bytes a new catalog holds, by table: a nested field of a record, kept in the wire encoding.

@@ -143,29 +143,6 @@ pub(crate) fn removed_in(tx: &mut RecordTx<'_>, t: &Tables, id: &str) -> Result<
     Ok(())
 }
 
-/// The states kept hidden.
-fn hidden_states(t: &Tables) -> records::Query {
-    records::Query::table(&t.user_state).filter(Filter::eq("hidden", true))
-}
-
-/// Whether states are kept hidden and no veil is: a catalog a build before version 12 kept, whose states' hiding
-/// nothing read.
-pub(crate) fn behind(tx: &mut RecordTx<'_>, t: &Tables) -> Result<bool> {
-    Ok(!tx.exists(&records::Query::table(&t.veils))? && tx.exists(&hidden_states(t))?)
-}
-
-/// Works out the veils of every state kept hidden, when the catalog is [`behind`]. Whether it was.
-pub(crate) fn catch_up_in(tx: &mut RecordTx<'_>, t: &Tables) -> Result<bool> {
-    if !behind(tx, t)? {
-        return Ok(false);
-    }
-    let items: Vec<(String,)> = tx.select(&hidden_states(t).columns(&["item"]).distinct())?;
-    for (item,) in items {
-        refresh_in(tx, t, &item)?;
-    }
-    Ok(true)
-}
-
 /// The items `person` hid, or that are under one they hid.
 fn veils_of(t: &Tables, person: &str) -> records::Query {
     records::Query::table(&t.veils)

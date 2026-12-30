@@ -192,22 +192,13 @@ pub trait Store: Send {
   nothing; the jobs of its item that wait for nothing more are queued in the same write.
   `hold_lease` renews for its holder and, with `take`, takes a free or lapsed lease.
 - Waits on a lock are coqui-db's defaults (30 s for a busy file, 15 s for a lock), opening included. The records are
-  version 14 under `areyto-catalog` (version 8 keeps the events as records, copied from the table an older catalog
-  kept them in; version 9 adds `items.art`, empty for every item kept before; version 10 adds `jobs.not_before`,
-  `jobs.needs_service`, `nodes.services`, `links.version`, `links.candidates` and `artwork.art_edge`; version 11 adds
-  `access_records.account` and its index, empty for every record kept before; version 12 adds `items.visibility_*`,
-  `items.out_of_view`, the `veils` table and indexes on them and on `user_state.item`: every item kept before is shown,
-  and its people's `hidden` states are gathered into `veils` as it opens; version 13 changes no table but marks the
-  catalog as holding sign-in sessions, so an older build refuses it; version 14 copies every job, its times to the
-  millisecond as instants and what it needs as its `lane`, and the first open after it sorts the queued jobs into
-  `queued` and `waiting`, once), and version 4 is the oldest this build opens: a catalog older than that, or one holding the
-  catalog's tables with no version recorded, is refused as it opens (`Error::Invalid`, saying to open it once with an
-  areyto build of main at commit 03c5d7e, the last that upgrades it, then with this one) and left as it was. A newer
-  build's catalog is `Error::Database` (`SchemaNewer`). A catalog an older build opened keeps its `catalog_version`
-  table, which nothing reads.
+  version 14 under `areyto-catalog`, and version 14 is the oldest this build opens: an older catalog, or one holding the
+  catalog's tables with no version recorded, is refused as it opens (`Error::Invalid`, naming the catalog's version and
+  saying to open one of version 4 to 13 once with an areyto build of main at commit 103d36ae, then with this one) and
+  left as it was. A newer build's catalog is `Error::Database` (`SchemaNewer`).
 - Layout: `items`, `entities`, `relations`, `places`, `facet_values`, `times`, `links`, `user_state`, `stale`,
   `members`, `leases`, `nodes`, `playlists`, `settings`, `facet_defs`, `access_records`, `access_revisions`, `entries`,
-  `audit`, `collections`, `jobs` and `events` are coqui-db records (their version, 8, under `areyto-catalog` in `coqui_db_schema`): each model's fields are typed
+  `audit`, `collections`, `jobs` and `events` are coqui-db records (their version under `areyto-catalog` in `coqui_db_schema`): each model's fields are typed
   columns, a nested field (a list, a struct, a map, a setting's or a person's record's open value) one column in the
   wire encoding, beside a `coqui_db_revision` column. An item's `shape`, `part_of` (with its `selector`) and `source`
   are a column per field (`shape_temporality`, `part_of_layer`, `source_key`, ...); a relation is
@@ -219,10 +210,9 @@ pub trait Store: Send {
   by `(item, value_source)`, `(value_facet, num)`, the rejections by `(item, value_facet, text)`, a hash index of
   `text` and a text index of `words`, each declared on the table and kept by coqui-db with every write; a time is `times(id, item, time_<field>...)`, indexed by `(item, time_source)`
   and `time_start`. A job is `jobs(id, item, task, device, state, priority, attempts, model_version, reason,
-  lane, requires, node, lease_until, not_before, needs_service)`, `id` its own field and the key the database assigns
+  lane, requires, node, lease_until, not_before)`, `id` its own field and the key the database assigns
   (never given twice, moved past an id given); `lease_until` and `not_before` instants (seconds and nanoseconds),
-  `lane` what it needs as `Needs::lane` writes it (never null; empty for nothing), `needs_service` never written (the
-  step of version 10 adds it, the step of version 14 reads it); indexed by `(state, lane, priority desc, id)`, the
+  `lane` what it needs as `Needs::lane` writes it (never null; empty for nothing); indexed by `(state, lane, priority desc, id)`, the
   queue a claim walks, and `item`. Items are indexed by `hash` and by `parent`. The audit is keyed by an `id` outside the line, the
   largest kept plus one. `events(id, audience, event, at)` keeps each event as the value it was sent as, `id` its own field and the key the database assigns, indexed by `at`. A record is `record_layers(item, layer)`, `layer_fields(item, layer,
   position, field, list, value)`, `external_ids(item, layer, position, catalog, id, value)` (indexed by `(catalog,

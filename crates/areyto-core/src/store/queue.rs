@@ -15,7 +15,7 @@ use coqui_db::records::{Claims, Expr, Filter, Order, RecordTx, Stored};
 use crate::Result;
 use crate::jobs::{Job, priority, state};
 use crate::nodes::{Needs, Node};
-use crate::store::tables::{JOB_ID, JobRow, LeaseRow, Tables};
+use crate::store::tables::{JOB_ID, JobRow, Tables};
 
 /// The most branches one claim splits into: each of its two states with each of up to 64 lanes.
 const BRANCHES: usize = 128;
@@ -31,10 +31,6 @@ const PENDING: [&str; 2] = [state::QUEUED, state::WAITING];
 
 /// The states of a job that one requiring its task waits for.
 const ACTIVE: [&str; 3] = [state::QUEUED, state::RUNNING, state::WAITING];
-
-/// The lease row whose presence says the jobs a build before records version 14 queued have been sorted into queued
-/// and waiting; never held.
-pub(crate) const SORTED: &str = "areyto:queue-waiting";
 
 /// The queue's order: higher priority first, then the order jobs were added in.
 pub(crate) fn by_priority() -> Order {
@@ -262,42 +258,6 @@ fn settle(tx: &mut RecordTx<'_>, t: &Tables, item: &str) -> Result<()> {
     let jobs = of_item(tx, t, item)?;
     let active = active_tasks(&jobs);
     restate(tx, t, &jobs, &active)
-}
-
-/// Whether the jobs a build before records version 14 queued are still to be sorted into queued and waiting.
-pub(crate) fn behind(tx: &mut RecordTx<'_>, t: &Tables) -> Result<bool> {
-    Ok(tx.get(&t.leases, &[DbValue::from(SORTED)])?.is_none())
-}
-
-/// Sorts every queued job into queued and waiting, as a build before records version 14 did not, once.
-pub(crate) fn catch_up_in(tx: &mut RecordTx<'_>, t: &Tables) -> Result<()> {
-    tx.hold(&[&t.jobs, &t.leases])?;
-    if tx.get(&t.leases, &[DbValue::from(SORTED)])?.is_some() {
-        return Ok(());
-    }
-    let items: BTreeSet<String> = tx
-        .find(
-            &t.jobs,
-            &Filter::eq("state", state::QUEUED),
-            &Order::by_key(),
-            usize::MAX,
-        )?
-        .into_iter()
-        .filter(|stored| !stored.row.requires.is_empty())
-        .map(|stored| stored.row.item)
-        .collect();
-    for item in &items {
-        settle(tx, t, item)?;
-    }
-    tx.insert(
-        &t.leases,
-        &LeaseRow {
-            name: SORTED.to_string(),
-            holder: String::new(),
-            until: 0,
-        },
-    )?;
-    Ok(())
 }
 
 /// The claims over the jobs in `state`, of those idle-priority only when `idle`: what [`Claims::lanes`] reads them

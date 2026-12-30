@@ -5,9 +5,7 @@
 //! name records make, and a test checks every name against the tables' descriptions.
 
 use areyto_api::facets::{Entity, FacetDef, FacetValue, Relation};
-use areyto_api::guatiao::{
-    Bytes, FromValue, FromWalk, Map, MapError, Schema, Timestamp, ToValue, TryAsRef, Value,
-};
+use areyto_api::guatiao::{FromValue, Map, Schema, Timestamp, ToValue, Value};
 use areyto_api::models::{ArtRef, Person};
 use areyto_api::place::PlaceValue;
 use areyto_api::shape::Position;
@@ -16,9 +14,10 @@ use unicode_normalization::UnicodeNormalization;
 use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
 
 use coqui_db::records::{
-    Bounds, ColumnKind, Filter, Query, RecordSchema, Step, Table, TextSearch, Words,
+    Bounds, ColumnKind, Filter, Query, RecordSchema, Table, TextSearch, Words,
 };
 
+use crate::Result;
 use crate::collections::Collection;
 use crate::jobs::Job;
 use crate::model::Item;
@@ -28,25 +27,17 @@ use crate::play::AuditLine;
 use crate::playlists::Playlist;
 use crate::state::UserState;
 use crate::store::{EntryRow, EventRow, RecordTable};
-use crate::{Result, wire};
 use coqui_access_kit::db::{AccessTables, TableNames};
 
 /// The name the record tables' version is kept under.
 const NAME: &str = "areyto-catalog";
 
-/// The record tables' version. Version 8 keeps the events as records: the catalog before it kept them in a table of
-/// its own, which the step of this version copies. Version 9 adds the roles of an item's pictures (`items.art`).
-/// Version 10 adds what lookups keep: a job's `not_before` and `needs_service`, a node's `services`, a link's `version` and
-/// `candidates`, a picture's `edge`. Version 11 adds whose each of the people's records is (`access_records.account`).
-/// Version 12 adds an item's visibility and what keeps it out of view (`items.visibility_*`, `items.out_of_view`),
-/// and what each person's own hiding keeps out of their view (`veils`). Version 13 changes no table: the people's
-/// records hold sign-ins as sessions and every certificate pin names its owner, which a build before it would neither
-/// read nor keep, so such a build refuses the catalog rather than open it. Version 14 keeps a job's claim and wait as
-/// instants and what it needs as its lane ([`JobRow`]), and orders the queue by state, lane, priority and id.
+/// The record tables' version: raised by any change to a table or to what a row means, so that an older build refuses
+/// the catalog.
 const VERSION: i64 = 14;
 
 /// The oldest version this build opens: the records of a catalog older than it have no step here.
-pub(crate) const OLDEST: i64 = 4;
+const OLDEST: i64 = 14;
 
 /// The names the query reads that records make of a nested field: `<field>_<field of it>`.
 pub(crate) mod column {
@@ -330,9 +321,6 @@ pub(crate) struct JobRow {
     pub lease_until: Option<Timestamp>,
     /// Not claimed before this.
     pub not_before: Option<Timestamp>,
-    /// Never written: the step of version 10 adds it to the jobs of a catalog older than that, for the step of
-    /// version 14 to read into the lane, and a step may add only a column the table still declares.
-    pub needs_service: Option<String>,
 }
 
 /// `ms` since the Unix epoch as an instant.
@@ -375,7 +363,6 @@ impl JobRow {
             node: job.node.clone(),
             lease_until: job.lease_until.map(instant_of_ms).transpose()?,
             not_before: job.not_before.map(instant_of_ms).transpose()?,
-            needs_service: None,
         })
     }
 
@@ -610,97 +597,19 @@ impl Tables {
     /// refused, as this build has no step from one. Every instant column is coqui-db's default `TimeSpec`, exact to the
     /// nanosecond.
     pub(crate) fn schema(&self) -> Result<RecordSchema> {
-        let schema = self
-            .builder(VERSION)
+        let schema = RecordSchema::builder(NAME, VERSION)
             .oldest(OLDEST)
             .table(&self.events)
-            // The events table of versions before 8: the copy keeps every id and moves the new table's next id past
-            // the old one's, and drops the index the old table was made with.
-            .step(
-                8,
-                Step::copy(&Self::legacy_events(), "events", events_from_blob)
-                    .dropping(&["events_at"]),
-            )
-            // Every item kept before has no pictures named until it is paired again.
-            .step(9, Step::add_column("items", "art"))
-            // Lookups: a job that waits, one asked of a service, a node that asks services, a link's candidates and
-            // version, a picture asked at a size. Every row kept before has none of them.
-            .step(10, Step::add_column("jobs", "not_before"))
-            .step(10, Step::add_column("jobs", "needs_service"))
-            .step(10, Step::add_column("nodes", "services"))
-            .step(10, Step::add_column("links", "version"))
-            .step(10, Step::add_column("links", "candidates"))
-            .step(10, Step::add_column("artwork", "art_edge"));
-        // Whose each of the people's records is, so an account's go together.
-        let schema = AccessTables::step_account(schema, &TableNames::default(), 11);
-        // Visibility: every item kept before is shown, and nobody's own hiding was read; the store works out the
-        // veils of the states kept hidden when it opens.
-        let schema = [
-            "visibility_word",
-            "visibility_by",
-            "visibility_at",
-            column::VISIBILITY_UNTIL,
-            column::OUT_OF_VIEW,
-        ]
-        .into_iter()
-        .fold(schema, |schema, c| {
-            schema.step(12, Step::add_column("items", c))
-        })
-        .step(12, Step::add_index("items", &[column::OUT_OF_VIEW, "id"]))
-        .step(
-            12,
-            Step::add_index("items", &[column::VISIBILITY, column::VISIBILITY_UNTIL]),
-        )
-        .step(12, Step::add_index("user_state", &["item"]))
-        .step(12, Step::add_table("veils"))
-        // Every job kept, its times to the millisecond as instants and what it needs as its lane; the indexes of the
-        // table as it was go with it.
-        .step(
-            14,
-            Step::copy(&Self::jobs_before_14(), "jobs", jobs_from_13),
-        );
-        Ok(schema.build()?)
-    }
-
-    /// The jobs as versions 10 to 13 kept them: [`Job`]'s fields, what it needs a column per field, times in
-    /// milliseconds.
-    pub(crate) fn jobs_before_14() -> Table<Job> {
-        Table::new::<Job>("jobs")
-            .assigned_key_field(JOB_ID)
-            .flatten("needs")
-            .index(&["state", "priority"])
-            .index(&["state", "lease_until"])
-            .index(&["item"])
-    }
-
-    /// The events as the table before version 8 kept them: each whole, in the wire encoding.
-    pub(crate) fn legacy_events() -> Table<EventBlob> {
-        Table::new::<EventBlob>("events").assigned_key(EVENT_ID)
-    }
-
-    /// Every table of the catalog but the events, in a schema at `version`.
-    pub(crate) fn builder(&self, version: i64) -> coqui_db::records::RecordSchemaBuilder {
-        self.builder_of(version, &self.items)
-    }
-
-    /// Every table of the catalog but the events, with `items` as given: a test makes a catalog of an older build
-    /// with the items it kept. The jobs are the table `version` kept.
-    pub(crate) fn builder_of<I>(
-        &self,
-        version: i64,
-        items: &Table<I>,
-    ) -> coqui_db::records::RecordSchemaBuilder {
-        // The people's records are the kit's two tables, in the catalog's own schema so they are made and stepped with it.
-        let schema = RecordSchema::builder(NAME, version)
             .table(&self.nodes)
             .table(&self.playlists)
             .table(&self.settings)
             .table(&self.facet_defs);
+        // The people's records are the kit's two tables, in the catalog's own schema so they are made with it.
         let schema = AccessTables::declare(schema, &TableNames::default())
             .table(&self.entries)
             .table(&self.audit)
             .table(&self.collections)
-            .table(items)
+            .table(&self.items)
             .table(&self.entities)
             .table(&self.relations)
             .table(&self.places)
@@ -711,13 +620,8 @@ impl Tables {
             .table(&self.members)
             .table(&self.leases)
             .table(&self.facet_values)
-            .table(&self.times);
-        let schema = if version < 14 {
-            schema.table(&Self::jobs_before_14())
-        } else {
-            schema.table(&self.jobs)
-        };
-        schema
+            .table(&self.times)
+            .table(&self.jobs)
             .table(&self.record_layers)
             .table(&self.layer_fields)
             .table(&self.external_ids)
@@ -725,68 +629,9 @@ impl Tables {
             .table(&self.layer_positions)
             .table(&self.artwork)
             .table(&self.layer_children)
-            .table(&self.record_tables)
+            .table(&self.record_tables);
+        Ok(schema.build()?)
     }
-}
-
-/// An event as the table before version 8 kept it, as far as the copy reads it: its audience, the event whole in the
-/// wire encoding, and when it was kept. Its id is the table's key.
-#[derive(ToValue, Schema)]
-#[map(crate = ::areyto_api::guatiao)]
-pub(crate) struct EventBlob {
-    pub audience: String,
-    pub event: Bytes,
-    pub at: i64,
-}
-
-/// Field `name` of an old row, as `T`.
-fn field<T: FromValue>(old: &Value, name: &str) -> core::result::Result<T, MapError> {
-    let row: &Map = old.try_as_ref().ok_or_else(|| MapError::BadValue {
-        key: String::new(),
-        expected: "a row as a map of its columns".to_string(),
-    })?;
-    let value = row.get(name).ok_or_else(|| MapError::MissingKey {
-        key: name.to_string(),
-    })?;
-    T::from_value(value)
-}
-
-/// The model `T` the blob in field `name` holds, checked by reading it as `T`.
-fn decoded<T: FromWalk>(old: &Value, name: &str) -> core::result::Result<T, MapError> {
-    let blob: Bytes = field(old, name)?;
-    wire::decode(&blob.0).map_err(|e| MapError::BadValue {
-        key: name.to_string(),
-        expected: format!("the wire encoding of the model it keeps ({e})"),
-    })
-}
-
-/// An old event row as the row the events table keeps: its id left out, which the key carries across.
-fn events_from_blob(old: Value) -> core::result::Result<Value, MapError> {
-    let row = EventRow {
-        id: 0,
-        audience: field(&old, "audience")?,
-        event: decoded(&old, "event")?,
-        at: field(&old, "at")?,
-    };
-    row.to_value().map_err(|e| MapError::BadValue {
-        key: "event".to_string(),
-        expected: format!("an event with a Guatiao value ({e:?})"),
-    })
-}
-
-/// A job as version 13 kept it as the row version 14 keeps: its id left out, which the key carries across.
-fn jobs_from_13(old: Value) -> core::result::Result<Value, MapError> {
-    let bad = |e: String| MapError::BadValue {
-        key: "job".to_string(),
-        expected: e,
-    };
-    let job = Job::from_value(&old)?;
-    let row = JobRow {
-        id: 0,
-        ..JobRow::of(&job).map_err(|e| bad(e.to_string()))?
-    };
-    row.to_value()
-        .map_err(|e| bad(format!("a job as a Guatiao value ({e:?})")))
 }
 
 /// What [`ValueRow::words`] holds for `row`: the words of a text a layer wrote; none for a number or a rejection.
