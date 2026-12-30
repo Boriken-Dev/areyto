@@ -163,6 +163,9 @@ class _LibrarySectionState extends State<LibrarySection> with ShownAgain {
   /// Whether an item was changed here since the pages were read: they are read again, though the first looks the same.
   bool _stale = false;
 
+  /// The item opened last, whose own page may have changed it, until the list was read after.
+  String? _opened;
+
   Catalog? _catalog;
   ItemsPage? _page;
 
@@ -269,6 +272,7 @@ class _LibrarySectionState extends State<LibrarySection> with ShownAgain {
   }
 
   Future<void> _open(Item item, {List<Item>? among}) async {
+    _opened = item.ref;
     await widget.onOpen?.call(item, among: among ?? _sort.apply(_items));
     if (mounted) _load(keep: true);
   }
@@ -280,8 +284,8 @@ class _LibrarySectionState extends State<LibrarySection> with ShownAgain {
       Iterable<int>.generate(page.items.length).every((i) => page.items[i].ref == _items[i].ref);
 
   /// Reads the first page of what is shown now; a reading still on its way is given up. With [keep], so that a return
-  /// from an item keeps the place, the pages loaded after it stay while the first and the total are as shown, and are
-  /// read again when they are not.
+  /// from an item keeps the place, the pages loaded after it stay while the first and the total are as shown, that item
+  /// alone read again among them, and are read again when they are not.
   Future<void> _load({bool keep = false}) async {
     final query = _query;
     _reading.complete();
@@ -300,8 +304,16 @@ class _LibrarySectionState extends State<LibrarySection> with ShownAgain {
       final page = await widget.api.items(query: query, counts: true, cancel: reading.future);
       if (!mounted || reading != _reading) return;
       final back = keep && query == _answered;
-      final same = back && !_stale && _startsAs(page);
+      var same = back && !_stale && _startsAs(page);
       var items = page.items;
+      final opened = _items.indexWhere((i) => i.ref == _opened);
+      Item? changed;
+      if (same && opened >= items.length) {
+        final there = await widget.api.items(query: query, offset: opened, limit: 1, cancel: reading.future);
+        if (!mounted || reading != _reading) return;
+        changed = there.items.firstOrNull;
+        same = changed?.ref == _opened;
+      }
       // Where the list moved, later pages kept as they were could repeat an item or miss one. The next page may be
       // asked meanwhile, so this reads until it covers that too.
       while (back && !same && items.length < _items.length && items.length < page.total) {
@@ -314,10 +326,12 @@ class _LibrarySectionState extends State<LibrarySection> with ShownAgain {
       final awaited = !same && _loadingMore;
       if (same) {
         items = [...items, ..._items.skip(items.length)];
+        if (changed != null) items[opened] = changed;
       } else {
         _dropNext();
       }
       _stale = false;
+      _opened = null;
       setState(() {
         _page = page;
         _total = page.total;

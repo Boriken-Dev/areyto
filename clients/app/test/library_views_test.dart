@@ -351,6 +351,7 @@ void laterPagesTests() {
     int count,
     int loaded, {
     ListState list = ListState.none,
+    Future<void> Function(FakeApi api, Item item)? opens,
   }) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
@@ -359,7 +360,13 @@ void laterPagesTests() {
     Widget section(bool front) => host(
       TickerMode(
         enabled: front,
-        child: LibrarySection(api: api, layout: MemoryLayoutStore(), section: 'all', list: list),
+        child: LibrarySection(
+          api: api,
+          layout: MemoryLayoutStore(),
+          section: 'all',
+          list: list,
+          onOpen: opens == null ? null : (item, {List<Item>? among}) => opens(api, item),
+        ),
       ),
     );
     await tester.pumpWidget(section(true));
@@ -409,6 +416,22 @@ void laterPagesTests() {
     await tester.pumpAndSettle();
     expect(shownItem(tester, 'i220').state?.positionMs, 20000);
     unawaited(keeper.close());
+  });
+
+  testWidgets('an item of a later page changed on its own page shows it on return, read again alone', (tester) async {
+    final (api, _) = await scrolled(
+      tester,
+      250,
+      250,
+      opens: (api, item) async => api.states[item.ref] = const UserState(favourite: true),
+    );
+    await toTheEnd(tester);
+    api.pages.clear();
+    await tester.tap(find.byKey(const ValueKey('card:i249')));
+    await tester.pumpAndSettle();
+    expect([for (final p in api.pages) p.$2], [0, 249]);
+    expect(shownItem(tester, 'i249').state?.favourite, isTrue);
+    expect(shown(tester), hasLength(250));
   });
 
   testWidgets('a place kept while the pages are read again is not lost with the old ones', (tester) async {
