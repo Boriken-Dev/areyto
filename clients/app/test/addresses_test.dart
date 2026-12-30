@@ -95,7 +95,7 @@ void main() {
 
   testWidgets('opening an item adds a history entry; back returns to the list where it was scrolled', (tester) async {
     await wide(tester);
-    final address = TestAddress('/all');
+    final address = TestPageAddress('/all');
     await tester.pumpWidget(catalogApp(api: many(), address: address));
     await tester.pumpAndSettle();
     await tester.drag(find.byKey(const ValueKey('card:i0')), const Offset(0, -500));
@@ -110,16 +110,16 @@ void main() {
     await tester.tap(card);
     await tester.pumpAndSettle();
     expect(find.byType(ItemPage), findsOneWidget);
-    expect(address.routes, ['/all', '/item/i20']);
+    expect(address.routes, ['/all', '>/item/i20']);
     expect(tabTitle(tester), strings.titled('Item 20'));
 
-    address.back();
+    address.personBack();
     await tester.pumpAndSettle();
     expect(find.byType(ItemPage), findsNothing);
     expect(scrolled(tester, 'all'), before);
     expect(tabTitle(tester), strings.titled(strings.everything));
 
-    address.forward();
+    address.personForward();
     await tester.pumpAndSettle();
     expect(find.byType(ItemPage), findsOneWidget);
 
@@ -127,21 +127,20 @@ void main() {
     await tester.tap(find.byType(BackButton));
     await tester.pumpAndSettle();
     expect(find.byType(ItemPage), findsNothing);
-    expect(address.routes, ['/all', '/item/i20']);
-    expect(address.at, 0);
+    expect(address.routes, ['>/all', '/item/i20']);
     expect(scrolled(tester, 'all'), before);
   });
 
   testWidgets('choosing a section is an entry of its own, which back leaves again', (tester) async {
     await wide(tester);
-    final address = TestAddress();
+    final address = TestPageAddress();
     await tester.pumpWidget(catalogApp(api: many(), address: address));
     await tester.pumpAndSettle();
     await tester.tap(find.descendant(of: find.byType(NavigationRail), matching: find.text(strings.everything)));
     await tester.pumpAndSettle();
-    expect(address.routes, ['/', '/all']);
+    expect(address.routes, ['/', '>/all']);
     expect(find.byKey(const ValueKey('card:i0')), findsOneWidget);
-    address.back();
+    address.personBack();
     await tester.pumpAndSettle();
     expect(tabTitle(tester), strings.appName);
     expect(
@@ -155,7 +154,7 @@ void main() {
     tester,
   ) async {
     await wide(tester);
-    final address = TestAddress('/all');
+    final address = TestPageAddress('/all');
     await tester.pumpWidget(
       catalogApp(
         api: FakeApi(views: const ['card', 'list']),
@@ -187,7 +186,7 @@ void main() {
   testWidgets('the terms an address picks are the list\'s filters', (tester) async {
     await wide(tester);
     final api = FakeApi();
-    final address = TestAddress('/all?f=year%3A1999&f=maker%3A%22A+B%22&q=north');
+    final address = TestPageAddress('/all?f=year%3A1999&f=maker%3A%22A+B%22&q=north');
     await tester.pumpWidget(catalogApp(api: api, address: address));
     await tester.pumpAndSettle();
     final asked = api.asked.where((a) => a.startsWith('items ')).last;
@@ -198,7 +197,7 @@ void main() {
   });
 
   testWidgets('typing in the search adds no entry per key, and its text is in the address', (tester) async {
-    final address = TestAddress();
+    final address = TestPageAddress();
     await tester.pumpWidget(catalogApp(api: FakeApi(), address: address));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('search')));
@@ -208,7 +207,7 @@ void main() {
       await tester.pump();
     }
     await tester.pumpAndSettle();
-    expect(address.routes, ['/', '/search?q=north']);
+    expect(address.routes, ['/', '>/search?q=north']);
     expect(tabTitle(tester), strings.titled(strings.searchTitled('north')));
 
     await tester.pumpWidget(const SizedBox());
@@ -220,7 +219,7 @@ void main() {
 
   testWidgets('a reload stays on the item; back from it goes home without leaving the app', (tester) async {
     final api = FakeApi();
-    final address = TestAddress('/item/b');
+    final address = TestPageAddress('/item/b');
     await tester.pumpWidget(catalogApp(api: api, address: address));
     await tester.pumpAndSettle();
     expect(find.byType(ItemPage), findsOneWidget);
@@ -230,12 +229,12 @@ void main() {
     await tester.tap(find.byType(BackButton));
     await tester.pumpAndSettle();
     expect(find.byType(ItemPage), findsNothing);
-    expect(address.routes, ['/'], reason: 'the entry names the home now; none was added');
+    expect(address.routes, ['>/'], reason: 'the entry names the home now; none was added');
   });
 
   testWidgets('a reload stays in the player, and back from it is the item\'s page', (tester) async {
     final api = FakeApi();
-    final address = TestAddress('/item/b/play');
+    final address = TestPageAddress('/item/b/play');
     await tester.pumpWidget(catalogApp(api: api, address: address));
     await tester.pumpAndSettle();
     expect(find.byType(PlayerPage), findsOneWidget);
@@ -251,7 +250,7 @@ void main() {
     final api = FakeApi()..states['b'] = kept;
     var fails = true;
     api.refuse = (call) => call == 'state b' && fails ? const ApiRefusal(503, 'busy') : null;
-    await tester.pumpWidget(catalogApp(api: api, address: TestAddress('/item/b/play')));
+    await tester.pumpWidget(catalogApp(api: api, address: TestPageAddress('/item/b/play')));
     await tester.pumpAndSettle();
     expect(find.byType(PlayerPage), findsNothing);
     fails = false;
@@ -266,7 +265,7 @@ void main() {
   ) async {
     for (final route in ['/no/such/page', '/item/zz', '/library/nowhere']) {
       final api = FakeApi()..gone.add('zz');
-      final address = TestAddress(route);
+      final address = TestPageAddress(route);
       await tester.pumpWidget(const SizedBox());
       await tester.pumpWidget(catalogApp(api: api, address: address));
       await tester.pumpAndSettle();
@@ -280,7 +279,7 @@ void main() {
 
   testWidgets('a library\'s address opens it, under its name', (tester) async {
     await wide(tester);
-    final address = TestAddress('/library/one');
+    final address = TestPageAddress('/library/one');
     final api = SlowLibraries();
     await tester.pumpWidget(catalogApp(api: api, address: address));
     await tester.pump();
@@ -302,7 +301,7 @@ void main() {
       return null;
     });
     addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
-    final address = TestAddress('/library/one');
+    final address = TestPageAddress('/library/one');
     await tester.pumpWidget(catalogApp(api: FakeApi(), address: address));
     await tester.pumpAndSettle();
     expect(named, strings.titled('One'));

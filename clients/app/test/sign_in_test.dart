@@ -205,7 +205,7 @@ Widget opening(FakeDoor door, SessionResume resume, {String route = '/', bool se
   servedByNode: served,
   resume: resume,
   makeApi: door.makeApi,
-  routes: addressRouteInformationProvider(TestAddress(route)),
+  routes: addressRouteInformationProvider(TestPageAddress(route)),
   layout: MemoryLayoutStore(),
 );
 
@@ -775,7 +775,7 @@ void main() {
       AreytoApp(
         session: NodeSession(api: first, base: node, lasts: const Duration(seconds: 5)),
         makeApi: (_, _, _) => next,
-        routes: addressRouteInformationProvider(TestAddress('/item/a')),
+        routes: addressRouteInformationProvider(TestPageAddress('/item/a')),
         layout: MemoryLayoutStore(),
       ),
     );

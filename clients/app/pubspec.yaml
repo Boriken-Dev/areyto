@@ -19,19 +19,19 @@ dependencies:
   caney:
     git:
       url: https://github.com/Boriken-Dev/caney.git
-      ref: 036314f2c64d58df23aa7bf4f64c34b0e84ce356
+      ref: 4411f99067eec25a80065e58eb2d3f458d33e51a
   # The shared sign-in backend, from the same checkout as the flow.
   caney_access:
     git:
       url: https://github.com/Boriken-Dev/caney.git
-      ref: 036314f2c64d58df23aa7bf4f64c34b0e84ce356
+      ref: 4411f99067eec25a80065e58eb2d3f458d33e51a
       path: packages/caney_access
   # Values and the wire encoding the node answers in, at the commit the node's own guatiao is pinned to.
   guatiao:
     git:
       url: https://github.com/Boriken-Dev/guatiao.git
       path: bindings/dart/guatiao
-      ref: 66e2cbd98226135d48e1f5af10fb2950e689efd2
+      ref: 79c9a64b01e60d3d44edd3fdc5939d329a4fec40
   http: ^1.6.0
   # Material widgets, which the pinned Flutter ships as a package of its own.
   material_ui: ^1.11.1

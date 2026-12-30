@@ -42,9 +42,9 @@ FakeApi withDevices() => FakeApi()
     signIn('recent', 'Safari on iPhone', const Duration(hours: 1)),
   ]);
 
-Future<TestAddress> onDevices(WidgetTester tester, FakeApi api) async {
+Future<TestPageAddress> onDevices(WidgetTester tester, FakeApi api) async {
   await sized(tester, const Size(1024, 900));
-  final address = TestAddress('/account/devices');
+  final address = TestPageAddress('/account/devices');
   await tester.pumpWidget(catalogApp(api: api, address: address, session: signedIn(api)));
   await tester.pumpAndSettle();
   return address;
@@ -90,7 +90,7 @@ void main() {
   ) async {
     await sized(tester, const Size(1200, 900));
     final api = withDevices();
-    final address = TestAddress();
+    final address = TestPageAddress();
     await tester.pumpWidget(catalogApp(api: api, address: address, session: signedIn(api)));
     await tester.pumpAndSettle();
     Focus.of(tester.element(find.byIcon(Icons.account_circle_outlined))).requestFocus();
@@ -117,13 +117,13 @@ void main() {
   testWidgets('Signed-in devices opens at its address, and back is back home', (tester) async {
     await sized(tester, const Size(390, 844));
     final api = withDevices();
-    final address = TestAddress();
+    final address = TestPageAddress();
     await tester.pumpWidget(catalogApp(api: api, address: address, session: signedIn(api)));
     await tester.pumpAndSettle();
     await fromAccountMenu(tester, 'devices');
     expect(find.byType(DevicesPage), findsOneWidget);
     expect(address.route, '/account/devices');
-    address.back();
+    address.personBack();
     await tester.pumpAndSettle();
     expect(find.byType(DevicesPage), findsNothing);
     expect(address.route, '/');

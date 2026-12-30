@@ -273,7 +273,7 @@ void fallbackTests() {
   testWidgets('types the node could not be asked for are asked again, and the cards take their shapes', (tester) async {
     final api = UnreachedTypes(0);
     await tester.pumpWidget(
-      catalogApp(api: api, address: TestAddress('/all'), layout: MemoryLayoutStore({'view:all': 'card'})),
+      catalogApp(api: api, address: TestPageAddress('/all'), layout: MemoryLayoutStore({'view:all': 'card'})),
     );
     await tester.pumpAndSettle();
     expect(aspectOf(tester, 'a'), closeTo(1.0, 1e-9), reason: 'square until the types come');
@@ -290,7 +290,7 @@ void fallbackTests() {
 
   testWidgets('a node with no types to describe is asked once', (tester) async {
     final api = UnreachedTypes(404);
-    await tester.pumpWidget(catalogApp(api: api, address: TestAddress('/all')));
+    await tester.pumpWidget(catalogApp(api: api, address: TestPageAddress('/all')));
     await tester.pumpAndSettle();
     await tester.pump(const Duration(minutes: 1));
     expect(api.typesAsked, 1);

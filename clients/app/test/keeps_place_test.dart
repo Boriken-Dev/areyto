@@ -69,7 +69,7 @@ Future<FakeApi> showAll(WidgetTester tester, String view, {Size size = compact, 
   addTearDown(tester.view.reset);
   final api = FakeApi(views: const ['card', 'list'], items: items ?? many(400));
   await tester.pumpWidget(
-    catalogApp(api: api, address: TestAddress('/all'), layout: MemoryLayoutStore({'view:all': view})),
+    catalogApp(api: api, address: TestPageAddress('/all'), layout: MemoryLayoutStore({'view:all': view})),
   );
   await tester.pumpAndSettle();
   return api;
@@ -140,7 +140,7 @@ void main() {
       shape: const Shape(temporality: 'static', structure: 'container'),
     );
     final api = FakeApi(items: [whole])..partLists['show'] = many(120);
-    await tester.pumpWidget(catalogApp(api: api, address: TestAddress('/item/show')));
+    await tester.pumpWidget(catalogApp(api: api, address: TestPageAddress('/item/show')));
     await tester.pumpAndSettle();
     await scrollScreens(tester, ItemPage);
     final top = topItem(tester, ItemPage, 'card:');

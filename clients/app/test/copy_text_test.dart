@@ -55,7 +55,7 @@ void main() {
   testWidgets('the words of an item\'s page are copied', (tester) async {
     wide(tester);
     final copied = clipboard(tester);
-    await tester.pumpWidget(catalogApp(api: one(), address: TestAddress('/item/i0')));
+    await tester.pumpWidget(catalogApp(api: one(), address: TestPageAddress('/item/i0')));
     await tester.pumpAndSettle();
     await dragAndCopy(tester, find.text('What it is about.'));
     expect(copied, hasLength(1));
@@ -66,7 +66,7 @@ void main() {
   testWidgets('a drag over a card\'s words copies them and opens nothing; a click still opens it', (tester) async {
     wide(tester);
     final copied = clipboard(tester);
-    await tester.pumpWidget(catalogApp(api: one(), address: TestAddress('/all')));
+    await tester.pumpWidget(catalogApp(api: one(), address: TestPageAddress('/all')));
     await tester.pumpAndSettle();
     final card = find.byKey(const ValueKey('card:i0'));
     await dragAndCopy(tester, find.descendant(of: card, matching: find.text('North star')));
@@ -82,7 +82,7 @@ void main() {
 
   testWidgets('the player\'s words are left to its own presses', (tester) async {
     wide(tester);
-    await tester.pumpWidget(catalogApp(api: one(), address: TestAddress('/item/i0/play')));
+    await tester.pumpWidget(catalogApp(api: one(), address: TestPageAddress('/item/i0/play')));
     await tester.pumpAndSettle();
     expect(find.descendant(of: find.byType(PlayerPage), matching: find.byType(SelectableRegion)), findsNothing);
     expect(find.ancestor(of: find.byType(PlayerPage), matching: find.byType(SelectableRegion)), findsNothing);
@@ -90,7 +90,7 @@ void main() {
 
   testWidgets('up and down arrows move the caret in a text field on a page whose text is selectable', (tester) async {
     wide(tester);
-    await tester.pumpWidget(catalogApp(api: one(), address: TestAddress('/search')));
+    await tester.pumpWidget(catalogApp(api: one(), address: TestPageAddress('/search')));
     await tester.pumpAndSettle();
     final field = find.byKey(const ValueKey('search-field'));
     await tester.enterText(field, 'north star');

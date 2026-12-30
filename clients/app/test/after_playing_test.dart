@@ -31,7 +31,7 @@ void main() {
     await tester.pumpWidget(
       catalogApp(
         api: api,
-        address: TestAddress('/all'),
+        address: TestPageAddress('/all'),
         registry: TargetRegistry([SystemTarget(viewers: browser)]),
       ),
     );
