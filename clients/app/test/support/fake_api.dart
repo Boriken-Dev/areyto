@@ -5,7 +5,7 @@ import 'package:areyto_app/api/api.dart';
 import 'package:areyto_app/api/models.dart';
 import 'package:areyto_app/player/control.dart';
 import 'package:areyto_app/targets/platform_viewers.dart';
-import 'package:coqui_access/sign_in.dart' show SignInCall, SignInRequest;
+import 'package:caney_access/caney_access.dart' show SignInCall, SignInRequest;
 import 'package:flutter/widgets.dart';
 
 Shape still() => const Shape(temporality: 'static', structure: 'single');
@@ -92,7 +92,8 @@ class FakeApi implements AreytoApi {
   Map<String, String> get headers => const {'Authorization': 'Bearer test'};
 
   @override
-  Future<(int, Object?)> signIn(SignInRequest request, {bool cookie = false}) async => request.call == SignInCall.offer
+  Future<(int, Object?)> signIn(SignInRequest request, {required Future<void> givenUp, bool cookie = false}) async =>
+      request.call == SignInCall.offer
       ? (
           200,
           {
@@ -237,7 +238,7 @@ class FakeApi implements AreytoApi {
   }
 
   @override
-  Future<List<LibraryInfo>> libraries() async {
+  Future<List<LibraryInfo>> libraries({Future<void>? cancel}) async {
     asked.add('libraries');
     return const [
       LibraryInfo(id: 'one', name: 'One', contentTypes: ['kit']),

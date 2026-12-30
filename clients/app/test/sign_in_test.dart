@@ -12,7 +12,7 @@ import 'package:areyto_app/sign_in.dart';
 import 'package:areyto_app/strings.dart';
 import 'package:caney/sign_in.dart';
 import 'package:caney/testing.dart' show addressRouteInformationProvider;
-import 'package:coqui_access/sign_in.dart' show SignInCall, SignInRequest;
+import 'package:caney_access/caney_access.dart' show SignInCall, SignInRequest;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -90,7 +90,7 @@ class FakeDoor extends FakeApi {
   void Function()? _lastUnauthorized;
 
   @override
-  Future<(int, Object?)> signIn(SignInRequest request, {bool cookie = false}) async =>
+  Future<(int, Object?)> signIn(SignInRequest request, {required Future<void> givenUp, bool cookie = false}) async =>
       (status, await _signIn(request, cookie));
 
   Future<Object?> _signIn(SignInRequest request, bool cookie) async {
@@ -114,13 +114,13 @@ class FakeDoor extends FakeApi {
   }
 
   @override
-  Future<List<LibraryInfo>> libraries() async {
+  Future<List<LibraryInfo>> libraries({Future<void>? cancel}) async {
     if (refusesKey) {
       asked.add('libraries');
       _lastUnauthorized?.call();
       throw const ApiRefusal(401, 'unauthorized', code: 'unauthorized');
     }
-    return super.libraries();
+    return super.libraries(cancel: cancel);
   }
 
   AreytoApi makeApi(Uri base, String? token, void Function() onUnauthorized) {
@@ -227,6 +227,80 @@ void main() {
     expect(session!.lasts, const Duration(hours: 1));
     expect(session!.signedIn, isTrue);
     expect(session!.name, 'ana');
+  });
+
+  testWidgets('leaving an attempt aborts its request and reconnecting clears its late cookie before signing in', (
+    tester,
+  ) async {
+    final lateReply = Completer<void>();
+    final calls = <String>[];
+    final kept = <String?>[];
+    var aborted = false;
+    var clientsMade = 0;
+    String? browserCookie;
+    http.StreamedResponse reply(Object? value) =>
+        http.StreamedResponse(Stream.value(dartToWire(value)), 200, headers: {'content-type': wireMediaType});
+    final client = MockClient.streaming((request, body) async {
+      calls.add(request.method);
+      switch (request.method) {
+        case 'GET':
+          if (browserCookie case final name?) return reply(signsIn(token: null, name: name));
+          return reply(offers(['password']));
+        case 'POST':
+          expect(request.url.queryParameters['cookie'], 'true');
+          final credentials = wireToDart(await body.toBytes()) as Map;
+          final name = credentials['name'] as String;
+          if (name == 'ana') {
+            unawaited((request as http.Abortable).abortTrigger!.then<void>((_) => aborted = true));
+            await lateReply.future;
+          }
+          // The browser may have applied the headers before the response body was aborted.
+          browserCookie = name;
+          return reply(signsIn(token: null, name: name));
+        case 'DELETE':
+          browserCookie = null;
+          return http.StreamedResponse(const Stream.empty(), 204);
+        default:
+          fail('unexpected sign-in request');
+      }
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: NodeSignIn(
+          node: node,
+          cookie: true,
+          servedByNode: false,
+          makeApi: (base, token, refused) {
+            clientsMade++;
+            return HttpAreytoApi(base: base, token: token, client: client, onUnauthorized: refused);
+          },
+          onSignedIn: (session) => kept.add(session.name),
+        ),
+      ),
+    );
+    await fill(tester, 'ana', 'secret');
+    expect(calls, ['GET', 'POST']);
+    await tester.tap(find.byKey(const ValueKey('change-node')));
+    await tester.pumpAndSettle();
+    expect(aborted, isTrue);
+    expect(kept, isEmpty);
+
+    await tester.tap(find.text(strings.connect));
+    await tester.pump();
+    expect(calls, ['GET', 'POST']);
+
+    lateReply.complete();
+    await tester.pumpAndSettle();
+    expect(calls, ['GET', 'POST', 'DELETE', 'GET']);
+    expect(browserCookie, isNull);
+    expect(kept, isEmpty);
+    expect(clientsMade, 1, reason: 'only the guest client was built');
+
+    await fill(tester, 'bea', 'secret');
+    await tester.pumpAndSettle();
+    expect(browserCookie, 'bea');
+    expect(kept, ['bea']);
+    expect(clientsMade, 2);
   });
 
   testWidgets('certificate alone with one sent signs in over its route', (tester) async {
@@ -871,8 +945,13 @@ void main() {
     tester,
   ) async {
     final door = FakeDoor();
-    final answer = Completer<NodeSession?>();
-    await tester.pumpWidget(opening(door, (base, _, _) => answer.future, route: '/item/abc'));
+    final answer = Completer<void>();
+    await tester.pumpWidget(
+      opening(door, (base, make, refused) async {
+        await answer.future;
+        return resumeByCookie(base, make, refused);
+      }, route: '/item/abc'),
+    );
     for (var i = 0; i < 5; i++) {
       await tester.pump(const Duration(milliseconds: 100));
       expect(find.byType(SignInScreen), findsNothing);
@@ -880,12 +959,13 @@ void main() {
       expect(find.text(strings.nodeUnreachable), findsNothing);
       expect(find.byType(ItemPage), findsNothing);
     }
-    answer.complete(NodeSession(api: door, base: node, lasts: const Duration(hours: 1)));
+    answer.complete();
     await tester.pump();
     expect(find.byType(SignInScreen), findsNothing);
     await tester.pumpAndSettle();
     expect(find.byType(ItemPage), findsOneWidget);
-    expect(door.asked, contains('item abc'));
+    expect(door.asked, containsAllInOrder(['account', 'item abc']));
+    expect(door.offered, 0);
   });
 
   testWidgets('signed in by nobody, the sign-in screen, then the page that was asked for', (tester) async {

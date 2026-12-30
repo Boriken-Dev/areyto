@@ -1,7 +1,6 @@
-import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:coqui_access/sign_in.dart' show SignInCall, SignInRequest;
+import 'package:caney_access/caney_access.dart' show SignInCall, SignInRequest;
 import 'package:http/http.dart' as http;
 
 import 'api.dart';
@@ -113,34 +112,19 @@ class HttpAreytoApi implements AreytoApi {
 
   Uri _uri(String path, [Map<String, String>? query]) => _at(base, path, query);
 
-  /// How long a sign-in's answer is waited for. A node holds a try back for half a minute at most unless it is told
-  /// otherwise, and then asks the accounts.
-  static const Duration _signInWait = Duration(seconds: 90);
-
   @override
-  Future<(int, Object?)> signIn(SignInRequest request, {bool cookie = false}) async {
+  Future<(int, Object?)> signIn(SignInRequest request, {required Future<void> givenUp, bool cookie = false}) async {
     final (method, path) = switch (request.call) {
       SignInCall.offer => ('GET', '/api/v1/sign-in'),
       SignInCall.password => ('POST', '/api/v1/sign-in'),
       SignInCall.certificate => ('POST', '/api/v1/sign-in/certificate'),
       final other => throw ArgumentError.value(other, 'request', 'a node has no route for it'),
     };
-    final over = Completer<void>();
     final uri = _uri(path, cookie && method == 'POST' ? {'cookie': 'true'} : null);
-    final asked = http.AbortableRequest(method, uri, abortTrigger: over.future);
+    final asked = http.AbortableRequest(method, uri, abortTrigger: givenUp);
     final body = request.body.isEmpty ? null : request.body;
-    final response = await _answered(_client, asked, body: body).timeout(
-      _signInWait,
-      onTimeout: () {
-        // Ended, not only given up on: its answer would still set the browser's cookie, over whoever signed in since.
-        over.complete();
-        throw const ApiRefusal(0, 'no answer in time');
-      },
-    );
-    final answer = _read(response);
-    // A page of a proxy's own, or of whatever else is at the address.
-    if (answer == null) throw _refusal(response, null);
-    return (response.statusCode, answer);
+    final response = await _answered(_client, asked, body: body);
+    return (response.statusCode, _read(response));
   }
 
   Future<Object?> _send(
@@ -297,8 +281,8 @@ class HttpAreytoApi implements AreytoApi {
       Playback.of(await _send('POST', '/api/v1/items/$ref/playback', body: ask.body));
 
   @override
-  Future<List<LibraryInfo>> libraries() async =>
-      Fields.of(await _send('GET', '/api/v1/libraries')).list('libraries', LibraryInfo.of);
+  Future<List<LibraryInfo>> libraries({Future<void>? cancel}) async =>
+      Fields.of(await _send('GET', '/api/v1/libraries', cancel: cancel)).list('libraries', LibraryInfo.of);
 
   @override
   Future<UserState> state(String ref) async => UserState.of(await _send('GET', '/api/v1/items/$ref/state'));

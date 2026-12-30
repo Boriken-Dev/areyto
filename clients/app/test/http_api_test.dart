@@ -6,7 +6,7 @@ import 'package:areyto_app/api/api.dart';
 import 'package:areyto_app/api/http_api.dart';
 import 'package:areyto_app/api/models.dart';
 import 'package:areyto_app/api/wire.dart';
-import 'package:coqui_access/sign_in.dart' show SignInCall, SignInRequest;
+import 'package:caney_access/caney_access.dart' show SignInCall, SignInRequest;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -15,6 +15,7 @@ http.Response wire(Object? value, {int status = 200}) =>
     http.Response.bytes(dartToWire(value), status, headers: {'content-type': wireMediaType});
 
 const SignInRequest _password = SignInRequest(SignInCall.password, {'name': 'ana', 'password': 'secret'});
+final _waitForReply = Completer<void>().future;
 
 void main() {
   test('asks for the wire encoding with the key, and reads a page of items from it', () async {
@@ -106,7 +107,7 @@ void main() {
         seen = request;
         return wire(done);
       }),
-    ).signIn(_password);
+    ).signIn(_password, givenUp: _waitForReply);
     expect(seen.method, 'POST');
     expect(seen.url.path, '/api/v1/sign-in');
     expect(seen.headers.containsKey('Authorization'), isFalse);
@@ -127,53 +128,53 @@ void main() {
         client: MockClient((_) async => wire(refused, status: status)),
         onUnauthorized: () => told++,
       );
-      final (answered, answer) = await api.signIn(_password);
+      final (answered, answer) = await api.signIn(_password, givenUp: _waitForReply);
       expect(answered, status);
       expect(answer, refused);
       expect(told, 0, reason: 'no sign-in ended');
     }
   });
 
-  test('a sign-in nobody answers, or a page answers, is no answer of a node', () async {
-    for (final answer in <Future<http.Response> Function()>[
-      () async => throw http.ClientException('connection refused'),
-      () async => http.Response('<!doctype html>', 200, headers: {'content-type': 'text/html'}),
-      () async => http.Response('', 502),
+  test('a sign-in with no response throws, and a response without wire data keeps its status', () async {
+    final offline = HttpAreytoApi(
+      base: Uri.parse('http://node.test'),
+      token: null,
+      client: MockClient((_) async => throw http.ClientException('connection refused')),
+    );
+    await expectLater(offline.signIn(_password, givenUp: _waitForReply), throwsA(isA<ApiRefusal>()));
+    for (final response in [
+      http.Response('<!doctype html>', 200, headers: {'content-type': 'text/html'}),
+      http.Response('', 502),
     ]) {
-      final api = HttpAreytoApi(base: Uri.parse('http://node.test'), token: null, client: MockClient((_) => answer()));
-      await expectLater(api.signIn(_password), throwsA(isA<ApiRefusal>()));
-    }
-  });
-
-  testWidgets('a sign-in not answered in time is ended, and what it answers later is dropped', (tester) async {
-    const calls = [_password, SignInRequest(SignInCall.certificate, {}), SignInRequest(SignInCall.offer, {})];
-    for (final call in calls) {
-      var ended = false;
-      final coming = Completer<http.StreamedResponse>();
       final api = HttpAreytoApi(
         base: Uri.parse('http://node.test'),
         token: null,
-        client: MockClient.streaming((request, _) {
-          (request as http.Abortable).abortTrigger!.then((_) => ended = true);
-          return coming.future;
+        client: MockClient((_) async => response),
+      );
+      expect(await api.signIn(_password, givenUp: _waitForReply), (response.statusCode, null));
+    }
+  });
+
+  test('giving up a sign-in aborts the request', () async {
+    const calls = [_password, SignInRequest(SignInCall.certificate, {}), SignInRequest(SignInCall.offer, {})];
+    for (final call in calls) {
+      var ended = false;
+      final giveUp = Completer<void>();
+      final api = HttpAreytoApi(
+        base: Uri.parse('http://node.test'),
+        token: null,
+        client: MockClient.streaming((request, _) async {
+          await (request as http.Abortable).abortTrigger!;
+          ended = true;
+          throw http.RequestAbortedException();
         }),
       );
-      Object? told;
-      api.signIn(call, cookie: true).then<void>((answer) => told = answer, onError: (Object why) => told = why);
-      await tester.pump(const Duration(seconds: 89));
-      expect((told, ended), (null, false), reason: 'a node may hold a try back');
-      await tester.pump(const Duration(seconds: 2));
-      expect(told, isA<ApiRefusal>().having((r) => r.status, 'status', 0), reason: call.call);
+      final response = api.signIn(call, givenUp: giveUp.future, cookie: true);
+      final refused = expectLater(response, throwsA(isA<ApiRefusal>().having((r) => r.status, 'status', 0)));
+      expect(ended, isFalse);
+      giveUp.complete();
+      await refused;
       expect(ended, isTrue, reason: '${call.call}: the request itself');
-
-      // A client that could not end it: the token that still comes is nobody's.
-      final answer = dartToWire({
-        'kind': 'done',
-        'data': {'token': 'tok', 'seconds': 60, 'name': 'ana'},
-      });
-      coming.complete(http.StreamedResponse(Stream.value(answer), 200, headers: {'content-type': wireMediaType}));
-      await tester.pump(const Duration(seconds: 1));
-      expect(told, isA<ApiRefusal>(), reason: call.call);
     }
   });
 
@@ -188,7 +189,7 @@ void main() {
         return http.StreamedResponse(Stream.value(answer), 200, headers: {'content-type': wireMediaType});
       }),
     );
-    expect((await api.signIn(_password)).$1, 200);
+    expect((await api.signIn(_password, givenUp: _waitForReply)).$1, 200);
     await tester.pump(const Duration(minutes: 5));
     expect(ended, isFalse);
   });
@@ -729,20 +730,20 @@ void main() {
           return wire({'kind': 'done'});
         }),
       );
-      await api.signIn(_password, cookie: true);
+      await api.signIn(_password, givenUp: _waitForReply, cookie: true);
       expect(seen.url.path, '/prefix/api/v1/sign-in');
       expect(seen.url.queryParameters, {'cookie': 'true'});
       expect(wireToDart(seen.bodyBytes), {'name': 'ana', 'password': 'secret'});
 
-      await api.signIn(const SignInRequest(SignInCall.certificate, {}), cookie: true);
+      await api.signIn(const SignInRequest(SignInCall.certificate, {}), givenUp: _waitForReply, cookie: true);
       expect((seen.method, seen.url.path), ('POST', '/prefix/api/v1/sign-in/certificate'));
       expect(seen.url.queryParameters, {'cookie': 'true'});
       expect(seen.bodyBytes, isEmpty, reason: 'a certificate is in the connection');
 
-      await api.signIn(const SignInRequest(SignInCall.offer, {}), cookie: true);
+      await api.signIn(const SignInRequest(SignInCall.offer, {}), givenUp: _waitForReply, cookie: true);
       expect((seen.method, '${seen.url}'), ('GET', 'http://node.test/prefix/api/v1/sign-in'));
 
-      expect(() => api.signIn(const SignInRequest(SignInCall.code, {})), throwsArgumentError);
+      expect(() => api.signIn(const SignInRequest(SignInCall.code, {}), givenUp: _waitForReply), throwsArgumentError);
     },
   );
 }

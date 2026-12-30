@@ -64,7 +64,7 @@ void main() {
       cookie: false,
     );
 
-    await backend().certificate();
+    await backend().flow.certificate();
     final request = _lines(asked);
     if (Platform.environment['AREYTO_WRITE_SIGN_IN_CASES'] == '1') {
       final text = const JsonEncoder.withIndent('  ').convert({'answers': answers, 'request': request});
@@ -77,7 +77,7 @@ void main() {
     for (final answer in answers) {
       (status, body) = (answer['status']! as int, _bytes(answer['wire']! as String));
       final by = backend();
-      read[answer['name']] = (await by.certificate(), by.session);
+      read[answer['name']] = (await by.flow.certificate(), by.session);
     }
     expect(read.keys, ['accepted', 'missing', 'expired']);
     final (accepted, session) = read['accepted']!;

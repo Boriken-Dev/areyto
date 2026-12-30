@@ -34,9 +34,9 @@ class SlowLibraries extends FakeApi {
   final listed = Completer<void>();
 
   @override
-  Future<List<LibraryInfo>> libraries() async {
+  Future<List<LibraryInfo>> libraries({Future<void>? cancel}) async {
     await listed.future;
-    return super.libraries();
+    return super.libraries(cancel: cancel);
   }
 }
 

@@ -1,6 +1,6 @@
 import 'dart:typed_data';
 
-import 'package:coqui_access/sign_in.dart' show SignInRequest;
+import 'package:caney_access/caney_access.dart' show SignInRequest;
 
 import 'models.dart';
 
@@ -110,7 +110,7 @@ abstract interface class AreytoApi {
   Future<String> play(String ref, {required String target, String destination = ''});
 
   /// The libraries: the sections the app shows. Refused with 401 when the key the app holds is not accepted.
-  Future<List<LibraryInfo>> libraries();
+  Future<List<LibraryInfo>> libraries({Future<void>? cancel});
 
   /// The asking person's own state of an item (`GET /api/v1/items/{ref}/state`); an empty one when they have none.
   Future<UserState> state(String ref);
@@ -142,9 +142,13 @@ abstract interface class AreytoApi {
   Future<AccountInfo> account();
 
   /// Sends one request of a sign-in, with no bearer, and answers the status and what the node said as plain data, a
-  /// refusal too whatever its status. A node that cannot be reached, and an answer no node writes, throw an [ApiRefusal]. With
-  /// [cookie] the node is asked to keep the sign-in as the browser's cookie.
-  Future<(int status, Object? answer)> signIn(SignInRequest request, {bool cookie = false});
+  /// refusal too whatever its status. A node that cannot be reached throws an [ApiRefusal]. A response without wire
+  /// data has a null answer. [cookie] asks the node to set the browser's cookie. [givenUp] aborts the request.
+  Future<(int status, Object? answer)> signIn(
+    SignInRequest request, {
+    required Future<void> givenUp,
+    bool cookie = false,
+  });
 
   /// Ends the sign-in this client holds, for every process of the node, and takes back the browser's cookie. A key is
   /// no sign-in: the node refuses it with 400. With [everywhere], every sign-in of the account ends, wherever it was

@@ -75,7 +75,7 @@ whose detail did not come says why, and a refused action says so in the app's wo
 | `lib/targets/` | the render targets the app hosts (`system`, `picture`, `pages`, `records`), the node's render targets drawn from a session, and the registry that picks one |
 | `lib/shell/` | the adaptive frame (bottom bar, rail, extended rail, by width), knowing nothing of the catalog, standing in for caney's shell |
 | `lib/theme.dart` | the look: dark, every colour from one seed, and the scrim text over a picture sits on |
-| `lib/sign_in.dart`, `lib/sign_in_backend.dart` | the node's address, then caney's `SignInFlow` over coqui-access's `SignInClient`: the methods the node offers (`password`, or a key in its place, and `certificate`), for the browser's cookie on the web (a token in memory elsewhere), and the cookie's sign-in found again when the page opens |
+| `lib/sign_in.dart`, `lib/sign_in_backend.dart` | the node's address, then caney's `SignInFlow` over `caney_access`: password or key, certificate, the browser's cookie or an in-memory token, and the check for a cookie when the page opens |
 | `lib/routes.dart`, `lib/navigation.dart` | every page's address, and the pages over the browser's history |
 | `lib/layout_store.dart` | where the layout chosen is kept (a section's view, the filter panel, the rail), in the browser's local storage on the web, standing in for caney's |
 

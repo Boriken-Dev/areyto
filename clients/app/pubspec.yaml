@@ -19,13 +19,13 @@ dependencies:
   caney:
     git:
       url: https://github.com/Boriken-Dev/caney.git
-      ref: 64fa3b873308356298830c9fa69218dcf8c1cb58
-  # A sign-in's requests and answers, at the commit the node's own coqui-access is pinned to.
-  coqui_access:
+      ref: 036314f2c64d58df23aa7bf4f64c34b0e84ce356
+  # The shared sign-in backend, from the same checkout as the flow.
+  caney_access:
     git:
-      url: https://github.com/Boriken-Dev/coqui-access.git
-      path: bindings/dart/coqui_access
-      ref: b4f64b419fea9aa3fce235a227ec486dd51f9ff8
+      url: https://github.com/Boriken-Dev/caney.git
+      ref: 036314f2c64d58df23aa7bf4f64c34b0e84ce356
+      path: packages/caney_access
   # Values and the wire encoding the node answers in, at the commit the node's own guatiao is pinned to.
   guatiao:
     git:

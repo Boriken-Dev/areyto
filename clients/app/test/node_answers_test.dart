@@ -27,8 +27,8 @@ void _expectOffer(SignInOffer offer, Map<String, Object?> sent, String name) {
 }
 
 void _expectRefused(Object? answer, Map<String, Object?> sent, String name) {
-  final seconds = sent['again_in_s'] as int? ?? 0;
-  if (seconds > 0) {
+  final seconds = sent['again_in_s'] as int?;
+  if (seconds != null) {
     expect(
       answer,
       isA<SignInHeld>().having((h) => (h.seconds, h.reason), 'wait', (seconds, sent['reason'])),
@@ -67,9 +67,9 @@ void main() {
       );
 
       final asked = backend(), tried = backend(), shown = backend();
-      final Object? first = await asked.offer().then<Object?>((offer) => offer, onError: (Object why) => why);
-      final password = await tried.password('ana', 'secret');
-      final certificate = await shown.certificate();
+      final Object? first = await asked.flow.offer().then<Object?>((offer) => offer, onError: (Object why) => why);
+      final password = await tried.flow.password('ana', 'secret');
+      final certificate = await shown.flow.certificate();
       switch (sent['kind']) {
         case 'done':
           expect(first, isNull, reason: name);

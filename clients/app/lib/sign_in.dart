@@ -61,9 +61,6 @@ class NodeSignIn extends StatefulWidget {
     this.onNode,
   });
 
-  /// What a key starts with, as the node makes them; anything else in the password field is a password.
-  static const String keyPrefix = 'ck_';
-
   final ValueChanged<NodeSession> onSignedIn;
 
   /// Called when the node stops accepting the session's token: a key removed, a sign-in lapsed or ended.
@@ -99,13 +96,17 @@ class _NodeSignInState extends State<NodeSignIn> {
   late final Uri? _given = widget.node ?? (kIsWeb ? documentNode() : null);
   late final TextEditingController _address = TextEditingController(text: _given?.toString() ?? '');
   late NodeSignInBackend? _backend = widget.startAtAddress || _given == null ? null : _at(_given);
+  final _nodes = <Uri, NodeSignInBackend>{};
 
-  NodeSignInBackend _at(Uri base) => NodeSignInBackend(
-    base: base,
-    makeApi: widget.makeApi,
-    onUnauthorized: widget.onUnauthorized ?? () {},
-    cookie: widget.cookie,
-    keyPrefix: NodeSignIn.keyPrefix,
+  // Returning to a node must wait for any cookie cleanup owed by its previous flow.
+  NodeSignInBackend _at(Uri base) => _nodes.putIfAbsent(
+    base,
+    () => NodeSignInBackend(
+      base: base,
+      makeApi: widget.makeApi,
+      onUnauthorized: widget.onUnauthorized ?? () {},
+      cookie: widget.cookie,
+    ),
   );
 
   @override
@@ -153,7 +154,7 @@ class _NodeSignInState extends State<NodeSignIn> {
     }
     final served = widget.servedByNode ?? appServedByNode();
     return SignInFlow(
-      backend: backend,
+      backend: backend.flow,
       brand: SignInBrand(name: strings.appName),
       strings: SignInStrings(
         password: strings.passwordOrKey,
