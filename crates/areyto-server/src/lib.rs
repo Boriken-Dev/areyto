@@ -29,6 +29,7 @@ pub mod negotiate;
 pub mod node;
 mod output;
 pub mod plugins;
+mod receiver;
 pub mod records;
 pub mod roles;
 pub mod schedule;

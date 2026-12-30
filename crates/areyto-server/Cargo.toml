@@ -18,7 +18,7 @@ anycfg = { workspace = true }
 areyto-api = { workspace = true }
 areyto-core = { workspace = true }
 # Items' pictures fitted to the edge a client asks; `areyto worker`'s requests, by the system's trust and proxy.
-areyto-kit = { workspace = true, features = ["http", "thumbnail"] }
+areyto-kit = { workspace = true, features = ["receiver", "http", "thumbnail"] }
 axum = { workspace = true }
 # Films and sound converted as they are watched, by engines loaded as plugins.
 cibucan = { workspace = true }
@@ -52,6 +52,7 @@ tower-http = { workspace = true }
 ureq = { workspace = true }
 
 [dev-dependencies]
+cibucan = { workspace = true, features = ["testing"] }
 cibucan-hls-plugin = { workspace = true }
 areyto-api = { workspace = true, features = ["testing"] }
 # An engine that copies what it is given, so the rules of converting are tested where there is no real one.

@@ -21,6 +21,7 @@ use areyto_api::{
 use areyto_core::registry::Providers;
 use cibucan::Step;
 use cibucan::outlet::{Outlet, OutletInfo};
+use cibucan::receivers::Receivers;
 
 extern crate alloc;
 
@@ -171,6 +172,7 @@ impl core::fmt::Debug for Assembled {
 pub struct PluginHost {
     registry: Registry,
     summary: ScanSummary,
+    receivers: Vec<crate::config::ReceiverAddresses>,
 }
 
 impl PluginHost {
@@ -183,7 +185,20 @@ impl PluginHost {
         }
         let report = scan_path_with(&mut registry, &search, Order::Ascending, ours);
         let summary = summarize(path, report);
-        PluginHost { registry, summary }
+        PluginHost {
+            registry,
+            summary,
+            receivers: Vec::new(),
+        }
+    }
+
+    /// The receiver addresses declared by the operator at launch.
+    pub fn with_receiver_addresses(
+        mut self,
+        addresses: Vec<crate::config::ReceiverAddresses>,
+    ) -> Self {
+        self.receivers = addresses;
+        self
     }
 
     /// What the scan found.
@@ -223,6 +238,7 @@ impl PluginHost {
             dyn Step,
             dyn Output,
             dyn Outlet,
+            dyn Receivers,
             dyn Tiles,
             dyn Vocabulary
         )
@@ -406,6 +422,28 @@ impl PluginHost {
                             }
                             out.outlets.push((info, outlet));
                             Ok(())
+                        }),
+                    "cibucan_receivers" => self
+                        .build::<dyn Receivers>(id, config)
+                        .map_err(Why::from)
+                        .and_then(|provider| {
+                            if only.is_none() {
+                                for address in self
+                                    .receivers
+                                    .iter()
+                                    .filter(|entry| entry.provider == id)
+                                    .flat_map(|entry| &entry.addresses)
+                                {
+                                    if provider.add(address).is_err() {
+                                        out.notices.push(format!(
+                                            "{id}: could not add receiver at {address}"
+                                        ));
+                                    }
+                                }
+                            }
+                            out.providers
+                                .add_target(Arc::new(crate::receiver::Target::new(id, provider)))
+                                .map_err(|e| Why::Failed(e.to_string()))
                         }),
                     "cibucan_converter" => self
                         .build::<dyn Step>(id, config)

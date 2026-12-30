@@ -10,6 +10,7 @@ readme = "README.md"
 exclude = [".*", "*.local.*"]
 
 [features]
+receiver = ["dep:cibucan-media"]
 # `capture`: a walk over pcap and pcapng captures, frame by frame.
 capture = ["dep:pcap-parser"]
 # `http`: an HTTP client that trusts the system's authorities and goes through its proxy.
@@ -25,6 +26,7 @@ pictures = ["dep:image"]
 web = ["http", "dep:sha2", "dep:httpdate"]
 
 [dependencies]
+cibucan-media = { workspace = true, optional = true }
 areyto-api = { workspace = true }
 ureq = { workspace = true, optional = true }
 coqui-syshttp = { workspace = true, optional = true }

@@ -229,7 +229,8 @@ fn serve(loaded: &Loaded) -> Result<(), String> {
         .put_node(&identity)
         .map_err(|e| format!("{}: {e}", opener.catalog.redacted()))?;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let host = PluginHost::scan(&loaded.plugin_path(&exe));
+    let host = PluginHost::scan(&loaded.plugin_path(&exe))
+        .with_receiver_addresses(loaded.config.plugins.receivers.clone());
     let summary = host.summary();
     eprintln!(
         "areyto: {} plugin libraries loaded, {} skipped, {} failed",

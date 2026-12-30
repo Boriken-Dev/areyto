@@ -13,9 +13,10 @@ pub const MOST_PIXELS: u64 = 4096 * 4096;
 
 /// The routes, merged into the API's.
 pub(super) fn routes() -> axum::Router<Shared> {
-    use axum::routing::get;
+    use axum::routing::{get, post};
     axum::Router::new()
         .route("/api/v1/sessions/{id}/rows", get(rows))
+        .route("/api/v1/sessions/{id}/commands", post(command))
         .route("/api/v1/sessions/{id}/pages/{unit}", get(page))
 }
 
@@ -44,6 +45,33 @@ fn session_of<R>(
     let manages = person.rights.iter().any(|r| r == rights::MANAGE);
     node.with_session(id, &person.who.person, manages, use_it)
         .unwrap_or_else(|| Err(ApiError::NotFound(format!("session {id}"))))
+}
+
+async fn command(
+    State(node): State<Shared>,
+    person: Person,
+    Path(id): Path<String>,
+    body: Result<super::Model<areyto_api::kinds::play_target::Command>, ApiError>,
+) -> Answer {
+    person.needs(rights::PLAY)?;
+    let super::Model(command) = body?;
+    blocking(move || {
+        session_of(&node, &id, &person, |session| {
+            session.command(command).map_err(|e| {
+                let why = super::scrub(&e.to_string());
+                match e.status {
+                    areyto_api::guatiao::Status::GUATIAO_ERR_BAD_VALUE => ApiError::BadRequest(why),
+                    areyto_api::guatiao::Status::GUATIAO_ERR_UNSUPPORTED
+                    | areyto_api::guatiao::Status::GUATIAO_ERR_REFUSED => ApiError::Conflict(why),
+                    _ => ApiError::Provider(why),
+                }
+            })
+        })?;
+        Ok(axum::response::IntoResponse::into_response(
+            axum::http::StatusCode::NO_CONTENT,
+        ))
+    })
+    .await
 }
 
 async fn rows(

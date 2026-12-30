@@ -315,6 +315,18 @@ pub struct Plugins {
     /// Folders searched for plugin libraries, in order; relative to the configuration file's
     /// folder. Empty: the executable's folder and its `plugins` folder.
     pub path: Vec<String>,
+    /// Devices to add without discovery, grouped by receiver provider.
+    pub receivers: Vec<ReceiverAddresses>,
+}
+
+/// One provider and its manually added device addresses.
+#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(crate = ::areyto_api::guatiao, deny_unknown_fields)]
+pub struct ReceiverAddresses {
+    /// The id of the loaded receivers provider.
+    pub provider: String,
+    /// The addresses to ask for a device.
+    pub addresses: Vec<String>,
 }
 
 /// `[node]`: this server as a node of its catalog.

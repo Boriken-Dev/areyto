@@ -42,6 +42,8 @@ pub mod fetch;
 pub mod http;
 #[cfg(feature = "pictures")]
 pub mod picture;
+#[cfg(feature = "receiver")]
+pub mod receiver;
 pub mod score;
 #[cfg(feature = "thumbnail")]
 pub mod thumbnail;
