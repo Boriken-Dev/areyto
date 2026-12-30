@@ -52,6 +52,19 @@ pub fn places_beside(name: &str) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Whether the process was ended by a signal it cannot refuse.
+#[cfg(unix)]
+fn killed(ended: ExitStatus) -> bool {
+    /// `SIGKILL`, the same on every Unix.
+    const KILL: i32 = 9;
+    std::os::unix::process::ExitStatusExt::signal(&ended) == Some(KILL)
+}
+
+#[cfg(not(unix))]
+fn killed(_: ExitStatus) -> bool {
+    false
+}
+
 /// A stream session over a filter process.
 ///
 /// Nothing here blocks its caller except `poll`, up to its timeout: the
@@ -209,6 +222,18 @@ impl ProcessSession {
         (ended.code() == Some(code)).then_some(status)
     }
 
+    /// What is said of a process that ended as `ended`, and otherwise that it did `what`. Its last words say nothing of
+    /// being killed: they are of something else, and come after.
+    fn told(&self, ended: Option<ExitStatus>, what: &str) -> String {
+        let what = match ended {
+            Some(ended) if killed(ended) => {
+                "was killed, as the system does to one that takes more memory than is left"
+            }
+            _ => what,
+        };
+        format!("`{}` {what}: {}", self.program, self.last_words())
+    }
+
     /// Once the output has ended: an error if the process failed. A process
     /// that has not exited within [`EXIT_WAIT`] is not judged.
     fn judge(&mut self) -> Result<(), ProviderError> {
@@ -221,7 +246,7 @@ impl ProcessSession {
         // Its last words may still be in the pipe. Bounded, in case
         // something it started holds the pipe open.
         let _ = self.stderr_read.recv_timeout(EXIT_WAIT);
-        let message = format!("`{}` failed ({ended}): {}", self.program, self.last_words());
+        let message = self.told(Some(ended), &format!("failed ({ended})"));
         Err(match self.status_of(ended) {
             Some(status) => ProviderError::new(status, &message),
             None => error::internal(&message),
@@ -267,18 +292,12 @@ impl Session for ProcessSession {
             Taken::Some(taken) => Ok(taken as i64),
             Taken::None => Ok(0),
             Taken::Gone => {
-                if self.coded.is_some()
-                    && let Some(ended) = self.exited()
-                    && self.status_of(ended).is_some()
-                {
+                let ended = self.exited();
+                if ended.is_some_and(|ended| self.status_of(ended).is_some()) {
                     self.input.close();
                     return Ok(0);
                 }
-                Err(error::gone(&format!(
-                    "`{}` stopped reading its input: {}",
-                    self.program,
-                    self.last_words()
-                )))
+                Err(error::gone(&self.told(ended, "stopped reading its input")))
             }
         }
     }
@@ -368,6 +387,16 @@ mod tests {
         assert!(message.ends_with("the input is not a stream"), "{message}");
         // Said once; after that the session has simply ended.
         assert_eq!(session.poll(0, 0).expect("answers"), readiness::ENDED);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_process_the_system_killed_is_said_to_be_killed() {
+        let mut session = shell("echo 'no such device' >&2; kill -9 $$");
+        let failed = read_all(&mut session).expect_err("it was killed");
+        let message = failed.message();
+        assert!(message.starts_with("`sh` was killed"), "{message}");
+        assert!(message.contains("more memory than is left"), "{message}");
     }
 
     #[test]
