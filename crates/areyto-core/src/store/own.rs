@@ -15,6 +15,7 @@ use coqui_db::Value as DbValue;
 use coqui_db::records::{ColumnKind, RecordSchema, Step, Table};
 use sha2::{Digest, Sha256};
 
+use crate::hash::{SHA256, hex};
 use crate::store::RecordTable;
 use crate::{Error, Result};
 
@@ -125,13 +126,12 @@ pub(crate) fn table_name(layer: &str, record: &str, taken: &dyn Fn(&str) -> bool
     if slug.len() <= LONGEST_NAME && !taken(&slug) {
         return slug;
     }
-    let digest = hex(&Sha256::digest(schema_name(layer, record).as_bytes())[..8]);
+    let digest = hex(
+        "",
+        &Sha256::digest(schema_name(layer, record).as_bytes())[..8],
+    );
     let keep = LONGEST_NAME - digest.len() - 1;
     format!("{}_{digest}", &slug[..slug.len().min(keep)])
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// A row schema split into the table's columns and the fields kept as facet values.
@@ -305,7 +305,7 @@ pub(crate) fn shape(
             facet.field, facet.facet, facet.list
         ));
     }
-    format!("sha256:{}", hex(&Sha256::digest(text.as_bytes())))
+    hex(SHA256, &Sha256::digest(text.as_bytes()))
 }
 
 /// How a declaration stands to the table the catalog keeps.

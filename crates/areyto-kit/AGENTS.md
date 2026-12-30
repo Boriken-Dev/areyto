@@ -62,6 +62,12 @@ impl Seek for KeyReader<'_>;
 - `seek` only moves the offset, calling nothing, except `SeekFrom::End`, which asks `access.stat(key)` for the size
   (`Unsupported` when the entry has none). A seek before the start is `InvalidInput`; past the end, reads answer 0.
 
+## `hex`
+
+```rust
+pub fn hex(bytes: &[u8]) -> String;   // lowercase, as a digest is written
+```
+
 ## `from_io`
 
 ```rust

@@ -355,7 +355,7 @@ pub fn scan_with(
                 (Some(id), None) => report.new.push(id),
             }
         }
-        let now = now();
+        let now = crate::nodes::now_ms() / 1000;
         for (key, mut row) in known {
             if !seen.contains(&key) && row.gone.is_none() {
                 row.gone = Some(now);
@@ -389,12 +389,6 @@ pub fn scan_with(
 /// The folder part of a source key: everything before its last `/`.
 fn folder_of(key: &str) -> &str {
     key.rsplit_once('/').map_or("", |(folder, _)| folder)
-}
-
-fn now() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
 }
 
 /// Whether `name` matches `pattern`: `*` is any run of characters, `?` any one; case is ignored.

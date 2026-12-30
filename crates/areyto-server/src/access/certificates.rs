@@ -28,6 +28,7 @@ use coqui_peer_tls::{Digest, PeerId};
 
 use super::{Access, AccessError, Who, kinds, provider_error};
 use crate::caller::Presented;
+use crate::signins::now;
 
 /// How long a certificate nobody pinned stays on the waiting list, in seconds: a week.
 pub const WAITS: i64 = 7 * 24 * 60 * 60;
@@ -125,12 +126,6 @@ fn fingerprints(record: &PeerRecord) -> impl Iterator<Item = String> + '_ {
         .chain(more)
         .filter_map(|text| fingerprint_of(text).ok())
         .map(|id| id.canonical())
-}
-
-fn now() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
 }
 
 impl Certificates {

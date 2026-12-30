@@ -16,7 +16,7 @@ use crate::Result;
 use crate::access::Input;
 use crate::library::Library;
 use crate::model::Item;
-use crate::nodes::{Needs, Node, device_is};
+use crate::nodes::{Needs, Node};
 use crate::profile::ComputeProfile;
 use crate::registry::Providers;
 use crate::store::{LayerWrite, Store};
@@ -528,16 +528,10 @@ impl Scheduler {
             .into_iter()
             .filter(|n| n.id != node.id)
             .collect();
-        let has_device = |n: &Node, needs: &Needs| {
-            needs.devices.is_empty()
-                || n.devices
-                    .iter()
-                    .any(|d| needs.devices.iter().any(|w| device_is(&d.device, w)))
-        };
         // Waiting ones first: blocking a job only ever releases those waiting for it into the queue, read next.
         for pending in [state::WAITING, state::QUEUED] {
             for needs in store.job_needs(pending, idle)? {
-                if has_device(node, &needs) || others.iter().any(|n| has_device(n, &needs)) {
+                if node.has_device(&needs) || others.iter().any(|n| n.has_device(&needs)) {
                     continue;
                 }
                 for mut job in store.jobs_needing(pending, &needs, idle)? {

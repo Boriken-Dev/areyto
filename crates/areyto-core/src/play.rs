@@ -20,6 +20,7 @@ use areyto_api::{
 use crate::library::Library;
 use crate::registry::{Providers, Registered};
 use crate::store::Store;
+use crate::visibility::now;
 use crate::{Error, Item, Result};
 
 /// The notice on an offer whose target takes the item only in another format.
@@ -221,13 +222,6 @@ pub struct Opening {
     pub start: Option<Resume>,
     /// The target's options.
     pub options: areyto_api::guatiao::Map,
-}
-
-fn now() -> Result<Timestamp> {
-    let seconds = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
-    Timestamp::from_unix(seconds, 0).map_err(|e| Error::Value(format!("the clock: {e:?}")))
 }
 
 /// Opens `opening.target` for `item`, checked as [`offers`] checks it (its `fit` sees the same record),

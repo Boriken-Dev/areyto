@@ -316,10 +316,7 @@ fn key(item: &OutputItem, subtitle: &Subtitle) -> String {
         hash.update((field.len() as u64).to_le_bytes());
         hash.update(field.as_bytes());
     }
-    let suffix: String = hash.finalize()[..8]
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
+    let suffix = areyto_kit::hex(&hash.finalize()[..8]);
     format!("{prefix}.{suffix}")
 }
 

@@ -221,10 +221,7 @@ fn key(item: &OutputItem, outlet: &OutletInfo, settings: &Settings, plan: &str) 
         hash.update(size.height.to_le_bytes());
         hash.update(size.rate_kbps.to_le_bytes());
     }
-    let suffix: String = hash.finalize()[..8]
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
+    let suffix = areyto_kit::hex(&hash.finalize()[..8]);
     format!("{plan}.{suffix}")
 }
 

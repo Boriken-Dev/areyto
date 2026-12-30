@@ -72,16 +72,21 @@ pub fn device_is(device: &str, wanted: &str) -> bool {
 }
 
 impl Node {
+    /// Whether this node has one of the devices `needs` names, when it names any.
+    pub(crate) fn has_device(&self, needs: &Needs) -> bool {
+        needs.devices.is_empty()
+            || self
+                .devices
+                .iter()
+                .any(|d| needs.devices.iter().any(|w| device_is(&d.device, w)))
+    }
+
     /// Whether this node has everything `needs` asks.
     pub fn meets(&self, needs: &Needs) -> bool {
         let named = |list: &[String], want: &Option<String>| {
             want.as_ref().is_none_or(|w| list.iter().any(|v| v == w))
         };
-        let device = needs.devices.is_empty()
-            || self
-                .devices
-                .iter()
-                .any(|d| needs.devices.iter().any(|w| device_is(&d.device, w)));
+        let device = self.has_device(needs);
         let interface = needs
             .interface
             .as_ref()

@@ -7,7 +7,6 @@
 
 use core::time::Duration;
 use std::sync::{Mutex, OnceLock, PoisonError, RwLock};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::signins::Clock;
 
@@ -109,9 +108,7 @@ impl Tickets {
         if let Some(clock) = &*self.clock.read().unwrap_or_else(PoisonError::into_inner) {
             return clock().saturating_mul(1000);
         }
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+        areyto_core::nodes::now_ms()
     }
 
     /// Judges tickets by `clock` (seconds since the Unix epoch) from now on: a test's, which it moves itself.

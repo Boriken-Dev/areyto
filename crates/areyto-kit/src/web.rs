@@ -30,6 +30,7 @@ use ureq::unversioned::transport::{
     Transport, TransportAdapter,
 };
 
+use crate::hex;
 use crate::http::{self, plain};
 
 /// What a service's certificate is checked against.
@@ -102,10 +103,6 @@ pub fn fingerprint_of(text: &str) -> io::Result<[u8; 32]> {
         digest[i] = pair[0] << 4 | pair[1];
     }
     Ok(digest)
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// The SHA-256 of a certificate's DER bytes, as [`Trust::Pinned`] compares it.

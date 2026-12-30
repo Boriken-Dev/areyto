@@ -127,8 +127,5 @@ pub fn follow_settings(node: Arc<Node>, every: Duration) -> Result<(), String> {
 
 /// The hour of the day, 0 to 23, in UTC.
 fn utc_hour() -> u8 {
-    let seconds = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    u8::try_from(seconds / 3600 % 24).unwrap_or(0)
+    u8::try_from(crate::signins::now() / 3600 % 24).unwrap_or(0)
 }

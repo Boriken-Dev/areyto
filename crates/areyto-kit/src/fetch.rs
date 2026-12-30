@@ -10,6 +10,7 @@ use std::sync::OnceLock;
 use sha2::{Digest, Sha256};
 use ureq::config::Config;
 
+use crate::hex;
 use crate::http::{self, plain};
 
 /// What every request here is sent with, made at the first one: reading the system's authorities is slow, and what is
@@ -69,10 +70,6 @@ pub fn sha256(mut reader: impl Read) -> io::Result<(String, u64)> {
         size += n as u64;
     }
     Ok((hex(&hasher.finalize()), size))
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// Whether the file at `path` is the pinned one.

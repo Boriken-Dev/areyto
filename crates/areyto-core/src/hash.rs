@@ -13,7 +13,8 @@ pub const SAMPLED: &str = "sample256:";
 /// The bytes a fingerprint reads at each of a large stream's start, middle and end.
 pub const SAMPLE: u64 = 1024 * 1024;
 
-fn hex(prefix: &str, digest: &[u8]) -> String {
+/// `digest` in lowercase hex after `prefix`.
+pub(crate) fn hex(prefix: &str, digest: &[u8]) -> String {
     let mut text = String::with_capacity(prefix.len() + digest.len() * 2);
     text.push_str(prefix);
     for byte in digest {

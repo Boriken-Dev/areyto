@@ -40,7 +40,7 @@ use crate::caller::{Caller, Forwarded, Presented};
 use crate::gate::{DEVICE_LASTS, Gate};
 use crate::negotiate::chosen;
 use crate::node::{Node, Proof, SignIn};
-use crate::signins::Made;
+use crate::signins::{Made, now};
 
 /// The routes that end sign-ins, merged into the API's.
 pub(super) fn routes() -> axum::Router<Shared> {
@@ -241,12 +241,6 @@ pub(super) fn certificate_of(caller: &Caller) -> Result<&Presented, ApiError> {
         Forwarded::Certificate(presented) if presented.expired(now()) => Err(ApiError::Expired),
         Forwarded::Certificate(presented) => Ok(presented),
     }
-}
-
-fn now() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
 }
 
 /// Runs `judge` as one try from `address` (and the known `device`, when it is one) at `account` with a password, or with

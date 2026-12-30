@@ -93,10 +93,7 @@ fn digest(parts: &[&str]) -> String {
         hasher.update(part.as_bytes());
         hasher.update([0]);
     }
-    hasher.finalize()[..16]
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    areyto_kit::hex(&hasher.finalize()[..16])
 }
 
 fn stamp(item: &Item) -> &str {

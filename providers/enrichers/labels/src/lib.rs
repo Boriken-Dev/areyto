@@ -326,11 +326,7 @@ pub fn verify_model(path: &Path) -> Result<(), ProviderError> {
     let mut hasher = Sha256::new();
     std::io::copy(&mut std::io::BufReader::new(file), &mut hasher)
         .map_err(|e| areyto_kit::from_io(&e))?;
-    let digest: String = hasher
-        .finalize()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
+    let digest = areyto_kit::hex(&hasher.finalize());
     if digest != model::SHA256 {
         return Err(error::refused(&format!(
             "the model at {} is not {}@{}: its SHA-256 is {digest}; {}",

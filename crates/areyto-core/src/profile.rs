@@ -4,6 +4,8 @@
 use areyto_api::guatiao::{FromValue, Schema, ToValue};
 use areyto_api::names;
 
+use crate::nodes::device_is;
+
 /// How a library pairs its items with metadata.
 #[derive(Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema)]
 #[map(crate = ::areyto_api::guatiao)]
@@ -89,10 +91,9 @@ pub struct ComputeProfile {
 impl ComputeProfile {
     /// The device an enricher computing on any of `compute` runs on, with its limit.
     pub fn device_for(&self, compute: &[String]) -> Option<&DeviceLimit> {
-        self.devices.iter().find(|d| {
-            let word = d.device.split(':').next().unwrap_or_default();
-            compute.iter().any(|c| c == word || *c == d.device)
-        })
+        self.devices
+            .iter()
+            .find(|d| compute.iter().any(|c| device_is(&d.device, c)))
     }
 
     /// Whether `hour` (0 to 23) is idle time.

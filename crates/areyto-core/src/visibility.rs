@@ -91,14 +91,12 @@ pub fn sweep(store: &mut dyn Store, now: Timestamp) -> Result<Swept> {
     Ok(swept)
 }
 
-/// Now, to the second, as a visibility is stamped.
+/// Now, to the second, as a visibility and the audit are stamped.
 ///
 /// # Errors
 ///
 /// [`Error::Value`] for a clock past what a timestamp holds.
 pub fn now() -> Result<Timestamp> {
-    let seconds = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
-    Timestamp::from_unix(seconds, 0).map_err(|e| Error::Value(format!("the clock: {e:?}")))
+    Timestamp::from_unix(crate::nodes::now_ms() / 1000, 0)
+        .map_err(|e| Error::Value(format!("the clock: {e:?}")))
 }

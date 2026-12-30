@@ -36,11 +36,12 @@ pub type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
 
 /// The system's clock.
 pub fn system_clock() -> Clock {
-    Arc::new(|| {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
-    })
+    Arc::new(now)
+}
+
+/// Seconds since the Unix epoch, by the system's clock.
+pub(crate) fn now() -> i64 {
+    areyto_core::nodes::now_ms() / 1000
 }
 
 /// How long a sign-in lasts when `[access]` says neither `sign_in_s` nor `sign_in_idle_s`: twelve hours.

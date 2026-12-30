@@ -7,6 +7,7 @@
 //! - [`Memory`]: bytes made in memory as a [`ByteStream`] that seeks, for a slot that answers a
 //!   stream it built (a slice of a capture).
 //! - [`from_io`]: an [`std::io::Error`] as a [`ProviderError`] of the matching meaning.
+//! - [`hex()`]: bytes as lowercase hex, as a digest is written.
 //! - [`chapters`]: a recording's chapters as table-of-contents entries, each timed to the next.
 //! - [`cue`]: a cue sheet's tracks as parts of the audio file it describes, for a type reading
 //!   an embedded sheet and a metadata provider reading one beside the file.
@@ -52,6 +53,11 @@ use std::io::{self, Read, Seek, SeekFrom};
 use areyto_api::guatiao::Status;
 use areyto_api::guatiao::library::ProviderError;
 use areyto_api::{ByteStream, SourceAccess, error};
+
+/// `bytes` in lowercase hex.
+pub fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
 
 /// A lent [`ByteStream`] read through [`std::io`].
 ///
