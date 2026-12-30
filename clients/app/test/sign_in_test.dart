@@ -156,6 +156,12 @@ class LeavingDoor extends FakeDoor {
   }
 }
 
+/// Waits a moment: the screen that asks turns a wheel meanwhile, so it does not settle until it gives up.
+Future<void> aMoment(WidgetTester tester) async {
+  await tester.pump();
+  await tester.pump(const Duration(seconds: 1));
+}
+
 /// Signs out of a catalog the browser's cookie opened at [door], and waits a moment.
 Future<void> leave(WidgetTester tester, LeavingDoor door, {String entry = 'sign-out', bool served = true}) async {
   await tester.pumpWidget(const SizedBox());
@@ -167,7 +173,10 @@ Future<void> leave(WidgetTester tester, LeavingDoor door, {String entry = 'sign-
     ),
   );
   await tester.pumpAndSettle();
-  await fromAccountMenu(tester, entry);
+  await tester.tap(find.byKey(const ValueKey('account')));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(ValueKey(entry)));
+  await aMoment(tester);
 }
 
 Future<void> fill(WidgetTester tester, String account, String secret) async {
@@ -834,7 +843,7 @@ void main() {
     expect(find.byType(SignInScreen), findsOneWidget);
   });
 
-  final tryAgain = find.byKey(const ValueKey('try-again'));
+  final tryAgain = find.byKey(const ValueKey('sign-in-retry'));
   final catalog = find.byKey(const ValueKey('search'));
 
   testWidgets('the node is asked who the browser is only once it has ended the sign-in', (tester) async {
@@ -876,17 +885,28 @@ void main() {
   });
 
   testWidgets('a sign-out refused at another address than the node\'s own says where to sign out', (tester) async {
-    final door = LeavingDoor([const ApiRefusal(403, 'not this page', code: 'foreign_origin')]);
+    final door = LeavingDoor([
+      const ApiRefusal(403, 'not this page', code: 'foreign_origin'),
+      Completer<void>().future,
+    ]);
     await leave(tester, door);
     expect(find.text(strings.signOutElsewhere), findsOneWidget);
     expect(tryAgain, findsOneWidget);
-    expect(door.offered, 0);
+    expect((door.signOuts, door.offered), (1, 0));
     expect(catalog, findsNothing);
+
+    // The next try says what became of it, not of the one before.
+    await tester.tap(tryAgain);
+    await tester.pump(const Duration(seconds: 11));
+    await tester.pump();
+    expect(find.text(strings.signOutNotDone), findsOneWidget);
+    expect(find.text(strings.signOutElsewhere), findsNothing);
   });
 
   testWidgets('a sign-in that had ended already is signed out', (tester) async {
     final door = LeavingDoor([const ApiRefusal(401, 'unauthorized', code: 'unauthorized')]);
     await leave(tester, door);
+    await tester.pumpAndSettle();
     expect(signInField, findsOneWidget);
     expect(find.text(strings.signInLapsed), findsNothing);
   });
@@ -904,19 +924,20 @@ void main() {
   });
 
   testWidgets('a sign-out not over holds back its own node and no other', (tester) async {
-    final door = LeavingDoor([Completer<void>().future]);
+    final door = LeavingDoor([Completer<void>().future, Completer<void>().future]);
     await leave(tester, door, served: false);
     Future<void> goTo(String address) async {
       await tester.tap(find.text(strings.changeNode));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), address);
       await tester.tap(find.text(strings.connect));
-      await tester.pumpAndSettle();
+      await aMoment(tester);
     }
 
     await goTo('$node');
     expect(find.text(strings.signingOut), findsOneWidget, reason: 'the same node: its cookie still stands');
     expect(door.offered, 0);
+    expect((door.signOuts, door.ended), (2, 1), reason: 'leaving the screen ended its request; coming back asks again');
     door.offer = null;
     await goTo('http://other.test');
     expect(door.offered, 1);

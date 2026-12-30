@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:caney/shell.dart' show SelectableTextArea;
+import 'package:caney/sign_in.dart' show SignInStrings, SignOutFlow;
 import 'package:caney/window_files.dart' show openLink;
 import 'package:caney/windows.dart' show pageRouteInformationProvider;
 import 'package:flutter/foundation.dart';
@@ -37,7 +38,7 @@ enum _Door {
   /// The node could not be asked.
   unreachable,
 
-  /// A sign-out is on its way, or did not succeed: the browser is still signed in.
+  /// The browser is still signed in until the node has ended the sign-in.
   leaving,
 
   /// Nobody is signed in: the sign-in screen.
@@ -236,46 +237,50 @@ class _AreytoAppState extends State<AreytoApp> {
       if (leaving != null) _leaving = leaving;
       _door = leaving == null ? _Door.out : _Door.leaving;
     });
-    if (leaving != null) {
-      _leave();
-    } else if (ends) {
+    // Where the browser holds it, the screen that follows asks the node and stays until it has.
+    if (leaving == null && ends) {
       // Its token is forgotten with the session, whatever the node says.
       session.api.signOut(everywhere: everywhere).catchError((Object _) {});
     }
   }
 
-  /// Asks the node to end the sign-in the browser holds, and goes on to the sign-in screen only once it has.
-  Future<void> _leave() async {
-    final leaving = _leaving;
-    if (leaving == null) return;
-    _change(() => leaving.failed = null);
-    String? failed;
-    final over = Completer<void>();
+  /// Asks the node to end the sign-in the browser holds; it throws when that may still stand. The request is ended at
+  /// [givenUp]: a late answer would clear the cookie of whoever signed in since.
+  Future<void> _leave(_Leaving leaving, Future<void> givenUp) async {
+    if (leaving.elsewhere) _change(() => leaving.elsewhere = false);
     try {
-      await leaving.session.api
-          .signOut(everywhere: leaving.everywhere, cancel: over.future)
-          .timeout(
-            _signOutWait,
-            onTimeout: () {
-              // Ended, not only given up on: a late answer would clear the cookie of whoever signed in since.
-              over.complete();
-              throw TimeoutException('no answer in time');
-            },
-          );
+      await leaving.session.api.signOut(everywhere: leaving.everywhere, cancel: givenUp);
     } on ApiRefusal catch (e) {
       // A 401: it had ended already.
-      if (!e.unauthorized) failed = e.code == 'foreign_origin' ? strings.signOutElsewhere : strings.signOutNotDone;
-    } on Exception {
-      failed = strings.signOutNotDone;
+      if (e.unauthorized) return;
+      if (mounted && e.code == 'foreign_origin') _change(() => leaving.elsewhere = true);
+      rethrow;
     }
+  }
+
+  void _left(_Leaving leaving) {
     if (!mounted || !identical(leaving, _leaving)) return;
     _change(() {
-      leaving.failed = failed;
-      if (failed != null) return;
       _leaving = null;
       if (_door == _Door.leaving) _door = _Door.out;
     });
   }
+
+  Widget _signingOut(_Leaving leaving, VoidCallback? changeNode) => SignOutFlow(
+    session: leaving,
+    signOut: (givenUp) => _leave(leaving, givenUp),
+    onSignedOut: () => _left(leaving),
+    timeLimit: _signOutWait,
+    brand: signInBrand,
+    background: signInBackground,
+    strings: SignInStrings(
+      signOutHeading: strings.signOut,
+      signingOut: strings.signingOut,
+      signOutFailed: leaving.elsewhere ? strings.signOutElsewhere : strings.signOutNotDone,
+      retry: strings.tryAgain,
+    ),
+    frame: (context, panel) => nodeFrame(panel, onChangeNode: changeNode),
+  );
 
   /// Whether the node at [base] may be asked who the browser is: not while a sign-out there has not succeeded, whose
   /// page shows again instead.
@@ -313,11 +318,7 @@ class _AreytoAppState extends State<AreytoApp> {
     final Widget door = switch (_door) {
       _Door.asking || _Door.signedIn => const Scaffold(key: ValueKey('asking')),
       _Door.unreachable => _Told(words: strings.nodeUnreachable, onRetry: _resume, onChangeNode: changeNode),
-      _Door.leaving => _Told(
-        words: _leaving?.failed ?? strings.signingOut,
-        onRetry: _leaving?.failed == null ? null : _leave,
-        onChangeNode: changeNode,
-      ),
+      _Door.leaving => _signingOut(_leaving!, changeNode),
       _Door.out => NodeSignIn(
         key: ValueKey(_notice),
         onSignedIn: _signedIn,
@@ -367,18 +368,17 @@ class _Leaving {
   final NodeSession session;
   final bool everywhere;
 
-  /// Why it did not succeed, in words; `null` while it is on its way.
-  String? failed;
+  /// Whether the node refused it for the address the page is at.
+  bool elsewhere = false;
 }
 
-/// Before anyone is signed in or out: what the node did or is doing, in [words], and a way to ask it again.
+/// Before anyone is signed in: what the node did, in [words], and a way to ask it again.
 class _Told extends StatelessWidget {
   const _Told({required this.words, required this.onRetry, required this.onChangeNode});
 
   final String words;
 
-  /// Asks again; none while the node is being asked.
-  final VoidCallback? onRetry;
+  final VoidCallback onRetry;
 
   /// The way to another node's address; none where the node served the app.
   final VoidCallback? onChangeNode;
@@ -393,8 +393,7 @@ class _Told extends StatelessWidget {
           children: [
             Semantics(liveRegion: true, child: Text(words, textAlign: TextAlign.center)),
             const SizedBox(height: 16),
-            if (onRetry != null)
-              FilledButton(key: const ValueKey('try-again'), onPressed: onRetry, child: Text(strings.tryAgain)),
+            FilledButton(key: const ValueKey('try-again'), onPressed: onRetry, child: Text(strings.tryAgain)),
             if (onChangeNode != null) TextButton(onPressed: onChangeNode, child: Text(strings.changeNode)),
           ],
         ),

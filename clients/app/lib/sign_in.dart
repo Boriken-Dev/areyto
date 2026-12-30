@@ -14,6 +14,35 @@ export 'sign_in_backend.dart' show ApiFactory, NodeSession, NodeSignInBackend;
 /// when it takes it for nobody; a node that cannot be reached throws.
 typedef SessionResume = Future<NodeSession?> Function(Uri base, ApiFactory makeApi, void Function() onUnauthorized);
 
+/// The mark and name over every sign-in and sign-out panel.
+SignInBrand get signInBrand => SignInBrand(name: strings.appName, mark: const AssetImage('assets/sign-in-ring.png'));
+
+/// What lies behind those panels.
+SignInBackground get signInBackground => SignInBackground.svgAsset(
+  'assets/sign-in-row.svg',
+  fit: BoxFit.fitWidth,
+  alignment: Alignment.bottomCenter,
+  scrim: 0,
+  colours: {
+    '#a00001': (scheme) => Color.lerp(scheme.surfaceContainerLow, scheme.primary, 0.17)!,
+    '#a00002': (scheme) => Color.lerp(scheme.surfaceContainerLow, scheme.tertiary, 0.20)!,
+  },
+);
+
+/// A sign-in or sign-out [panel], under the way to another node where there is one.
+Widget nodeFrame(Widget panel, {VoidCallback? onChangeNode}) => Scaffold(
+  appBar: onChangeNode == null
+      ? null
+      : AppBar(
+          title: TextButton(
+            key: const ValueKey('change-node'),
+            onPressed: onChangeNode,
+            child: Text(strings.changeNode),
+          ),
+        ),
+  body: panel,
+);
+
 /// The node's HTTP API at [base], sending [token].
 AreytoApi httpApi(Uri base, String? token, void Function() onUnauthorized) =>
     HttpAreytoApi(base: base, token: token, onUnauthorized: onUnauthorized);
@@ -155,17 +184,8 @@ class _NodeSignInState extends State<NodeSignIn> {
     final served = widget.servedByNode ?? appServedByNode();
     return SignInFlow(
       backend: backend.flow,
-      brand: SignInBrand(name: strings.appName, mark: const AssetImage('assets/sign-in-ring.png')),
-      background: SignInBackground.svgAsset(
-        'assets/sign-in-row.svg',
-        fit: BoxFit.fitWidth,
-        alignment: Alignment.bottomCenter,
-        scrim: 0,
-        colours: {
-          '#a00001': (scheme) => Color.lerp(scheme.surfaceContainerLow, scheme.primary, 0.17)!,
-          '#a00002': (scheme) => Color.lerp(scheme.surfaceContainerLow, scheme.tertiary, 0.20)!,
-        },
-      ),
+      brand: signInBrand,
+      background: signInBackground,
       strings: SignInStrings(
         password: strings.passwordOrKey,
         unreachable: strings.nodeUnreachable,
@@ -179,18 +199,7 @@ class _NodeSignInState extends State<NodeSignIn> {
         NodeSignInBackend.noSignIn => strings.noSignIn,
         _ => const SignInStrings().refusal(reason, method) ?? const SignInStrings().unknownReason,
       },
-      frame: (context, panel) => Scaffold(
-        appBar: served
-            ? null
-            : AppBar(
-                title: TextButton(
-                  key: const ValueKey('change-node'),
-                  onPressed: () => setState(() => _backend = null),
-                  child: Text(strings.changeNode),
-                ),
-              ),
-        body: panel,
-      ),
+      frame: (context, panel) => nodeFrame(panel, onChangeNode: served ? null : () => setState(() => _backend = null)),
       notice: widget.notice == null ? null : SignInNotice(message: widget.notice!, error: false),
       onSignedIn: () {
         final session = backend.session;
