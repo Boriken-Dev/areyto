@@ -3,7 +3,6 @@ import 'package:areyto_app/api/models.dart';
 import 'package:areyto_app/layout_store.dart';
 import 'package:areyto_app/player/player_page.dart';
 import 'package:areyto_app/strings.dart';
-import 'package:areyto_app/targets/element.dart';
 import 'package:areyto_app/targets/registry.dart';
 import 'package:areyto_app/targets/system.dart';
 import 'package:areyto_app/targets/takes.dart';
@@ -63,7 +62,6 @@ Future<(Players, FakeApi)> open(
   int? at,
   LayoutStore? links,
   String format = 'video/x-film',
-  PictureElement element = const PictureElement(),
 }) async {
   tester.view.physicalSize = const Size(390, 844);
   tester.view.devicePixelRatio = 1;
@@ -84,7 +82,7 @@ Future<(Players, FakeApi)> open(
       home: PlayerPage(
         item: item,
         api: api,
-        registry: TargetRegistry([SystemTarget(links: links ?? MemoryLayoutStore(), element: element)]),
+        registry: TargetRegistry([SystemTarget(links: links ?? MemoryLayoutStore())]),
       ),
     ),
   );
@@ -149,12 +147,10 @@ void main() {
   testWidgets('the choices taken are the ways, from the person\'s place, and the note follows the way that plays', (
     tester,
   ) async {
-    final element = FakeElement();
-    final (players, api) = await open(tester, both, at: 90000, element: element);
+    final (players, api) = await open(tester, both, at: 90000);
     final player = players.last;
     expect(player.told, ['open sound picture start 0:01:30.000000']);
     expect(api.playbackAsks.single.takes, contains(startsWith('$list; codecs=')));
-    expect(element.quieted, [player.host], reason: 'no cast button over the picture');
 
     player.shows(sound);
     await tester.pumpAndSettle();

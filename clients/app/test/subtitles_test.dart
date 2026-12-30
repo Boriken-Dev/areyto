@@ -43,9 +43,12 @@ class Screen {
   final bool starts;
 
   /// Where it stands at this instant, told to the app only by [tell].
-  final FakeElement element = FakeElement();
-  Duration get at => element.at ?? Duration.zero;
-  set at(Duration value) => element.at = value;
+  Duration get at => _at;
+  Duration _at = Duration.zero;
+  set at(Duration value) {
+    _at = value;
+    if (players.made.isNotEmpty) player.positionNow = value;
+  }
 
   late bool playing = starts;
   final Players players = standInPlayers();
@@ -226,7 +229,7 @@ Future<Opened> open(
         layout: store,
         // The bars stay, unless a test takes them away.
         hideAfter: const Duration(hours: 1),
-        registry: TargetRegistry([SystemTarget(element: viewers.element)]),
+        registry: TargetRegistry([SystemTarget()]),
       ),
     ),
   );
@@ -389,11 +392,7 @@ void main() {
     final screen = Screen();
     await tester.pumpWidget(
       MaterialApp(
-        home: PlayerPage(
-          item: item,
-          api: old,
-          registry: TargetRegistry([SystemTarget(element: screen.element)]),
-        ),
+        home: PlayerPage(item: item, api: old, registry: TargetRegistry([SystemTarget()])),
       ),
     );
     await frames(tester);

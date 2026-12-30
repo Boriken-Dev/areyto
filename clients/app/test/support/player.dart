@@ -1,7 +1,5 @@
 import 'package:areyto_app/api/models.dart';
-import 'package:areyto_app/targets/element.dart';
 import 'package:areyto_app/targets/system.dart';
-import 'package:caney/playback.dart';
 import 'package:caney_player/caney_player.dart';
 import 'package:caney_player/testing.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -29,18 +27,6 @@ Players standInPlayers({Plays Function(Packaging, String?)? plays, bool lists = 
     ),
   );
   return players;
-}
-
-/// What the app still asks of the browser's element, as a test sees it.
-class FakeElement extends PictureElement {
-  final List<PictureHost> quieted = [];
-  Duration? at;
-
-  @override
-  void noRemote(PictureHost host) => quieted.add(host);
-
-  @override
-  Duration? now(PictureHost host) => at;
 }
 
 extension Driven on StandInPlayer {

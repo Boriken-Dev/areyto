@@ -63,7 +63,6 @@ class PlayPick {
 class PlayerDesk extends ChangeNotifier {
   PlayerControls? _controls;
   VoidCallback? _hear;
-  Duration? Function()? _now;
 
   /// The controls know no place or length while a way opens, and no new place until the next tick after a seek.
   Duration? _from, _length, _sought;
@@ -113,15 +112,14 @@ class PlayerDesk extends ChangeNotifier {
   };
 
   /// Where the player is at this instant, for what follows it more closely than [position] tells.
-  Duration get now => _opening || _sought != null ? position : _now?.call() ?? position;
+  Duration get now => _opening || _sought != null ? position : _controls?.positionNow ?? position;
 
   /// The player made for the item open. [hear] gives back the sound a browser withheld, which [PlayerControls] cannot.
-  void take(PlayerControls controls, {VoidCallback? hear, Duration? Function()? now}) {
+  void take(PlayerControls controls, {VoidCallback? hear}) {
     if (identical(controls, _controls)) return;
     _leave();
     _controls = controls;
     _hear = hear;
-    _now = now;
     _stopped = false;
     controls.state.addListener(_told);
     controls.position.addListener(_moved);
@@ -157,7 +155,6 @@ class PlayerDesk extends ChangeNotifier {
     _controls?.position.removeListener(_moved);
     _controls = null;
     _hear = null;
-    _now = null;
     _from = _length = _sought = null;
   }
 

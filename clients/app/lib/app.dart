@@ -115,6 +115,7 @@ class _AreytoAppState extends State<AreytoApp> {
     address: (page) => page.address,
     read: AppRoute.parse,
     under: (page) => page.under,
+    footInPlace: true,
   );
 
   /// Tells that [_draw] has something else to draw.
@@ -694,16 +695,13 @@ class _CatalogHomeState extends State<CatalogHome> {
 
   /// The page of [entry]. Its text can be selected and copied, but over a film, a picture or a book ([player]).
   Page<void> _pageOf(StackPage<AppRoute> entry) => switch (entry.page) {
-    final SectionRoute s when !_listed && !_known(s.section) => const MaterialPage(
-      key: ValueKey('shell'),
-      child: Scaffold(),
-    ),
+    final SectionRoute s when !_listed && !_known(s.section) => MaterialPage(key: entry.key, child: const Scaffold()),
     final SectionRoute s when !_known(s.section) => MaterialPage(
-      key: const ValueKey('shell'),
+      key: entry.key,
       child: SelectableTextArea(child: NotHere(onHome: _home)),
     ),
     final SectionRoute s => MaterialPage(
-      key: const ValueKey('shell'),
+      key: entry.key,
       child: SelectableTextArea(child: _shellOf(s)),
     ),
     ItemRoute(play: false, :final ref) => MaterialPage(

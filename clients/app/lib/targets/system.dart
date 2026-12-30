@@ -12,7 +12,6 @@ import '../player/progress.dart';
 import '../player/sizes.dart';
 import '../strings.dart';
 import '../views/failed.dart';
-import 'element.dart';
 import 'takes.dart';
 import 'target.dart';
 
@@ -25,10 +24,9 @@ const Duration choicePatience = Duration(seconds: 60);
 /// The shared player (output `platform`): over the item as it is where this device plays it, else over what the node
 /// converts it to as it is watched.
 class SystemTarget implements RenderTarget {
-  SystemTarget({this._links, this.element = const PictureElement()});
+  SystemTarget({this._links});
 
   final LayoutStore? _links;
-  final PictureElement element;
 
   /// What the link to the node carried is kept here.
   late final LayoutStore links = _links ?? LayoutStore.lasting();
@@ -196,7 +194,6 @@ class _SystemPlayerState extends State<SystemPlayer> {
 
   AppPlayer _make() {
     final player = AppPlayer();
-    widget.target.element.noRemote(player.host);
     player.state.addListener(_told);
     player.position.addListener(_moved);
     return player;
@@ -204,7 +201,7 @@ class _SystemPlayerState extends State<SystemPlayer> {
 
   void _open(List<PlaybackChoice> choices, {required bool asSaid}) {
     final player = _player ??= _make();
-    widget.desk?.take(player, hear: player.hear, now: () => widget.target.element.now(player.host));
+    widget.desk?.take(player, hear: player.hear);
     widget.desk?.opening(_at);
     final kbps = _linkKbps;
     setState(() {

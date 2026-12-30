@@ -19,18 +19,18 @@ dependencies:
   caney:
     git:
       url: https://github.com/Boriken-Dev/caney.git
-      ref: c4c07818089a83e6a4be9984ef9c917a061a144e
+      ref: d5d641cff15360467f6a6e7d70e3bc77a3758a21
   # The shared sign-in backend, from the same checkout as the flow.
   caney_access:
     git:
       url: https://github.com/Boriken-Dev/caney.git
-      ref: c4c07818089a83e6a4be9984ef9c917a061a144e
+      ref: d5d641cff15360467f6a6e7d70e3bc77a3758a21
       path: packages/caney_access
   # The player of the system target: the browser's element, with hls.js loaded only for a playlist.
   caney_player:
     git:
       url: https://github.com/Boriken-Dev/caney.git
-      ref: c4c07818089a83e6a4be9984ef9c917a061a144e
+      ref: d5d641cff15360467f6a6e7d70e3bc77a3758a21
       path: packages/caney_player
   # Values and the wire encoding the node answers in, at the commit the node's own guatiao is pinned to.
   guatiao:

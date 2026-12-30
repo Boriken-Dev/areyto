@@ -46,8 +46,8 @@ packages:
     dependency: "direct main"
     description:
       path: "."
-      ref: c4c07818089a83e6a4be9984ef9c917a061a144e
-      resolved-ref: c4c07818089a83e6a4be9984ef9c917a061a144e
+      ref: d5d641cff15360467f6a6e7d70e3bc77a3758a21
+      resolved-ref: d5d641cff15360467f6a6e7d70e3bc77a3758a21
       url: "https://github.com/Boriken-Dev/caney.git"
     source: git
     version: "0.0.0-alpha.0"
@@ -55,8 +55,8 @@ packages:
     dependency: "direct main"
     description:
       path: "packages/caney_access"
-      ref: c4c07818089a83e6a4be9984ef9c917a061a144e
-      resolved-ref: c4c07818089a83e6a4be9984ef9c917a061a144e
+      ref: d5d641cff15360467f6a6e7d70e3bc77a3758a21
+      resolved-ref: d5d641cff15360467f6a6e7d70e3bc77a3758a21
       url: "https://github.com/Boriken-Dev/caney.git"
     source: git
     version: "0.0.0-alpha.0"
@@ -64,8 +64,8 @@ packages:
     dependency: transitive
     description:
       path: "packages/caney_core"
-      ref: c4c07818089a83e6a4be9984ef9c917a061a144e
-      resolved-ref: c4c07818089a83e6a4be9984ef9c917a061a144e
+      ref: d5d641cff15360467f6a6e7d70e3bc77a3758a21
+      resolved-ref: d5d641cff15360467f6a6e7d70e3bc77a3758a21
       url: "https://github.com/Boriken-Dev/caney.git"
     source: git
     version: "0.0.0-alpha.0"
@@ -73,8 +73,8 @@ packages:
     dependency: "direct main"
     description:
       path: "packages/caney_player"
-      ref: c4c07818089a83e6a4be9984ef9c917a061a144e
-      resolved-ref: c4c07818089a83e6a4be9984ef9c917a061a144e
+      ref: d5d641cff15360467f6a6e7d70e3bc77a3758a21
+      resolved-ref: d5d641cff15360467f6a6e7d70e3bc77a3758a21
       url: "https://github.com/Boriken-Dev/caney.git"
     source: git
     version: "0.0.0-alpha.0"
