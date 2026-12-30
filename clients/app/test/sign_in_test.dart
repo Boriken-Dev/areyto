@@ -215,6 +215,7 @@ Widget opening(FakeDoor door, SessionResume resume, {String route = '/', bool se
   resume: resume,
   makeApi: door.makeApi,
   routes: addressRouteInformationProvider(TestPageAddress(route)),
+  follows: true,
   layout: MemoryLayoutStore(),
 );
 
@@ -770,6 +771,7 @@ void main() {
         session: NodeSession(api: first, base: node, lasts: const Duration(seconds: 5)),
         makeApi: (_, _, _) => next,
         routes: addressRouteInformationProvider(TestPageAddress('/item/a')),
+        follows: true,
         layout: MemoryLayoutStore(),
       ),
     );

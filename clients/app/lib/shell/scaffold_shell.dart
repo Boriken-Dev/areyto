@@ -77,6 +77,7 @@ Widget _actionButton(ShellAction action) {
   }
   final header = action.header;
   return PopupMenuButton<ShellMenuEntry>(
+    useRootNavigator: true,
     key: action.key,
     tooltip: action.title,
     icon: Icon(action.icon),
@@ -299,6 +300,7 @@ class _ScaffoldShellState extends State<ScaffoldShell> {
   /// The sections the bottom bar has no room for, from [from] on, in a sheet.
   Future<void> _more(BuildContext context, int from) => showModalBottomSheet<void>(
     context: context,
+    useRootNavigator: true,
     useSafeArea: true,
     builder: (sheet) => ListView(
       shrinkWrap: true,

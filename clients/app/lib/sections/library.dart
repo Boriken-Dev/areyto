@@ -431,6 +431,7 @@ class _LibrarySectionState extends State<LibrarySection> with ShownAgain {
 
   Future<void> _sheet() => showModalBottomSheet<void>(
     context: context,
+    useRootNavigator: true,
     isScrollControlled: true,
     useSafeArea: true,
     builder: (sheet) => DraggableScrollableSheet(
@@ -488,6 +489,7 @@ class _LibrarySectionState extends State<LibrarySection> with ShownAgain {
                   children: [
                     if (layout == LayoutClass.compact && (views.length > 1 || page == null))
                       PopupMenuButton<String>(
+                        useRootNavigator: true,
                         key: const ValueKey('view-menu'),
                         tooltip: strings.view,
                         initialValue: view,

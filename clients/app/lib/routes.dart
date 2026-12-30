@@ -116,8 +116,13 @@ sealed class AppRoute {
   /// The address, relative to where the app is mounted.
   Uri get address;
 
-  /// Whether [other] is this page, whatever its list state.
-  bool samePage(AppRoute other) => other.address.path == address.path;
+  /// The pages under this one where its address was all there was to open it by, the first first; none under a
+  /// section.
+  List<AppRoute> get under => switch (this) {
+    SectionRoute() => const [],
+    ItemRoute(play: true, :final ref) => [const SectionRoute(SectionRoute.home), ItemRoute(ref)],
+    _ => const [SectionRoute(SectionRoute.home)],
+  };
 }
 
 /// A section of the shell: the home, everything, or one library.

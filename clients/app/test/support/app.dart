@@ -26,7 +26,7 @@ Widget catalogApp({
   session: session ?? NodeSession(api: api, base: testNode, lasts: const Duration(hours: 1)),
   makeApi: (_, _, _) => api,
   routes: addressRouteInformationProvider(address),
-  historyBack: address?.personBack,
+  follows: true,
   layout: layout ?? MemoryLayoutStore(),
   registry: registry ?? TargetRegistry.standard(),
 );

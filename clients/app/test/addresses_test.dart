@@ -229,6 +229,60 @@ void main() {
     expect(address.routes, ['>/'], reason: 'the entry names the home now; none was added');
   });
 
+  testWidgets('after a reload, back in the app is back in the browser, and no two pages are gone round', (tester) async {
+    final address = TestPageAddress();
+    await tester.pumpWidget(catalogApp(api: many(), address: address));
+    await tester.pumpAndSettle();
+    address.type('/item/i0');
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(catalogApp(api: many(), address: address));
+    await tester.pumpAndSettle();
+    expect(find.byType(ItemPage), findsOneWidget);
+
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    expect(address.routes, ['>/', '/item/i0'], reason: 'gone back, not written over');
+    expect(find.byType(ItemPage), findsNothing);
+    address.personForward();
+    await tester.pumpAndSettle();
+    expect(find.byType(ItemPage), findsOneWidget);
+    address.personBack();
+    await tester.pumpAndSettle();
+    expect(find.byType(ItemPage), findsNothing);
+    expect(address.routes, ['>/', '/item/i0']);
+  });
+
+  testWidgets('a sheet closes at the browser\'s Back, and the address stays', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final address = TestPageAddress();
+    await tester.pumpWidget(catalogApp(api: many(), address: address));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(strings.everything));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('sort-filter')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('sort:')), findsOneWidget);
+    address.personBack();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('sort:')), findsNothing);
+    expect(address.routes, ['/', '>/all']);
+  });
+
+  testWidgets('the system\'s Back closes a menu before it leaves the app', (tester) async {
+    await wide(tester);
+    await tester.pumpWidget(catalogApp(api: FakeApi(), address: TestPageAddress()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('account')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('devices')), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('devices')), findsNothing);
+  });
+
   testWidgets('a reload stays in the player, and back from it is the item\'s page', (tester) async {
     final api = FakeApi();
     final address = TestPageAddress('/item/b/play');

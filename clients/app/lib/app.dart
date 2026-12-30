@@ -1,19 +1,16 @@
 import 'dart:async';
 
-import 'package:caney/shell.dart' show DeferredPart, SelectableTextArea, ShellWordsScope;
+import 'package:caney/shell.dart' show DeferredPart, PageStack, SelectableTextArea, ShellWordsScope, StackPage;
 import 'package:caney/sign_in.dart' show SignInStrings, SignOutFlow;
 import 'package:caney/timers.dart' show LongTimer;
 import 'package:caney/window_files.dart' show openLink;
-import 'package:caney/windows.dart' show pageRouteInformationProvider;
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'api/api.dart';
 import 'api/models.dart';
 import 'deferred.dart';
-import 'history.dart';
 import 'layout_store.dart';
-import 'navigation.dart';
 import 'node_address.dart';
 import 'player/player_page.dart' deferred as player;
 import 'routes.dart';
@@ -65,7 +62,7 @@ class AreytoApp extends StatefulWidget {
     this.node,
     this.servedByNode,
     this.routes,
-    this.historyBack,
+    this.follows,
     this.layout,
   });
 
@@ -86,11 +83,11 @@ class AreytoApp extends StatefulWidget {
   /// Whether the node served the app, as [NodeSignIn.servedByNode].
   final bool? servedByNode;
 
-  /// The page's address and history; caney's [pageRouteInformationProvider] when unset.
+  /// The page's address and history; the platform's when unset.
   final PlatformRouteInformationProvider? routes;
 
-  /// Goes one entry back in the history [routes] keeps; the browser's on the web when [routes] is unset.
-  final VoidCallback? historyBack;
+  /// Whether the address is written; in a browser when unset.
+  final bool? follows;
 
   /// Where layout choices are kept; the browser's storage, or memory, when unset.
   final LayoutStore? layout;
@@ -111,10 +108,22 @@ class _AreytoAppState extends State<AreytoApp> {
   _Leaving? _leaving;
   late _Door _door;
   late final LayoutStore _layout = widget.layout ?? LayoutStore.lasting();
-  late final PlatformRouteInformationProvider _routes = widget.routes ?? pageRouteInformationProvider();
-  late final AppRouterDelegate _pages = AppRouterDelegate(
-    builder: _draw,
-    historyBack: widget.historyBack ?? (widget.routes == null ? historyBack : null),
+
+  /// The pages of whoever is signed in; their addresses outlast the sign-in.
+  late final PageStack<AppRoute> _pages = PageStack(
+    foot: const SectionRoute(SectionRoute.home),
+    address: (page) => page.address,
+    read: AppRoute.parse,
+    under: (page) => page.under,
+  );
+
+  /// Tells that [_draw] has something else to draw.
+  final _changed = ValueNotifier(0);
+  late final RouterConfig<RouteInformation> _router = _pages.config(
+    home: _draw,
+    also: _changed,
+    information: widget.routes,
+    follows: widget.follows,
   );
 
   ApiFactory get _makeApi => widget.makeApi ?? httpApi;
@@ -139,14 +148,14 @@ class _AreytoAppState extends State<AreytoApp> {
   void dispose() {
     _lapse?.cancel();
     _pages.dispose();
-    if (widget.routes == null) _routes.dispose();
+    _changed.dispose();
     if (widget.layout == null) _layout.dispose();
     super.dispose();
   }
 
   void _change(VoidCallback change) {
-    setState(change);
-    _pages.refresh();
+    change();
+    _changed.value++;
   }
 
   /// Asks the node whether the client is someone already.
@@ -228,7 +237,9 @@ class _AreytoAppState extends State<AreytoApp> {
     final session = _session;
     _lapse?.cancel();
     // Who signs in next starts at the home, not at this person's page.
-    _pages.showSection(const SectionRoute(SectionRoute.home));
+    _pages
+      ..showFoot(const SectionRoute(SectionRoute.home))
+      ..forget();
     // A sign-in is ended on the node for every process, and the browser's cookie taken back; a key is only forgotten
     // here, unless every sign-in of its account is to end.
     final ends = session != null && (everywhere || session.signedIn);
@@ -300,8 +311,8 @@ class _AreytoAppState extends State<AreytoApp> {
     _door = _Door.out;
   });
 
-  /// What the router shows: the catalog's pages once signed in, the door to them until then.
-  Widget _draw(BuildContext context, AppRouterDelegate pages) {
+  /// What every address shows: the catalog's pages once signed in, the door to them until then.
+  Widget _draw(BuildContext context) {
     final session = _session;
     if (_door == _Door.signedIn && session != null) {
       return CatalogHome(
@@ -310,7 +321,7 @@ class _AreytoAppState extends State<AreytoApp> {
         base: session.base,
         layout: _layout,
         registry: widget.registry ?? TargetRegistry.standard(),
-        pages: pages,
+        pages: _pages,
         onSignOut: _signOut,
         onSignOutEverywhere: () => _signOut(everywhere: true),
         account: session.name,
@@ -358,9 +369,7 @@ class _AreytoAppState extends State<AreytoApp> {
     theme: mediaTheme(),
     themeMode: ThemeMode.dark,
     builder: (context, child) => ShellWordsScope(words: const AppShellWords(), child: child!),
-    routerDelegate: _pages,
-    routeInformationParser: const AppRouteParser(),
-    routeInformationProvider: _routes,
+    routerConfig: _router,
   );
 }
 
@@ -430,9 +439,12 @@ class NotHere extends StatelessWidget {
   );
 }
 
-/// The node's catalog over the router's [pages]: a section (the home, everything, a library) at the foot, and an
-/// item's page, its player or the search over it; search one tap away from each section. The tab's title names the
-/// page shown.
+/// What the app holds of an item's page or player, which no address carries: the item already read, the items it was
+/// opened among, its chapters.
+typedef _Held = ({Item item, List<Item> among, List<Chapter> chapters});
+
+/// The node's catalog over [pages]: a section (the home, everything, a library) at the foot, and an item's page, its
+/// player or the search over it; search one tap away from each section. The tab's title names the page shown.
 class CatalogHome extends StatefulWidget {
   const CatalogHome({
     super.key,
@@ -452,7 +464,7 @@ class CatalogHome extends StatefulWidget {
   final String? account;
   final LayoutStore layout;
   final TargetRegistry registry;
-  final AppRouterDelegate pages;
+  final PageStack<AppRoute> pages;
 
   /// The node's address, the app's own on the web: where a page opened in a new tab is.
   final Uri? base;
@@ -504,7 +516,7 @@ class _CatalogHomeState extends State<CatalogHome> {
     }
   }
 
-  AppRouterDelegate get _pages => widget.pages;
+  PageStack<AppRoute> get _pages => widget.pages;
 
   @override
   void initState() {
@@ -538,15 +550,15 @@ class _CatalogHomeState extends State<CatalogHome> {
   Future<void> _open(Item item, {List<Item> among = const []}) async {
     if (kIsWeb && ApartLinks.asked()) return _openApart(context, item);
     if (showsStill(item)) return _play(item, among: among);
-    return _pages.push(ItemRoute(item.ref), item: item);
+    return _pages.push(ItemRoute(item.ref), held: (item: item, among: const <Item>[], chapters: const <Chapter>[]));
   }
 
   Future<void> _play(Item item, {List<Item> among = const [], List<Chapter> chapters = const []}) =>
-      _pages.push(ItemRoute(item.ref, play: true), item: item, among: among, chapters: chapters);
+      _pages.push(ItemRoute(item.ref, play: true), held: (item: item, among: among, chapters: chapters));
 
   void _search() => _pages.push(const SearchRoute());
 
-  void _home() => _pages.showSection(const SectionRoute(SectionRoute.home));
+  void _home() => _pages.showFoot(const SectionRoute(SectionRoute.home));
 
   /// The address of [route] as the browser reaches it: under the node's address, where the app is mounted.
   Uri? _absolute(AppRoute route) {
@@ -562,11 +574,8 @@ class _CatalogHomeState extends State<CatalogHome> {
   }
 
   Future<void> _askEverywhere() async {
-    // This widget is above its own navigator: the dialog goes over the page shown.
-    final shown = _pages.navigatorKey.currentContext;
-    if (shown == null) return;
     final sure = await showDialog<bool>(
-      context: shown,
+      context: context,
       builder: (dialog) => AlertDialog(
         title: Text(strings.signOutEverywhere),
         content: SelectableTextArea(child: Text(strings.signOutEverywhereAsk)),
@@ -585,7 +594,9 @@ class _CatalogHomeState extends State<CatalogHome> {
 
   void _listChanged(String section, ListState list) {
     _lists[section] = list;
-    _pages.replaceSection(SectionRoute(section, list: list));
+    final foot = _pages.pages.first;
+    final shown = SectionRoute(section, list: list);
+    if (shown != foot.page) _pages.replace(shown, of: foot);
   }
 
   ShellSection _section(SectionRoute shown, String id, String title, IconData icon, String query) => ShellSection(
@@ -614,7 +625,7 @@ class _CatalogHomeState extends State<CatalogHome> {
       expandLabel: strings.expandRail,
       collapseLabel: strings.collapseRail,
       selected: shown.section,
-      onSelected: (id) => _pages.showSection(SectionRoute(id, list: _lists[id] ?? ListState.none)),
+      onSelected: (id) => _pages.showFoot(SectionRoute(id, list: _lists[id] ?? ListState.none)),
       primary: ShellAction(
         key: const ValueKey('search'),
         title: strings.search,
@@ -682,7 +693,7 @@ class _CatalogHomeState extends State<CatalogHome> {
       _libraries.any((l) => SectionRoute.libraryId(l.id) == section);
 
   /// The page of [entry]. Its text can be selected and copied, but over a film, a picture or a book ([player]).
-  Page<void> _pageOf(PageEntry entry) => switch (entry.route) {
+  Page<void> _pageOf(StackPage<AppRoute> entry) => switch (entry.page) {
     final SectionRoute s when !_listed && !_known(s.section) => const MaterialPage(
       key: ValueKey('shell'),
       child: Scaffold(),
@@ -701,11 +712,10 @@ class _CatalogHomeState extends State<CatalogHome> {
         ref: ref,
         entry: entry,
         api: widget.api,
-        pages: _pages,
         onHome: _home,
-        builder: (item) => SelectableTextArea(
+        builder: (held) => SelectableTextArea(
           child: ItemPage(
-            item: item,
+            item: held.item,
             api: widget.api,
             registry: widget.registry,
             catalog: _catalog,
@@ -723,17 +733,16 @@ class _CatalogHomeState extends State<CatalogHome> {
         ref: ref,
         entry: entry,
         api: widget.api,
-        pages: _pages,
         onHome: _home,
         withState: true,
-        builder: (item) => DeferredPage(
+        builder: (held) => DeferredPage(
           part: _playerPart,
           builder: (_) => player.PlayerPage(
-            item: item,
+            item: held.item,
             api: widget.api,
             registry: widget.registry,
-            chapters: entry.chapters,
-            set: entry.among,
+            chapters: held.chapters,
+            set: held.among,
             layout: widget.layout,
           ),
         ),
@@ -747,7 +756,9 @@ class _CatalogHomeState extends State<CatalogHome> {
           types: _types,
           onOpen: _open,
           text: text,
-          onText: (t) => _pages.replaceTop(SearchRoute(t)),
+          onText: (t) {
+            if (entry.page != SearchRoute(t)) _pages.replace(SearchRoute(t), of: entry);
+          },
         ),
       ),
     ),
@@ -764,14 +775,17 @@ class _CatalogHomeState extends State<CatalogHome> {
   };
 
   /// What the tab is called: the page shown, after the app's name.
-  String _title(PageEntry entry) => switch (entry.route) {
+  String _title(StackPage<AppRoute> entry) => switch (entry.page) {
     SectionRoute(section: SectionRoute.home) => strings.appName,
     SectionRoute(section: SectionRoute.everything) => strings.titled(strings.everything),
     final SectionRoute s => switch (_libraries.where((l) => SectionRoute.libraryId(l.id) == s.section).firstOrNull) {
       final library? => strings.titled(library.name),
       null => strings.appName,
     },
-    ItemRoute() => entry.item == null ? strings.appName : strings.titled(entry.item!.title ?? strings.untitled),
+    ItemRoute() => switch (entry.held as _Held?) {
+      final held? => strings.titled(held.item.title ?? strings.untitled),
+      null => strings.appName,
+    },
     SearchRoute(:final text) => strings.titled(strings.searchTitled(text)),
     DevicesRoute() => strings.titled(strings.devices),
     UnknownRoute() => strings.titled(strings.notHere),
@@ -779,14 +793,10 @@ class _CatalogHomeState extends State<CatalogHome> {
 
   @override
   Widget build(BuildContext context) {
-    final stack = _pages.stack;
+    final stack = _pages.pages;
     final Widget pages = Navigator(
-      key: _pages.navigatorKey,
       pages: [for (final e in stack) _pageOf(e)],
-      onDidRemovePage: (page) {
-        final key = page.key;
-        if (key is LocalKey) _pages.removed(key);
-      },
+      onDidRemovePage: (page) => _pages.removed(page.key!),
     );
     return Title(
       title: _title(stack.last),
@@ -803,18 +813,16 @@ class _ItemAt extends StatefulWidget {
     required this.ref,
     required this.entry,
     required this.api,
-    required this.pages,
     required this.onHome,
     required this.builder,
     this.withState = false,
   });
 
   final String ref;
-  final PageEntry entry;
+  final StackPage<AppRoute> entry;
   final AreytoApi api;
-  final AppRouterDelegate pages;
   final VoidCallback onHome;
-  final Widget Function(Item item) builder;
+  final Widget Function(_Held held) builder;
 
   /// Whether the person's state of the item is read with it: a player begins at their place, and one begun without it
   /// would write over it.
@@ -830,7 +838,7 @@ class _ItemAtState extends State<_ItemAt> {
   @override
   void initState() {
     super.initState();
-    if (widget.entry.item == null) _read();
+    if (widget.entry.held == null) _read();
   }
 
   Future<void> _read() async {
@@ -842,10 +850,12 @@ class _ItemAtState extends State<_ItemAt> {
       final detail = await widget.api.item(widget.ref);
       final state = await reading;
       if (!mounted) return;
-      widget.entry.item = state == null ? detail.item : detail.item.listed(state: state);
-      setState(() {});
-      // The tab's title names the item now.
-      widget.pages.refresh();
+      // The stack tells of it, so the page is drawn and the tab named for the item.
+      widget.entry.held = (
+        item: state == null ? detail.item : detail.item.listed(state: state),
+        among: const <Item>[],
+        chapters: const <Chapter>[],
+      );
     } on ApiRefusal catch (e) {
       if (mounted && !e.unauthorized) setState(() => _failed = e);
     }
@@ -853,8 +863,8 @@ class _ItemAtState extends State<_ItemAt> {
 
   @override
   Widget build(BuildContext context) {
-    final item = widget.entry.item;
-    if (item != null) return widget.builder(item);
+    final held = widget.entry.held as _Held?;
+    if (held != null) return widget.builder(held);
     return switch (_failed) {
       null => Scaffold(appBar: AppBar()),
       ApiRefusal(status: 0 || >= 500) => Scaffold(

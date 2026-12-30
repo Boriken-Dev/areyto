@@ -109,9 +109,10 @@ Future<void> showItemMenu(
   HideChanged? onChanged,
 }) async {
   final messenger = ScaffoldMessenger.of(context);
-  final overlay = Overlay.of(context).context.findRenderObject()! as RenderBox;
+  final overlay = Overlay.of(context, rootOverlay: true).context.findRenderObject()! as RenderBox;
   final choice = await showMenu<HideChoice>(
     context: context,
+    useRootNavigator: true,
     position: RelativeRect.fromRect(at & const Size(1, 1), Offset.zero & overlay.size),
     items: [
       for (final c in hideChoices(item, forEveryone: forEveryone))
@@ -134,6 +135,7 @@ class ItemMenuButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => PopupMenuButton<HideChoice>(
+    useRootNavigator: true,
     key: const ValueKey('item-menu'),
     tooltip: strings.itemMenu,
     icon: const Icon(Icons.more_vert),
