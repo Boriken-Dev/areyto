@@ -47,10 +47,11 @@ lacks, so a reload or a link loads the app): `/` the home, `/all` everything, `/
 list shows in the query (`view`, an `f` per term picked, `sort` as `title` or `facet.<id>` with `-` for the reverse,
 `hidden=1`, `q`), `/item/<ref>` an item (its ref is the id as base64url, so any character of the id passes),
 `/item/<ref>/play` playing it, `/search?q=`, `/account/devices` the devices the account is signed in on.
-`lib/routes.dart` reads and writes them; `lib/navigation.dart` keeps the pages over the browser's history through
-caney's `pageRouteInformationProvider()`: a page opened adds an entry, a list's filters or the search's text replace it,
-back in the app is back in the browser. An address the app has no page for, or to an item gone or out of view, says so
-with a way home. A middle click on a card or a row, or a click with Ctrl or Cmd, opens the item in a new tab (caney's
+`lib/routes.dart` reads and writes them, and caney's `PageStack` keeps the pages over the browser's history: a page
+opened adds an entry, a list's filters or the search's text replace it, back in the app is back in the browser, to a
+section too where the history already shows it. A dialog, a sheet or a menu closes at Back before the page does. After
+a reload an item's page goes back to the home. An address the app has no page for, or to an item gone or out of view,
+says so with a way home. A middle click on a card or a row, or a click with Ctrl or Cmd, opens the item in a new tab (caney's
 `openLink`, in the click); the parts of an item's page and the home's hero do not yet.
 
 A section's cards and list keep the item at the top there when the window's width, the filter panel or the rail changes
@@ -76,7 +77,7 @@ whose detail did not come says why, and a refused action says so in the app's wo
 | `lib/shell/` | the adaptive frame (bottom bar, rail, extended rail, by width), knowing nothing of the catalog, standing in for caney's shell |
 | `lib/theme.dart` | the look: dark, every colour from one seed, and the scrim text over a picture sits on |
 | `lib/sign_in.dart`, `lib/sign_in_backend.dart` | the node's address, then caney's `SignInFlow` over `caney_access`: password or key, certificate, the browser's cookie or an in-memory token, the check for a cookie when the page opens, and the look caney's `SignOutFlow` shares while a sign-out has not reached the node |
-| `lib/routes.dart`, `lib/navigation.dart` | every page's address, and the pages over the browser's history |
+| `lib/routes.dart` | every page's address, and the pages under one opened by it |
 | `lib/layout_store.dart` | where the layout chosen is kept (a section's view, the filter panel, the rail), in the browser's local storage on the web, standing in for caney's |
 
 ## The node's API

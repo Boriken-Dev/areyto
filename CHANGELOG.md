@@ -40,6 +40,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   where a shorter time would tell of other people's tries.
 - A sign-out that did not succeed is said to have failed, with Try again, and that the browser is still signed in; the
   app went on to the sign-in screen as if it had.
+- In the app a dialog, a sheet or a menu closes at Back before the page does, the browser's Back included. Choosing a
+  section the browser's history already shows goes back to it, and adds no entry.
 - The app uses Caney's shared sign-in backend for offers, refusals, and waits. When the flow gives up an attempt,
   it aborts the request and clears any leftover browser session before asking again.
 - To a node that answers signing in in a newer way the app says that it is newer, and to anything else at the address
