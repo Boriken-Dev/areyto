@@ -793,6 +793,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The app's lists keep their place: turning a phone or opening the filter panel no longer goes back to the top, and the
+  item at the top stays there as the columns change. A late answer is dropped, so a list shows what was asked last. A
+  page that does not load says so in words with Try again, an item's page shows the new place after playing, and playing
+  that cannot go on offers Try again and the way back.
 - Chrome no longer lays its own cast button over a film in the app.
 - A Matroska or WebM film that is cut short, in its index, its tags or its media, or whose information names no
   writer, gives its tracks and length and plays up to where it ends, where it gave nothing. The scan says once that

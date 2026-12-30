@@ -8,6 +8,7 @@ import '../strings.dart';
 import '../targets/picture.dart';
 import 'artwork.dart';
 import 'hiding.dart';
+import 'kept_rows.dart';
 
 /// Opens an item's menu where a long press or a secondary click was.
 typedef ItemMenuAt = void Function(Item item, Offset at);
@@ -249,6 +250,7 @@ List<(int, int)> cardRows(List<int> spans, int columns) {
 }
 
 /// The items as a grid of cards, each in its kind's shape. A column holds a tall or square card; a wide card spans two.
+/// The item at its top stays there when the width or the number of columns changes.
 class CardView extends StatelessWidget {
   const CardView({
     super.key,
@@ -260,7 +262,11 @@ class CardView extends StatelessWidget {
     this.footer,
     this.controller,
     this.onMenu,
+    this.question,
   });
+
+  /// What [items] answer: another one is shown from the top.
+  final Object? question;
 
   final List<Item> items;
   final Catalog catalog;
@@ -286,12 +292,18 @@ class CardView extends StatelessWidget {
         final column = (inner - gap * (columns - 1)) / columns;
         final bottom = MediaQuery.paddingOf(context).bottom;
         final rows = cardRows([for (final item in items) spanOf(item, catalog, columns)], columns);
-        return ListView.builder(
+        return KeptRows(
           controller: controller,
           padding: padding.copyWith(bottom: padding.bottom + bottom),
-          itemCount: rows.length + (footer == null ? 0 : 1),
-          itemBuilder: (context, at) {
-            if (at == rows.length) return footer;
+          ids: [for (final item in items) item.ref],
+          starts: [for (final (first, _) in rows) first],
+          shape: (inner, columns, MediaQuery.textScalerOf(context)),
+          height: box.maxHeight,
+          // No picture is wider than twice its height.
+          lowest: column / 2,
+          question: question,
+          footer: footer,
+          row: (context, at) {
             final (first, end) = rows[at];
             return Padding(
               padding: EdgeInsets.only(bottom: at == rows.length - 1 ? 0 : 18),

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:caney/shell.dart' show SelectableTextArea;
+import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api/api.dart';
@@ -13,6 +14,7 @@ import '../strings.dart';
 import 'item.dart' show OpenItem;
 import '../views/card.dart';
 import '../views/facets.dart';
+import '../views/failed.dart';
 import '../views/graph.dart';
 import '../views/hiding.dart';
 import '../views/list.dart';
@@ -66,7 +68,8 @@ const String showHiddenTerm = 'visibility:any';
 
 /// A section of the catalog: its items in whichever of the views the node says apply, sorted and filtered by the
 /// result's facets (in a sheet on a narrow window, a panel beside a wide one that the same button shows and hides).
-/// While nothing is filtered it browses the top of the catalog. The next page loads as the end comes near. What it
+/// While nothing is filtered it browses the top of the catalog. The next page loads as the end comes near. Only the
+/// answer to what it shows now is taken; one that does not come is said so, with a way to ask again. What it
 /// shows (the view, the terms picked, the order, whether hidden items are listed, text) is a [ListState], given and
 /// told back so the page's address holds it; the view chosen is also kept in the [LayoutStore] under
 /// `view:<section>`, for a section opened with none, and whether the panel shows under `filters`.
@@ -114,23 +117,60 @@ class LibrarySection extends StatefulWidget {
 }
 
 class _LibrarySectionState extends State<LibrarySection> with ShownAgain {
-  /// Completed when the section goes, to drop what it still waits for.
-  final Completer<void> _gone = Completer();
+  /// Completed to give up the first page being read, when another is asked or the section goes.
+  Completer<void> _reading = Completer();
+
+  /// Completed to give up the next page being read: it follows what is shown of one question.
+  Completer<void> _next = Completer();
+
+  /// Counts what was drawn, for the filter sheet, which is not drawn with the section.
+  final ValueNotifier<int> _drawn = ValueNotifier(0);
 
   @override
   void shownAgain() => _load(keep: true);
 
   @override
+  void setState(VoidCallback change) {
+    super.setState(change);
+    // While a frame is built the sheet cannot be marked to build again; it is told after.
+    if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _drawn.value++;
+      });
+    } else {
+      _drawn.value++;
+    }
+  }
+
+  @override
   void dispose() {
-    _gone.complete();
+    _reading.complete();
+    _next.complete();
+    _drawn.dispose();
     super.dispose();
   }
 
   Catalog? _catalog;
   ItemsPage? _page;
   List<Item> _items = const [];
-  Object? _error;
+
+  /// The query [_page] answers, and the last one asked.
+  String? _answered;
+  String? _asked;
+
+  /// Whether a first page is on its way.
+  bool _asking = false;
+
+  /// Why the first page asked last did not come.
+  ApiRefusal? _error;
+
+  /// Whether what is shown answers another question than one that failed since.
+  bool _unanswered = false;
+
   bool _loadingMore = false;
+
+  /// Why the next page did not come; it is asked again when the person says so.
+  ApiRefusal? _moreError;
 
   /// What it shows now.
   late ListState _list = widget.list;
@@ -158,9 +198,6 @@ class _LibrarySectionState extends State<LibrarySection> with ShownAgain {
     _list.text,
   ].where((t) => t.trim().isNotEmpty).join(' ');
 
-  /// Whether a failed next page waits for the next scroll to be asked again.
-  bool _moreFailed = false;
-
   static const String _panelKey = 'filters';
 
   bool get _panelShown => widget.layout.read(_panelKey) == 'shown';
@@ -173,11 +210,11 @@ class _LibrarySectionState extends State<LibrarySection> with ShownAgain {
     if (n.metrics.axis == Axis.vertical &&
         n.metrics.extentAfter < 800 &&
         page != null &&
+        _answered == _query &&
         _items.length < page.total &&
-        !_moreFailed) {
+        _moreError == null) {
       _more();
     }
-    if (n is ScrollEndNotification) _moreFailed = false;
     return false;
   }
 
@@ -203,34 +240,71 @@ class _LibrarySectionState extends State<LibrarySection> with ShownAgain {
     if (mounted) _load(keep: true);
   }
 
-  /// Reads the first page; with [keep], the pages loaded after it stay, so a return from an item keeps the place.
+  /// Reads the first page of what is shown now; a reading still on its way is given up. With [keep], the pages loaded
+  /// after it stay, so a return from an item keeps the place.
   Future<void> _load({bool keep = false}) async {
+    final query = _query;
+    _reading.complete();
+    final reading = _reading = Completer();
+    if (!keep || query != _asked) _dropNext();
+    _asked = query;
+    setState(() {
+      _asking = true;
+      _error = null;
+    });
     try {
       final catalog = _catalog ?? await (widget.types ?? describedTypes(widget.api));
-      final page = await widget.api.items(query: _query, counts: true, cancel: _gone.future);
-      if (!mounted) return;
+      if (!mounted || reading != _reading) return;
+      _catalog = catalog;
+      final page = await widget.api.items(query: query, counts: true, cancel: reading.future);
+      if (!mounted || reading != _reading) return;
       setState(() {
-        _catalog = catalog;
         _page = page;
-        _items = keep ? [...page.items, ..._items.skip(page.items.length)] : page.items;
-        _error = null;
+        _items = keep && query == _answered ? [...page.items, ..._items.skip(page.items.length)] : page.items;
+        _answered = query;
+        _asking = false;
+        _unanswered = false;
+        _moreError = null;
       });
     } on ApiRefusal catch (e) {
-      if (mounted) setState(() => _error = e);
+      if (!mounted || reading != _reading) return;
+      setState(() {
+        _asking = false;
+        _error = e;
+        _unanswered = _answered != query;
+      });
     }
   }
 
+  /// Gives up the next page, and forgets that one failed.
+  void _dropNext() {
+    _next.complete();
+    _next = Completer();
+    _loadingMore = false;
+    _moreError = null;
+  }
+
   Future<void> _more() async {
-    if (_loadingMore) return;
-    setState(() => _loadingMore = true);
+    final query = _answered;
+    if (_loadingMore || query == null) return;
+    final next = _next;
+    setState(() {
+      _loadingMore = true;
+      _moreError = null;
+    });
     try {
-      final next = await widget.api.items(query: _query, offset: _items.length, cancel: _gone.future);
-      if (mounted) setState(() => _items = [..._items, ...next.items]);
-    } on ApiRefusal {
-      _moreFailed = true;
-      if (mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(strings.moreFailed)));
-    } finally {
-      if (mounted) setState(() => _loadingMore = false);
+      final page = await widget.api.items(query: query, offset: _items.length, cancel: next.future);
+      if (!mounted || next != _next) return;
+      setState(() {
+        _items = [..._items, ...page.items];
+        _loadingMore = false;
+      });
+    } on ApiRefusal catch (e) {
+      if (!mounted || next != _next) return;
+      setState(() {
+        _moreError = e;
+        _loadingMore = false;
+      });
     }
   }
 
@@ -263,32 +337,24 @@ class _LibrarySectionState extends State<LibrarySection> with ShownAgain {
   /// The facets a page can be sorted by: those its kinds show as list columns.
   List<String> _sortable(Catalog catalog) => listColumns(_items, catalog);
 
-  Widget _panel(Catalog catalog, ItemsPage page, {VoidCallback? onChanged}) => _SortAndFilter(
-    catalog: catalog,
-    counts: page.counts,
-    picked: _picked.toSet(),
-    sortable: _sortable(catalog),
-    sort: _sort,
-    showHidden: _showHidden,
-    onShowHidden: (show) {
-      _setShowHidden(show);
-      onChanged?.call();
-    },
-    onSort: (s) {
-      _change(_list.copyWith(sort: () => s.by, descending: !s.ascending), read: false);
-      onChanged?.call();
-    },
-    onPick: (t) {
-      _pick(t);
-      onChanged?.call();
-    },
-    onClear: () {
-      _clear();
-      onChanged?.call();
-    },
-  );
+  Widget _panel() {
+    final catalog = _catalog ?? const Catalog([]);
+    return _SortAndFilter(
+      catalog: catalog,
+      counts: _page?.counts ?? const [],
+      asking: _asking && _answered != _query,
+      picked: _picked.toSet(),
+      sortable: _sortable(catalog),
+      sort: _sort,
+      showHidden: _showHidden,
+      onShowHidden: _setShowHidden,
+      onSort: (s) => _change(_list.copyWith(sort: () => s.by, descending: !s.ascending), read: false),
+      onPick: _pick,
+      onClear: _clear,
+    );
+  }
 
-  Future<void> _sheet(Catalog catalog) => showModalBottomSheet<void>(
+  Future<void> _sheet() => showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
@@ -296,10 +362,11 @@ class _LibrarySectionState extends State<LibrarySection> with ShownAgain {
       expand: false,
       initialChildSize: 0.6,
       maxChildSize: 0.92,
-      builder: (context, scroll) => StatefulBuilder(
-        builder: (context, again) => PrimaryScrollController(
+      builder: (context, scroll) => ListenableBuilder(
+        listenable: _drawn,
+        builder: (context, _) => PrimaryScrollController(
           controller: scroll,
-          child: SelectableTextArea(child: _panel(catalog, _page!, onChanged: () => again(() {}))),
+          child: SelectableTextArea(child: _panel()),
         ),
       ),
     ),
@@ -309,22 +376,18 @@ class _LibrarySectionState extends State<LibrarySection> with ShownAgain {
   Widget build(BuildContext context) {
     final page = _page;
     final catalog = _catalog;
+    final error = _error;
     final top = MediaQuery.paddingOf(context).top;
-    if (_error != null && page == null) return Center(child: Text('$_error'));
-    if (page == null || catalog == null) {
-      return Padding(
-        padding: EdgeInsets.only(top: top + 64),
-        child: const CardGridSkeleton(),
-      );
-    }
     final layout = LayoutClass.at(context);
-    final views = page.views;
+    // Until the node has said which views apply, the one that will be asked for stands alone.
+    final views = page?.views ?? [_list.view ?? widget.layout.read(_layoutKey) ?? 'card'];
     final view = _view(views);
-    // The panel holds Show hidden whatever else it holds.
-    const hasPanel = true;
     final wide = layout == LayoutClass.expanded;
-    final side = wide && hasPanel && _panelShown;
+    // The panel holds Show hidden whatever else it holds.
+    final side = wide && _panelShown;
     final theme = Theme.of(context);
+    // Cards and rows of another question are not shown for one that failed.
+    final failed = error != null && (page == null || (_unanswered && (view == 'card' || view == 'list')));
     final header = Padding(
       padding: EdgeInsets.fromLTRB(16, top + 8, 8, 4),
       child: Column(
@@ -335,12 +398,12 @@ class _LibrarySectionState extends State<LibrarySection> with ShownAgain {
           Row(
             children: [
               Text(
-                strings.itemsShown(_items.length, page.total),
+                page == null || failed || _unanswered ? '' : strings.itemsShown(_items.length, page.total),
                 style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
               ),
               const SizedBox(width: 12),
               const Spacer(),
-              if (layout == LayoutClass.compact && views.length > 1)
+              if (layout == LayoutClass.compact && (views.length > 1 || page == null))
                 PopupMenuButton<String>(
                   key: const ValueKey('view-menu'),
                   tooltip: strings.view,
@@ -380,60 +443,78 @@ class _LibrarySectionState extends State<LibrarySection> with ShownAgain {
                       onSelected: (_) => _choose(v),
                     ),
                   ),
-              if (hasPanel)
-                IconButton(
-                  key: const ValueKey('sort-filter'),
-                  tooltip: wide ? (side ? strings.hideFilters : strings.showFilters) : strings.sortAndFilter,
-                  isSelected: side,
-                  icon: Badge(
-                    isLabelVisible: _picked.isNotEmpty || _showHidden,
-                    label: Text('${_picked.length + (_showHidden ? 1 : 0)}'),
-                    child: const Icon(Icons.tune),
-                  ),
-                  onPressed: wide ? _togglePanel : () => _sheet(catalog),
+              IconButton(
+                key: const ValueKey('sort-filter'),
+                tooltip: wide ? (side ? strings.hideFilters : strings.showFilters) : strings.sortAndFilter,
+                isSelected: side,
+                icon: Badge(
+                  isLabelVisible: _picked.isNotEmpty || _showHidden,
+                  label: Text('${_picked.length + (_showHidden ? 1 : 0)}'),
+                  child: const Icon(Icons.tune),
                 ),
+                onPressed: wide ? _togglePanel : _sheet,
+              ),
             ],
           ),
         ],
       ),
     );
-    final items = _sort.apply(_items);
-    final more = _items.length < page.total
-        ? const Padding(
+    final moreError = _moreError;
+    final Widget? more = page == null || _items.length >= page.total
+        ? null
+        : moreError != null
+        ? FailedLine(words: '${strings.moreFailed} ${failureWords(moreError)}', onRetry: _more)
+        : const Padding(
             key: ValueKey('loading-more'),
             padding: EdgeInsets.all(16),
             child: Center(child: SizedBox.square(dimension: 28, child: CircularProgressIndicator(strokeWidth: 3))),
-          )
-        : null;
+          );
+    final Widget content = failed
+        ? LoadFailed(error: error, onRetry: _load)
+        : page == null || catalog == null || (_asking && _unanswered)
+        ? const CardGridSkeleton()
+        : NotificationListener<ScrollNotification>(
+            onNotification: _scrolled,
+            child: _viewOf(view, _sort.apply(_items), catalog, more),
+          );
     final body = Column(
       children: [
         header,
-        Expanded(
-          child: NotificationListener<ScrollNotification>(
-            onNotification: _scrolled,
-            child: _viewOf(view, items, catalog, more),
-          ),
-        ),
+        if (error != null && !failed)
+          FailedLine(words: '${strings.notReadAgain} ${failureWords(error)}', onRetry: () => _load(keep: true)),
+        // Keyed, so that what comes and goes above it does not build it anew.
+        Expanded(key: const ValueKey('section-content'), child: content),
       ],
     );
-    if (!side) return body;
     return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Expanded(child: body),
-        const VerticalDivider(width: 1),
-        SizedBox(
-          width: 280,
-          child: Padding(
-            padding: EdgeInsets.only(top: top),
-            child: _panel(catalog, page),
+        // In the same place with the panel and without, so the panel does not build the view anew.
+        Expanded(key: const ValueKey('section-body'), child: body),
+        if (side) ...[
+          const VerticalDivider(width: 1),
+          SizedBox(
+            width: 280,
+            child: Padding(
+              padding: EdgeInsets.only(top: top),
+              child: _panel(),
+            ),
           ),
-        ),
+        ],
       ],
     );
   }
 
   Widget _viewOf(String view, List<Item> items, Catalog catalog, Widget? more) => switch (view) {
-    'list' => ItemListView(items: items, catalog: catalog, api: widget.api, onOpen: _open, onMenu: _menu),
+    'list' => ItemListView(
+      items: items,
+      catalog: catalog,
+      api: widget.api,
+      onOpen: _open,
+      onMenu: _menu,
+      footer: _moreError == null ? null : more,
+      question: _answered,
+    ),
     'map' => DeferredView(
       name: 'map',
       load: map.loadLibrary,
@@ -447,7 +528,15 @@ class _LibrarySectionState extends State<LibrarySection> with ShownAgain {
     ),
     'timeline' => TimelineView(api: widget.api, query: _query),
     'graph' => GraphView(api: widget.api, query: _query),
-    _ => CardView(items: items, catalog: catalog, api: widget.api, onOpen: _open, onMenu: _menu, footer: more),
+    _ => CardView(
+      items: items,
+      catalog: catalog,
+      api: widget.api,
+      onOpen: _open,
+      onMenu: _menu,
+      footer: more,
+      question: _answered,
+    ),
   };
 }
 
@@ -464,7 +553,11 @@ class _SortAndFilter extends StatelessWidget {
     required this.onSort,
     required this.onPick,
     required this.onClear,
+    this.asking = false,
   });
+
+  /// Whether the counts are of a question before the one on its way.
+  final bool asking;
 
   /// Whether items out of view are listed, marked.
   final bool showHidden;
@@ -487,7 +580,7 @@ class _SortAndFilter extends StatelessWidget {
       ('', strings.sortTitle),
       for (final f in sortable) (f, catalog.facetTitle(f)),
     ];
-    return CustomScrollView(
+    final panel = CustomScrollView(
       primary: true,
       slivers: [
         SliverPadding(
@@ -535,6 +628,17 @@ class _SortAndFilter extends StatelessWidget {
             ),
           ),
         ),
+      ],
+    );
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        panel,
+        if (asking)
+          const Align(
+            alignment: Alignment.topCenter,
+            child: LinearProgressIndicator(key: ValueKey('filters-asking')),
+          ),
       ],
     );
   }

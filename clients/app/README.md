@@ -53,13 +53,18 @@ back in the app is back in the browser. An address the app has no page for, or t
 with a way home. A middle click on a card or a row, or a click with Ctrl or Cmd, opens the item in a new tab (caney's
 `openLink`, in the click); the parts of an item's page and the home's hero do not yet.
 
+A section's cards and list keep the item at the top there when the window's width, the filter panel or the rail changes
+the columns. Only the last question's answer is shown: a page, a filter or a search asked since drops the earlier one
+and ends its request. A page that did not load says why in the app's words, with Try again, under the header and its
+filters; a later reading that failed keeps what is shown, and a next page that failed waits at the end of the list.
+
 ## Layout
 
 | Path | What |
 | --- | --- |
 | `lib/api/` | the typed client: `AreytoApi`, `HttpAreytoApi` over the wire encoding, the models it reads |
 | `lib/sections/` | the home (a hero and rows), a section of the catalog (its views, sort and filters), search, an item's page (chapters, parts, facets, an entry made from chapters), and the devices signed in |
-| `lib/views/` | cards and their pictures, rows and the hero, the list, map, timeline and graph views, the facet filters and the item icon |
+| `lib/views/` | cards and their pictures, rows and the hero, the list, map, timeline and graph views, the facet filters, the item icon, the rows that keep their place and what a page that did not load shows |
 | `lib/player/` | the full-screen player and the controls it drives a platform player with; the chrome by shape: the reader, the transport and live bars, the still view, the parts browser, the keeper of the person's place |
 | `lib/players/` | what only some media have, which the rest of the app does not name: a link's sizes, the sound and quality picks, a picture's enhancement, subtitles |
 | `lib/targets/` | the render targets the app hosts (`system`, `picture`, `pages`, `records`), the node's render targets drawn from a session, and the registry that picks one |
@@ -109,6 +114,9 @@ The node's target offers do not say what a `render` target draws yet, so the app
 stream's as records.
 
 ## The player
+
+Playing that cannot go on says so in words, with Try again (from the place it was at) and the way back. The item's page
+shows the new place once the player has written it.
 
 An item plays over the whole window, in caney's `PictureFrame`: what plays it edge to edge, a bar at the top (back, the
 title, how it plays, the chapters) and, over a stream the app's controls drive, one at the foot (what is converted, the

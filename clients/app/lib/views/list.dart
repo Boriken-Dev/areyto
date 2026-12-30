@@ -8,6 +8,7 @@ import '../strings.dart';
 import 'card.dart' show ItemMenuAt;
 import 'hiding.dart';
 import 'icon.dart';
+import 'kept_rows.dart';
 
 /// The columns a set of items shows: every list column their kinds name, in the order first named.
 List<String> listColumns(List<Item> items, Catalog catalog) {
@@ -30,6 +31,8 @@ class ItemListView extends StatefulWidget {
     required this.api,
     this.onOpen,
     this.onMenu,
+    this.footer,
+    this.question,
   });
 
   final List<Item> items;
@@ -37,6 +40,12 @@ class ItemListView extends StatefulWidget {
   final AreytoApi api;
   final ValueChanged<Item>? onOpen;
   final ItemMenuAt? onMenu;
+
+  /// What follows the last row.
+  final Widget? footer;
+
+  /// What [items] answer: another one is shown from the top.
+  final Object? question;
 
   @override
   State<ItemListView> createState() => _ItemListViewState();
@@ -101,63 +110,74 @@ class _ItemListViewState extends State<ItemListView> {
         ),
         const Divider(height: 1),
         Expanded(
-          child: ListView.builder(
-            itemCount: rows.length,
-            itemBuilder: (context, i) {
-              final item = rows[i];
-              final menu = widget.onMenu;
-              // The keyboard opens a row's menu, at the row's corner, as a long press does.
-              return Builder(
-                builder: (row) {
-                  void menuHere() {
-                    final box = row.findRenderObject();
-                    menu?.call(item, box is RenderBox ? box.localToGlobal(Offset.zero) : Offset.zero);
-                  }
+          child: LayoutBuilder(
+            builder: (context, box) => KeptRows(
+              ids: [for (final item in rows) item.ref],
+              starts: [for (var i = 0; i < rows.length; i++) i],
+              shape: (box.maxWidth, MediaQuery.textScalerOf(context)),
+              height: box.maxHeight,
+              question: widget.question,
+              padding: EdgeInsets.only(
+                top: MediaQuery.paddingOf(context).top,
+                bottom: MediaQuery.paddingOf(context).bottom,
+              ),
+              footer: widget.footer,
+              row: (context, i) {
+                final item = rows[i];
+                final menu = widget.onMenu;
+                // The keyboard opens a row's menu, at the row's corner, as a long press does.
+                return Builder(
+                  builder: (row) {
+                    void menuHere() {
+                      final box = row.findRenderObject();
+                      menu?.call(item, box is RenderBox ? box.localToGlobal(Offset.zero) : Offset.zero);
+                    }
 
-                  return CallbackShortcuts(
-                    bindings: {
-                      if (menu != null) const SingleActivator(LogicalKeyboardKey.contextMenu): menuHere,
-                      if (menu != null) const SingleActivator(LogicalKeyboardKey.f10, shift: true): menuHere,
-                    },
-                    child: InkWell(
-                      key: ValueKey('list-row:${item.ref}'),
-                      onTap: widget.onOpen == null ? null : () => widget.onOpen!(item),
-                      onSecondaryTapUp: menu == null ? null : (d) => menu(item, d.globalPosition),
-                      onLongPress: menu == null ? null : menuHere,
-                      child: GestureDetector(
-                        onTertiaryTapUp: widget.onOpen == null ? null : apartTap(context, item),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                          child: Row(
-                            children: [
-                              SizedBox(
-                                width: 40,
-                                child: ItemIcon(icon: item.icon, size: 20, headers: widget.api.headers),
-                              ),
-                              Expanded(
-                                child: Row(
-                                  children: [
-                                    Flexible(
-                                      child: Text(item.title ?? strings.untitled, overflow: TextOverflow.ellipsis),
-                                    ),
-                                    if (item.outOfSight) ...[
-                                      const SizedBox(width: 6),
-                                      HiddenMark(key: ValueKey('list-hidden:${item.ref}')),
-                                    ],
-                                  ],
+                    return CallbackShortcuts(
+                      bindings: {
+                        if (menu != null) const SingleActivator(LogicalKeyboardKey.contextMenu): menuHere,
+                        if (menu != null) const SingleActivator(LogicalKeyboardKey.f10, shift: true): menuHere,
+                      },
+                      child: InkWell(
+                        key: ValueKey('list-row:${item.ref}'),
+                        onTap: widget.onOpen == null ? null : () => widget.onOpen!(item),
+                        onSecondaryTapUp: menu == null ? null : (d) => menu(item, d.globalPosition),
+                        onLongPress: menu == null ? null : menuHere,
+                        child: GestureDetector(
+                          onTertiaryTapUp: widget.onOpen == null ? null : apartTap(context, item),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                            child: Row(
+                              children: [
+                                SizedBox(
+                                  width: 40,
+                                  child: ItemIcon(icon: item.icon, size: 20, headers: widget.api.headers),
                                 ),
-                              ),
-                              for (final c in columns)
-                                Expanded(child: Text(_cell(item, c), overflow: TextOverflow.ellipsis)),
-                            ],
+                                Expanded(
+                                  child: Row(
+                                    children: [
+                                      Flexible(
+                                        child: Text(item.title ?? strings.untitled, overflow: TextOverflow.ellipsis),
+                                      ),
+                                      if (item.outOfSight) ...[
+                                        const SizedBox(width: 6),
+                                        HiddenMark(key: ValueKey('list-hidden:${item.ref}')),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                                for (final c in columns)
+                                  Expanded(child: Text(_cell(item, c), overflow: TextOverflow.ellipsis)),
+                              ],
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                  );
-                },
-              );
-            },
+                    );
+                  },
+                );
+              },
+            ),
           ),
         ),
       ],
