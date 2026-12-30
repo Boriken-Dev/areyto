@@ -36,6 +36,7 @@ Future<NodeSession?> resumeByCookie(Uri base, ApiFactory makeApi, void Function(
       lasts: seconds == null ? null : Duration(seconds: seconds),
       name: account.name,
       signedIn: account.signedIn,
+      cookie: true,
     );
   } on ApiRefusal catch (e) {
     if (e.unauthorized) return null;
@@ -57,7 +58,7 @@ class NodeSignIn extends StatefulWidget {
     this.notice,
     this.onUnauthorized,
     this.cookie = kIsWeb,
-    this.after,
+    this.onNode,
   });
 
   /// What a key starts with, as the node makes them; anything else in the password field is a password.
@@ -86,8 +87,8 @@ class NodeSignIn extends StatefulWidget {
   /// A key is always a bearer, kept in memory only.
   final bool cookie;
 
-  /// A sign-out still on its way, waited for before the node is asked anything.
-  final Future<void>? after;
+  /// Asked of an address typed in before its node is asked anything; `false` leaves that node alone.
+  final bool Function(Uri base)? onNode;
 
   @override
   State<NodeSignIn> createState() => _NodeSignInState();
@@ -105,7 +106,6 @@ class _NodeSignInState extends State<NodeSignIn> {
     onUnauthorized: widget.onUnauthorized ?? () {},
     cookie: widget.cookie,
     keyPrefix: NodeSignIn.keyPrefix,
-    after: widget.after,
   );
 
   @override
@@ -117,7 +117,7 @@ class _NodeSignInState extends State<NodeSignIn> {
   void _continue() {
     final text = _address.text.trim().replaceAll(RegExp(r'/+$'), '');
     final base = nodeAt(Uri.tryParse(text.contains('://') ? text : 'http://$text'));
-    if (base == null) return;
+    if (base == null || widget.onNode?.call(base) == false) return;
     setState(() => _backend = _at(base));
   }
 

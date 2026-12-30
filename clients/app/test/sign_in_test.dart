@@ -124,17 +124,39 @@ class FakeDoor extends FakeApi {
   }
 }
 
-/// A node whose sign-out takes until [ended].
+/// A real node's sign-in and sign-out: it signs the browser in until a sign-out succeeds, and answers each sign-out as
+/// [answers] says, in turn: `null` ends the sign-in, a refusal refuses, a future keeps it waiting.
 class LeavingDoor extends FakeDoor {
-  LeavingDoor(this.ended);
+  LeavingDoor(this.answers) : super(offer: signsIn(token: null));
 
-  final Future<void> ended;
+  final List<Object?> answers;
+  int signOuts = 0;
 
   @override
   Future<void> signOut({bool everywhere = false}) async {
     await super.signOut(everywhere: everywhere);
-    await ended;
+    final answer = answers[signOuts++];
+    if (answer is Future<void>) await answer;
+    if (answer is ApiRefusal) {
+      if (answer.unauthorized) offer = null;
+      throw answer;
+    }
+    offer = null;
   }
+}
+
+/// Signs out of a catalog the browser's cookie opened at [door], and waits a moment.
+Future<void> leave(WidgetTester tester, LeavingDoor door, {String entry = 'sign-out', bool served = true}) async {
+  await tester.pumpWidget(const SizedBox());
+  await tester.pumpWidget(
+    opening(
+      door,
+      served: served,
+      (base, _, _) async => NodeSession(api: door, base: node, lasts: const Duration(hours: 1), cookie: true),
+    ),
+  );
+  await tester.pumpAndSettle();
+  await fromAccountMenu(tester, entry);
 }
 
 Future<void> fill(WidgetTester tester, String account, String secret) async {
@@ -661,32 +683,110 @@ void main() {
     expect(find.byType(SignInScreen), findsOneWidget);
   });
 
-  testWidgets('signing out is over before the sign-in screen asks who the browser is', (tester) async {
-    for (final answers in [true, false]) {
-      final ended = Completer<void>();
-      final door = LeavingDoor(ended.future)..offer = signsIn(token: null);
-      await tester.pumpWidget(const SizedBox());
-      await tester.pumpWidget(
-        opening(door, (base, _, _) async => NodeSession(api: door, base: node, lasts: const Duration(hours: 1))),
-      );
-      await tester.pumpAndSettle();
-      // Not until all is still: the screen that waits draws that it does.
-      await tester.tap(find.byKey(const ValueKey('account')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('sign-out')));
-      await tester.pump(const Duration(seconds: 1));
-      await tester.pump(const Duration(seconds: 1));
-      expect(door.asked, contains('sign-out'));
-      expect(door.offered, 0, reason: 'the cookie still says who signed out');
+  final signInField = find.byKey(const ValueKey('sign-in-account'));
+  final tryAgain = find.byKey(const ValueKey('try-again'));
+  final catalog = find.byKey(const ValueKey('search'));
 
-      // The node took the sign-in back, or never answers: then the screen stops waiting by itself.
-      door.offer = null;
-      if (answers) ended.complete();
-      await tester.pump(const Duration(seconds: 10));
+  testWidgets('the node is asked who the browser is only once it has ended the sign-in', (tester) async {
+    final ended = Completer<void>();
+    final door = LeavingDoor([ended.future]);
+    await leave(tester, door);
+    expect(find.text(strings.signingOut), findsOneWidget);
+    expect(door.offered, 0, reason: 'the cookie still says who signed out');
+    ended.complete();
+    await tester.pumpAndSettle();
+    expect(door.offered, 1);
+    expect(signInField, findsOneWidget);
+  });
+
+  testWidgets('a sign-out that did not succeed says so, opens nothing, and is asked again by hand', (tester) async {
+    for (final Object failure in [
+      const ApiRefusal(503, 'unavailable', code: 'unavailable'),
+      const ApiRefusal(0, 'connection refused'),
+      Completer<void>().future,
+    ]) {
+      final door = LeavingDoor([failure, failure, null]);
+      await leave(tester, door);
+      for (var tried = 1; tried <= 2; tried++) {
+        // As long as a node that never answers is waited for, and well past it.
+        await tester.pump(const Duration(seconds: 11));
+        await tester.pump(const Duration(minutes: 2));
+        expect(find.text(strings.signOutNotDone), findsOneWidget, reason: '$failure');
+        expect((door.signOuts, door.offered), (tried, 0), reason: 'nothing by itself: $failure');
+        expect(catalog, findsNothing);
+        expect(signInField, findsNothing);
+        await tester.tap(tryAgain);
+        await tester.pump();
+      }
       await tester.pumpAndSettle();
-      expect(door.offered, 1);
-      expect(find.byKey(const ValueKey('sign-in-account')), findsOneWidget);
+      expect((door.signOuts, door.offered), (3, 1), reason: '$failure');
+      expect(signInField, findsOneWidget);
     }
+  });
+
+  testWidgets('a sign-out refused at another address than the node\'s own says where to sign out', (tester) async {
+    final door = LeavingDoor([const ApiRefusal(403, 'not this page', code: 'foreign_origin')]);
+    await leave(tester, door);
+    expect(find.text(strings.signOutElsewhere), findsOneWidget);
+    expect(tryAgain, findsOneWidget);
+    expect(door.offered, 0);
+    expect(catalog, findsNothing);
+  });
+
+  testWidgets('a sign-in that had ended already is signed out', (tester) async {
+    final door = LeavingDoor([const ApiRefusal(401, 'unauthorized', code: 'unauthorized')]);
+    await leave(tester, door);
+    expect(signInField, findsOneWidget);
+    expect(find.text(strings.signInLapsed), findsNothing);
+  });
+
+  testWidgets('signing out everywhere is asked again as it was', (tester) async {
+    final door = LeavingDoor([const ApiRefusal(503, 'unavailable', code: 'unavailable'), null]);
+    await leave(tester, door, entry: 'sign-out-everywhere');
+    await tester.tap(find.byKey(const ValueKey('sign-out-everywhere-sure')));
+    await tester.pumpAndSettle();
+    expect(find.text(strings.signOutNotDone), findsOneWidget);
+    await tester.tap(tryAgain);
+    await tester.pumpAndSettle();
+    expect(door.asked.where((a) => a.startsWith('sign-out')), ['sign-out everywhere', 'sign-out everywhere']);
+    expect(signInField, findsOneWidget);
+  });
+
+  testWidgets('a sign-out not over holds back its own node and no other', (tester) async {
+    final door = LeavingDoor([Completer<void>().future]);
+    await leave(tester, door, served: false);
+    Future<void> goTo(String address) async {
+      await tester.tap(find.text(strings.changeNode));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), address);
+      await tester.tap(find.text(strings.connect));
+      await tester.pumpAndSettle();
+    }
+
+    await goTo('$node');
+    expect(find.text(strings.signingOut), findsOneWidget, reason: 'the same node: its cookie still stands');
+    expect(door.offered, 0);
+    door.offer = null;
+    await goTo('http://other.test');
+    expect(door.offered, 1);
+    expect(door.addresses.last, Uri.parse('http://other.test'));
+    expect(signInField, findsOneWidget);
+    await tester.pump(const Duration(seconds: 11));
+    expect(signInField, findsOneWidget, reason: 'what failed there changes nothing here');
+  });
+
+  testWidgets('with no cookie nothing waits for the sign-out: its token is forgotten', (tester) async {
+    final door = LeavingDoor([Completer<void>().future])..offer = null;
+    await tester.pumpWidget(
+      AreytoApp(
+        session: NodeSession(api: door, base: node, lasts: const Duration(hours: 1)),
+        makeApi: door.makeApi,
+      ),
+    );
+    await tester.pump();
+    await fromAccountMenu(tester, 'sign-out');
+    expect((door.signOuts, door.offered), (1, 1));
+    expect(signInField, findsOneWidget);
   });
 
   testWidgets(

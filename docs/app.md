@@ -29,7 +29,9 @@ node goes back to it, there and on the sign-in; a page its node served offers no
 
 One account button (its name read out as "Account: ana") opens a menu: the name signed in, Signed-in devices, Sign out
 and Sign out everywhere. Signing out ends the sign-in on the node and takes the cookie back, and every other tab asks
-for sign-in at its next request. Sign out everywhere, asked once more, ends every sign-in of the account, wherever it
+for sign-in at its next request. Where the browser holds the sign-in, the sign-in screen comes only once the node has
+ended it: a node that refuses, does not answer in ten seconds or cannot be reached leaves a page that says that this
+browser is still signed in, with Try again. Sign out everywhere, asked once more, ends every sign-in of the account, wherever it
 was made (`POST /api/v1/sign-out?everywhere=true`). Signed-in devices (`/account/devices`) lists where the account is
 signed in (`GET /api/v1/account/sessions`): this device first and marked, the others latest used first, each with how
 it signed in, when and from where it was last used and when it ends unused, as people say times ("5 minutes ago", "in

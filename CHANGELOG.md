@@ -20,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - A sign-in that could not be judged (503 `unavailable`) is answered no sooner than a refused one.
 - A sign-in refused for too many tries says how long to wait, in `again_in_s` and in `Retry-After`, where the wait
   tells nothing of other people's tries.
+- A sign-out that did not succeed is said to have failed, with Try again, and that the browser is still signed in; the
+  app went on to the sign-in screen as if it had.
 - The app signs in through coqui-access's Dart client. To a node older than this one it says that the node is older,
   and offers no sign-in.
 - A piece of a film or song is made once and served to anyone, after a pause, a seek back or a restart; a piece may be

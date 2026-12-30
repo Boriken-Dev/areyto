@@ -37,6 +37,9 @@ enum _Door {
   /// The node could not be asked.
   unreachable,
 
+  /// A sign-out is on its way, or did not succeed: the browser is still signed in.
+  leaving,
+
   /// Nobody is signed in: the sign-in screen.
   out,
 
@@ -100,9 +103,9 @@ class _AreytoAppState extends State<AreytoApp> {
   String? _notice;
   LongTimer? _lapse;
 
-  /// The last sign-out on its way to the node. The sign-in screen waits for it: until the node has ended the sign-in,
-  /// the browser's cookie would sign the same person in again.
-  Future<void>? _leaving;
+  /// The sign-out of a sign-in the browser holds, until it succeeds. Until then the cookie would sign the same person
+  /// in again, so that node is not asked who the browser is.
+  _Leaving? _leaving;
   late _Door _door;
   late final LayoutStore _layout = widget.layout ?? LayoutStore.lasting();
   late final PlatformRouteInformationProvider _routes = widget.routes ?? pageRouteInformationProvider();
@@ -215,7 +218,7 @@ class _AreytoAppState extends State<AreytoApp> {
     });
   }
 
-  /// How long a sign-out holds the sign-in screen back when the node does not answer.
+  /// How long the node has to end a sign-in before it counts as not ended.
   static const Duration _signOutWait = Duration(seconds: 10);
 
   void _signOut({bool everywhere = false}) {
@@ -225,15 +228,60 @@ class _AreytoAppState extends State<AreytoApp> {
     _pages.showSection(const SectionRoute(SectionRoute.home));
     // A sign-in is ended on the node for every process, and the browser's cookie taken back; a key is only forgotten
     // here, unless every sign-in of its account is to end.
-    if (session != null && (everywhere || session.signedIn)) {
-      _leaving = session.api.signOut(everywhere: everywhere).timeout(_signOutWait).catchError((Object _) {});
-    }
+    final ends = session != null && (everywhere || session.signedIn);
+    final leaving = ends && session.cookie ? _Leaving(session, everywhere) : null;
     _change(() {
       _session = null;
-      _door = _Door.out;
       _notice = null;
+      if (leaving != null) _leaving = leaving;
+      _door = leaving == null ? _Door.out : _Door.leaving;
+    });
+    if (leaving != null) {
+      _leave();
+    } else if (ends) {
+      // Its token is forgotten with the session, whatever the node says.
+      session.api.signOut(everywhere: everywhere).catchError((Object _) {});
+    }
+  }
+
+  /// Asks the node to end the sign-in the browser holds, and goes on to the sign-in screen only once it has.
+  Future<void> _leave() async {
+    final leaving = _leaving;
+    if (leaving == null) return;
+    _change(() => leaving.failed = null);
+    String? failed;
+    try {
+      await leaving.session.api.signOut(everywhere: leaving.everywhere).timeout(_signOutWait);
+    } on ApiRefusal catch (e) {
+      // A 401: it had ended already.
+      if (!e.unauthorized) failed = e.code == 'foreign_origin' ? strings.signOutElsewhere : strings.signOutNotDone;
+    } on Exception {
+      failed = strings.signOutNotDone;
+    }
+    if (!mounted || !identical(leaving, _leaving)) return;
+    _change(() {
+      leaving.failed = failed;
+      if (failed != null) return;
+      _leaving = null;
+      if (_door == _Door.leaving) _door = _Door.out;
     });
   }
+
+  /// Whether the node at [base] may be asked who the browser is: not while a sign-out there has not succeeded, whose
+  /// page shows again instead.
+  bool _mayAsk(Uri base) {
+    if (_leaving?.session.base != base) return true;
+    _change(() {
+      _startAtAddress = false;
+      _door = _Door.leaving;
+    });
+    return false;
+  }
+
+  void _changeNode() => _change(() {
+    _startAtAddress = true;
+    _door = _Door.out;
+  });
 
   /// What the router shows: the catalog's pages once signed in, the door to them until then.
   Widget _draw(BuildContext context, AppRouterDelegate pages) {
@@ -251,16 +299,14 @@ class _AreytoAppState extends State<AreytoApp> {
         account: session.name,
       );
     }
+    final changeNode = widget.servedByNode ?? appServedByNode() ? null : _changeNode;
     final Widget door = switch (_door) {
       _Door.asking || _Door.signedIn => const Scaffold(key: ValueKey('asking')),
-      _Door.unreachable => _Unreachable(
-        onRetry: _resume,
-        onChangeNode: widget.servedByNode ?? appServedByNode()
-            ? null
-            : () => _change(() {
-                _startAtAddress = true;
-                _door = _Door.out;
-              }),
+      _Door.unreachable => _Told(words: strings.nodeUnreachable, onRetry: _resume, onChangeNode: changeNode),
+      _Door.leaving => _Told(
+        words: _leaving?.failed ?? strings.signingOut,
+        onRetry: _leaving?.failed == null ? null : _leave,
+        onChangeNode: changeNode,
       ),
       _Door.out => NodeSignIn(
         key: ValueKey(_notice),
@@ -271,7 +317,7 @@ class _AreytoAppState extends State<AreytoApp> {
         startAtAddress: _startAtAddress,
         servedByNode: widget.servedByNode,
         makeApi: _makeApi,
-        after: _leaving,
+        onNode: _mayAsk,
       ),
     };
     // The door's own navigator: its fields and dialogs need an overlay, and it has no address of its own. The tab is
@@ -304,11 +350,25 @@ class _AreytoAppState extends State<AreytoApp> {
   );
 }
 
-/// The node could not be asked whether the browser is signed in: it says so, and asks again when told.
-class _Unreachable extends StatelessWidget {
-  const _Unreachable({required this.onRetry, required this.onChangeNode});
+/// A sign-out the node has not said yes to.
+class _Leaving {
+  _Leaving(this.session, this.everywhere);
 
-  final VoidCallback onRetry;
+  final NodeSession session;
+  final bool everywhere;
+
+  /// Why it did not succeed, in words; `null` while it is on its way.
+  String? failed;
+}
+
+/// Before anyone is signed in or out: what the node did or is doing, in [words], and a way to ask it again.
+class _Told extends StatelessWidget {
+  const _Told({required this.words, required this.onRetry, required this.onChangeNode});
+
+  final String words;
+
+  /// Asks again; none while the node is being asked.
+  final VoidCallback? onRetry;
 
   /// The way to another node's address; none where the node served the app.
   final VoidCallback? onChangeNode;
@@ -321,9 +381,10 @@ class _Unreachable extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Semantics(liveRegion: true, child: Text(strings.nodeUnreachable, textAlign: TextAlign.center)),
+            Semantics(liveRegion: true, child: Text(words, textAlign: TextAlign.center)),
             const SizedBox(height: 16),
-            FilledButton(key: const ValueKey('try-again'), onPressed: onRetry, child: Text(strings.tryAgain)),
+            if (onRetry != null)
+              FilledButton(key: const ValueKey('try-again'), onPressed: onRetry, child: Text(strings.tryAgain)),
             if (onChangeNode != null) TextButton(onPressed: onChangeNode, child: Text(strings.changeNode)),
           ],
         ),

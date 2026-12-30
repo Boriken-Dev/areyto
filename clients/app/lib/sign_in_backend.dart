@@ -12,7 +12,14 @@ typedef ApiFactory = AreytoApi Function(Uri base, String? token, void Function()
 
 /// A node signed in to: the client, where the node is, and how long the sign-in lasts (none for a key).
 class NodeSession {
-  const NodeSession({required this.api, required this.base, this.lasts, this.name, this._signedIn});
+  const NodeSession({
+    required this.api,
+    required this.base,
+    this.lasts,
+    this.name,
+    this._signedIn,
+    this.cookie = false,
+  });
 
   final AreytoApi api;
   final Uri base;
@@ -24,6 +31,9 @@ class NodeSession {
   final String? name;
 
   final bool? _signedIn;
+
+  /// Whether the browser holds the sign-in, as the node's cookie: it outlives this session, until the node takes it back.
+  final bool cookie;
 
   /// Whether this is a sign-in the node can end, as opposed to a key.
   bool get signedIn => _signedIn ?? lasts != null;
@@ -38,7 +48,6 @@ class NodeSignInBackend extends SignInBackend {
     required this.onUnauthorized,
     required this.cookie,
     this.keyPrefix = 'ck_',
-    this.after,
   });
 
   /// The reason given for a node that answers as nodes did before they answered a [SignInReply].
@@ -49,9 +58,6 @@ class NodeSignInBackend extends SignInBackend {
   final VoidCallback onUnauthorized;
   final bool cookie;
   final String keyPrefix;
-
-  /// A sign-out still on its way: until it ends, the browser's cookie still says who signed out.
-  final Future<void>? after;
 
   late final AreytoApi _guest = makeApi(base, null, () {});
   late final SignInClient _client = SignInClient(send: _send);
@@ -71,7 +77,6 @@ class NodeSignInBackend extends SignInBackend {
 
   @override
   Future<SignInOffer?> offer() async {
-    await after;
     final reply = await _client.offer();
     switch (reply) {
       case SignInReplyDone(:final data):
@@ -146,6 +151,7 @@ class NodeSignInBackend extends SignInBackend {
       base: base,
       lasts: f.map['seconds'] == null ? null : Duration(seconds: f.integer('seconds')),
       name: f.maybeText('name'),
+      cookie: _cookie,
     );
   }
 

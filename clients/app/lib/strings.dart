@@ -59,6 +59,11 @@ class AppStrings {
   String get signInLapsed => 'Your sign-in has ended. Sign in again.';
   String unreachable(String why) => 'The node cannot be reached: $why';
   String get signOut => 'Sign out';
+  String get signingOut => 'Signing out…';
+  String get signOutNotDone => 'The sign-out did not go through: this browser is still signed in.';
+  String get signOutElsewhere =>
+      'This browser is still signed in, and it cannot be signed out from this address. Open the node at its own '
+      'address and sign out there.';
   String get signOutEverywhere => 'Sign out everywhere';
   String get signOutEverywhereAsk =>
       'This ends every sign-in of your account, on every device and in every browser, this one too. Keys stay.';
