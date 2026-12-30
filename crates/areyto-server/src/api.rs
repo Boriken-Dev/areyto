@@ -57,6 +57,7 @@ mod account;
 mod artwork;
 mod certificates;
 mod cookie;
+mod cors;
 mod matches;
 mod media;
 mod nodes;
@@ -158,11 +159,24 @@ pub fn router_with_site(node: Shared, site: Option<std::path::PathBuf>) -> Route
         .merge(outputs::model_routes())
         .route_layer(axum::middleware::from_fn(crate::negotiate::acceptable))
         .merge(sign_in::signing_in())
-        .route("/api/v1/items/{id}/stream", get(stream))
-        .merge(units::routes())
-        .merge(outputs::byte_routes())
+        .merge(
+            Router::new()
+                .route(
+                    "/api/v1/items/{id}/stream",
+                    get(stream).options(cors::preflight),
+                )
+                .merge(units::routes())
+                .merge(outputs::byte_routes())
+                .route(
+                    "/api/v1/items/{id}/artwork/{role}",
+                    get(artwork::artwork).options(cors::preflight),
+                )
+                .route_layer(axum::middleware::from_fn_with_state(
+                    Arc::clone(&node),
+                    cors::bytes,
+                )),
+        )
         .route("/api/v1/tiles/{set}/{z}/{x}/{y}", get(tile))
-        .route("/api/v1/items/{id}/artwork/{role}", get(artwork::artwork))
         .route("/api/v1/events", get(events))
         .fallback(
             move |State(node): State<Shared>, request: axum::extract::Request| {

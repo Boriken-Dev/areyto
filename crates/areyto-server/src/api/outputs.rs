@@ -52,10 +52,13 @@ pub(super) type Issue<'a> = dyn FnMut(&str) -> Result<String, ApiError> + 'a;
 
 pub(super) fn byte_routes() -> axum::Router<Shared> {
     axum::Router::new()
-        .route("/api/v1/items/{id}/content", axum::routing::get(content))
+        .route(
+            "/api/v1/items/{id}/content",
+            axum::routing::get(content).options(super::cors::preflight),
+        )
         .route(
             "/api/v1/items/{id}/content/{ticket}/{provider}/{key}/{*name}",
-            axum::routing::get(named),
+            axum::routing::get(named).options(super::cors::preflight),
         )
 }
 
@@ -831,6 +834,28 @@ fn grant(node: &Node, token: &str, id: &str) -> Result<Ticket, ApiError> {
         return Err(ApiError::Unauthorized);
     }
     Ok(ticket)
+}
+
+pub(super) fn named_grant(
+    id: &str,
+    token: &str,
+    provider: &str,
+    key: &str,
+) -> Option<(String, String)> {
+    let mut fields = token.splitn(3, '.');
+    let ticket = fields.next()?;
+    let mode = fields.next()?;
+    let outlet = fields.next()?;
+    if atom(ticket, 2048)
+        && matches!(mode, "v" | "s")
+        && is_key(outlet)
+        && is_key(provider)
+        && is_key(key)
+    {
+        Some((scope(id, provider, key, outlet, mode), ticket.to_string()))
+    } else {
+        None
+    }
 }
 
 fn scope(id: &str, output: &str, key: &str, outlet: &str, mode: &str) -> String {

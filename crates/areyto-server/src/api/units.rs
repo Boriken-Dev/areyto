@@ -38,11 +38,14 @@ pub const DRAWN: [&str; 4] = ["image/jpeg", "image/png", "image/webp", "image/gi
 pub(super) fn routes() -> axum::Router<Shared> {
     use axum::routing::get;
     axum::Router::new()
-        .route("/api/v1/items/{id}/units/{n}", get(unit))
+        .route(
+            "/api/v1/items/{id}/units/{n}",
+            get(unit).options(super::cors::preflight),
+        )
         .route("/api/v1/items/{id}/files/{*path}", get(file))
         .route(
             "/api/v1/items/{id}/tickets/{ticket}/files/{*path}",
-            get(ticketed_file),
+            get(ticketed_file).options(super::cors::preflight),
         )
 }
 
