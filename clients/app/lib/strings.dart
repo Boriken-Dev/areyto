@@ -174,8 +174,15 @@ class AppStrings {
   String get hideFilters => 'Hide sort and filters';
   String get expandRail => 'Show names';
   String get collapseRail => 'Icons only';
-  String get moreFailed => 'The next items did not load. Scroll to try again.';
+  String get moreFailed => 'The next items did not load.';
   String rowFailed(String row) => '$row did not load.';
+
+  // What could not be read, and why.
+  String get didNotLoad => 'This did not load.';
+  String get notReadAgain => 'This could not be read again.';
+  String get nodeBusy => 'The node is busy just now.';
+  String get nodeFailed => 'The node could not answer.';
+  String get nodeRefused => 'The node did not accept what was asked.';
 
   // An item's page.
   String get chapters => 'Chapters';

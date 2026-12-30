@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../api/api.dart';
 import '../api/models.dart';
 import '../strings.dart';
+import 'failed.dart';
 
 /// The histogram's units, coarsest first: a bucket of one opens to the next.
 const List<String> timelineUnits = ['year', 'month', 'day'];
@@ -22,7 +23,11 @@ class _TimelineViewState extends State<TimelineView> {
   /// The buckets opened, coarsest first: each narrows the query to its span.
   final List<String> _within = [];
   Timeline? _timeline;
-  Object? _error;
+  ApiRefusal? _error;
+
+  /// Counts what was asked: an answer to an earlier question than the last is dropped.
+  int _asked = 0;
+  bool _asking = false;
 
   String get _unit => timelineUnits[_within.length.clamp(0, timelineUnits.length - 1)];
 
@@ -44,16 +49,31 @@ class _TimelineViewState extends State<TimelineView> {
   }
 
   Future<void> _load() async {
+    final asked = ++_asked;
+    setState(() {
+      _asking = true;
+      _error = null;
+    });
     try {
       final t = await widget.api.timeline(query: _query, unit: _unit);
-      if (mounted) setState(() => _timeline = t);
+      if (!mounted || asked != _asked) return;
+      setState(() {
+        _timeline = t;
+        _asking = false;
+      });
     } on ApiRefusal catch (e) {
-      if (mounted) setState(() => _error = e);
+      if (!mounted || asked != _asked) return;
+      setState(() {
+        _timeline = null;
+        _error = e;
+        _asking = false;
+      });
     }
   }
 
   void _open(String label) {
-    if (_within.length >= timelineUnits.length - 1) return;
+    // The bars still shown are of the question before the one on its way.
+    if (_asking || _within.length >= timelineUnits.length - 1) return;
     setState(() => _within.add(label));
     _load();
   }
@@ -65,10 +85,10 @@ class _TimelineViewState extends State<TimelineView> {
 
   @override
   Widget build(BuildContext context) {
-    if (_error != null) return Center(child: Text('$_error'));
     final t = _timeline;
-    if (t == null) return Center(child: Text(strings.loading));
-    final most = t.buckets.fold<int>(1, (m, b) => b.count > m ? b.count : m);
+    final error = _error;
+    if (t == null && error == null) return Center(child: Text(strings.loading));
+    final most = (t?.buckets ?? const []).fold<int>(1, (m, b) => b.count > m ? b.count : m);
     final theme = Theme.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -84,7 +104,9 @@ class _TimelineViewState extends State<TimelineView> {
           ],
         ),
         Expanded(
-          child: t.buckets.isEmpty
+          child: t == null
+              ? LoadFailed(error: error!, onRetry: _load)
+              : t.buckets.isEmpty
               ? Center(child: Text(strings.empty))
               : LayoutBuilder(
                   builder: (context, box) {

@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../api/api.dart';
 import '../api/models.dart';
 import '../strings.dart';
+import '../views/failed.dart';
 import '../views/icon.dart';
 
 /// The chrome of a container: its parts as a list, each opened on its own, and "play all".
@@ -20,24 +21,27 @@ class PartsBrowser extends StatefulWidget {
 
 class _PartsBrowserState extends State<PartsBrowser> {
   List<Item>? _parts;
+  ApiRefusal? _error;
 
   @override
   void initState() {
     super.initState();
-    widget.api
-        .parts(widget.item.ref)
-        .then(
-          (p) {
-            if (mounted) setState(() => _parts = p);
-          },
-          onError: (Object _) {
-            if (mounted) setState(() => _parts = const []);
-          },
-        );
+    _read();
+  }
+
+  Future<void> _read() async {
+    setState(() => _error = null);
+    try {
+      final parts = await widget.api.parts(widget.item.ref);
+      if (mounted) setState(() => _parts = parts);
+    } on ApiRefusal catch (e) {
+      if (mounted) setState(() => _error = e);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    if (_error case final ApiRefusal error) return LoadFailed(error: error, onRetry: _read);
     final parts = _parts;
     if (parts == null) return Center(child: Text(strings.loading));
     if (parts.isEmpty) return Center(child: Text(strings.empty));

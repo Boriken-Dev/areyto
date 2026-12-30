@@ -8,6 +8,7 @@ import '../player/control.dart';
 import '../player/progress.dart';
 import '../player/sizes.dart';
 import '../strings.dart';
+import '../views/failed.dart';
 import 'platform_viewers.dart';
 import 'target.dart';
 
@@ -112,7 +113,7 @@ class _SystemPlayerState extends State<SystemPlayer> {
     } on ApiRefusal catch (e) {
       if (!mounted || asked != _asked) return;
       _choices = const [];
-      _failed = '$e';
+      _failed = failureWords(e);
     }
     _start();
   }
@@ -245,7 +246,23 @@ class _SystemPlayerState extends State<SystemPlayer> {
             padding: const EdgeInsets.all(16),
             child: Text(failed, key: const ValueKey('play-failed'), textAlign: TextAlign.center),
           ),
-          TextButton(onPressed: _again, child: Text(strings.retry)),
+          Wrap(
+            alignment: WrapAlignment.center,
+            spacing: 8,
+            children: [
+              TextButton(
+                key: const ValueKey('try-again'),
+                autofocus: true,
+                onPressed: _again,
+                child: Text(strings.retry),
+              ),
+              TextButton(
+                key: const ValueKey('play-back'),
+                onPressed: () => Navigator.maybePop(context),
+                child: Text(strings.back),
+              ),
+            ],
+          ),
         ],
       ),
     );

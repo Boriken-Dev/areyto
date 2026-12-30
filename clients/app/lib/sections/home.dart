@@ -7,6 +7,7 @@ import '../api/models.dart';
 import '../shell/scaffold_shell.dart';
 import '../strings.dart';
 import '../views/card.dart' show cardAspect;
+import '../views/failed.dart';
 import '../views/rows.dart';
 import 'item.dart' show OpenItem;
 import 'library.dart' show topOfCatalog;
@@ -37,7 +38,7 @@ class HomeRow {
   const HomeRow({this.items, this.error});
 
   final List<Item>? items;
-  final Object? error;
+  final ApiRefusal? error;
 
   bool get loading => items == null && error == null;
 }
@@ -275,7 +276,7 @@ class _HomeSectionState extends State<HomeSection> with ShownAgain {
     final hero = _hero;
     final settled = _rows.length > _libraries.length && _rows.values.every((r) => !r.loading);
     if (settled && hero == null && _rows.values.every((r) => r.error != null)) {
-      return Center(child: Text('${_rows.values.first.error}'));
+      return LoadFailed(error: _rows.values.first.error!, onRetry: () => unawaited(_load()));
     }
     if (settled && hero == null) return Center(child: Text(strings.empty));
     final going = _rows[continueKey]?.items ?? const <Item>[];

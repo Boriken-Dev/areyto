@@ -11,6 +11,7 @@ import '../api/models.dart';
 import '../shell/scaffold_shell.dart';
 import '../strings.dart';
 import 'card.dart';
+import 'failed.dart';
 
 /// Where the set's items are: the node's clusters for the box in view and its zoom, and the traffic between placed
 /// hosts as lines weighted by bytes. Tiles come from the node's first tile set, dimmed to sit in the dark theme, its
@@ -71,10 +72,14 @@ class _MapViewState extends State<MapView> {
   final MapController _controller = MapController();
   MapAnswer? _answer;
   TileSet? _tiles;
-  Object? _error;
+  ApiRefusal? _error;
 
   /// Counts what was asked: an answer to an earlier question than the last is dropped.
   int _asked = 0;
+
+  /// Counts the places tapped, a change of the query among them: what one of them holds is opened only while it is
+  /// the last.
+  int _tapped = 0;
 
   /// Asks again for what did not come, a little later each time.
   Timer? _again;
@@ -117,6 +122,8 @@ class _MapViewState extends State<MapView> {
     if (old.query != widget.query) {
       _fitted = false;
       _place = null;
+      _placeFailed = false;
+      _tapped++;
       _load(zoom: _whole);
     }
   }
@@ -243,6 +250,7 @@ class _MapViewState extends State<MapView> {
 
   /// Opens the one item of a place, or shows the items of a place with more.
   Future<void> _tapCluster(Cluster c) async {
+    final tapped = ++_tapped;
     final place = [widget.query, placeTerm(c, _answer!.zoom)].where((t) => t.trim().isNotEmpty).join(' ');
     if (c.count > 1) {
       setState(() {
@@ -253,14 +261,14 @@ class _MapViewState extends State<MapView> {
     }
     try {
       final page = await widget.api.items(query: place, limit: 2);
-      if (!mounted) return;
+      if (!mounted || tapped != _tapped) return;
       setState(() {
         _placeFailed = false;
         if (page.items.length != 1) _place = place;
       });
       if (page.items.length == 1) widget.onOpen?.call(page.items.single, page.items);
     } on ApiRefusal {
-      if (mounted) setState(() => _placeFailed = true);
+      if (mounted && tapped == _tapped) setState(() => _placeFailed = true);
     }
   }
 
@@ -272,7 +280,7 @@ class _MapViewState extends State<MapView> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text('$_error', textAlign: TextAlign.center),
+            Text(failureWords(_error!), textAlign: TextAlign.center),
             const SizedBox(height: 12),
             OutlinedButton(
               key: const ValueKey('map:retry'),

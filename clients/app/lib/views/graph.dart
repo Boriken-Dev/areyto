@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../api/api.dart';
 import '../api/models.dart';
 import '../strings.dart';
+import 'failed.dart';
 
 /// Positions for [ids] in a unit square, force-directed (Fruchterman and Reingold): linked nodes pull together, all
 /// push apart. Deterministic: the same graph lays out the same way.
@@ -64,8 +65,11 @@ class GraphView extends StatefulWidget {
 
 class _GraphViewState extends State<GraphView> {
   Graph? _graph;
-  Object? _error;
+  ApiRefusal? _error;
   late int _shown = widget.cap;
+
+  /// Counts what was asked: an answer to an earlier question than the last is dropped.
+  int _asked = 0;
 
   @override
   void initState() {
@@ -80,17 +84,23 @@ class _GraphViewState extends State<GraphView> {
   }
 
   Future<void> _load() async {
+    final asked = ++_asked;
+    setState(() => _error = null);
     try {
       final g = await widget.api.graph(query: widget.query);
-      if (mounted) setState(() => _graph = g);
+      if (mounted && asked == _asked) setState(() => _graph = g);
     } on ApiRefusal catch (e) {
-      if (mounted) setState(() => _error = e);
+      if (!mounted || asked != _asked) return;
+      setState(() {
+        _graph = null;
+        _error = e;
+      });
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_error != null) return Center(child: Text('$_error'));
+    if (_error case final ApiRefusal error) return LoadFailed(error: error, onRetry: _load);
     final g = _graph;
     if (g == null) return Center(child: Text(strings.loading));
     if (g.nodes.isEmpty) return Center(child: Text(strings.empty));

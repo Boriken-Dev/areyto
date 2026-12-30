@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:areyto_app/api/api.dart';
@@ -109,6 +110,25 @@ class FakeApi implements AreytoApi {
   /// Every items page asked, as (query, offset).
   final List<(String, int)> pages = [];
 
+  /// Holds back the answer to a call until what it answers completes; a call is named `items QUERY@OFFSET`,
+  /// `item REF`, `matches REF`, `parts REF`, `playback REF`, `timeline UNIT QUERY` or `graph QUERY`.
+  Future<void>? Function(String call)? answerAfter;
+
+  /// The refusal a call gets, when it gives one.
+  ApiRefusal? Function(String call)? refuse;
+
+  /// The calls whose askers gave up on them.
+  final List<String> cancelled = [];
+
+  /// The items and facet counts of each query, where they differ.
+  List<Item>? Function(String query)? itemsOf;
+  List<FacetCount>? Function(String query)? countsOf;
+
+  Future<void> _answer(String call) async {
+    await answerAfter?.call(call);
+    if (refuse?.call(call) case final ApiRefusal refusal) throw refusal;
+  }
+
   @override
   Future<ItemsPage> items({
     String query = '',
@@ -120,8 +140,11 @@ class FakeApi implements AreytoApi {
   }) async {
     asked.add(sort.isEmpty ? 'items $query' : 'items $query sort:$sort');
     pages.add((query, offset));
+    final call = 'items $query@$offset';
+    unawaited(cancel?.then((_) => cancelled.add(call)));
+    await _answer(call);
     // As the node does: `state:going` is what the person began and did not finish, `played` the latest first.
-    var list = itemList;
+    var list = itemsOf?.call(query) ?? itemList;
     if (query.split(' ').contains('state:going')) {
       list = [
         for (final i in itemList)
@@ -139,7 +162,7 @@ class FakeApi implements AreytoApi {
         for (final i in list.sublist(offset.clamp(0, end), end)) i.listed(values: values[i.ref], state: states[i.ref]),
       ],
       // As the node does: only when asked.
-      counts: counts ? this.counts : const [],
+      counts: counts ? countsOf?.call(query) ?? this.counts : const [],
       views: views,
     );
   }
@@ -157,9 +180,12 @@ class FakeApi implements AreytoApi {
   @override
   Future<ItemDetail> item(String ref) async {
     asked.add('item $ref');
+    final answered = itemList.where((i) => i.ref == ref).firstOrNull;
+    await _answer('item $ref');
     if (gone.contains(ref)) throw ApiRefusal(404, 'item $ref', code: 'not_found');
     return ItemDetail(
-      item: itemList.firstWhere((i) => i.ref == ref, orElse: () => fakeItem(ref, 'even')),
+      // As it stood when it was asked: an answer held back is an old one.
+      item: answered ?? fakeItem(ref, 'even'),
       values: values[ref] ?? const [],
       parts: [for (final p in partLists[ref] ?? const <Item>[]) p.ref],
       chapters: chapterLists[ref] ?? const [],
@@ -176,7 +202,9 @@ class FakeApi implements AreytoApi {
   @override
   Future<ItemMatches> matches(String ref) async {
     asked.add('matches $ref');
-    return matchAnswers[ref] ?? const ItemMatches();
+    final answered = matchAnswers[ref] ?? const ItemMatches();
+    await _answer('matches $ref');
+    return answered;
   }
 
   @override
@@ -230,11 +258,19 @@ class FakeApi implements AreytoApi {
   @override
   Future<Timeline> timeline({String query = '', String unit = 'year'}) async {
     asked.add('timeline $unit $query');
-    return timelineAnswer;
+    await _answer('timeline $unit $query');
+    return timelineOf?.call(query) ?? timelineAnswer;
   }
 
+  Timeline? Function(String query)? timelineOf;
+  Graph? Function(String query)? graphOf;
+
   @override
-  Future<Graph> graph({String query = ''}) async => graphAnswer;
+  Future<Graph> graph({String query = ''}) async {
+    asked.add('graph $query');
+    await _answer('graph $query');
+    return graphOf?.call(query) ?? graphAnswer;
+  }
 
   @override
   Future<List<Offer>> targets(String ref) async => offers;
@@ -265,7 +301,9 @@ class FakeApi implements AreytoApi {
   @override
   Future<List<Item>> parts(String ref, {String query = ''}) async {
     asked.add(query.isEmpty ? 'parts $ref' : 'parts $ref $query');
-    return partLists[ref] ?? const [];
+    final answered = partLists[ref] ?? const <Item>[];
+    await _answer('parts $ref');
+    return answered;
   }
 
   /// Every visibility set, in order; a set is refused with this status when it is set.
@@ -330,6 +368,7 @@ class FakeApi implements AreytoApi {
   Future<Playback> playback(String ref, PlaybackAsk ask) async {
     asked.add('playback $ref');
     playbackAsks.add(ask);
+    await _answer('playback $ref');
     return playbacks[ref] ??
         Playback(
           choices: [

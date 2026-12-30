@@ -10,11 +10,14 @@ import '../api/models.dart';
 import '../player/progress.dart';
 import '../player/reader.dart';
 import '../strings.dart';
+import '../views/failed.dart';
 import 'records.dart';
 import 'target.dart';
 
 /// The most pixels the node renders a page at (its `api::MOST_PIXELS`, 4096 × 4096).
 const int nodeMostPixels = 4096 * 4096;
+
+String _words(Object error) => error is ApiRefusal ? failureWords(error) : strings.didNotLoad;
 
 /// [bgrx] pixels (blue, green, red, a byte unused) as RGBA, opaque.
 Uint8List bgrxToRgba(Uint8List bgrx) {
@@ -199,7 +202,7 @@ class SessionPages implements PageSource {
         image: SessionPageImage(api: api, session: session, unit: index, width: w, height: h),
         fit: BoxFit.contain,
         gaplessPlayback: true,
-        errorBuilder: (_, e, _) => Center(child: Text('$e')),
+        errorBuilder: (_, e, _) => Center(child: Text(_words(e))),
       );
     },
   );
@@ -316,7 +319,7 @@ class _SessionViewState extends State<SessionView> {
   @override
   Widget build(BuildContext context) {
     final session = _session;
-    if (_error != null) return Center(child: Text('$_error'));
+    if (_error != null) return Center(child: Text(_words(_error!)));
     if (session == null) return Center(child: Text(strings.loading));
     final rows = _rows;
     if (rows != null) return RecordsView(source: rows, live: widget.item.shape.live);
