@@ -189,7 +189,7 @@ class RecordsTarget implements RenderTarget {
   String get output => 'records';
 
   @override
-  Fit fit(Item item) => _source(item) != null ? const Fit(direct: true) : Fit(reason: strings.noTarget);
+  Fit fit(Item item) => _source(item) != null ? const Fit(plays: true) : Fit(reason: strings.noTarget);
 
   @override
   Widget open(BuildContext context, Item item, AreytoApi api, {ProgressKeeper? progress}) {

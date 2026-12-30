@@ -100,7 +100,7 @@ void main() {
     );
     final api = FakeApi(
       items: [item],
-      offers: const [Offer(target: 'table', title: 'Table', mode: 'render', fit: Fit(direct: true))],
+      offers: const [Offer(target: 'table', title: 'Table', mode: 'render', fit: Fit(plays: true))],
     )..rowTable.addAll(table(0, 3));
     await tester.pumpWidget(host(ItemPlayer(item: item, registry: TargetRegistry.standard(), api: api)));
     await tester.pumpAndSettle();
@@ -112,6 +112,44 @@ void main() {
     expect(api.asked.last, 'stop s1');
   });
 
+  testWidgets('a node target says in the node\'s words how it will play there', (tester) async {
+    final item = fakeItem(
+      'r',
+      'even',
+      shape: const Shape(temporality: 'recorded', structure: 'stream'),
+    );
+    final api = FakeApi(
+      items: [item],
+      offers: [
+        Offer.of({
+          'target': 'tv',
+          'title': 'Television',
+          'mode': 'cast',
+          'fit': {
+            'ask': {'takes': <Object>[]},
+          },
+          'notice': 'the node will prepare video/mp4',
+        }),
+        Offer.of({
+          'target': 'radio',
+          'title': 'Radio',
+          'mode': 'cast',
+          'fit': {'reason': 'no picture plays there'},
+        }),
+      ],
+    );
+    await tester.pumpWidget(host(ItemPlayer(item: item, registry: TargetRegistry.standard(), api: api)));
+    await tester.pumpAndSettle();
+
+    final chip = find.widgetWithText(ActionChip, 'Television');
+    expect(
+      tester.widget<Tooltip>(find.ancestor(of: chip, matching: find.byType(Tooltip)).first).message,
+      'the node will prepare video/mp4',
+    );
+    expect(find.widgetWithText(ActionChip, 'Radio'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('a session the node does not start is said in the app\'s words', (tester) async {
     final item = fakeItem(
       'r',
@@ -120,7 +158,7 @@ void main() {
     );
     final api = NoSession(
       items: [item],
-      offers: const [Offer(target: 'tv', title: 'Television', mode: 'cast', fit: Fit(direct: true))],
+      offers: const [Offer(target: 'tv', title: 'Television', mode: 'cast', fit: Fit(plays: true))],
     );
     await tester.pumpWidget(host(ItemPlayer(item: item, registry: TargetRegistry.standard(), api: api)));
     await tester.pumpAndSettle();
@@ -140,7 +178,7 @@ void main() {
     );
     final api = FakeApi(
       items: [item],
-      offers: const [Offer(target: 'reader', title: 'Reader', mode: 'render', fit: Fit(direct: true))],
+      offers: const [Offer(target: 'reader', title: 'Reader', mode: 'render', fit: Fit(plays: true))],
     );
     await tester.pumpWidget(host(ItemPlayer(item: item, registry: TargetRegistry.standard(), api: api)));
     await tester.pump();

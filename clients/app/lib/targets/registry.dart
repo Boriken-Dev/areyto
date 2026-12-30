@@ -154,10 +154,7 @@ class _ItemPlayerState extends State<ItemPlayer> {
                     ),
                 for (final o in offers)
                   Tooltip(
-                    message: [
-                      if (o.needs.isNotEmpty) strings.needs(o.needs),
-                      if (!o.fit.direct) strings.needsConversion,
-                    ].join('\n'),
+                    message: [if (o.needs.isNotEmpty) strings.needs(o.needs), ?o.notice].join('\n'),
                     child: ActionChip(
                       avatar: const Icon(Icons.play_arrow, size: 18),
                       label: Text(o.destinationName.isEmpty ? o.title : '${o.title}: ${o.destinationName}'),

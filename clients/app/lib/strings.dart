@@ -152,7 +152,6 @@ class AppStrings {
   String get fit => 'Fit';
   String pageOf(int page, int count) => '$page / $count';
   String get followClock => 'Follow';
-  String get needsConversion => 'Converted first';
   String needs(List<String> needs) => 'Needs: ${needs.join(', ')}';
   String get resume => 'Resume';
   String get more => 'More';

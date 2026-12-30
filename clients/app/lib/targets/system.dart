@@ -46,7 +46,7 @@ class SystemTarget implements RenderTarget {
     if (item.shape.structure == 'stream' &&
         (family == 'video' || family == 'audio') &&
         (AppPlayer.use(Packaging.file).reads || AppPlayer.use(Packaging.hls).reads)) {
-      return const Fit(direct: true);
+      return const Fit(plays: true);
     }
     return Fit(reason: item.format == null ? strings.noFormat : strings.noPlayer(item.format!));
   }

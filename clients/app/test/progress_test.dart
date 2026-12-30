@@ -240,7 +240,7 @@ void main() {
     ).listed(state: const UserState(unit: 2));
     final api = FakeApi(
       items: [item],
-      offers: const [Offer(target: 'reader', title: 'Reader', mode: 'render', fit: Fit(direct: true))],
+      offers: const [Offer(target: 'reader', title: 'Reader', mode: 'render', fit: Fit(plays: true))],
     );
     await tester.pumpWidget(host(ItemPlayer(item: item, registry: TargetRegistry.standard(), api: api)));
     await tester.pump();

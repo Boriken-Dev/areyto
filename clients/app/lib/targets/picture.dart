@@ -44,7 +44,7 @@ class PictureTarget implements RenderTarget {
 
   @override
   Fit fit(Item item) => showsStill(item)
-      ? const Fit(direct: true)
+      ? const Fit(plays: true)
       : Fit(reason: item.format == null ? strings.noFormat : strings.noViewer(item.format!));
 
   @override

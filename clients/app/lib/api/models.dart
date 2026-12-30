@@ -835,18 +835,16 @@ class Graph {
 
 /// Whether a target plays an item at a destination.
 class Fit {
-  const Fit({this.direct = false, this.needsFormat, this.reason});
+  const Fit({this.plays = false, this.reason});
 
+  /// The node says what a destination takes (`ask`) when it plays the item.
   factory Fit.of(Object? value) {
     final f = Fields.of(value);
-    return Fit(direct: f.flag('direct'), needsFormat: f.maybeText('needs_format'), reason: f.maybeText('reason'));
+    return Fit(plays: f.map['ask'] != null, reason: f.maybeText('reason'));
   }
 
-  final bool direct;
-  final String? needsFormat;
+  final bool plays;
   final String? reason;
-
-  bool get plays => direct || needsFormat != null;
 }
 
 /// A target of the node's that can take an item, at one destination.
@@ -860,6 +858,7 @@ class Offer {
     this.fit = const Fit(),
     this.needs = const [],
     this.output,
+    this.notice,
   });
 
   factory Offer.of(Object? value) {
@@ -874,6 +873,7 @@ class Offer {
       fit: Fit.of(f.map['fit']),
       needs: f.texts('needs'),
       output: f.maybeText('output'),
+      notice: f.maybeText('notice'),
     );
   }
 
@@ -887,6 +887,9 @@ class Offer {
 
   /// What a `render` target draws (`records`, `pages`), when the node says; its offers do not name it yet.
   final String? output;
+
+  /// The node's words on how it will play there when not as it is, or why nothing it makes is played there.
+  final String? notice;
 }
 
 /// Something the node gives of an item besides playing it, or instead (`GET /api/v1/items/{ref}/outputs`): its
