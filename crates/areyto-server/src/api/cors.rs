@@ -40,16 +40,18 @@ pub(super) async fn bytes(State(node): State<Shared>, request: Request, next: Ne
             next.run(request).await
         };
     };
-    // The routes also check access before returning bytes. Preflight does not enter those handlers.
-    let access = may_read(&node, &scope, Some(&token), Err(ApiError::Unauthorized)).await;
-    if let Err(why) = access {
-        return why.into_response();
-    }
+    // A route given a ticket is opened by that alone, and checks it; a preflight enters none.
     let mut response = if preflight {
-        StatusCode::NO_CONTENT.into_response()
+        match may_read(&node, &scope, Some(&token), Err(ApiError::Unauthorized)).await {
+            Ok(()) => StatusCode::NO_CONTENT.into_response(),
+            Err(why) => return why.into_response(),
+        }
     } else {
         next.run(request).await
     };
+    if response.status() == StatusCode::UNAUTHORIZED {
+        return response;
+    }
     let headers = response.headers_mut();
     headers.insert(
         header::ACCESS_CONTROL_ALLOW_ORIGIN,

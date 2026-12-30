@@ -1664,7 +1664,7 @@ pub fn scrub(text: &str) -> String {
             let (before, after) = rest.split_at(at + marker.len());
             out.push_str(before);
             let end = after
-                .find(|c: char| !c.is_ascii_alphanumeric())
+                .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_')))
                 .unwrap_or(after.len());
             out.push('…');
             rest = &after[end..];

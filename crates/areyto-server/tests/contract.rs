@@ -191,6 +191,10 @@ fn tickets_are_scrubbed_from_reasons() {
         scrub("http://h/api/v1/items/x/stream?ticket=00ff12&x=1: refused"),
         "http://h/api/v1/items/x/stream?ticket=…&x=1: refused"
     );
+    assert_eq!(
+        scrub("http://h/api/v1/items/x/content/Ab-c_9.s.hls/films/k/list.m3u8: refused"),
+        "http://h/api/v1/items/x/content/….s.hls/films/k/list.m3u8: refused"
+    );
     assert_eq!(scrub("no ticket here"), "no ticket here");
     assert_eq!(scrub("ticket=a ticket=b"), "ticket=… ticket=…");
 }

@@ -287,7 +287,9 @@ impl Driver {
     }
 
     fn keep_position(&mut self, state: &RemoteState) {
-        if let Some(position) = state.at_ms
+        // One that loads is at 0, wherever it was asked to begin.
+        if matches!(state.phase, Phase::Playing | Phase::Paused)
+            && let Some(position) = state.at_ms
             && self.position != Some(position)
         {
             self.position = Some(position);
@@ -356,7 +358,7 @@ impl Driver {
             if !self.owns(&state) {
                 return false;
             }
-            if !self.terminal && !matches!(state.phase, Phase::Ended | Phase::Failed) {
+            if !self.terminal {
                 self.keep_position(&state);
             }
             !matches!(state.phase, Phase::Idle | Phase::Ended | Phase::Failed)
