@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -142,6 +143,54 @@ void main() {
       final api = HttpAreytoApi(base: Uri.parse('http://node.test'), token: null, client: MockClient((_) => answer()));
       await expectLater(api.signIn(_password), throwsA(isA<ApiRefusal>()));
     }
+  });
+
+  testWidgets('a sign-in not answered in time is ended, and what it answers later is dropped', (tester) async {
+    const calls = [_password, SignInRequest(SignInCall.certificate, {}), SignInRequest(SignInCall.offer, {})];
+    for (final call in calls) {
+      var ended = false;
+      final coming = Completer<http.StreamedResponse>();
+      final api = HttpAreytoApi(
+        base: Uri.parse('http://node.test'),
+        token: null,
+        client: MockClient.streaming((request, _) {
+          (request as http.Abortable).abortTrigger!.then((_) => ended = true);
+          return coming.future;
+        }),
+      );
+      Object? told;
+      api.signIn(call, cookie: true).then<void>((answer) => told = answer, onError: (Object why) => told = why);
+      await tester.pump(const Duration(seconds: 89));
+      expect((told, ended), (null, false), reason: 'a node may hold a try back');
+      await tester.pump(const Duration(seconds: 2));
+      expect(told, isA<ApiRefusal>().having((r) => r.status, 'status', 0), reason: call.call);
+      expect(ended, isTrue, reason: '${call.call}: the request itself');
+
+      // A client that could not end it: the token that still comes is nobody's.
+      final answer = dartToWire({
+        'kind': 'done',
+        'data': {'token': 'tok', 'seconds': 60, 'name': 'ana'},
+      });
+      coming.complete(http.StreamedResponse(Stream.value(answer), 200, headers: {'content-type': wireMediaType}));
+      await tester.pump(const Duration(seconds: 1));
+      expect(told, isA<ApiRefusal>(), reason: call.call);
+    }
+  });
+
+  testWidgets('a sign-in answered in time is not ended after it', (tester) async {
+    var ended = false;
+    final api = HttpAreytoApi(
+      base: Uri.parse('http://node.test'),
+      token: null,
+      client: MockClient.streaming((request, _) async {
+        (request as http.Abortable).abortTrigger!.then((_) => ended = true);
+        final answer = dartToWire({'kind': 'done'});
+        return http.StreamedResponse(Stream.value(answer), 200, headers: {'content-type': wireMediaType});
+      }),
+    );
+    expect((await api.signIn(_password)).$1, 200);
+    await tester.pump(const Duration(minutes: 5));
+    expect(ended, isFalse);
   });
 
   test('signing out deletes the sign-in with its token as the bearer', () async {

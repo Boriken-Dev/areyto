@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:coqui_access/sign_in.dart' show SignInCall, SignInRequest;
@@ -50,9 +51,9 @@ Future<Object?> _exchange(http.Client client, http.Request request, {Object? bod
   throw _refusal(response, answer);
 }
 
-/// Sends [request] asking for the wire encoding, and answers whatever comes back; a node that cannot be reached, or
-/// says nothing [within] that long, throws status 0.
-Future<http.Response> _answered(http.Client client, http.Request request, {Object? body, Duration? within}) async {
+/// Sends [request] asking for the wire encoding, and answers whatever comes back; a node that cannot be reached throws
+/// status 0.
+Future<http.Response> _answered(http.Client client, http.Request request, {Object? body}) async {
   request.headers['Accept'] = wireMediaType;
   if (body != null) {
     request.headers['Content-Type'] = wireMediaType;
@@ -60,8 +61,7 @@ Future<http.Response> _answered(http.Client client, http.Request request, {Objec
   }
   try {
     // An aborted request throws here, at the send or while its body comes.
-    final response = client.send(request).then(http.Response.fromStream);
-    return await (within == null ? response : response.timeout(within));
+    return await http.Response.fromStream(await client.send(request));
   } on Exception catch (e) {
     throw ApiRefusal(0, '$e');
   }
@@ -125,9 +125,18 @@ class HttpAreytoApi implements AreytoApi {
       SignInCall.certificate => ('POST', '/api/v1/sign-in/certificate'),
       final other => throw ArgumentError.value(other, 'request', 'a node has no route for it'),
     };
-    final asked = http.Request(method, _uri(path, cookie && method == 'POST' ? {'cookie': 'true'} : null));
+    final over = Completer<void>();
+    final uri = _uri(path, cookie && method == 'POST' ? {'cookie': 'true'} : null);
+    final asked = http.AbortableRequest(method, uri, abortTrigger: over.future);
     final body = request.body.isEmpty ? null : request.body;
-    final response = await _answered(_client, asked, body: body, within: _signInWait);
+    final response = await _answered(_client, asked, body: body).timeout(
+      _signInWait,
+      onTimeout: () {
+        // Ended, not only given up on: its answer would still set the browser's cookie, over whoever signed in since.
+        over.complete();
+        throw const ApiRefusal(0, 'no answer in time');
+      },
+    );
     final answer = _read(response);
     // A page of a proxy's own, or of whatever else is at the address.
     if (answer == null) throw _refusal(response, null);
