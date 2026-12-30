@@ -803,10 +803,9 @@ impl Colour {
             layout::RGB8 | layout::RGBA8 | layout::BGRA8
         );
         let parts = parts.filter(|_| !turned);
-        let full = turned
-            || coded.map_or(said.range.as_deref() != Some(range::LIMITED), |coded| {
-                coded.full
-            });
+        // A decoder answers "limited" for tiles that say nothing too: it counts where they say their matrix as well.
+        let limited = said.matrix.is_some() && said.range.as_deref() == Some(range::LIMITED);
+        let full = turned || coded.map_or(!limited, |coded| coded.full);
         let (black, light, chroma) = if full {
             (0.0, 1.0, 1.0)
         } else {
@@ -1022,6 +1021,22 @@ mod tests {
         };
         let lie = Lie::of(&whole(vec![Change::Quarter, crop]));
         assert_eq!((lie.left, lie.top, lie.width, lie.height), (5, 2, 30, 10));
+    }
+
+    #[test]
+    fn tiles_are_in_limited_range_only_where_they_say_their_matrix_too() {
+        for (said_matrix, said_range, black) in [
+            (None, range::LIMITED, 0.0),
+            (Some(matrix::BT709), range::LIMITED, 16.0),
+            (Some(matrix::BT709), range::FULL, 0.0),
+        ] {
+            let said = PictureDescription {
+                matrix: said_matrix.map(str::to_string),
+                range: Some(said_range.to_string()),
+                ..PictureDescription::default()
+            };
+            assert_eq!(Colour::new(None, &said, true).black, black, "{said:?}");
+        }
     }
 
     #[test]

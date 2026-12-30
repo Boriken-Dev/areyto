@@ -96,8 +96,9 @@ pub struct PictureOutput;
   step the node lends that decodes HEVC packets into memory, and is added into the small picture as it comes back; the
   picture is never held at its size. The small picture inside is used alone where it is large enough, of the same
   proportions and turned alike. `irot`, `imir` and `clap` are done in the file's order. An ICC profile goes along
-  unchanged; without one, Display P3 and BT.2020 (`nclx`) are turned into sRGB. No such step: the `why` says no converter
-  on this node decodes it. The step busy: `busy`.
+  unchanged; without one, Display P3 and BT.2020 (`nclx`) are turned into sRGB. How the samples are coded is what the
+  picture's or its first tile's `nclx` says, else the HEVC stream, else BT.601 in full range. No such step: the `why`
+  says no converter on this node decodes it. The step busy: `busy`.
 - Refused in words: HDR colours (PQ, HLG), over 512 million pixels, 10,000 tiles or 128 million pixels in one tile, a
   description over 16 MiB, a property said to be essential that it does not know, tiles that are not HEVC.
 

@@ -237,7 +237,15 @@ fn many_cards_asked_at_once_wait_their_turn_at_the_converter() {
     const CARDS: u8 = 24;
     /// The most pictures the server makes at once.
     const TURNS: usize = 4;
-    let lab = Lab::converting("pictures-many", Convert::default(), many::link);
+    let lab = Lab::converting(
+        "pictures-many",
+        // Places enough, so that what holds them back is the turns at drawing.
+        Convert {
+            at_once: Some(u32::from(CARDS)),
+            ..Convert::default()
+        },
+        many::link,
+    );
     let files: Vec<(String, Vec<u8>)> = (0..CARDS)
         .map(|n| {
             (
