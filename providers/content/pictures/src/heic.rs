@@ -11,7 +11,7 @@ use std::time::Instant;
 
 use areyto_api::error;
 use areyto_api::guatiao::library::ProviderError;
-use areyto_api::guatiao::{Bytes, Status};
+use areyto_api::guatiao::{Bytes, Map, Status};
 use areyto_api::kinds::output::{Engine, Lent};
 use areyto_kit::from_io;
 use areyto_kit::picture::Picture;
@@ -251,6 +251,26 @@ fn coded(from: &mut (impl Read + Seek), tile: &Tile) -> Result<Vec<u8>, Provider
     Ok(bytes)
 }
 
+/// The layout a decoder says its pictures have. FFmpeg names those in full range apart, though they lie the same.
+fn layout_said(said: &Map) -> Result<PictureLayout, ProviderError> {
+    let mut said = said.clone();
+    if let Some(mut picture) = PictureDescription::of(&said) {
+        let plain = match picture.layout.as_str() {
+            "yuvj420p" => Some(layout::YUV420P),
+            "yuvj422p" => Some(layout::YUV422P),
+            "yuvj444p" => Some(layout::YUV444P),
+            _ => None,
+        };
+        if let Some(plain) = plain {
+            picture.layout = plain.to_string();
+            picture.range = Some(range::FULL.to_string());
+            said = picture.to_map();
+        }
+    }
+    PictureLayout::of(&said)
+        .map_err(|why| error::unsupported(&format!("HEIC: the decoder gave {why}")))
+}
+
 /// The bytes of a row of a decoded tile: the plane it is in, and which of its rows.
 type Row<'a> = &'a dyn Fn(usize, usize) -> Option<&'a [u8]>;
 
@@ -297,9 +317,7 @@ fn decode(
         moved += pulled.count;
         if pulled.changed {
             let said = run.describe(0).map_err(failed)?;
-            let said = PictureLayout::of(&said)
-                .map_err(|why| error::unsupported(&format!("HEIC: the decoder gave {why}")))?;
-            layout = Some(said);
+            layout = Some(layout_said(&said)?);
         }
         while let Some(unit) = out.take() {
             let layout = layout

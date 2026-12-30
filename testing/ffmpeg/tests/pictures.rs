@@ -25,6 +25,10 @@ const SETS: [&str; 3] = [
     "4401c0608460a648",
 ];
 
+/// The second of [`SETS`] saying full range and BT.601's colours, as a phone's do: FFmpeg names such a picture apart.
+const SAYS_FULL_RANGE: &str =
+    "42010201600000030080000003000003001e0000a0208105c5e4932a9b828302820000030002000003000210";
+
 /// Tiles of 64 by 64, each of one colour in the numbers of BT.601's full range, as an encoder made them.
 const TILES: [([u8; 3], &str); 4] = [
     ([220, 30, 30], "2601afe063429a7f6655fffeefbecbf152e73de0"),
@@ -163,6 +167,27 @@ fn hevc_tiles_are_drawn_in_their_colours_and_places() {
             let got = picture.get_pixel(size.0 * x / 4, size.1 * y / 4).0;
             let near = got.iter().zip(wanted).all(|(a, b)| a.abs_diff(b) <= 4);
             assert!(near, "{x} {y} at {edge}: {got:?} for {wanted:?}");
+        }
+    }
+}
+
+#[test]
+fn tiles_that_say_full_range_themselves_are_drawn_in_their_colours() {
+    let [first, _, last] = SETS;
+    for worker in [false, true] {
+        let heif = Heif {
+            setup: setup(&[first, SAYS_FULL_RANGE, last].map(hex)),
+            said: Vec::new(),
+            ..quarters()
+        };
+        let picture = pixels(&drawn(heif.bytes(), engine(worker), "image/png", 128));
+        for ((x, y), (wanted, _)) in [(32, 32), (96, 32), (32, 96), (96, 96)]
+            .into_iter()
+            .zip(TILES)
+        {
+            let got = picture.get_pixel(x, y).0;
+            let near = got.iter().zip(wanted).all(|(a, b)| a.abs_diff(b) <= 4);
+            assert!(near, "{x} {y}: {got:?} for {wanted:?}");
         }
     }
 }
