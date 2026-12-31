@@ -5,6 +5,7 @@
 
 use std::io::Read;
 
+pub mod pace;
 pub mod write;
 
 use pcap_parser::pcapng::Block;

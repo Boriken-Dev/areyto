@@ -3,7 +3,6 @@
 // Off Unix the tests of what only it has are left out, and what only they use is left idle.
 #![cfg_attr(not(unix), allow(dead_code, unused_imports))]
 
-use core::sync::atomic::AtomicBool;
 use core::time::Duration;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -66,7 +65,7 @@ fn pcapng(gap_ms: u32) -> Vec<u8> {
 
 fn streamed(input: &[u8], pace: Pace) -> Vec<u8> {
     let mut out = Vec::new();
-    stream(input, pace, &mut out, &AtomicBool::new(false)).expect("streamed");
+    stream(input, pace, &mut out, || false).expect("streamed");
     out
 }
 
@@ -101,17 +100,22 @@ fn paced_the_stream_is_a_pcapng_arriving_as_recorded() {
     assert_eq!(seen, [data(1), data(2), data(3)]);
     let again = streamed(&pcapng(0), Pace::Original);
     assert_eq!(walked(&again).1, [data(1), data(2), data(3)]);
-    let stop = AtomicBool::new(true);
-    let e = stream(legacy(0).as_slice(), Pace::None, &mut Vec::new(), &stop).expect_err("stopped");
-    assert_eq!(e.kind(), std::io::ErrorKind::Interrupted);
     let e =
-        stream(legacy(0).as_slice(), Pace::Original, &mut Vec::new(), &stop).expect_err("stopped");
+        stream(legacy(0).as_slice(), Pace::None, &mut Vec::new(), || true).expect_err("stopped");
+    assert_eq!(e.kind(), std::io::ErrorKind::Interrupted);
+    let e = stream(
+        legacy(0).as_slice(),
+        Pace::Original,
+        &mut Vec::new(),
+        || true,
+    )
+    .expect_err("stopped");
     assert_eq!(e.kind(), std::io::ErrorKind::Interrupted);
     let e = stream(
         &b"not a capture"[..],
         Pace::Original,
         &mut Vec::new(),
-        &AtomicBool::new(false),
+        || false,
     )
     .expect_err("not a capture");
     assert_eq!(e.kind(), std::io::ErrorKind::InvalidData);

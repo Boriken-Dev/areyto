@@ -9,7 +9,7 @@ Feature `http` (off by default): the `http` module, adding `ureq` 3.6 (no TLS fe
 (off by default): the `capture` module, adding `pcap-parser` 0.17. Features `pictures` and `thumbnail` (which turns on
 `pictures`; both off by default): the `picture` and `thumbnail` modules, adding `image` 0.25 (JPEG, PNG, WebP, GIF and BMP; pure
 Rust). Feature `web` (off by default): the `web` module, adding `http`, `httpdate` 1 and `sha2` 0.10. MSRV: Rust 1.100. Without them, depends on `areyto-api` only. Modules: `capture`, `chapters`, `cue`,
-`dates`, `fetch`, `http`, `picture`, `score`, `thumbnail`, `web`; the root holds the readers. No `unsafe`: `#![forbid(unsafe_code)]`.
+`dates`, `feeding`, `fetch`, `http`, `picture`, `score`, `thumbnail`, `web`; the root holds the readers. No `unsafe`: `#![forbid(unsafe_code)]`.
 
 ## `Reader`
 
@@ -159,6 +159,23 @@ pub enum Stop { NotCapture, TooLarge, Malformed(String), Read }
   there, `Ok` with what was counted so far, that frame included.
 - `Malformed` names what was malformed, never the bytes.
 
+### `capture::pace`
+
+```rust
+pub fn nanos((seconds, nanos): (i64, u32)) -> u64;   // since the epoch; before it: 0
+pub enum Timing { Original, Multiplier(f64), Pps(f64), Top }   // Copy, PartialEq, Display as parse reads it
+impl Timing { pub fn parse(text: &str) -> Result<Timing, ProviderError>; }   // original | top | multiplier=N | pps=N
+pub struct Pacer;   // Clone
+impl Pacer {
+    pub fn new(timing: Timing) -> Pacer;
+    pub fn due(&mut self, at: u64, now: Instant) -> Option<Instant>;   // at: ns; None: too far off to wait for
+}
+```
+
+- `multiplier` is 0.001 to 1000, `pps` 0.001 to 10 000 000; outside, or not a number, is `bad_value`.
+- The first frame is due at the `now` it was asked with; a frame recorded before the first is due with it; `Pps`
+  ignores the recorded times; `Top` is always due `now`.
+
 ## `http` (feature `http`)
 
 ```rust
@@ -205,6 +222,29 @@ pub fn open(url: &str, bearer: Option<&str>) -> io::Result<impl Read + Send + 's
   downloads into `<dest>.part`, reading at most `max_size + 1` bytes; past `max_size` it is deleted and is
   `InvalidData`, leaving `dest` as it was. Otherwise renames it to `dest` and answers its SHA-256 and size, to record.
 - Redirects are followed (GitHub's release and LFS addresses redirect); the body is read without a gzip layer.
+
+## `feeding`
+
+A play target's session whose bytes a thread of its own hands on: the session and the thread hold one `Feeding`.
+
+```rust
+pub struct Feeding;   // Debug
+impl Feeding {
+    pub fn new() -> Arc<Feeding>;                       // `starting`
+    pub fn state(&self) -> SessionState;
+    pub fn cancelled(&self) -> bool;
+    pub fn playing(&self, events: &mut dyn PlayEvents);
+    pub fn finish<T, E: Display>(&self, events: &mut dyn PlayEvents, outcome: Result<T, E>);   // `ended` or `failed`
+    pub fn command(&self, what: &str, command: &Command) -> Result<bool, ProviderError>;       // `cancel` alone
+    pub fn cancel(&self) -> bool;                       // whether this was the first
+}
+pub fn copy(input: impl Read, out: &mut impl Write, stopped: impl Fn() -> bool) -> io::Result<u64>;
+```
+
+- A session that ended or failed stays so. A cancelled one is `ended` with the reason `cancelled`, and its events are
+  told nothing more: `playing` and `finish` do nothing then.
+- `command`: another command than `cancel` is `unsupported`, its message beginning with `what` (`an export`).
+- `copy` asks `stopped` before each read and ends with `Interrupted` once it answers true. It does not flush.
 
 ## `score`
 

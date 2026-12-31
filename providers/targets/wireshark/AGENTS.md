@@ -13,14 +13,14 @@ No Cargo features. MSRV: Rust 1.100. Depends on `areyto-api` and `areyto-kit` (f
 ```rust
 pub enum Pace { None, Original }   // Copy, Eq
 impl Pace { pub fn parse(text: &str) -> Result<Pace, ProviderError>; }   // "none" | "original"; else bad_value
-pub fn stream(input: impl Read + Send, pace: Pace, out: &mut impl Write, stop: &AtomicBool) -> io::Result<u64>;
+pub fn stream(input: impl Read + Send, pace: Pace, out: &mut impl Write, stopped: impl Fn() -> bool) -> io::Result<u64>;
 ```
 
 - `Pace::None`: copies the bytes as they are, answering how many; any bytes, not only captures.
 - `Pace::Original`: walks the capture and writes a pcapng (one interface per input interface, in the order first
   seen, nanosecond times), each frame when the capture recorded it after the first, flushed as written; answers the
   frames. A frame with no time goes at once. A capture that does not read is `InvalidData`.
-- `stop` set ends it between two writes with `Interrupted`.
+- `stopped`, asked before each write, ends it with `Interrupted` once it answers true.
 
 ## The target (`Wireshark`)
 

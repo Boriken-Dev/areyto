@@ -10,7 +10,8 @@ use std::io::{BufReader, Read};
 use std::process::ExitCode;
 use std::time::Instant;
 
-use areyto_target_replay::{Pacer, Timing, wire};
+use areyto_kit::capture::pace::{Pacer, Timing};
+use areyto_target_replay::wire;
 
 const USAGE: &str =
     "usage: areyto-replay --interface NAME [--timing original|top|multiplier=N|pps=N]

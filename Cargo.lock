@@ -322,7 +322,7 @@ dependencies = [
  "areyto-core",
  "areyto-kit",
  "flate2",
- "image 0.25.10",
+ "image",
  "ort",
  "sha2 0.10.9",
  "tar",
@@ -512,6 +512,7 @@ name = "areyto-replay"
 version = "0.0.0"
 dependencies = [
  "areyto-api",
+ "areyto-kit",
  "areyto-target-replay",
  "pnet_datalink",
 ]

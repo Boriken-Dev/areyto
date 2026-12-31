@@ -13,6 +13,8 @@
 //!   an embedded sheet and a metadata provider reading one beside the file.
 //! - [`dates`]: a calendar date written in metadata (`2010`, `2010-07`, `2010-07-16`,
 //!   `2010:07:16 12:30:00`) as the span of time it names.
+//! - [`feeding`]: a play target's session fed by a thread of its own: where it stands, its one `cancel`, and what its
+//!   events are told.
 //! - [`score`]: how sure a search's hits are the item asked for, by title and year.
 //! - `fetch` (feature `fetch`): a data file downloaded once from a pinned address, kept only
 //!   when its SHA-256 and size are the pinned ones.
@@ -36,6 +38,7 @@ pub mod capture;
 pub mod chapters;
 pub mod cue;
 pub mod dates;
+pub mod feeding;
 #[cfg(feature = "fetch")]
 pub mod fetch;
 #[cfg(feature = "http")]

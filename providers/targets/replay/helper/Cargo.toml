@@ -10,6 +10,7 @@ readme = "README.md"
 exclude = [".*", "*.local.*"]
 
 [dependencies]
+areyto-kit = { workspace = true, features = ["capture"] }
 areyto-target-replay = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]

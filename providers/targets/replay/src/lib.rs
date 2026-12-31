@@ -10,13 +10,11 @@
 
 pub mod wire;
 
-mod timing;
-
 use alloc::sync::Arc;
-use std::io::Write;
+use std::io::Read;
 use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
-use std::sync::Mutex;
+use std::process::{Child, ChildStderr, ChildStdin, Command, Stdio};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use areyto_api::guatiao::library::{Object, ProviderError};
 use areyto_api::guatiao::{FromValue, Map, Provider, Schema, ToValue, Value};
@@ -26,8 +24,8 @@ use areyto_api::kinds::play_target::{
 };
 use areyto_api::{PlayEvents, PlaySession, PlayTarget, error, formats, names, needs};
 use areyto_kit::capture;
-
-pub use timing::{Pacer, Timing};
+use areyto_kit::capture::pace::{Timing, nanos};
+use areyto_kit::feeding::Feeding;
 
 extern crate alloc;
 
@@ -253,57 +251,52 @@ impl PlayTarget for Replay {
                     self.helper.display()
                 ))
             })?;
-        let stdin = child
-            .stdin
-            .take()
-            .ok_or_else(|| error::internal("the helper has no standard input"))?;
-        let shared = Arc::new(Mutex::new(Shared {
-            state: SessionState::new(names::state::STARTING),
-            child: Some(child),
-        }));
-        let feeder = Arc::clone(&shared);
+        let (Some(stdin), Some(stderr)) = (child.stdin.take(), child.stderr.take()) else {
+            return Err(error::internal(
+                "the helper's input and errors are not held",
+            ));
+        };
+        let replaying = Arc::new(Replaying {
+            fed: Feeding::new(),
+            helper: Mutex::new(child),
+        });
+        let feeder = Arc::clone(&replaying);
         let url = request.input.url;
         std::thread::Builder::new()
             .name("areyto-replay-feed".to_string())
-            .spawn(move || feed(&url, stdin, &feeder, events))
+            .spawn(move || feed(&url, stdin, stderr, &feeder, events))
             .map_err(|e| error::internal(&format!("the replay could not start: {e}")))?;
-        Ok(ReplaySession { shared }.into_object())
+        Ok(ReplaySession { replaying }.into_object())
     }
 }
 
-struct Shared {
-    state: SessionState,
-    child: Option<Child>,
+struct Replaying {
+    fed: Arc<Feeding>,
+    helper: Mutex<Child>,
 }
 
-fn set(shared: &Mutex<Shared>, state: &str, reason: Option<String>) -> SessionState {
-    let mut shared = shared
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    // A cancelled session stays cancelled whatever the feeder sees next.
-    if shared.state.state != names::state::ENDED && shared.state.state != names::state::FAILED {
-        shared.state.state = state.to_string();
-        shared.state.reason = reason;
+impl Replaying {
+    fn helper(&self) -> MutexGuard<'_, Child> {
+        self.helper.lock().unwrap_or_else(PoisonError::into_inner)
     }
-    shared.state.clone()
 }
 
 /// Reads the capture from `url`, writes its frames to the helper, and waits for it.
 fn feed(
     url: &str,
-    mut stdin: impl Write,
-    shared: &Mutex<Shared>,
+    mut stdin: ChildStdin,
+    mut stderr: ChildStderr,
+    replaying: &Replaying,
     mut events: Object<dyn PlayEvents>,
 ) {
-    let _ = events.state_changed(set(shared, names::state::PLAYING, None));
+    replaying.fed.playing(&mut *events);
     let mut sent: u64 = 0;
     let mut broken = None;
     let walked = areyto_kit::fetch::open(url, None)
         .map_err(|e| e.to_string())
         .and_then(|input| {
             capture::frames(input, |frame| {
-                let at = frame.at.map_or(0, |(s, ns)| wire::nanos(s, ns));
-                match wire::write(&mut stdin, at, frame.data) {
+                match wire::write(&mut stdin, frame.at.map_or(0, nanos), frame.data) {
                     Ok(()) => {
                         sent += 1;
                         true
@@ -317,40 +310,28 @@ fn feed(
             .map_err(|stop| format!("the capture could not be read: {stop:?}"))
         });
     drop(stdin);
-    let child = shared
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .child
-        .take();
-    let output = child.map(Child::wait_with_output);
-    let failure = match (walked, broken, output) {
-        (Err(e), _, _) | (Ok(_), Some(e), _) => Some(e),
-        (Ok(_), None, Some(Ok(out))) if !out.status.success() => Some(format!(
-            "the helper failed ({}): {}",
-            out.status,
-            String::from_utf8_lossy(&out.stderr).trim()
-        )),
-        (Ok(_), None, Some(Err(e))) => Some(format!("the helper could not be waited for: {e}")),
-        _ => None,
-    };
+    // The helper goes on sending what it was handed. Its errors end when it does; until then it is not held, so that
+    // `cancel` can stop it.
+    let mut said = Vec::new();
+    let _ = stderr.read_to_end(&mut said);
+    let ended = replaying.helper().wait();
+    let outcome = walked
+        .and_then(|_| broken.map_or(Ok(()), Err))
+        .and_then(|()| match ended {
+            Ok(status) if status.success() => Ok(()),
+            Ok(status) => Err(format!(
+                "the helper failed ({status}): {}",
+                String::from_utf8_lossy(&said).trim()
+            )),
+            Err(e) => Err(format!("the helper could not be waited for: {e}")),
+        });
     let _ = events.progress(sent, sent);
-    match failure {
-        Some(reason) => {
-            let state = set(shared, names::state::FAILED, Some(reason.clone()));
-            let _ = events.state_changed(state);
-            let _ = events.failed(&reason);
-        }
-        None => {
-            let state = set(shared, names::state::ENDED, None);
-            let _ = events.state_changed(state);
-            let _ = events.ended();
-        }
-    }
+    replaying.fed.finish(&mut *events, outcome);
 }
 
 /// A replay in progress.
 pub struct ReplaySession {
-    shared: Arc<Mutex<Shared>>,
+    replaying: Arc<Replaying>,
 }
 
 impl core::fmt::Debug for ReplaySession {
@@ -361,31 +342,14 @@ impl core::fmt::Debug for ReplaySession {
 
 impl PlaySession for ReplaySession {
     fn state(&mut self) -> Result<SessionState, ProviderError> {
-        Ok(self
-            .shared
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .state
-            .clone())
+        Ok(self.replaying.fed.state())
     }
 
     /// `cancel` stops the helper: what it has sent stays sent.
     fn command(&mut self, command: PlayCommand) -> Result<(), ProviderError> {
-        if command.name != names::command::CANCEL {
-            return Err(error::unsupported(&format!(
-                "a replay takes only '{}'",
-                names::command::CANCEL
-            )));
+        if self.replaying.fed.command("a replay", &command)? {
+            let _ = self.replaying.helper().kill();
         }
-        let mut shared = self
-            .shared
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(child) = shared.child.as_mut() {
-            let _ = child.kill();
-        }
-        shared.state.state = names::state::ENDED.to_string();
-        shared.state.reason = Some("cancelled".to_string());
         Ok(())
     }
 }

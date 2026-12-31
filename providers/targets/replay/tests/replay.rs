@@ -10,7 +10,8 @@ use areyto_api::guatiao::{Map, Status, ToValue, Value};
 use areyto_api::kinds::play_target::{PlayRequest, SessionState};
 use areyto_api::models::ItemRecord;
 use areyto_api::{PlayEvents, PlayTarget, error, formats, names, needs};
-use areyto_target_replay::{Options, Pacer, Replay, ReplayConfig, Timing, profile, wire};
+use areyto_kit::capture::pace::{Pacer, Timing, nanos};
+use areyto_target_replay::{Options, Replay, ReplayConfig, profile, wire};
 
 /// A file laid out as `/proc/net/dev`, listing `lo`, `eth0` and `v0`.
 struct Interfaces(PathBuf);
@@ -114,8 +115,8 @@ fn frames_cross_the_pipe_as_they_were_written() {
     let big = vec![0_u8; wire::MAX_FRAME + 1];
     assert!(wire::write(&mut Vec::new(), 0, &big).is_err());
     assert!(wire::write(&mut Vec::new(), 0, &big[..wire::MAX_FRAME]).is_ok());
-    assert_eq!(wire::nanos(2, 5), 2_000_000_005);
-    assert_eq!(wire::nanos(-1, 5), 0);
+    assert_eq!(nanos((2, 5)), 2_000_000_005);
+    assert_eq!(nanos((-1, 5)), 0);
 }
 
 #[test]

@@ -12,11 +12,9 @@ extern crate alloc;
 use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
 use core::sync::atomic::{AtomicBool, Ordering};
-use core::time::Duration;
 use std::fs::OpenOptions;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::time::Instant;
 
 use areyto_api::guatiao::library::{Object, ProviderError};
@@ -26,7 +24,9 @@ use areyto_api::kinds::play_target::{
     Accepts, Command as PlayCommand, Destination, Fit, PlayRequest, SessionState, TargetInfo,
 };
 use areyto_api::{PlayEvents, PlaySession, PlayTarget, error, formats, names, needs};
+use areyto_kit::capture::pace::{Pacer, Timing, nanos};
 use areyto_kit::capture::{self, write};
+use areyto_kit::feeding::{self, Feeding};
 
 /// The target's id.
 pub const ID: &str = "wireshark";
@@ -60,41 +60,23 @@ impl Pace {
     }
 }
 
-fn stopped() -> io::Error {
-    io::Error::new(io::ErrorKind::Interrupted, "the stream was stopped")
-}
-
 /// Writes the capture `input` holds into `out`, answering how many bytes (`Pace::None`) or frames
 /// (`Pace::Original`) it wrote. `Pace::None` copies the bytes as they are; `Pace::Original` writes
 /// a pcapng, one interface per input interface, each frame at its recorded time after the first,
-/// flushed as it goes. `stop` ends it between two writes.
+/// flushed as it goes. Asked before each write, `stopped` ends it.
 ///
 /// # Errors
 ///
 /// When `input` or `out` fails; `InvalidData` when the capture cannot be read; `Interrupted` when
-/// `stop` was set.
+/// `stopped` said so.
 pub fn stream(
-    mut input: impl Read + Send,
+    input: impl Read + Send,
     pace: Pace,
     out: &mut impl Write,
-    stop: &AtomicBool,
+    stopped: impl Fn() -> bool,
 ) -> io::Result<u64> {
     if pace == Pace::None {
-        let mut buffer = vec![0_u8; 64 * 1024];
-        let mut written = 0_u64;
-        loop {
-            if stop.load(Ordering::SeqCst) {
-                return Err(stopped());
-            }
-            let n = match input.read(&mut buffer) {
-                Ok(0) => break,
-                Ok(n) => n,
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                Err(e) => return Err(e),
-            };
-            out.write_all(&buffer[..n])?;
-            written += n as u64;
-        }
+        let written = feeding::copy(input, out, stopped)?;
         out.flush()?;
         return Ok(written);
     }
@@ -103,21 +85,19 @@ pub fn stream(
     out.write_all(&header)?;
     out.flush()?;
     let mut declared: BTreeMap<usize, u32> = BTreeMap::new();
-    let mut start: Option<((i64, u32), Instant)> = None;
+    let mut pacer = Pacer::new(Timing::Original);
     let mut frames = 0_u64;
     let mut failed = None;
     let walked = capture::frames(input, |frame| {
-        if stop.load(Ordering::SeqCst) {
-            failed = Some(stopped());
+        if stopped() {
+            failed = Some(io::ErrorKind::Interrupted.into());
             return false;
         }
-        if let Some(at) = frame.at {
-            let (first, began) = *start.get_or_insert((at, Instant::now()));
-            if let Some(due) = began.checked_add(after(first, at))
-                && let Some(wait) = due.checked_duration_since(Instant::now())
-            {
-                std::thread::sleep(wait);
-            }
+        if let Some(at) = frame.at
+            && let Some(due) = pacer.due(nanos(at), Instant::now())
+            && let Some(wait) = due.checked_duration_since(Instant::now())
+        {
+            std::thread::sleep(wait);
         }
         let mut block = Vec::with_capacity(frame.data.len() + 64);
         let next = u32::try_from(declared.len()).unwrap_or(u32::MAX);
@@ -147,13 +127,6 @@ pub fn stream(
         )
     })?;
     Ok(frames)
-}
-
-/// How long after `first` a frame recorded `at` is due; one recorded before it is due at once.
-fn after(first: (i64, u32), at: (i64, u32)) -> Duration {
-    let nanos = |(s, n): (i64, u32)| i128::from(s) * 1_000_000_000 + i128::from(n);
-    let gap = nanos(at) - nanos(first);
-    u64::try_from(gap).map_or(Duration::ZERO, Duration::from_nanos)
 }
 
 /// A stream's options, as the person chose them.
@@ -332,8 +305,7 @@ impl PlayTarget for Wireshark {
         let pace = Pace::parse(options.pace.as_deref().unwrap_or("original"))?;
         let pipe = self.pipe(&request.destination)?;
         let shared = Arc::new(Shared {
-            state: Mutex::new(SessionState::new(names::state::STARTING)),
-            stop: AtomicBool::new(false),
+            fed: Feeding::new(),
             waiting: AtomicBool::new(true),
             pipe,
         });
@@ -348,53 +320,29 @@ impl PlayTarget for Wireshark {
 }
 
 struct Shared {
-    state: Mutex<SessionState>,
-    stop: AtomicBool,
+    fed: Arc<Feeding>,
     /// Set while the writer waits for a reader to open the pipe.
     waiting: AtomicBool,
     pipe: PathBuf,
 }
 
-impl Shared {
-    fn set(&self, state: &str, reason: Option<String>) -> SessionState {
-        let mut current = self
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if current.state != names::state::ENDED && current.state != names::state::FAILED {
-            current.state = state.to_string();
-            current.reason = reason;
-        }
-        current.clone()
-    }
-}
-
 /// Waits for a reader to open the pipe, then streams the input into it.
 fn feed(url: &str, pace: Pace, shared: &Shared, mut events: Object<dyn PlayEvents>) {
-    let _ = events.state_changed(shared.set(names::state::STARTING, None));
+    let fed = &shared.fed;
     let opened = OpenOptions::new().write(true).open(&shared.pipe);
     shared.waiting.store(false, Ordering::SeqCst);
     let outcome = opened.and_then(|mut out| {
-        if shared.stop.load(Ordering::SeqCst) {
-            return Err(stopped());
+        if fed.cancelled() {
+            return Err(io::ErrorKind::Interrupted.into());
         }
-        let _ = events.state_changed(shared.set(names::state::PLAYING, None));
+        fed.playing(&mut *events);
         let input = areyto_kit::fetch::open(url, None)?;
-        stream(input, pace, &mut out, &shared.stop)
+        stream(input, pace, &mut out, || fed.cancelled())
     });
-    match outcome {
-        Ok(done) => {
-            let _ = events.progress(done, done);
-            let _ = events.state_changed(shared.set(names::state::ENDED, None));
-            let _ = events.ended();
-        }
-        Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-        Err(e) => {
-            let reason = e.to_string();
-            let _ = events.state_changed(shared.set(names::state::FAILED, Some(reason.clone())));
-            let _ = events.failed(&reason);
-        }
+    if let Ok(done) = &outcome {
+        let _ = events.progress(*done, *done);
     }
+    fed.finish(&mut *events, outcome);
 }
 
 /// A stream into a named pipe.
@@ -409,16 +357,11 @@ impl core::fmt::Debug for StreamSession {
 }
 
 impl StreamSession {
-    fn cancel(&self) {
-        if self.shared.stop.swap(true, Ordering::SeqCst) {
-            return;
-        }
-        self.shared
-            .set(names::state::ENDED, Some("cancelled".to_string()));
+    /// Lets a writer that still waits for a reader through, to see that it was cancelled and close.
+    fn release(&self) {
         if !self.shared.waiting.load(Ordering::SeqCst) {
             return;
         }
-        // A writer still waiting for a reader is let through, to see the stop and close.
         let pipe = self.shared.pipe.clone();
         let _ = std::thread::Builder::new()
             .name("areyto-wireshark-release".to_string())
@@ -428,29 +371,22 @@ impl StreamSession {
 
 impl Drop for StreamSession {
     fn drop(&mut self) {
-        self.cancel();
+        if self.shared.fed.cancel() {
+            self.release();
+        }
     }
 }
 
 impl PlaySession for StreamSession {
     fn state(&mut self) -> Result<SessionState, ProviderError> {
-        Ok(self
-            .shared
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone())
+        Ok(self.shared.fed.state())
     }
 
     /// `cancel` ends the stream; Wireshark keeps what it read.
     fn command(&mut self, command: PlayCommand) -> Result<(), ProviderError> {
-        if command.name != names::command::CANCEL {
-            return Err(error::unsupported(&format!(
-                "a stream takes only '{}'",
-                names::command::CANCEL
-            )));
+        if self.shared.fed.command("a stream", &command)? {
+            self.release();
         }
-        self.cancel();
         Ok(())
     }
 }

@@ -12,7 +12,7 @@ areyto-replay --interface NAME [--timing original|top|multiplier=N|pps=N]
 ```
 
 - Reads frames from standard input as `areyto_target_replay::wire` writes them, waits until each is due
-  (`areyto_target_replay::Pacer`), and sends it on `NAME` only. Exit 0 with `sent N frames` on standard error; 2
+  (`areyto_kit::capture::pace::Pacer`), and sends it on `NAME` only. Exit 0 with `sent N frames` on standard error; 2
   for a usage error (with the usage); 1 for anything else (an unknown interface, a frame that does not read, a send
   that fails).
 - Elsewhere than Linux it sends nothing and exits 1 saying so.

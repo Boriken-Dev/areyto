@@ -1,4 +1,4 @@
-//! How fast a replay sends: the capture's own gaps, a multiple of them, a fixed rate, or at once.
+//! When a capture's frames are sent again: with its own gaps, a multiple of them, at a fixed rate, or at once.
 
 use core::fmt;
 use core::time::Duration;
@@ -62,6 +62,14 @@ impl fmt::Display for Timing {
             Timing::Pps(n) => write!(f, "pps={n}"),
         }
     }
+}
+
+/// A capture's time as nanoseconds since the Unix epoch; a time before it is 0.
+pub fn nanos((seconds, nanos): (i64, u32)) -> u64 {
+    u64::try_from(seconds).map_or(0, |s| {
+        s.saturating_mul(1_000_000_000)
+            .saturating_add(u64::from(nanos))
+    })
 }
 
 /// When each frame of a replay is due.

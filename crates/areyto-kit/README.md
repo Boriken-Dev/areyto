@@ -75,6 +75,7 @@ assert_eq!(tail, "789");
 | `chapters::toc`, `chapters::Chapter` | a recording's chapters as timed table-of-contents entries |
 | `cue::parse`, `cue::tracks_of`, `cue::parts` | a cue sheet's tracks, those of one file, and each as a timed part |
 | `dates::parse`, `dates::date`, `dates::Span`, `dates::day` | a written date as the span it names: start, end, precision; a time as its day |
+| `feeding::Feeding`, `feeding::copy` | a play target's session fed by a thread: its state, its `cancel`, what its events are told |
 | `fetch::fetch`, `Pinned`, `Fetched`, `fetch_latest`, `Latest`, `sha256`, `verify`, `open` | (feature `fetch`) a file from a pinned address, checked before it is kept; a URL's body |
 | `http::agent`, `agent_with` | (feature `http`) a `ureq` agent with the system's trust and proxy, or others given |
 | `thumbnail::fit`, `fit_stream`, `read_capped` | (feature `thumbnail`) a picture no larger than an edge; bytes read up to a limit |

@@ -31,12 +31,11 @@ No Cargo features.
 ## Quick start
 
 ```rust
-use core::sync::atomic::AtomicBool;
 use areyto_target_wireshark::{Pace, stream};
 
 let capture = b"any bytes are copied as they are when not paced".to_vec();
 let mut out = Vec::new();
-stream(capture.as_slice(), Pace::None, &mut out, &AtomicBool::new(false)).unwrap();
+stream(capture.as_slice(), Pace::None, &mut out, || false).unwrap();
 assert_eq!(out, capture);
 ```
 

@@ -7,14 +7,6 @@ use std::io::{self, Read, Write};
 /// The largest frame either side accepts: the capture walk's buffer.
 pub const MAX_FRAME: usize = areyto_kit::capture::BUFFER;
 
-/// A capture's time as nanoseconds since the Unix epoch; a time before it is 0.
-pub fn nanos(seconds: i64, nanos: u32) -> u64 {
-    u64::try_from(seconds).map_or(0, |s| {
-        s.saturating_mul(1_000_000_000)
-            .saturating_add(u64::from(nanos))
-    })
-}
-
 /// Writes one frame.
 ///
 /// # Errors

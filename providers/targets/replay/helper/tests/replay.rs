@@ -174,6 +174,78 @@ fn the_helper_refuses_what_it_was_not_asked_clearly() {
     assert!(stderr.contains("areyto-no-such-interface"), "{stderr}");
 }
 
+/// Its frames are with the helper at once, which would go on sending them.
+#[cfg(unix)]
+#[test]
+fn a_cancelled_replay_stops_a_helper_that_holds_every_frame() {
+    use std::os::unix::fs::PermissionsExt as _;
+    use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+
+    /// Dropped when the target has done with the helper.
+    struct Held(Log, #[allow(dead_code)] Sender<()>);
+    impl PlayEvents for Held {
+        fn state_changed(&mut self, state: SessionState) -> Result<(), ProviderError> {
+            self.0.state_changed(state)
+        }
+        fn progress(&mut self, done: u64, of: u64) -> Result<(), ProviderError> {
+            self.0.progress(done, of)
+        }
+        fn ended(&mut self) -> Result<(), ProviderError> {
+            self.0.ended()
+        }
+        fn failed(&mut self, reason: &str) -> Result<(), ProviderError> {
+            self.0.failed(reason)
+        }
+    }
+
+    let interfaces = Interfaces::new("cancel");
+    let helper = std::env::temp_dir().join(format!("areyto-slow-helper-{}", std::process::id()));
+    let read = helper.with_extension("read");
+    let script = format!(
+        "#!/bin/sh\ncat >/dev/null\ntouch '{}'\nexec sleep 60\n",
+        read.display()
+    );
+    std::fs::write(&helper, script).expect("the helper");
+    std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o700)).expect("runnable");
+
+    let log = Log::default();
+    let (held, done) = mpsc::channel();
+    let mut session = Replay::new(&helper, vec!["v0".to_string()])
+        .with_interfaces(&interfaces.0)
+        .open(
+            PlayRequest {
+                destination: "v0".to_string(),
+                format: formats::PCAP.to_string(),
+                input: Input {
+                    url: serve(capture()),
+                    expires_s: None,
+                },
+                ..PlayRequest::default()
+            },
+            Held(log.clone(), held).into_object(),
+        )
+        .expect("opened");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !read.exists() {
+        assert!(Instant::now() < deadline, "the helper read nothing");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let cancel = areyto_api::kinds::play_target::Command::new(names::command::CANCEL);
+    session.command(cancel).expect("cancelled");
+    assert_eq!(
+        done.recv_timeout(Duration::from_secs(20)),
+        Err(RecvTimeoutError::Disconnected),
+        "the helper went on"
+    );
+    let state = session.state().expect("a state");
+    assert_eq!(state.state, names::state::ENDED);
+    assert_eq!(state.reason.as_deref(), Some("cancelled"));
+    let told = log.0.lock().expect("log").clone();
+    assert!(!told.iter().any(|e| e.contains('(')), "{told:?}");
+    let _ = std::fs::remove_file(&helper);
+    let _ = std::fs::remove_file(&read);
+}
+
 #[test]
 fn the_target_passes_the_play_target_suite() {
     let interfaces = Interfaces::new("suite");

@@ -7,7 +7,6 @@
 
 #![forbid(unsafe_code)]
 
-use core::sync::atomic::AtomicBool;
 use std::fs::OpenOptions;
 use std::io::{Read, Write};
 use std::process::ExitCode;
@@ -211,7 +210,7 @@ fn run(args: &Args, out: &mut impl Write) -> Result<(), String> {
             .write(true)
             .open(fifo)
             .map_err(|e| format!("{fifo}: {e}"))?;
-        stream(body, pace, &mut pipe, &AtomicBool::new(false)).map_err(|e| e.to_string())?;
+        stream(body, pace, &mut pipe, || false).map_err(|e| e.to_string())?;
         return Ok(());
     }
     Err(

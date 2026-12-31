@@ -10,11 +10,9 @@
 extern crate alloc;
 
 use alloc::sync::Arc;
-use core::sync::atomic::{AtomicBool, Ordering};
 use std::fs::OpenOptions;
-use std::io::{self, Read, Write};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
 use areyto_api::guatiao::library::{Object, ProviderError};
 use areyto_api::guatiao::{FromValue, Map, Provider, Schema, ToValue, Value};
@@ -23,6 +21,7 @@ use areyto_api::kinds::play_target::{
     Command as PlayCommand, Destination, Fit, PlayRequest, SessionState, TargetInfo,
 };
 use areyto_api::{PlayEvents, PlaySession, PlayTarget, error, names, needs};
+use areyto_kit::feeding::{self, Feeding};
 
 /// The target's id.
 pub const ID: &str = "export";
@@ -201,89 +200,44 @@ impl PlayTarget for Export {
                 "'{name}' is already in the export folder"
             )));
         }
-        let shared = Arc::new(Shared {
-            state: Mutex::new(SessionState::new(names::state::STARTING)),
-            stop: AtomicBool::new(false),
-        });
-        let writer = Arc::clone(&shared);
+        let fed = Feeding::new();
+        let writer = Arc::clone(&fed);
         let url = request.input.url;
         std::thread::Builder::new()
             .name("areyto-export".to_string())
             .spawn(move || feed(&url, &path, &writer, events))
             .map_err(|e| error::internal(&format!("the export could not start: {e}")))?;
-        Ok(ExportSession { shared }.into_object())
-    }
-}
-
-struct Shared {
-    state: Mutex<SessionState>,
-    stop: AtomicBool,
-}
-
-impl Shared {
-    fn set(&self, state: &str, reason: Option<String>) -> SessionState {
-        let mut current = self
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if current.state != names::state::ENDED && current.state != names::state::FAILED {
-            current.state = state.to_string();
-            current.reason = reason;
-        }
-        current.clone()
+        Ok(ExportSession { fed }.into_object())
     }
 }
 
 /// Copies `input` into the new file at `path`, answering the bytes written.
-fn copy(mut input: impl Read, path: &Path, stop: &AtomicBool) -> io::Result<u64> {
+fn copy(input: impl Read, path: &Path, fed: &Feeding) -> io::Result<u64> {
     let mut out = OpenOptions::new().write(true).create_new(true).open(path)?;
-    let mut buffer = vec![0_u8; 64 * 1024];
-    let mut written = 0_u64;
-    loop {
-        if stop.load(Ordering::SeqCst) {
-            return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
-        }
-        let n = match input.read(&mut buffer) {
-            Ok(0) => break,
-            Ok(n) => n,
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            Err(e) => return Err(e),
-        };
-        out.write_all(&buffer[..n])?;
-        written += n as u64;
-    }
+    let written = feeding::copy(input, &mut out, || fed.cancelled())?;
     out.sync_all()?;
     Ok(written)
 }
 
 /// Reads the input and writes it; a failed or cancelled export leaves no file behind.
-fn feed(url: &str, path: &Path, shared: &Shared, mut events: Object<dyn PlayEvents>) {
-    let _ = events.state_changed(shared.set(names::state::PLAYING, None));
+fn feed(url: &str, path: &Path, fed: &Feeding, mut events: Object<dyn PlayEvents>) {
+    fed.playing(&mut *events);
     let outcome = areyto_kit::fetch::open(url, None).and_then(|input| {
-        let copied = copy(input, path, &shared.stop);
+        let copied = copy(input, path, fed);
         if copied.is_err() {
             let _ = std::fs::remove_file(path);
         }
         copied
     });
-    match outcome {
-        Ok(written) => {
-            let _ = events.progress(written, written);
-            let _ = events.state_changed(shared.set(names::state::ENDED, None));
-            let _ = events.ended();
-        }
-        Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-        Err(e) => {
-            let reason = e.to_string();
-            let _ = events.state_changed(shared.set(names::state::FAILED, Some(reason.clone())));
-            let _ = events.failed(&reason);
-        }
+    if let Ok(written) = &outcome {
+        let _ = events.progress(*written, *written);
     }
+    fed.finish(&mut *events, outcome);
 }
 
 /// An export in progress.
 pub struct ExportSession {
-    shared: Arc<Shared>,
+    fed: Arc<Feeding>,
 }
 
 impl core::fmt::Debug for ExportSession {
@@ -294,26 +248,12 @@ impl core::fmt::Debug for ExportSession {
 
 impl PlaySession for ExportSession {
     fn state(&mut self) -> Result<SessionState, ProviderError> {
-        Ok(self
-            .shared
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone())
+        Ok(self.fed.state())
     }
 
     /// `cancel` stops the export and removes what it wrote.
     fn command(&mut self, command: PlayCommand) -> Result<(), ProviderError> {
-        if command.name != names::command::CANCEL {
-            return Err(error::unsupported(&format!(
-                "an export takes only '{}'",
-                names::command::CANCEL
-            )));
-        }
-        self.shared.stop.store(true, Ordering::SeqCst);
-        self.shared
-            .set(names::state::ENDED, Some("cancelled".to_string()));
-        Ok(())
+        self.fed.command("an export", &command).map(drop)
     }
 }
 
