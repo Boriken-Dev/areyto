@@ -24,7 +24,8 @@ pub mod facet { AUTHOR, PUBLISHER, ISBN, SUBJECT, WRITER, PENCILLER, INKER, COLO
                 CHARACTERS, TEAMS, LOCATIONS, AGE_RATING, STORY_ARC, MANGA }   // each its lowercase name
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format { Epub, Cbz, Cbr, Pdf }
-impl Format { pub fn kind(self) -> &'static str; }   // Epub, Pdf: book; Cbz, Cbr: comic
+impl Format { pub fn kind(self) -> &'static str;   // Epub, Pdf: book; Cbz, Cbr: comic
+              pub fn mime(self) -> &'static str; }  // its MIME type
 pub fn sniff(head: &[u8], name: &str) -> Option<(Format, u8)>;
 pub fn reading_order(names: impl IntoIterator<Item = String>) -> Vec<String>;
 pub const FILE_RECORD: &str = "file";
@@ -60,7 +61,7 @@ pub struct Books;
   `comic_series`) and `story_arc`; card `portrait`; the sixteen
   facets; formats EPUB, CBZ, CBR, PDF. `book` and `comic` declare a `units` selector (examples `0-0`, `2-5`).
   `records`: the `file` table (`BookFile::declaration`): `format` a column, every other field that facet's value of
-  the item. `reader_version` 1: a CBR is read by its marker block.
+  the item. `reader_version` 3: a CBR is read by its marker block; chapters are navigation, not stored parts.
 - `recognise`: `sniff` on the head and name; its kind and confidence, or `not_mine`.
 - `thumbnail(stream, edge)`: the cover through `areyto_kit::thumbnail::fit`. An EPUB's (a ZIP holding
   `META-INF/container.xml`) is the manifest item whose `properties` hold `cover-image`, else the item a `<meta

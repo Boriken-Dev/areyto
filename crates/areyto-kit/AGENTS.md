@@ -7,9 +7,9 @@ documentation lives with the source at <https://github.com/Boriken-Dev/areyto>.
 Feature `http` (off by default): the `http` module, adding `ureq` 3.6 (no TLS feature), `rustls` 0.23 (ring) and
 `coqui-syshttp` (pinned by commit). Feature `fetch` (off by default): the `fetch` module, adding `http` and `sha2` 0.10. Feature `capture`
 (off by default): the `capture` module, adding `pcap-parser` 0.17 and `etherparse` 0.21. Features `pictures` and `thumbnail` (which turns on
-`pictures`; both off by default): the `picture` and `thumbnail` modules, adding `image` 0.25 (JPEG, PNG, WebP, GIF and BMP; pure
-Rust). Feature `web` (off by default): the `web` module, adding `http`, `httpdate` 1 and `sha2` 0.10. MSRV: Rust 1.100. Without them, depends on `areyto-api` only. Modules: `capture`, `chapters`, `cue`,
-`dates`, `feeding`, `fetch`, `http`, `network`, `picture`, `score`, `thumbnail`, `web`; the root holds the readers. No `unsafe`: `#![forbid(unsafe_code)]`.
+`pictures`; both off by default): the `picture` and `thumbnail` modules, adding `image` 0.25 (JPEG, PNG, WebP, GIF, BMP and TIFF; pure
+Rust). Feature `web` (off by default): the `web` module, adding `http`, `httpdate` 1 and `sha2` 0.10. Feature `receiver` (off by default): the `receiver` module, adding `cibucan-media`. MSRV: Rust 1.100. Without them, depends on `areyto-api` only. Modules: `capture`, `chapters`, `cue`,
+`dates`, `feeding`, `fetch`, `http`, `network`, `picture`, `receiver`, `score`, `thumbnail`, `web`; the root holds the readers. No `unsafe`: `#![forbid(unsafe_code)]`.
 
 ## `Reader`
 
@@ -220,6 +220,18 @@ impl Pacer {
 - `multiplier` is 0.001 to 1000, `pps` 0.001 to 10 000 000; outside, or not a number, is `bad_value`.
 - The first frame is due at the `now` it was asked with; a frame recorded before the first is due with it; `Pps`
   ignores the recorded times; `Top` is always due `now`.
+
+### `capture::write`
+
+```rust
+pub fn section_header(out: &mut Vec<u8>);                           // a pcapng section header, little-endian
+pub fn interface(out: &mut Vec<u8>, link: u16);                     // a pcapng interface block, nanosecond times
+pub fn packet(out: &mut Vec<u8>, interface: u32, frame: &Frame<'_>);   // a pcapng enhanced packet block
+pub fn legacy_header(out: &mut Vec<u8>, link: i32);                 // a legacy pcap file header, nanosecond times
+pub fn legacy_record(out: &mut Vec<u8>, frame: &Frame<'_>);         // a legacy pcap record
+```
+
+Each appends to `out`. A frame with no time is written at 0.
 
 ## `http` (feature `http`)
 

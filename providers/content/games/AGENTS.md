@@ -84,7 +84,7 @@ pub fn parse(stem: &str) -> Name;     // a file name without its extension or fo
 ```rust
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Header {
-    pub format: &'static str,         // ines gb gba nds n64 md sms
+    pub format: &'static str,         // ines gb gba nds n64 wii gc wbfs sms md
     pub platform: &'static str,       // a Platform id
     pub title: Option<String>, pub code: Option<String>, pub maker: Option<String>,
     pub mapper: Option<u16>,          // iNES only

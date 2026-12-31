@@ -15,7 +15,7 @@ Imports: the root re-exports `guatiao`, `cibucan` and every kind's trait (`Conte
 `Vocabulary`, `Enricher`, `Converter`, `Output`, `Geocoder`, `Tiles`, `PlayTarget`, and the object kinds
 `ByteStream`, `ByteSink`, `SourceAccess`, `EnrichInput`, `PlaySession`, `PlayEvents`, `Lent`, `Making`) and `KINDS`. Public modules: `kinds` (one module per kind,
 with its models), `models`, `shape`, `facets`, `time`, `place`, `names`, `formats`, `needs`, `playback`, `error`,
-`testing`. A provider names Guatiao only through this crate: `crate = ::areyto_api::guatiao` in `#[provider(..)]`.
+`codecs`, `selector`, `testing`. A provider names Guatiao only through this crate: `crate = ::areyto_api::guatiao` in `#[provider(..)]`.
 
 No `unsafe`: `#![forbid(unsafe_code)]`.
 
@@ -292,12 +292,12 @@ pub enum Next { Start { bytes: Bytes }, Piece { number: u64, bytes: Bytes }, Wai
   and never puts one among the ways an item is played. Such an output judges no item as it is (`Offers::original`
   none). Its offers are answered whatever the ask takes, `played` saying whether that takes their format.
 - `OutputItem { id, content_type, item_kind, format: Option<String>, shape: Shape, facets: Map, beside: Vec<String> }`.
-- `OutputAsk { takes: Vec<OutputTake { format, piece_format: Option<String>, limits: Map }>, limits: Map, prefer: Option<String>
+- `OutputAsk { key: Option<String> (one offer's key alone), takes: Vec<OutputTake { format, piece_format: Option<String>, limits: Map }>, limits: Map, prefer: Option<String>
   (playback::prefer), tracks: Map, selector: Option<Selector> (the slice wanted alone), options: Map }`, every field defaulted, unknown keys refused: the JSON of a
   `PlaybackAsk` reads as one. Limits and tracks are open names the outputs declare. `ask.limits_for(&take)` is the
   take's limits over the ask's; `OutputAsk::taking(formats)` is the ask that takes those patterns with no limit. `ask.check(&[OutputInfo])` is `bad_value` (`unknown limit <name>`, `unknown track
   <name>`, `unknown slice <kind>`) for one none of them declares.
-- `Offers { offers: Vec<Offer> (best first; the item as it is is not one), original: Option<Original { played,
+- `Offers { offers: Vec<Offer> (best first; the item as it is is not one), original: Option<Original { format: Option<String>, played,
   differs, measures }> (what the output judges of the item as it is), why: Vec<String> }`.
 - `Offer { key, format, how (playback::how), played: bool, differs: Vec<String>, measures: Map, variants:
   Vec<Variant { name: Option<String>, measures }> (smallest first), seek: Option<String> (playback::seek), given

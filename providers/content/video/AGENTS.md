@@ -163,7 +163,7 @@ pub struct Video;
 ```rust
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Container { Matroska, WebM, Mp4, QuickTime, Avi, MpegTs, MpegPs }
-impl Container { pub fn name(self) -> &'static str; }
+impl Container { pub fn name(self) -> &'static str; pub fn mime(self) -> &'static str; }
 pub fn sniff(head: &[u8]) -> Option<Container>;
 #[derive(Debug, Clone, Default)]
 pub struct Streams { pub tracks: Vec<Track>, pub duration_ms: Option<u64>, pub size: Option<(u64, u64)>,

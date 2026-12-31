@@ -5,7 +5,7 @@ signature, contract and gotchas, and every HTTP route, so the server can be used
 inside the package and is self-contained. Development documentation lives with the source at
 <https://github.com/Boriken-Dev/areyto>.
 
-No features: the catalog's database is the one its location names. MSRV: Rust 1.100. Depends on `areyto-api`, `areyto-core`, `areyto-kit` (its `http` and `thumbnail`), Guatiao (with its loader),
+No features: the catalog's database is the one its location names. MSRV: Rust 1.100. Depends on `areyto-api`, `areyto-core`, `areyto-kit` (its `receiver`, `http` and `thumbnail`), Guatiao (with its loader),
 `guatiao-serde`, `guatiao-intake`, coqui-access (`coqui-access`, `-acl`, `-claims`, `-key`, `-kit`,
 `-ldap`, `-mtls`, `-password`, `-signin`), coqui-peer-tls and tokio-rustls (the listener), anycfg, axum 0.8,
 tokio, clap, serde (query strings), serde_json (JSON through guatiao-serde's bridge, the worker's client) and
@@ -78,12 +78,12 @@ pub struct Access { pub grants: Option<Vec<access::Grant>>,     // `[access]`; `
                     pub sign_in_rules: Option<Vec<gate::Rule>>,
                     pub throttle: Throttle,
                     pub ldap: Option<Map> }   // coqui-access-ldap's settings, read by `directory::open`
-impl Access { pub fn sign_in_lasting(&self) -> signins::Lasting; } // { most: sign_in_s, idle: sign_in_idle_s }
+impl Access { pub fn sign_in_lasting(&self) -> signins::Lasting;   // { most: sign_in_s, idle: sign_in_idle_s }
+              pub fn matcher(&self) -> Result<Option<Matcher>, String>; }   // `certificate_match` compiled; None: no rules
 pub struct Throttle(pub coqui_access_kit::ThrottleLimits);       // `[access.throttle]`; ToValue, FromValue, Schema
-pub enum Catalog { File(PathBuf), Location(String) }
-impl Catalog { pub fn location(&self) -> String; pub fn shown(&self) -> String /* password hidden */; }
 impl Config { pub fn check(&self) -> Result<(), String>; }   // parse runs it
-pub struct Plugins { pub path: Vec<String> }
+pub struct Plugins { pub path: Vec<String>, pub receivers: Vec<ReceiverAddresses> }
+pub struct ReceiverAddresses { pub provider: String, pub addresses: Vec<String> }   // `[[plugins.receivers]]`
 pub struct Convert { pub enabled: bool, pub at_once: Option<u32>, pub cache_mb: u64 }
 pub struct Node { pub id: String /* default_node_id() */, pub devices: Vec<DeviceLimit>, pub interfaces: Vec<Interface>,
                   pub networks: Vec<String>, pub converters: Vec<String>, pub lease_s: u64 /* 60 */,
@@ -94,14 +94,16 @@ impl Node { pub fn identity(&self) -> areyto_core::nodes::Node; pub fn lease(&se
 pub fn default_node_id() -> String;   // /etc/hostname, HOSTNAME or COMPUTERNAME, lowercased; else "local"
 pub struct Loaded { pub file: Option<PathBuf>, pub config: Config }
 impl Loaded { pub fn state_dir(&self) -> PathBuf; pub fn database(&self) -> PathBuf;
-              pub fn catalog(&self) -> Catalog; pub fn database_password(&self) -> Result<Option<String>, ConfigError>;
+              pub fn catalog(&self) -> Result<Location, ConfigError>; pub fn database_password(&self) -> Result<Option<String>, ConfigError>;
               pub fn tls(&self) -> Result<Option<tls::Tls>, ConfigError>;      // reads the files
               pub fn ldap(&self) -> Result<Option<LdapAccounts>, ConfigError>;   // reads the files, asks nothing
               pub fn worker_key_file(&self) -> Option<PathBuf>;
+              pub fn site(&self) -> Option<PathBuf>;                              // `[server] site`, resolved
               pub fn plugin_path(&self, exe: &Path) -> Vec<PathBuf>; }
 pub fn find(explicit: Option<&Path>) -> Result<Option<PathBuf>, ConfigError>;
 pub fn load(explicit: Option<&Path>) -> Result<Loaded, ConfigError>;
 pub fn parse(path: &Path, text: &str) -> Result<Config, ConfigError>;
+pub fn said(path: &Path) -> Result<Value, ConfigError>;   // the file's document as written, before it is a `Config`
 pub fn default_state_dir() -> PathBuf;
 ```
 
@@ -174,18 +176,18 @@ impl PluginHost {
     pub fn scan(path: &[PathBuf]) -> PluginHost;
     pub fn with_receiver_addresses(self, addresses: Vec<config::ReceiverAddresses>) -> Self;
     pub fn summary(&self) -> &ScanSummary;              // searched, loaded, skipped, failed (FileOutcome { file, detail })
-    pub fn providers(&self) -> Vec<PluginProvider>;     // { id, library, kinds, unavailable, configured }
+    pub fn providers(&self) -> Vec<PluginProvider>;     // { id, name, library, kinds, unavailable, off, configured }
     pub fn provider_schema(&self, id: &str) -> Option<(Option<Value>, Option<Map>)>;
-    pub fn settings_keys(&self, id: &str) -> Option<Option<Vec<String>>>;
     pub fn build<K: ?Sized + Kind>(&self, id: &str, settings: Option<&Value>) -> Result<Arc<K>, PluginError>;
     pub fn assemble(&self, settings: &BTreeMap<String, Value>) -> Assembled;
+    pub fn refused(&self, id: &str, settings: &Value) -> Option<String>;   // why `assemble` would not build it
     pub fn register_local(&mut self, name: &str,
                           library: fn(Host) -> Option<LibraryParts>) -> Result<(), String>;   // `local_providers!`'s
 }
 pub enum PluginError { NotFound(String), WrongKind(String), Unavailable(String), Off(String) }
 pub struct Assembled { pub providers: Providers, pub tiles: Vec<(String, Arc<dyn Tiles>)>,
                        pub vocabularies: Vec<(String, Arc<dyn Vocabulary>)>, pub notices: Vec<String>,
-                       pub off: Vec<String>, pub engines: Vec<BuiltEngine>,
+                       pub off: BTreeMap<String, String>, pub engines: Vec<BuiltEngine>,
                        pub outputs: Vec<(OutputInfo, Arc<dyn Output>)>,      // `areyto_output`, described when built
                        pub outlets: Vec<(OutletInfo, Arc<dyn cibucan::Outlet>)> }   // `cibucan_outlet`, likewise
 pub struct BuiltEngine { pub id: String, pub settings: Option<Value>, pub step: Arc<dyn cibucan::Step> }
@@ -285,6 +287,7 @@ pub const WEB: &str = "web";   pub const WORKER: &str = "worker";   pub const AL
 pub fn check(roles: &[String]) -> Result<(), String>;
 pub fn has(roles: &[String], role: &str) -> bool;
 pub fn work(node: Arc<Node>, store: DbStore, idle: Duration) -> Result<(), String>;             // thread `areyto-worker`
+pub fn look_up(node: Arc<Node>, store: DbStore, idle: Duration) -> Result<(), String>;          // thread `areyto-lookups`
 pub fn follow_settings(node: Arc<Node>, every: Duration) -> Result<(), String>;                  // thread `areyto-settings`
 ```
 
@@ -367,7 +370,16 @@ impl Access {
     pub fn grants(&self) -> Vec<Grant>;   // the configured ones in order, else the catalog's by subject
     pub fn rights(&self, who: &Who) -> Vec<String>;   // in ALL order; empty when the check fails
     pub fn allows(&self, who: &Who, right: &str) -> bool;
+    pub fn with_certificate_match(self, Matcher) -> Access;   // judges a certificate no account pinned
+    pub fn matches_certificates(&self) -> bool;               // whether any rule is set
+    pub fn account_kept(&self, name: &str) -> Result<Option<(&'static str, String)>, AccessError>;   // (kind, id) of a key's or a password account
+    pub fn change(&self, name: &str, change: &Change<'_>) -> Result<bool, AccessError>;   // whether there was one
+    pub fn set_grant(&self, subject: &str, rights: &[&str]) -> Result<(), AccessError>;   // in place of the grant; none ends it
+    pub fn allows_with(&self, who: &Who, right: &str, subject: &str, rights: &[&str]) -> Result<bool, AccessError>;   // as if `subject`'s grant were `rights`
+    pub fn rights_said() -> impl Iterator<Item = (&'static str, &'static str)>;   // each right of ALL with ABOUT's words
 }
+pub struct Change<'a> { pub groups: Option<&'a [String]>, pub disabled: Option<bool>, pub password: Option<&'a str> }   // Default; what is not said stays
+pub const ABOUT: [&str; 15];   // what each right of `rights::ALL` allows, in that order
 ```
 
 - `Judged::{Expired, Unpinned, Account(Who)}`; `Pinned { name, fingerprint }`; `PinError::{NoAccount, NotAFingerprint,
@@ -428,7 +440,7 @@ impl Access {
   `family::SOURCE` records (`SourceSetting { provider, settings, values }`, `values` a list of
   `areyto_core::library::SourceValue { facet, value }`, empty when absent, put in `Providers::said`), provider
   settings from `family::PROVIDER`.
-  Families: `LIBRARY`, `SOURCE`, `PROVIDER`, `PLAY_PROFILE` (by account id; else `PlayProfile::default()`).
+  Families: `LIBRARY`, `SOURCE`, `PROVIDER`, `PLAY_PROFILE` (by account id; else `PlayProfile::default()`), `SCANNED`, `REPORT`.
 - `kept_source(id, given)` answers the setting to store: a secret left as `settings::HIDDEN` (`"[redacted]"`) is the
   stored one's, and it refuses one nothing is stored for or whose destination (the provider too) changed, an unknown
   provider, a key or a value its schema does not take, and settings it will not build. `kept_provider(id, given)` the
@@ -454,7 +466,7 @@ impl Access {
   `share_events(Feed)` (once) it keeps the event in the catalog instead, and every web process delivers it with its
   catalog id as `seq`; a failure to keep it is logged. `Happening` (`ToValue`, tagged by `type`): `ItemAdded { item }`
   (`item.added`), `ItemChanged { item }`, `ItemLeft { item }` (`item.left`, only as the relay says an `item.changed`
-  to one who does not see the item), `TaskDone { task, state }`, `PlayState { session, item, state }`,
+  to one who does not see the item), `TaskDone { task, state }`, `PlayState { session, item, state, age_ms }`,
   `PlayProgress { session, item, done, of }`, `PlayEnded { session, item }`, `PlayFailed { session, item, reason }`,
   `Lagged { missed }`. An event reaches the listeners as `Event { seq, audience, text, item, left }`, `text` its JSON
   rendered once with `seq` for every client, `left` the `item.left` an `item.changed` becomes; the node holds 4096 for
@@ -501,7 +513,7 @@ impl Access {
   off the request once this process holds an answer, standing on it for `SILENT_MOST` (24 h) since it last answered,
   then 503 `unavailable`; disabled or gone, every session of it ends. `answered(&Who)` keeps a sign-in's fresh answer.
   `device_of(Option<&str>) -> String` names a `User-Agent` in words of its own list ("Chrome on Windows", "Unknown
-  device"). `Proof::{Password, Certificate(fingerprint)}` (`node` re-exports `Proof`, `SignIn`, `SIGN_IN_LASTS`).
+  device"). `Proof::{Password, Certificate(fingerprint), Named(fingerprint)}` (`node` re-exports `Proof`, `SignIn`, `SIGN_IN_LASTS`).
 - `Tickets::derived(store, domain) -> Result<[u8; 32], String>` is a key of the domain's own under the
   catalog's.
 - `set_output_dir(state: &Path, &config::Convert) -> io::Result<()>`: where what outputs make and remember is kept,
@@ -515,12 +527,12 @@ impl Access {
 - `Node::with_session(id, person, manages, |&mut dyn PlaySession| ..) -> Option<R>`: the session, its owner's or
   any with `manage`, used under the sessions' lock; `None` when there is none the person may use.
 - `ApiError::{BadRequest, Unauthorized, Forbidden(right), NotFound, NotAcceptable, Conflict,
-  UnsupportedMediaType(media), Provider, Unavailable, Internal}` → 400, 401, 403, 404, 406, 409, 415, 502, 503, 500,
+  UnsupportedMediaType(media), Provider, Busy(seconds), Unavailable, Internal}` → 400, 401, 403, 404, 406, 409, 415, 502, 503, 503, 500,
   answered as a
   `Refusal { error, code, right, supported }` (`ToValue`; `right` on 403, `supported` (the media types) on 406 and
   415; `WWW-Authenticate: Bearer` on 401) in the negotiated format; `code()` is `bad_request`, `unauthorized`,
-  `forbidden`, `not_found`, `not_acceptable`, `conflict`, `unsupported_media_type`, `provider_failed`, `unavailable`,
-  `internal`. `Unavailable` is "could not find out": the accounts, the pins or the directory could not be asked while
+  `forbidden`, `not_found`, `not_acceptable`, `conflict`, `unsupported_media_type`, `provider_failed`, `busy` (with
+  `Retry-After`), `unavailable`, `internal`. `Unavailable` is "could not find out": the accounts, the pins or the directory could not be asked while
   judging who asks (a sign-in, a key, a sign-in's token), logged; it is never a refusal and counts no try.
   Of signing in: `NoCertificate`, `Unpinned`, `Expired` (401 `no_certificate`, `unpinned`, `expired`),
   `NotOffered(method)`, `ForeignOrigin` (403 `not_offered`, `foreign_origin`), `TooManyTries(u64)` (429
@@ -639,6 +651,10 @@ is a `Refusal` `{"error", "code"}` in the negotiated format; every answer has `X
 | `GET /api/v1/types` [list] | `{types: [ContentTypeInfo]}` by id: item kinds (card, shape, list columns), facets (titles), formats |
 | `GET /api/v1/timeline?q=&unit=&reason=` [list] | `{unit, buckets: [{label, count}]}`; `unit` year (default), month or day; an item counts once in each bucket its times touch; 400 for another unit |
 | `GET /api/v1/graph?q=` [list] | `{nodes: [Entity], edges: [Relation]}`: the relations of the query's items and the entities they name |
+| `GET /api/v1/items/{ref}/matches` [view] | `{matches: [MetaLink], may_choose}`: each lookup provider's link of the item with its candidates, best first; `may_choose` whether the caller holds `edit_metadata` |
+| `POST /api/v1/items/{ref}/matches` [edit_metadata] | body `{provider, key}` (a candidate's), `{provider, none: true}` or `{provider, again: true}`, exactly one of the three, else 400: the `MetaLink` as it is now |
+| `GET /api/v1/items/{ref}/matches/{provider}/candidates/{n}/picture?edge=` [view] | the first picture of the `n`th candidate, fetched through `provider` and fitted to the edge; not kept; 404 for one it has none of |
+| `GET /api/v1/notices` [view] | `{notices: [{provider, level, subject, text}]}`: what the loaded metadata providers' terms ask to be shown |
 | `PUT /api/v1/items/{ref}/visibility` [edit_metadata] | body `{visibility, until?}`: `shown`, `hidden` or `temporary` (with an optional end); an unknown word, `until` with another word or an unknown key: 400; 200 the item as `GET /api/v1/items/{ref}` answers it, its `visibility` `{word, by, at, until}` and `out_of_view` |
 | `PUT /api/v1/visibility` [edit_metadata] | body `{items: [ref], visibility, until?}`, all or none (an unknown ref: 404, none set); 200 `{items}` |
 | `GET`/`PUT /api/v1/items/{ref}/state` [view] | the asking person's own `UserState` `{person, item, position_ms, unit, played, last_played, favourite, rating, hidden}` (`person` is `person:<id>`; empty when none); `PUT` body the same without `person` and `item`, unknown keys and a rating outside 1 to 5 refused with 400; it replaces the whole state |

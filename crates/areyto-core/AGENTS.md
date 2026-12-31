@@ -10,10 +10,10 @@ the people's tables), `sha2` 0.10, and `unicode-normalization` and `unicode-prop
 
 Imports: the root re-exports `Item`, `PartOf`, `DbStore`, `People`, `Store`, `EntryRow`, `EventRow`, `QueryResult`, `FacetCount`,
 `LayerWrite`, `RecordTable`, `Declared`, and defines
-`Error`, `Result` and `Settings`. Public modules: `access`, `collections`, `entities`, `facets`, `forms`, `geocode`, `hash`, `icon`, `jobs`,
-`library`, `lookup`, `merge`, `model`, `nodes`, `pair`, `parts`, `places`, `playlists`, `profile`, `query` (with `query::text`), `records`, `registry`,
+`Error`, `Result` and `Settings`. Public modules: `access`, `art`, `collections`, `entities`, `facets`, `forms`, `geocode`, `hash`, `icon`, `jobs`,
+`library`, `lookup`, `merge`, `model`, `nodes`, `pair`, `parts`, `places`, `play`, `playback`, `playlists`, `profile`, `query` (with `query::text`), `records`, `registry`,
 `scan`, `state`, `store` (with `store::db`, `store::EVENTS_CHANNEL` (`"areyto_events"`), and coqui-db's
-`Location`, `Listener`, `Notification` and `Event` as `Heard`), `times`, `views`. The core names no content type, nor a facet only a type
+`Location`, `Listener`, `Notification` and `Event` as `Heard`), `times`, `views`, `visibility`, `wire`. The core names no content type, nor a facet only a type
 declares: a test fails if its source quotes one. It takes providers as the kinds' traits, never through a loader, and never opens a path.
 
 No `unsafe`: `#![forbid(unsafe_code)]`.
@@ -89,7 +89,7 @@ pub trait Store: Send {
     fn raise_readers(&mut self, source: &str, readers: &Readers) -> Result<()>;
     fn prune_plays(&mut self, now: Timestamp) -> Result<u64>;           // past `keep_plays_days`; all at 0
     fn user_state(&self, person: &str, item: &str) -> Result<Option<UserState>>;
-    fn user_states(&self, person: &str, items: &[String]) -> Result<BTreeMap<String, UserState>>;   // one read
+    fn user_states(&self, person: &str, ids: &[String]) -> Result<BTreeMap<String, UserState>>;   // one read
     fn put_audit(&mut self, line: &AuditLine) -> Result<()>;            // appended; outlives its item
     fn audit(&self, item: Option<&str>) -> Result<Vec<AuditLine>>;       // oldest first; all, or one item's
     fn put_setting(&mut self, family: &str, id: &str, value: &Value) -> Result<()>;   // replaces
@@ -262,7 +262,8 @@ pub trait Store: Send {
   (`coqui_db::Location`, re-exported as `store::Location`: `Location::file(path)`, `Location::memory()`, or
   `Location::parse(text)` for any other it can name); `DbStore::open_with_password(location, password:
   Option<&str>, settings)` logs in with `password` when the location names none; `DbStore::in_memory(settings)` is
-  `open(Location::memory(), ...)`; `listens() -> bool`. A location whose database cannot be reached is
+  `open(Location::memory(), ...)`; `listens() -> bool`; `check(&self) -> Result<()>` checks every table, column and index
+  against what this build declares, which an open of a catalog already at its version does not, and changes nothing. A location whose database cannot be reached is
   `Error::Database`. Text columns order by byte on every database.
 - `TEXT` finds the text values whose words hold the term's words in a row, in order, alike on both databases. Words
   are runs of Unicode letters and digits after a fold of both the value and the term (canonical decomposition, its
@@ -414,12 +415,12 @@ impl Providers {
     pub fn add_target(&mut self, p: Arc<dyn PlayTarget>) -> Result<()>;   // Invalid: id taken, a need not in `needs`
     pub fn add_converter(&mut self, p: Arc<dyn Converter>) -> Result<()>; // Invalid: id taken
     // content_type(id), metadata_provider(id), enricher(id), source(id), target(id) -> Option<&Registered<..>>
-    pub fn said(&self, source: &str) -> &[SourceValue];   // what the source says of all it holds; empty: nothing
+    pub fn said(&self, id: &str) -> &[SourceValue];   // what the source says of all it holds; empty: nothing
     pub fn knows_facet(&self, facet: &str) -> bool;       // a shared id (`facets::id`), or one a loaded provider fills
 }
 pub struct Library { pub id: String, pub name: String, pub sources: Vec<String>, pub content_types: Vec<String>,
                      pub metadata: MetadataProfile, pub settings: LibrarySettings }
-impl Library { pub fn new(id: &str, sources: &[&str]) -> Library; pub fn enables(&self, type_id: &str) -> bool; }
+impl Library { pub fn new(id: &str, sources: &[&str]) -> Library; pub fn enables(&self, id: &str) -> bool; }
 pub struct LibrarySettings { pub write_metadata: bool /* false */, pub grace_s: u64 /* a week */,
                              pub scan_every_s: u64 /* a day; 0: never; LEAST_SCAN_EVERY_S, 300, or more */ }
 pub struct MetadataProfile { pub name: String, pub order: Vec<String>, pub auto_accept: u8 /* 80 */ }

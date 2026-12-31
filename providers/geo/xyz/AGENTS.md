@@ -21,6 +21,7 @@ pub const AT_ONCE: usize = 2;          // requests to the service at once
 pub const FRESH_UNSAID_S: u64 = 604_800;   // a week: a tile the service says nothing of
 pub const MAX_TILE: u64 = 1_048_576;   // the largest tile taken
 pub const PAUSE_FIRST: Duration = 60 s;    pub const PAUSE_MOST: Duration = 24 h;
+pub const UNREACHED: Duration = 30 s;      // the pause after no answer at all
 pub const KEPT_MB: u64 = 256;
 
 #[derive(Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema)]   // Default: every field's default below
