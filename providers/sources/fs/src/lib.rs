@@ -62,7 +62,8 @@ impl TryFrom<FsConfig> for Fs {
     type Error = ProviderError;
 
     fn try_from(config: FsConfig) -> Result<Fs, ProviderError> {
-        let mut fs = Fs::new(&config.root)?;
+        // Named, so that a form says it at the field.
+        let mut fs = Fs::new(&config.root).map_err(|e| error::bad_value(&format!("`root`: {e}")))?;
         fs.page = usize::try_from(config.page.max(1)).unwrap_or(usize::MAX);
         Ok(fs)
     }

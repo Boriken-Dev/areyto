@@ -128,7 +128,8 @@ class HttpAreytoApi implements AreytoApi {
     return (response.statusCode, _read(response));
   }
 
-  Future<Object?> _send(
+  @override
+  Future<Object?> send(
     String method,
     String path, {
     Map<String, String>? query,
@@ -162,7 +163,7 @@ class HttpAreytoApi implements AreytoApi {
     bool counts = false,
     Future<void>? cancel,
   }) async => ItemsPage.of(
-    await _send(
+    await send(
       'GET',
       '/api/v1/items',
       query: _q(query, {
@@ -176,35 +177,35 @@ class HttpAreytoApi implements AreytoApi {
   );
 
   @override
-  Future<ItemDetail> item(String ref) async => ItemDetail.of(await _send('GET', '/api/v1/items/$ref'));
+  Future<ItemDetail> item(String ref) async => ItemDetail.of(await send('GET', '/api/v1/items/$ref'));
 
   @override
-  Future<Catalog> catalog() async => Catalog.of(await _send('GET', '/api/v1/types'));
+  Future<Catalog> catalog() async => Catalog.of(await send('GET', '/api/v1/types'));
 
   @override
   Future<MapAnswer> map({String query = '', required int zoom, String? box}) async =>
-      MapAnswer.of(await _send('GET', '/api/v1/map', query: _q(query, {'zoom': '$zoom', 'box': ?box})));
+      MapAnswer.of(await send('GET', '/api/v1/map', query: _q(query, {'zoom': '$zoom', 'box': ?box})));
 
   @override
-  Future<List<TileSet>> tileSets() async => Fields.of(await _send('GET', '/api/v1/tiles')).list('sets', TileSet.of);
+  Future<List<TileSet>> tileSets() async => Fields.of(await send('GET', '/api/v1/tiles')).list('sets', TileSet.of);
 
   @override
   String tileTemplate(String set) => '${_uri('/api/v1/tiles/${Uri.encodeComponent(set)}')}/{z}/{x}/{y}';
 
   @override
   Future<Timeline> timeline({String query = '', String unit = 'year'}) async =>
-      Timeline.of(await _send('GET', '/api/v1/timeline', query: _q(query, {'unit': unit})));
+      Timeline.of(await send('GET', '/api/v1/timeline', query: _q(query, {'unit': unit})));
 
   @override
-  Future<Graph> graph({String query = ''}) async => Graph.of(await _send('GET', '/api/v1/graph', query: _q(query)));
+  Future<Graph> graph({String query = ''}) async => Graph.of(await send('GET', '/api/v1/graph', query: _q(query)));
 
   @override
   Future<List<Offer>> targets(String ref) async =>
-      Fields.of(await _send('GET', '/api/v1/items/$ref/targets')).list('targets', Offer.of);
+      Fields.of(await send('GET', '/api/v1/items/$ref/targets')).list('targets', Offer.of);
 
   @override
   Future<List<OutputOffer>> outputs(String ref, {Future<void>? cancel}) async =>
-      Fields.of(await _send('GET', '/api/v1/items/$ref/outputs', cancel: cancel)).list('offers', OutputOffer.of);
+      Fields.of(await send('GET', '/api/v1/items/$ref/outputs', cancel: cancel)).list('offers', OutputOffer.of);
 
   @override
   Future<Uint8List> read(String path, {required String accept, Future<void>? cancel}) async {
@@ -227,15 +228,15 @@ class HttpAreytoApi implements AreytoApi {
 
   @override
   Future<List<Item>> parts(String ref, {String query = ''}) async =>
-      Fields.of(await _send('GET', '/api/v1/items/$ref/parts', query: _q(query))).list('parts', Item.of);
+      Fields.of(await send('GET', '/api/v1/items/$ref/parts', query: _q(query))).list('parts', Item.of);
 
   @override
   Future<Item> setVisibility(String ref, String visibility) async =>
-      ItemDetail.of(await _send('PUT', '/api/v1/items/$ref/visibility', body: {'visibility': visibility})).item;
+      ItemDetail.of(await send('PUT', '/api/v1/items/$ref/visibility', body: {'visibility': visibility})).item;
 
   @override
   Future<Item> makePart(String ref, {required String title, required int first, required int last}) async {
-    final made = await _send('POST', '/api/v1/items/$ref/parts', body: {'title': title, 'first': first, 'last': last});
+    final made = await send('POST', '/api/v1/items/$ref/parts', body: {'title': title, 'first': first, 'last': last});
     // The item itself, or wrapped as the item route answers it.
     final f = Fields.of(made);
     return Item.of(f.maybe('item') == null ? made : f.map['item']);
@@ -254,7 +255,7 @@ class HttpAreytoApi implements AreytoApi {
       '${_uri('/api/v1/items/$ref/content', maxEdge == null ? null : {'limit.max_edge': '$maxEdge'})}';
 
   @override
-  Future<ItemMatches> matches(String ref) async => ItemMatches.of(await _send('GET', '/api/v1/items/$ref/matches'));
+  Future<ItemMatches> matches(String ref) async => ItemMatches.of(await send('GET', '/api/v1/items/$ref/matches'));
 
   @override
   Future<void> chooseMatch(
@@ -263,7 +264,7 @@ class HttpAreytoApi implements AreytoApi {
     String? key,
     bool none = false,
     bool again = false,
-  }) async => _send(
+  }) async => send(
     'POST',
     '/api/v1/items/$ref/matches',
     body: {'provider': provider, 'key': ?key, if (none) 'none': true, if (again) 'again': true},
@@ -281,7 +282,7 @@ class HttpAreytoApi implements AreytoApi {
     Duration? start,
     bool paused = false,
   }) async => Fields.of(
-    await _send(
+    await send(
       'POST',
       '/api/v1/items/$ref/play',
       body: {
@@ -296,29 +297,29 @@ class HttpAreytoApi implements AreytoApi {
 
   @override
   Future<List<TargetSession>> sessions() async =>
-      Fields.of(await _send('GET', '/api/v1/sessions')).list('sessions', TargetSession.of);
+      Fields.of(await send('GET', '/api/v1/sessions')).list('sessions', TargetSession.of);
 
   @override
   Future<void> command(String session, String name, [Object? value]) async =>
-      _send('POST', '/api/v1/sessions/${Uri.encodeComponent(session)}/commands', body: {'name': name, 'value': ?value});
+      send('POST', '/api/v1/sessions/${Uri.encodeComponent(session)}/commands', body: {'name': name, 'value': ?value});
 
   @override
-  Future<Ticket> ticket(String ref) async => Ticket.of(await _send('POST', '/api/v1/items/$ref/ticket'));
+  Future<Ticket> ticket(String ref) async => Ticket.of(await send('POST', '/api/v1/items/$ref/ticket'));
 
   @override
   Future<Playback> playback(String ref, PlaybackAsk ask) async =>
-      Playback.of(await _send('POST', '/api/v1/items/$ref/playback', body: ask.body));
+      Playback.of(await send('POST', '/api/v1/items/$ref/playback', body: ask.body));
 
   @override
   Future<List<LibraryInfo>> libraries({Future<void>? cancel}) async =>
-      Fields.of(await _send('GET', '/api/v1/libraries', cancel: cancel)).list('libraries', LibraryInfo.of);
+      Fields.of(await send('GET', '/api/v1/libraries', cancel: cancel)).list('libraries', LibraryInfo.of);
 
   @override
-  Future<UserState> state(String ref) async => UserState.of(await _send('GET', '/api/v1/items/$ref/state'));
+  Future<UserState> state(String ref) async => UserState.of(await send('GET', '/api/v1/items/$ref/state'));
 
   @override
   Future<UserState> putPlace(String ref, {int? positionMs, int? unit, bool finished = false}) async => UserState.of(
-    await _send(
+    await send(
       'PUT',
       '/api/v1/items/$ref/state/place',
       body: {'position_ms': ?positionMs, 'unit': ?unit, 'finished': finished},
@@ -327,11 +328,11 @@ class HttpAreytoApi implements AreytoApi {
 
   @override
   Future<UserState> setHidden(String ref, bool hidden) async =>
-      UserState.of(await _send('PUT', '/api/v1/items/$ref/state/hidden', body: {'hidden': hidden}));
+      UserState.of(await send('PUT', '/api/v1/items/$ref/state/hidden', body: {'hidden': hidden}));
 
   @override
   Future<List<Map<String, Object?>>> rows(String session, {int offset = 0, int count = 100}) async => Fields.of(
-    await _send(
+    await send(
       'GET',
       '/api/v1/sessions/${Uri.encodeComponent(session)}/rows',
       query: {'offset': '$offset', 'count': '$count'},
@@ -340,7 +341,7 @@ class HttpAreytoApi implements AreytoApi {
 
   @override
   Future<PagePixels> page(String session, int unit, {required int width, required int height}) async => PagePixels.of(
-    await _send(
+    await send(
       'GET',
       '/api/v1/sessions/${Uri.encodeComponent(session)}/pages/$unit',
       query: {'width': '$width', 'height': '$height'},
@@ -348,23 +349,23 @@ class HttpAreytoApi implements AreytoApi {
   );
 
   @override
-  Future<void> stop(String session) async => _send('DELETE', '/api/v1/sessions/${Uri.encodeComponent(session)}');
+  Future<void> stop(String session) async => send('DELETE', '/api/v1/sessions/${Uri.encodeComponent(session)}');
 
   @override
-  Future<AccountInfo> account() async => AccountInfo.of(await _send('GET', '/api/v1/account'));
+  Future<AccountInfo> account() async => AccountInfo.of(await send('GET', '/api/v1/account'));
 
   @override
   Future<void> signOut({bool everywhere = false, Future<void>? cancel}) async => everywhere
-      ? _send('POST', '/api/v1/sign-out', query: {'everywhere': 'true'}, cancel: cancel)
-      : _send('DELETE', '/api/v1/sign-in', cancel: cancel);
+      ? send('POST', '/api/v1/sign-out', query: {'everywhere': 'true'}, cancel: cancel)
+      : send('DELETE', '/api/v1/sign-in', cancel: cancel);
 
   @override
   Future<List<AccountSignIn>> signIns() async =>
-      Fields.of(await _send('GET', '/api/v1/account/sessions')).list('sessions', AccountSignIn.of);
+      Fields.of(await send('GET', '/api/v1/account/sessions')).list('sessions', AccountSignIn.of);
 
   @override
-  Future<void> endSignIn(String id) async => _send('DELETE', '/api/v1/account/sessions/${Uri.encodeComponent(id)}');
+  Future<void> endSignIn(String id) async => send('DELETE', '/api/v1/account/sessions/${Uri.encodeComponent(id)}');
 
   @override
-  Future<void> signOutOthers() async => _send('POST', '/api/v1/sign-out', query: {'others': 'true'});
+  Future<void> signOutOthers() async => send('POST', '/api/v1/sign-out', query: {'others': 'true'});
 }

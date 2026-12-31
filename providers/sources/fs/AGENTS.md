@@ -16,7 +16,7 @@ pub const PAGE: u32 = 500;
 pub struct FsConfig { pub root: String, pub page: u32 /* default PAGE */ }
 #[derive(Debug, Clone, Provider)]   // Guatiao provider id `areyto_source_fs`, kind Source, config FsConfig
 pub struct Fs;
-impl TryFrom<FsConfig> for Fs { type Error = ProviderError; }   // page 0 is taken as 1
+impl TryFrom<FsConfig> for Fs { type Error = ProviderError; }   // page 0 is taken as 1; a root refused names `root`
 impl Fs {
     pub fn new(root: impl AsRef<Path>) -> Result<Fs, ProviderError>;   // root must be an existing folder
     pub fn root(&self) -> &Path;

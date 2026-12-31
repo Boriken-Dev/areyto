@@ -26,6 +26,10 @@ class ApiRefusal implements Exception {
 
 /// What the app asks of its node. The app talks to its own node only; items of other nodes reach it through that one.
 abstract interface class AreytoApi {
+  /// Any route of the node: its answer as a plain tree, the body sent the same way; outside 2xx throws [ApiRefusal].
+  /// For what only one deferred part asks, whose paths and models load with it.
+  Future<Object?> send(String method, String path, {Map<String, String>? query, Object? body, Future<void>? cancel});
+
   /// A page of the items [query] (the text form) matches, with the result's facet counts and the views it fills, as
   /// a list shows them (no chapters, no tracks: [item] has those). [sort] is the node's order: `played` puts what the
   /// person played latest first, empty is by id. When [cancel] completes first the request is dropped where the

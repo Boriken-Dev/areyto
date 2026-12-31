@@ -22,8 +22,14 @@ flutter pub get
 flutter analyze --fatal-infos
 flutter test
 dart format --output=none --set-exit-if-changed .
+dart run guatiao_intake:web
 flutter build web
 ```
+
+`dart run guatiao_intake:web` builds the module the settings' forms are checked by, from the pinned guatiao sources,
+into `web/guatiao_intake.wasm`, which `flutter build web` then copies; it is not committed. It needs cargo and the
+target `rustup target add wasm32-unknown-unknown`. A build without it shows everything but the settings' pages, which
+say the forms could not be loaded. Off the web, and in the tests, the same library is built by cargo as the app is.
 
 `web/` holds caney's start (`caney_bootstrap.js`, `caney_splash.css`, `caney_splash.js`, copied by `dart run caney:web
 --to web`; `--check` says whether they are caney's): `flutter_bootstrap.js` calls `caneyStart()`, which starts the
@@ -37,7 +43,7 @@ files in a folder under the engine's own paths (`notosansjp/v<n>/…`), caney's 
 each file held to `tool/fonts.sha256`: `dart run caney:fonts --from <folder> --to build/web --digests tool/fonts.sha256
 --yes`. Without `--from` it fetches them from Google's font host.
 
-The web build loads the map and the player when first opened (`deferred as` imports, drawn by caney's `DeferredView`), so
+The web build loads the map, the player and the settings (with their forms' module) when first opened (`deferred as` imports, drawn by caney's `DeferredView`), so
 the first paint rides a smaller `main.dart.js`; the parts are served beside it and need no policy of their own. A node
 updated under an open page serves other part names: the placeholder then offers a reload. A node mounted under a
 prefix is reached as the document's `<base href>` says (caney's `servedBase()`, in `lib/node_address.dart`), whatever the
@@ -47,7 +53,8 @@ Every page has an address, a path under that base (`usePathUrlStrategy()`; the n
 lacks, so a reload or a link loads the app): `/` the home, `/all` everything, `/library/<id>` a library, with what its
 list shows in the query (`view`, an `f` per term picked, `sort` as `title` or `facet.<id>` with `-` for the reverse,
 `hidden=1`, `q`), `/item/<ref>` an item (its ref is the id as base64url, so any character of the id passes),
-`/item/<ref>/play` playing it, `/search?q=`, `/account/devices` the devices the account is signed in on.
+`/item/<ref>/play` playing it, `/search?q=`, `/account/devices` the devices the account is signed in on, `/settings`
+and below it `libraries` and `libraries/<id>` the server's settings, for an account that may `manage`.
 `lib/routes.dart` reads and writes them, and caney's `PageStack` keeps the pages over the browser's history: a page
 opened adds an entry, a list's filters or the search's text replace it, back in the app is back in the browser, to a
 section too where the history already shows it. A dialog, a sheet or a menu closes at Back before the page does. After
@@ -71,6 +78,7 @@ whose detail did not come says why, and a refused action says so in the app's wo
 | --- | --- |
 | `lib/api/` | the typed client: `AreytoApi`, `HttpAreytoApi` over the wire encoding, the models it reads |
 | `lib/sections/` | the home (a hero and rows), a section of the catalog (its views, sort and filters), search, an item's page (chapters, parts, facets, an entry made from chapters), and the devices signed in |
+| `lib/settings/` | the server's settings, a deferred part: the sections and the one chosen, the node's routes they ask, and caney_forms over the schemas the node answers, secrets kept and refusals said at their fields |
 | `lib/views/` | cards and their pictures, rows and the hero, the list, map, timeline and graph views, the facet filters, the item icon, the rows that keep their place and what a page that did not load shows |
 | `lib/player/` | the full-screen player, the bars' and keys' hold on the shared player; the chrome by shape: the reader, the transport and live bars, the still view, the parts browser, the keeper of the person's place |
 | `lib/players/` | what only some media have, which the rest of the app does not name: a link's sizes, the sound and quality picks, a picture's enhancement, subtitles; a device of the node's made caney's `DeviceLink` |
@@ -86,7 +94,10 @@ whose detail did not come says why, and a refused action says so in the app's wo
 
 | Route | What it drives |
 | --- | --- |
-| `GET /api/v1/account` | asked first when the page opens: whether the browser's cookie still signs it in, whose it is and the seconds it has left; asked again when the app's count of them runs out |
+| `GET /api/v1/account` | asked first when the page opens: whether the browser's cookie still signs it in, whose it is and the seconds it has left; asked again when the app's count of them runs out. Its `rights` say whether the menu has Settings |
+| `GET /api/v1/libraries`, `PUT`/`DELETE /api/v1/libraries/{id}`, `GET`/`POST /api/v1/libraries/{id}/scans` | the libraries' settings: the list and each library's page, its scans (asked every 2 s while one runs) and what the last one reported |
+| `GET /api/v1/sources`, `PUT`/`DELETE /api/v1/sources/{id}` | a library's folders, added, changed and removed on its page |
+| `GET /api/v1/plugins`, `GET /api/v1/providers/{id}/form`, `GET /api/v1/forms/library` | the settings' forms: which providers read files and what each asks, and a library's own settings |
 | `GET /api/v1/sign-in`, `POST /api/v1/sign-in?cookie=true`, `POST /api/v1/sign-in/certificate?cookie=true`, `DELETE /api/v1/sign-in` | in coqui-access's `SignInReply`: what methods the node offers from where the caller is, or that the cookie still signs somebody in (a kind the app does not know is said to be a newer node's, and anything else no sign-in), signing in with a password or the browser's or system's client certificate for the browser's cookie on the web (`?cookie` left out elsewhere, or where the node sets no cookie: a token sent as the bearer and kept in memory); sign-out, which takes the cookie back (its request is ended after ten seconds with no answer) |
 | `GET /api/v1/account/sessions`, `DELETE /api/v1/account/sessions/{id}` | the devices page: each sign-in of the account, this one first and marked, the rest latest used first, each signed out by its button (this one's is signing out here) |
 | `POST /api/v1/sign-out?others=true`, `POST /api/v1/sign-out?everywhere=true` | the devices page's Sign out all others, and the menu's Sign out everywhere, each once the person says so again |

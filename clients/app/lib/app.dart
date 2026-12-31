@@ -20,6 +20,7 @@ import 'sections/home.dart';
 import 'sections/item.dart';
 import 'sections/library.dart';
 import 'sections/search.dart';
+import 'settings/settings_page.dart' deferred as settings;
 import 'shell/scaffold_shell.dart';
 import 'sign_in.dart';
 import 'strings.dart';
@@ -29,6 +30,7 @@ import 'theme.dart';
 import 'views/link.dart';
 
 final DeferredPart _playerPart = DeferredPart(player.loadLibrary);
+final DeferredPart _settingsPart = DeferredPart(settings.loadLibrary);
 
 /// Where the app stands with its node.
 enum _Door {
@@ -570,9 +572,24 @@ class _CatalogHomeState extends State<CatalogHome> {
 
   PageStack<AppRoute> get _pages => widget.pages;
 
-  @override
-  void initState() {
-    super.initState();
+  /// What the account may do; unknown until the node has said.
+  Set<String>? _rights;
+  bool _rightsFailed = false;
+
+  Future<void> _readAccount() async {
+    if (_rightsFailed) setState(() => _rightsFailed = false);
+    try {
+      final account = await widget.api.account();
+      if (mounted) setState(() => _rights = account.rights.toSet());
+    } on ApiRefusal catch (e) {
+      if (mounted && !e.unauthorized) setState(() => _rightsFailed = true);
+    }
+  }
+
+  /// Whether the account may set the server up.
+  bool get _manages => _rights?.contains('manage') ?? false;
+
+  void _readLibraries() {
     widget.api.libraries().then(
       (l) {
         if (mounted) {
@@ -586,6 +603,13 @@ class _CatalogHomeState extends State<CatalogHome> {
         if (mounted) setState(() => _listed = true);
       },
     );
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _readLibraries();
+    unawaited(_readAccount());
     _types.then((c) {
       if (mounted) setState(() => _catalog = c);
     }, onError: (Object _) {});
@@ -703,6 +727,13 @@ class _CatalogHomeState extends State<CatalogHome> {
               icon: Icons.devices,
               onSelected: () => _pages.push(const DevicesRoute()),
             ),
+            if (_manages)
+              ShellMenuEntry(
+                key: const ValueKey('settings'),
+                title: strings.settings,
+                icon: Icons.settings_outlined,
+                onSelected: () => _pages.push(const SettingsRoute()),
+              ),
             if (widget.onSignOut != null)
               ShellMenuEntry(
                 key: const ValueKey('sign-out'),
@@ -833,11 +864,50 @@ class _CatalogHomeState extends State<CatalogHome> {
         ),
       ),
     ),
+    final SettingsRoute s => MaterialPage(
+      key: entry.key,
+      child: CastingDock(
+        casting: widget.casting,
+        child: SelectableTextArea(child: _settingsAt(s, entry)),
+      ),
+    ),
     UnknownRoute() => MaterialPage(
       key: entry.key,
       child: SelectableTextArea(child: NotHere(onHome: _home)),
     ),
   };
+
+  /// The settings at [route], for whoever may manage; anyone else is told why not.
+  Widget _settingsAt(SettingsRoute route, StackPage<AppRoute> entry) {
+    if (_manages) {
+      return DeferredPage(
+        part: _settingsPart,
+        builder: (_) => settings.SettingsPage(
+          api: widget.api,
+          route: route,
+          onRoute: (next) => _pages.replace(next, of: entry),
+          onLibraries: _readLibraries,
+        ),
+      );
+    }
+    return Scaffold(
+      appBar: AppBar(),
+      body: Center(
+        child: switch ((_rights, _rightsFailed)) {
+          (null, false) => CircularProgressIndicator(semanticsLabel: strings.loading),
+          (null, _) => Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(strings.nodeUnreachable),
+              const SizedBox(height: 16),
+              FilledButton(onPressed: _readAccount, child: Text(strings.tryAgain)),
+            ],
+          ),
+          _ => Padding(padding: const EdgeInsets.all(24), child: Text(strings.onlyManagers)),
+        },
+      ),
+    );
+  }
 
   /// What the tab is called: the page shown, after the app's name.
   String _title(StackPage<AppRoute> entry) => switch (entry.page) {
@@ -853,6 +923,7 @@ class _CatalogHomeState extends State<CatalogHome> {
     },
     SearchRoute(:final text) => strings.titled(strings.searchTitled(text)),
     DevicesRoute() => strings.titled(strings.devices),
+    SettingsRoute() => strings.titled(strings.settings),
     UnknownRoute() => strings.titled(strings.notHere),
   };
 

@@ -97,6 +97,68 @@ class AppStrings {
   String get noDevices => 'No device is signed in to this account.';
   String get signOutFailed => 'That device could not be signed out just now.';
 
+  // The server's settings.
+  String get settings => 'Settings';
+  String get onlyManagers => 'Only someone who may manage this server can open its settings.';
+  String get goHome => 'Go home';
+  String get chooseSection => 'Choose what to set up.';
+  String get formsNotLoaded => 'The settings forms could not be loaded.';
+  String get couldNotRead => 'This could not be read from the server just now.';
+  String get libraries => 'Libraries';
+  String get addLibrary => 'Add library';
+  String get noLibraries => 'No library yet. Add one to see its files here.';
+  String get chooseLibrary => 'Choose a library.';
+  String get libraryName => 'Name';
+  String get nameNeeded => 'Give it a name.';
+  String get add => 'Add';
+  String get save => 'Save';
+  String get edit => 'Change';
+  String get remove => 'Remove';
+  String get noSourceKind => 'Nothing this server has loaded can read files.';
+  String get readWith => 'Read with';
+  String items(int n) => n == 1 ? '1 item' : '$n items';
+  String get folders => 'Folders';
+  String get noFolders => 'This library has no folder: nothing is in it.';
+  String get addFolder => 'Add folder';
+  String get changeFolder => 'Change folder';
+  String get removeFolder => 'Remove folder';
+  String removeFolderAsk(String folder) => 'Remove $folder?';
+  String get removeFolderBody => 'Its items leave the library. The files stay where they are.';
+  String get scans => 'Scans';
+  String get scanNow => 'Scan now';
+  String get wholeScan => 'Scan everything again';
+  String get scanningNow => 'Scanning…';
+  String get notScanned => 'Not scanned yet';
+  String scanned(String when) => 'Scanned $when';
+  String scanFailed(String when) => 'The scan $when did not finish';
+  String scanCounts(int added, int changed, int unchanged, int gone) =>
+      '$added new, $changed changed, $unchanged unchanged, $gone gone';
+  String unrecognised(int n) => n == 1 ? '1 file was not recognised.' : '$n files were not recognised.';
+  String jobsFailed(int n) => n == 1 ? '1 task failed.' : '$n tasks failed.';
+  String andMore(int n) => 'And $n more.';
+  String get librarySettings => 'Name and settings';
+  String get removeLibrary => 'Remove library';
+  String removeLibraryAsk(String name) => 'Remove $name?';
+  String removeLibraryBody(int count) =>
+      'Its ${items(count)} ${count == 1 ? 'leaves' : 'leave'} the catalog. The files stay where they are.';
+  String notRemoved(String why) => 'Not removed: $why';
+  String notStarted(String why) => 'The scan did not start: $why';
+
+  /// The titles of a library's own settings, by path.
+  String? librarySetting(String path) => switch (path) {
+    'name' => libraryName,
+    'content_types' => 'Kinds of content (none for all)',
+    'metadata' => 'Descriptions',
+    'metadata.name' => 'Profile name',
+    'metadata.order' => 'Where to look first',
+    'metadata.auto_accept' => 'Accept a match without asking from (0 to 100)',
+    'settings' => 'Scanning',
+    'settings.write_metadata' => 'Write changes back to the files',
+    'settings.grace_s' => 'Keep the items of missing files for (seconds)',
+    'settings.scan_every_s' => 'Scan again every (seconds, 0 for never)',
+    _ => null,
+  };
+
   /// When [at] is, as people say it from [now]: "just now", "5 minutes ago", "yesterday", "in 29 days", and a date
   /// for one further than [farDays]. Days are counted on the calendar of [now]'s zone.
   String when(DateTime at, {required DateTime now, int farDays = 60}) {
@@ -136,7 +198,6 @@ class AppStrings {
 
   // Addresses.
   String get notHere => 'There is nothing here, or it is out of your view.';
-  String get goHome => 'Go home';
   String titled(String page) => '$page · $appName';
   String searchTitled(String text) => text.isEmpty ? search : '$search: $text';
 

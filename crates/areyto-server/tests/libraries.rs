@@ -252,6 +252,44 @@ fn a_source_kept_without_values_reads_as_it_did() {
     assert_eq!(report["unchanged"], 3, "{report}");
 }
 
+#[test]
+fn a_library_says_what_its_last_scan_reported_and_forgets_it_when_removed() {
+    let lab = two_libraries("last-scan");
+    let after = lab.get("/api/v1/libraries/lab/scans").json();
+    assert_eq!(after["scanning"], false, "{after}");
+    assert_eq!(after["last"]["new"], 3, "{after}");
+    assert!(after["last"]["error"].is_null(), "{after}");
+    assert!(after["last"]["at"].as_i64().is_some_and(|at| at > 0), "{after}");
+    // Nothing scanned it yet.
+    let other = lab.get("/api/v1/libraries/other/scans").json();
+    assert!(other["last"].is_null(), "{other}");
+
+    assert_eq!(
+        lab.delete_as("/api/v1/libraries/lab", Some(&lab.admin)).status,
+        204
+    );
+    assert_eq!(lab.get("/api/v1/libraries/lab/scans").status, 404);
+    let put = lab.put(
+        "/api/v1/libraries/lab",
+        &json!({ "id": "lab", "name": "Lab", "sources": [] }),
+    );
+    assert_eq!(put.status, 204, "{}", put.text());
+    let again = lab.get("/api/v1/libraries/lab/scans").json();
+    assert!(again["last"].is_null(), "{again}");
+}
+
+#[test]
+fn a_folder_that_is_not_there_is_refused_by_the_name_of_its_field() {
+    let lab = Lab::empty("no-folder");
+    let root = lab.media.0.join("nowhere").to_string_lossy().into_owned();
+    let put = lab.put(
+        "/api/v1/sources/one",
+        &json!({ "provider": "areyto_source_fs", "settings": { "root": root } }),
+    );
+    assert_eq!(put.status, 400, "{}", put.text());
+    assert!(put.text().contains("`root`"), "{}", put.text());
+}
+
 /// Waits for the task at `location` to reach `state`.
 fn wait(lab: &Lab, location: &str, state: &str) {
     let started = std::time::Instant::now();

@@ -46,3 +46,6 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# The forms' web module, built by `dart run guatiao_intake:web`.
+/web/guatiao_intake.wasm

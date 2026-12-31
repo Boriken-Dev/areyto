@@ -88,6 +88,25 @@ class FakeApi implements AreytoApi {
   @override
   Map<String, String> get headers => const {'Authorization': 'Bearer test'};
 
+  /// The node's other routes, where a test has them; the rest are not found.
+  Future<Object?> Function(String method, String path, Object? body)? routes;
+
+  @override
+  Future<Object?> send(
+    String method,
+    String path, {
+    Map<String, String>? query,
+    Object? body,
+    Future<void>? cancel,
+  }) async {
+    final call = '$method $path${query == null || query.isEmpty ? '' : '?${Uri(queryParameters: query).query}'}';
+    await _answer(call);
+    asked.add(call);
+    final routes = this.routes;
+    if (routes == null) throw ApiRefusal(404, 'no such route: $call', code: 'not_found');
+    return routes(method, path, body);
+  }
+
   @override
   Future<(int, Object?)> signIn(SignInRequest request, {required Future<void> givenUp, bool cookie = false}) async =>
       request.call == SignInCall.offer

@@ -1,0 +1,184 @@
+import 'package:areyto_app/routes.dart';
+import 'package:areyto_app/strings.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'support/app.dart';
+import 'support/settings_node.dart';
+
+void size(WidgetTester tester, Size size) {
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+}
+
+/// Waits for what is being read, the settings part and its forms among it.
+Future<void> settle(WidgetTester tester) async {
+  for (var i = 0; i < 3; i++) {
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    await tester.pumpAndSettle();
+  }
+}
+
+Future<void> press(WidgetTester tester, String key) async {
+  final found = find.byKey(ValueKey(key));
+  await tester.ensureVisible(found);
+  await tester.pumpAndSettle();
+  await tester.tap(found);
+  await settle(tester);
+}
+
+/// The box of the form's field at [path].
+Finder field(String path) =>
+    find.descendant(of: find.byKey(Key('form-field-$path')), matching: find.byType(TextField), matchRoot: true);
+
+Finder button(String label) => find.widgetWithText(FilledButton, label);
+
+Future<SettingsNodeFake> oneLibrary(WidgetTester tester, {String address = '/settings/libraries/films'}) async {
+  final node = SettingsNodeFake();
+  node.sources['films'] = {
+    'provider': 'shelf',
+    'settings': {'root': '/srv/films', 'password': 'open sesame'},
+    'values': <Object?>[],
+  };
+  node.libraries['films'] = {
+    'id': 'films',
+    'name': 'Films',
+    'sources': ['films'],
+  };
+  await tester.pumpWidget(catalogApp(api: node.api, address: TestPageAddress(address)));
+  await settle(tester);
+  return node;
+}
+
+void main() {
+  test('every settings address reads back as that page', () {
+    const routes = [
+      SettingsRoute(),
+      SettingsRoute(SettingsRoute.libraries),
+      SettingsRoute(SettingsRoute.libraries, 'a b/c'),
+    ];
+    for (final route in routes) {
+      expect(AppRoute.parse(Uri.parse(route.address.toString())), route, reason: '${route.address}');
+    }
+    expect(const SettingsRoute(SettingsRoute.libraries).address.toString(), '/settings/libraries');
+    expect(AppRoute.parse(Uri.parse('/settings/nothing')), isA<UnknownRoute>());
+  });
+
+  testWidgets('a library is added, a folder added to it, scanned and removed', (tester) async {
+    size(tester, const Size(1400, 900));
+    final node = SettingsNodeFake();
+    final address = TestPageAddress();
+    await tester.pumpWidget(catalogApp(api: node.api, address: address));
+    await settle(tester);
+    await fromAccountMenu(tester, 'settings');
+    await settle(tester);
+    await press(tester, 'settings-libraries');
+    expect(find.text(strings.noLibraries), findsOneWidget);
+
+    await press(tester, 'add-library');
+    await tester.enterText(find.byKey(const ValueKey('library-name')), 'Home films');
+    await tester.enterText(field('root'), '/srv/films');
+    await tester.tap(button(strings.add));
+    await settle(tester);
+    expect(node.libraries['home-films']?['sources'], ['home-films']);
+    expect((node.sources['home-films']?['settings'] as Map)['root'], '/srv/films');
+    expect(address.route, '/settings/libraries/home-films');
+
+    // The new library is scanned at once, and asked about until the scan ends.
+    await tester.pump(const Duration(seconds: 3));
+    await settle(tester);
+    expect(find.text(strings.scanCounts(3, 0, 0, 0)), findsOneWidget);
+
+    await press(tester, 'add-folder');
+    await tester.enterText(field('root'), '/srv/more');
+    await tester.tap(button(strings.add));
+    await settle(tester);
+    await tester.pump(const Duration(seconds: 3));
+    await settle(tester);
+    expect(node.libraries['home-films']?['sources'], ['home-films', 'home-films-2']);
+
+    await press(tester, 'scan-now');
+    await tester.pump(const Duration(seconds: 3));
+    await settle(tester);
+    expect(node.api.asked.where((a) => a == 'POST /api/v1/libraries/home-films/scans'), hasLength(3));
+
+    await press(tester, 'remove-folder-home-films-2');
+    expect(find.text(strings.removeFolderBody), findsOneWidget);
+    await tester.tap(button(strings.removeFolder));
+    await settle(tester);
+    expect(node.sources.keys, ['home-films']);
+
+    await press(tester, 'remove-library');
+    expect(find.text(strings.removeLibraryBody(3)), findsOneWidget);
+    await tester.tap(button(strings.removeLibrary));
+    await settle(tester);
+    expect(node.libraries, isEmpty);
+    expect(node.sources, isEmpty);
+    expect(address.route, '/settings/libraries');
+  });
+
+  testWidgets('a folder the server refuses is said at its field', (tester) async {
+    size(tester, const Size(1400, 900));
+    final node = await oneLibrary(tester);
+    await press(tester, 'add-folder');
+    await tester.enterText(field('root'), '/nowhere');
+    await tester.tap(button(strings.add));
+    await settle(tester);
+    final box = tester.widget<TextField>(field('root'));
+    expect(box.decoration?.errorText, contains('there is no such folder'));
+    expect(node.libraries['films']?['sources'], ['films']);
+  });
+
+  testWidgets('a secret left alone stays as it was, and is never shown', (tester) async {
+    size(tester, const Size(1400, 900));
+    final node = await oneLibrary(tester);
+    await press(tester, 'change-folder-films');
+    expect(find.textContaining('open sesame'), findsNothing);
+    expect(find.text(redacted), findsNothing);
+    await tester.enterText(field('root'), '/srv/movies');
+    await tester.tap(button(strings.save).last);
+    await settle(tester);
+    expect((node.put.last['settings'] as Map)['password'], redacted);
+    expect((node.sources['films']?['settings'] as Map)['password'], 'open sesame');
+    expect((node.sources['films']?['settings'] as Map)['root'], '/srv/movies');
+  });
+
+  testWidgets('without the right to manage there is no settings entry, and the address says why', (tester) async {
+    final node = SettingsNodeFake(rights: const ['list', 'view']);
+    await tester.pumpWidget(catalogApp(api: node.api, address: TestPageAddress('/settings/libraries')));
+    await settle(tester);
+    expect(find.text(strings.onlyManagers), findsOneWidget);
+    expect(node.api.asked.where((a) => a.contains('/api/v1/')), isEmpty);
+
+    await tester.tap(find.byType(BackButton));
+    await settle(tester);
+    await tester.tap(find.byKey(const ValueKey('account')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('devices')), findsOneWidget);
+    expect(find.byKey(const ValueKey('settings')), findsNothing);
+  });
+
+  testWidgets('a narrow window shows the list, then the page chosen', (tester) async {
+    size(tester, const Size(420, 800));
+    final address = TestPageAddress('/settings');
+    final node = SettingsNodeFake();
+    node.libraries['films'] = {'id': 'films', 'name': 'Films', 'sources': <Object?>[]};
+    await tester.pumpWidget(catalogApp(api: node.api, address: address));
+    await settle(tester);
+    expect(find.text(strings.chooseSection), findsNothing);
+    expect(find.byKey(const ValueKey('settings-libraries')).hitTestable(), findsOneWidget);
+
+    await press(tester, 'settings-libraries');
+    expect(find.byKey(const ValueKey('settings-libraries')).hitTestable(), findsNothing);
+    await press(tester, 'library-films');
+    expect(address.route, '/settings/libraries/films');
+    expect(find.byKey(const ValueKey('library-films')).hitTestable(), findsNothing);
+    expect(find.byKey(const ValueKey('library-page')), findsOneWidget);
+
+    await tester.tap(find.byType(BackButton));
+    await settle(tester);
+    expect(address.route, '/settings/libraries');
+    expect(find.byKey(const ValueKey('library-films')).hitTestable(), findsOneWidget);
+  });
+}

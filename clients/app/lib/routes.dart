@@ -109,6 +109,9 @@ sealed class AppRoute {
       ['item', final ref, 'play'] => ItemRoute(ref, play: true),
       ['search'] => SearchRoute(query['q']?.firstOrNull ?? ''),
       ['account', 'devices'] => const DevicesRoute(),
+      ['settings'] => const SettingsRoute(),
+      ['settings', final section] when SettingsRoute.sections.contains(section) => SettingsRoute(section),
+      ['settings', final section, final id] when SettingsRoute.listed.contains(section) => SettingsRoute(section, id),
       _ => UnknownRoute(address),
     };
   }
@@ -209,6 +212,32 @@ final class DevicesRoute extends AppRoute {
 
   @override
   int get hashCode => (DevicesRoute).hashCode;
+}
+
+/// The server's settings: the sections, one of them, or one of what a section lists. The same page draws them all.
+final class SettingsRoute extends AppRoute {
+  const SettingsRoute([this.section, this.id]);
+
+  static const String libraries = 'libraries';
+  static const String extensions = 'extensions';
+  static const String people = 'people';
+  static const String server = 'server';
+
+  /// The sections, and those of them that list what can be opened on its own.
+  static const List<String> sections = [libraries, extensions, people, server];
+  static const List<String> listed = [libraries, extensions, people];
+
+  final String? section;
+  final String? id;
+
+  @override
+  Uri get address => Uri(pathSegments: ['', 'settings', ?section, ?id]);
+
+  @override
+  bool operator ==(Object other) => other is SettingsRoute && other.section == section && other.id == id;
+
+  @override
+  int get hashCode => Object.hash(SettingsRoute, section, id);
 }
 
 /// An address the app has no page for.

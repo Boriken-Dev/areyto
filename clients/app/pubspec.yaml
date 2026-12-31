@@ -32,11 +32,28 @@ dependencies:
       url: https://github.com/Boriken-Dev/caney.git
       ref: 8e4519f0b8b27cf52d97ebe4be9fa44cd61cde53
       path: packages/caney_player
+  # Settings forms: drawn by caney from the schema the node answers.
+  caney_forms:
+    git:
+      url: https://github.com/Boriken-Dev/caney.git
+      ref: 8e4519f0b8b27cf52d97ebe4be9fa44cd61cde53
+      path: packages/caney_forms
   # Values and the wire encoding the node answers in, at the commit the node's own guatiao is pinned to.
   guatiao:
     git:
       url: https://github.com/Boriken-Dev/guatiao.git
       path: bindings/dart/guatiao
+      ref: 0f8ef9acf2ef1baa42c2e353cda02d13a5797597
+  # The draft a form edits, and the module that checks it (built for the web by `dart run guatiao_intake:web`).
+  guatiao_flutter:
+    git:
+      url: https://github.com/Boriken-Dev/guatiao.git
+      path: bindings/dart/guatiao_flutter
+      ref: 0f8ef9acf2ef1baa42c2e353cda02d13a5797597
+  guatiao_intake:
+    git:
+      url: https://github.com/Boriken-Dev/guatiao.git
+      path: bindings/dart/guatiao_intake
       ref: 0f8ef9acf2ef1baa42c2e353cda02d13a5797597
   http: ^1.6.0
   # Material widgets, which the pinned Flutter ships as a package of its own.
@@ -52,12 +69,18 @@ dev_dependencies:
     sdk: flutter
   flutter_lints: ^6.0.0
 
-# The app calls nothing of guatiao's native library yet (the wire encoding is read in Dart), so no build compiles it.
-# Render targets loaded from native libraries turn this off.
-hooks:
-  user_defines:
-    guatiao:
-      build: false
+# guatiao_flutter names the published bindings; all three come from one commit.
+dependency_overrides:
+  guatiao:
+    git:
+      url: https://github.com/Boriken-Dev/guatiao.git
+      path: bindings/dart/guatiao
+      ref: 0f8ef9acf2ef1baa42c2e353cda02d13a5797597
+  guatiao_intake:
+    git:
+      url: https://github.com/Boriken-Dev/guatiao.git
+      path: bindings/dart/guatiao_intake
+      ref: 0f8ef9acf2ef1baa42c2e353cda02d13a5797597
 
 flutter:
   uses-material-design: true

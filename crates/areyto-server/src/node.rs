@@ -49,6 +49,8 @@ pub mod family {
     pub const PLAY_PROFILE: &str = "play_profile";
     /// When a library was last scanned, by its id: seconds since the Unix epoch.
     pub const SCANNED: &str = "library_scanned";
+    /// What the last scan of a library to end reported, by its id.
+    pub const REPORT: &str = "library_report";
 }
 
 /// A refusal, said of `id`.

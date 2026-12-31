@@ -58,6 +58,20 @@ with Ctrl or Cmd, on a card or a row opens the item in a new tab. The page draws
 link in them: there is no "Open link in new tab" on a right click, no address shown on hovering, and no dragging a card
 to the tab bar. No address holds a credential.
 
+## Settings
+
+Someone with the `manage` right has Settings in the account's menu, at `/settings`; nobody else sees the entry, and the
+address tells them why. A wide window shows the sections beside the one chosen, a narrow one the list and then the
+page.
+
+**Libraries** (`/settings/libraries`) lists each library with how many items it has and how its last scan went. Add
+library asks its name and where its files are, then scans it. A library's page (`/settings/libraries/<id>`) has its
+folders (added, changed and removed there), Scan now and Scan everything again, what the last scan reported, its name
+and settings, and Remove library, which says first how many items go; the files stay.
+
+The forms are drawn from the schemas the node answers, so what an extension asks for needs nothing in the app. A secret
+is shown as set, never its value, and stays as it was unless typed again. What the node refuses is said at its field.
+
 ## Home
 
 The home opens on one item's picture edge to edge (one with a backdrop when any has one), its title, Play and More.

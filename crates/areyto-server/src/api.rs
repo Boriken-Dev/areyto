@@ -132,7 +132,7 @@ pub fn router_with_site(node: Shared, site: Option<std::path::PathBuf>) -> Route
             "/api/v1/libraries/{id}",
             put(put_library).get(get_library).delete(delete_library),
         )
-        .route("/api/v1/libraries/{id}/scans", post(scan))
+        .route("/api/v1/libraries/{id}/scans", post(scan).get(scans))
         .route("/api/v1/tasks/{id}", get(task))
         .route("/api/v1/items", get(items))
         .route(
@@ -766,6 +766,7 @@ async fn delete_library(
         forget(&node, &library, Gone::Library, || {
             let mut store = node.store();
             store.remove_setting(family::SCANNED, &id)?;
+            store.remove_setting(family::REPORT, &id)?;
             store.remove_setting(family::LIBRARY, &id)?;
             Ok(())
         })?;
@@ -893,7 +894,7 @@ struct ScanAnswer {
 
 /// The jobs a scan queued (those waiting for another task of their item included), and of those it ran, how many
 /// were done, failed or blocked.
-#[derive(Debug, ToValue)]
+#[derive(Debug, Clone, Default, ToValue)]
 #[map(crate = ::areyto_api::guatiao)]
 struct JobCounts {
     queued: usize,
@@ -940,13 +941,14 @@ fn scan_through(
 }
 
 /// Scans `library` and queues the enrichment jobs of its new and changed items, running them when this process
-/// works ([`Node::works`]); one scan at a time. The report: `{new, changed, unchanged, gone, unrecognised, notices,
-/// jobs: {queued, done, failed, blocked}}`.
-fn run_scan(node: &Node, library: &Library, options: &ScanOptions) -> Result<Value, ApiError> {
-    let mut own = node.scanning();
-    // Read again now that it is this scan's turn: a library removed, or a source taken from it, while it waited is
-    // not scanned back in.
-    let library = &node.library(&library.id)?;
+/// works ([`Node::works`]); the caller holds `own`, so one scan runs at a time. Answers the task's report, `{new,
+/// changed, unchanged, gone, unrecognised, notices, jobs: {queued, done, failed, blocked}}`, and what the catalog keeps.
+fn scan_library(
+    node: &Node,
+    own: &mut Option<areyto_core::DbStore>,
+    library: &Library,
+    options: &ScanOptions,
+) -> Result<(Value, LastScan), ApiError> {
     let built = node.built();
     let providers = built.providers();
     // Before it runs too: one that never ends is not begun again at every look.
@@ -983,20 +985,93 @@ fn run_scan(node: &Node, library: &Library, options: &ScanOptions) -> Result<Val
         );
     }
     let refs = |ids: &[String]| ids.iter().map(|id| item_ref(id)).collect::<Vec<_>>();
-    valued(&ScanAnswer {
+    let jobs = JobCounts {
+        queued,
+        done: run.done,
+        failed: run.failed,
+        blocked: run.blocked,
+    };
+    let kept = LastScan {
+        at: node.now(),
+        error: None,
+        new: report.new.len(),
+        changed: report.changed.len(),
+        unchanged: report.unchanged,
+        gone: report.gone,
+        unrecognised: report.unrecognised,
+        notice_count: report.notices.len(),
+        notices: report.notices.iter().take(KEPT_NOTICES).cloned().collect(),
+        jobs: jobs.clone(),
+    };
+    let answer = valued(&ScanAnswer {
         new: refs(&report.new),
         changed: refs(&report.changed),
         unchanged: report.unchanged,
         gone: report.gone,
         unrecognised: report.unrecognised,
         notices: report.notices,
-        jobs: JobCounts {
-            queued,
-            done: run.done,
-            failed: run.failed,
-            blocked: run.blocked,
-        },
+        jobs,
+    })?;
+    Ok((answer, kept))
+}
+
+/// The most notices of a scan the catalog keeps.
+const KEPT_NOTICES: usize = 100;
+
+/// What the last scan of a library to end reported, as the catalog keeps it: `error` when it ended with one, the counts
+/// all zero then.
+#[derive(Debug, Default, ToValue)]
+#[map(crate = ::areyto_api::guatiao)]
+struct LastScan {
+    at: i64,
+    error: Option<String>,
+    new: usize,
+    changed: usize,
+    unchanged: usize,
+    gone: usize,
+    unrecognised: usize,
+    notice_count: usize,
+    notices: Vec<Notice>,
+    jobs: JobCounts,
+}
+
+/// `GET /api/v1/libraries/{id}/scans`: whether a scan runs here, and what the last one to end reported.
+#[derive(Debug, ToValue)]
+#[map(crate = ::areyto_api::guatiao)]
+struct Scans {
+    scanning: bool,
+    last: Option<Value>,
+}
+
+async fn scans(State(node): State<Shared>, person: Person, Path(id): Path<String>) -> Answer {
+    person.needs(rights::MANAGE)?;
+    blocking(move || {
+        node.library(&id)?;
+        // Read before the report: one that ends between the two is seen as running, not as never run.
+        let scanning = node.scan_running(&id);
+        let last = node.store().setting(family::REPORT, &id)?;
+        Ok(answer(Scans { scanning, last }))
     })
+    .await
+}
+
+/// Scans `library` once it is this scan's turn, keeping what it reported; answers the task's report.
+fn run_scan(node: &Node, library: &Library, options: &ScanOptions) -> Result<Value, ApiError> {
+    let mut own = node.scanning();
+    // Read again now that it is this scan's turn: a library removed, or a source taken from it, while it waited is
+    // not scanned back in.
+    let library = &node.library(&library.id)?;
+    let outcome = scan_library(node, &mut own, library, options);
+    let kept = match &outcome {
+        Ok((_, kept)) => valued(kept)?,
+        Err(why) => valued(&LastScan {
+            at: node.now(),
+            error: Some(why.to_string()),
+            ..LastScan::default()
+        })?,
+    };
+    node.store().put_setting(family::REPORT, &library.id, &kept)?;
+    outcome.map(|(answer, _)| answer)
 }
 
 async fn task(State(node): State<Shared>, person: Person, Path(id): Path<String>) -> Answer {
