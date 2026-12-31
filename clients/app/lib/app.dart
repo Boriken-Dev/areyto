@@ -585,6 +585,9 @@ class _CatalogHomeState extends State<CatalogHome> {
     }
   }
 
+  /// How often something hidden was shown again: the lists, made anew, read it.
+  int _shownAgain = 0;
+
   /// Whether the account may set the server up.
   bool get _manages => _rights?.contains('manage') ?? false;
 
@@ -679,6 +682,7 @@ class _CatalogHomeState extends State<CatalogHome> {
     title: title,
     icon: icon,
     builder: (_) => LibrarySection(
+      key: ValueKey(_shownAgain),
       api: widget.api,
       layout: widget.layout,
       section: id,
@@ -751,7 +755,7 @@ class _CatalogHomeState extends State<CatalogHome> {
           selectedIcon: Icons.home_rounded,
           builder: (_) => _listed
               ? HomeSection(
-                  key: ValueKey(_libraries),
+                  key: ValueKey((_libraries, _shownAgain)),
                   api: widget.api,
                   libraries: _libraries,
                   types: _types,
@@ -871,6 +875,7 @@ class _CatalogHomeState extends State<CatalogHome> {
           manages: _manages,
           onRoute: (next) => _pages.replace(next, of: entry),
           onLibraries: _readLibraries,
+          onShown: () => setState(() => _shownAgain++),
           onSignOut: widget.onSignOut,
         ),
       );

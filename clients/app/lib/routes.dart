@@ -206,13 +206,14 @@ final class SettingsRoute extends AppRoute {
   static const String you = 'you';
   static const String devices = 'devices';
   static const String playback = 'playback';
+  static const String hidden = 'hidden';
   static const String libraries = 'libraries';
   static const String extensions = 'extensions';
   static const String people = 'people';
   static const String server = 'server';
 
   /// The person's own sections, then the server's, for whoever may manage it.
-  static const List<String> own = [you, devices, playback];
+  static const List<String> own = [you, devices, playback, hidden];
   static const List<String> ofServer = [libraries, extensions, people, server];
   static const List<String> sections = [...own, ...ofServer];
 

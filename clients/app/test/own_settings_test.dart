@@ -1,5 +1,6 @@
 import 'package:areyto_app/api/api.dart';
 import 'package:areyto_app/api/models.dart';
+import 'package:areyto_app/settings/hidden.dart' show hiddenQuery;
 import 'package:areyto_app/strings.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -135,5 +136,38 @@ void main() {
     expect(account.certificates, isEmpty);
     expect(find.text(certificate), findsNothing);
     expect(find.text(strings.noCertificates), findsOneWidget);
+  });
+
+  testWidgets('a hidden item is shown again, and the list it was out of has it', (tester) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final shelf = fakeItem('shelf', 'even', title: 'Shelf');
+    final under = fakeItem('under', 'even', title: 'Under it');
+    final kept = fakeItem('kept', 'even', title: 'Kept');
+    final api = FakeApi(items: [kept, shelf])..states['shelf'] = const UserState(hidden: true);
+    // As the node does: what a person hid and what is under it is theirs alone to ask for.
+    api.itemsOf = (query) =>
+        query == hiddenQuery ? [shelf, under] : [kept, if (!(api.states['shelf']?.hidden ?? false)) shelf];
+    final address = TestPageAddress('/all');
+    await tester.pumpWidget(catalogApp(api: api, address: address));
+    await tester.pumpAndSettle();
+    expect(find.text('Shelf'), findsNothing);
+
+    await fromAccountMenu(tester, 'settings');
+    await press(tester, 'settings-hidden');
+    expect(address.route, '/settings/hidden');
+    expect(find.text('Shelf'), findsOneWidget);
+    expect(find.text('Under it'), findsNothing, reason: 'it comes back with what was hidden');
+
+    await press(tester, 'show:shelf');
+    expect(api.written.map((w) => (w.$1, w.$2.hidden)), [('shelf', false)]);
+    expect(find.text(strings.nothingHidden), findsOneWidget);
+
+    while (address.route != '/all') {
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+    }
+    expect(find.text('Shelf'), findsOneWidget);
   });
 }

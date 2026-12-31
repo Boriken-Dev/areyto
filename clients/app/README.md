@@ -54,7 +54,7 @@ lacks, so a reload or a link loads the app): `/` the home, `/all` everything, `/
 list shows in the query (`view`, an `f` per term picked, `sort` as `title` or `facet.<id>` with `-` for the reverse,
 `hidden=1`, `q`), `/item/<ref>` an item (its ref is the id as base64url, so any character of the id passes),
 `/item/<ref>/play` playing it, `/search?q=`, `/settings` and below it the person's own `you` (the account),
-`devices` (the devices it is signed in on) and `playback` (what they prefer), then, for an account that may `manage`, the server's `libraries`, `libraries/<id>`,
+`devices` (the devices it is signed in on), `playback` (what they prefer) and `hidden` (what they hid), then, for an account that may `manage`, the server's `libraries`, `libraries/<id>`,
 `extensions`, `extensions/<id>`, `people`, `people/<name>` and `server`.
 `lib/routes.dart` reads and writes them, and caney's `PageStack` keeps the pages over the browser's history: a page
 opened adds an entry, a list's filters or the search's text replace it, back in the app is back in the browser, to a
@@ -98,6 +98,7 @@ whose detail did not come says why, and a refused action says so in the app's wo
 | `GET /api/v1/account` | asked first when the page opens: whether the browser's cookie still signs it in, whose it is and the seconds it has left; asked again when the app's count of them runs out. Its `rights` say whether Settings has the server's sections |
 | `GET /api/v1/account`, `PUT /api/v1/account/password`, `POST /api/v1/account/key`, `GET /api/v1/account/certificates`, `DELETE /api/v1/account/certificates/{fingerprint}` | Settings' You: the name, groups and what the account may do; the password changed, or a new key (which a client signed in by its key goes on with); the certificates, where the node takes them |
 | `GET`, `PUT /api/v1/account/settings` | the account's own record of what a person prefers: read as a player opens, and by Settings' Playback page, which writes what its schema names and keeps the rest |
+| `GET /api/v1/items?q=visibility:mine`, `PUT /api/v1/items/{ref}/state/hidden` | Settings' Hidden: what the person hid, every page of it, each shown again by its button; the lists are then read again |
 | `GET /api/v1/libraries`, `PUT`/`DELETE /api/v1/libraries/{id}`, `GET`/`POST /api/v1/libraries/{id}/scans` | the libraries' settings: the list and each library's page, its scans (asked every 2 s while one runs) and what the last one reported |
 | `GET`/`POST /api/v1/accounts`, `PATCH`/`DELETE /api/v1/accounts/{name}`, `DELETE /api/v1/accounts/{name}/sign-ins`, `POST /api/v1/keys/{name}/rotate`, `GET /api/v1/grants`, `PUT`/`DELETE /api/v1/grants/{subject}` | the people: each account, its groups, password or key and sign-ins, and who may do what |
 | `GET /api/v1/server`, `POST /api/v1/jobs/retry` | the server page: version, uptime, nodes, catalog, tasks and why some failed, free space and what areyto.cfg says; a failed task tried again |

@@ -75,6 +75,9 @@ and of subtitles you prefer, and whether subtitles show always, only when the so
 you read (your subtitle language, else your sound language), or never. With nothing set, an item plays its own default
 sound, and only the forced subtitles of that language show.
 
+**Hidden** (`/settings/hidden`) lists what you hid for yourself, each with Show again. What is under a hidden folder or
+series is not listed one by one: it comes back with it.
+
 ### The server's
 
 **Libraries** (`/settings/libraries`) lists each library with how many items it has and how its last scan went. Add

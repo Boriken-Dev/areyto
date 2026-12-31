@@ -239,6 +239,9 @@ class AppStrings {
   String get add => 'Add';
   String get save => 'Save';
   String get saved => 'Saved';
+  String get showAgain => 'Show again';
+  String showAgainOf(String title) => 'Show $title again';
+  String get nothingHidden => 'Nothing is hidden.';
   String get edit => 'Change';
   String get remove => 'Remove';
   String get noSourceKind => 'Nothing this server has loaded can read files.';

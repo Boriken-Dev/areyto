@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - Everybody signed in has Settings in the app's account menu (`/settings`): their own sections first, then the server's
   for an account with `manage`. Signed-in devices is one of them, at `/settings/devices`.
+- Settings' Hidden: what you hid for yourself, each with Show again.
 - Settings' Playback: the language of sound and of subtitles you prefer, and when subtitles show, kept with your
   account (`GET`, `PUT /api/v1/account/settings`), so that it follows you to every device. What was picked while
   playing goes on while the player is open; the browser no longer keeps a subtitle choice of its own.

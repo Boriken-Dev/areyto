@@ -10,6 +10,7 @@ import '../strings.dart';
 import 'devices.dart';
 import 'extensions.dart';
 import 'forms.dart';
+import 'hidden.dart';
 import 'libraries.dart';
 import 'node.dart';
 import 'people.dart';
@@ -25,6 +26,7 @@ class SettingsPage extends StatefulWidget {
     required this.onRoute,
     this.manages = false,
     this.onLibraries,
+    this.onShown,
     this.onSignOut,
     this.now = DateTime.now,
   });
@@ -43,6 +45,9 @@ class SettingsPage extends StatefulWidget {
 
   /// Told when a library was added, renamed or removed, or a scan of one ended.
   final VoidCallback? onLibraries;
+
+  /// Told when an item the person hid was shown again.
+  final VoidCallback? onShown;
   final DateTime Function() now;
 
   @override
@@ -57,6 +62,7 @@ class _SettingsPageState extends State<SettingsPage> {
     SettingsRoute.you: Icons.person_outline,
     SettingsRoute.devices: Icons.devices,
     SettingsRoute.playback: Icons.play_circle_outline,
+    SettingsRoute.hidden: Icons.visibility_off_outlined,
     SettingsRoute.libraries: Icons.inventory_2_outlined,
     SettingsRoute.extensions: Icons.extension_outlined,
     SettingsRoute.people: Icons.people_outline,
@@ -67,6 +73,7 @@ class _SettingsPageState extends State<SettingsPage> {
     SettingsRoute.you => strings.you,
     SettingsRoute.devices => strings.devices,
     SettingsRoute.playback => strings.playback,
+    SettingsRoute.hidden => strings.hiddenMark,
     SettingsRoute.extensions => strings.extensions,
     SettingsRoute.people => strings.people,
     SettingsRoute.server => strings.server,
@@ -103,6 +110,7 @@ class _SettingsPageState extends State<SettingsPage> {
     SettingsRoute.you => YouSettings(api: widget.api),
     SettingsRoute.devices => DevicesSettings(api: widget.api, onSignOut: widget.onSignOut, now: widget.now),
     SettingsRoute.playback => PlaybackSettings(api: widget.api),
+    SettingsRoute.hidden => HiddenSettings(api: widget.api, onShown: widget.onShown),
     SettingsRoute.server => ServerSettings(node: _node, now: widget.now),
     SettingsRoute.people => PeopleSettings(
       node: _node,
