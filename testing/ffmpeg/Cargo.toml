@@ -14,7 +14,7 @@ publish = false
 [dependencies]
 # Makes the films, reads the segments back and is the tests' worker program. At the revision areyto-server's cibucan is
 # pinned to, and the plugin too.
-cibucan-ffmpeg = { git = "https://github.com/Boriken-Dev/cibucan", rev = "4ccc1ec9cbde40cf4a155d65eb17b80bc44a3bcd" }
+cibucan-ffmpeg = { git = "https://github.com/Boriken-Dev/cibucan", rev = "1b26200898b2b46c0c1b7b5e455ba2f12c8e5e5a" }
 
 [[bin]]
 name = "areyto-ffmpeg-tests-worker"
@@ -29,12 +29,12 @@ areyto-content-video = { path = "../../providers/content/video" }
 areyto-server = { path = "../../crates/areyto-server" }
 areyto-source-fs = { path = "../../providers/sources/fs" }
 # The forms of the subtitle tracks the tests make.
-cibucan-media = { git = "https://github.com/Boriken-Dev/cibucan", rev = "4ccc1ec9cbde40cf4a155d65eb17b80bc44a3bcd" }
+cibucan-media = { git = "https://github.com/Boriken-Dev/cibucan", rev = "1b26200898b2b46c0c1b7b5e455ba2f12c8e5e5a" }
 # Writes a film with all its tracks again, with its length and its index.
 ffmpeg-next = { version = "8", default-features = false, features = ["codec", "format"] }
 # So Cargo builds the engine's library beside the tests that load it.
-cibucan-ffmpeg-plugin = { git = "https://github.com/Boriken-Dev/cibucan", rev = "4ccc1ec9cbde40cf4a155d65eb17b80bc44a3bcd" }
-cibucan-hls-plugin = { git = "https://github.com/Boriken-Dev/cibucan", rev = "4ccc1ec9cbde40cf4a155d65eb17b80bc44a3bcd" }
+cibucan-ffmpeg-plugin = { git = "https://github.com/Boriken-Dev/cibucan", rev = "1b26200898b2b46c0c1b7b5e455ba2f12c8e5e5a" }
+cibucan-hls-plugin = { git = "https://github.com/Boriken-Dev/cibucan", rev = "1b26200898b2b46c0c1b7b5e455ba2f12c8e5e5a" }
 # Pictures read back by the tests.
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 serde_json = { version = "1", default-features = false, features = ["std"] }

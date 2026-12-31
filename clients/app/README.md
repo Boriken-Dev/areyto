@@ -42,7 +42,7 @@ The app's own font has Latin, Greek and Cyrillic. For other scripts, `♪` and e
 `assets/fonts/fallback/`, which `flutter build web` does not put there; without them those letters are boxes. With the
 files in a folder under the engine's own paths (`notosansjp/v<n>/…`), caney's command places them with their licences,
 each file held to `tool/fonts.sha256`: `dart run caney:fonts --from <folder> --to build/web --digests tool/fonts.sha256
---yes`. Without `--from` it fetches them from Google's font host.
+--no-monospace --yes`. Without `--from` it fetches them from Google's font host.
 
 The web build loads the map, the player and the settings (with their forms' module) when first opened (`deferred as` imports, drawn by caney's `DeferredView`), so
 the first paint rides a smaller `main.dart.js`; the parts are served beside it and need no policy of their own. A node

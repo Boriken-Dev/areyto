@@ -19,42 +19,42 @@ dependencies:
   caney:
     git:
       url: https://github.com/Boriken-Dev/caney.git
-      ref: 8e4519f0b8b27cf52d97ebe4be9fa44cd61cde53
+      ref: 3fa7c4841b7c4a6f66dcefad21b0a9788fa602cf
   # The shared sign-in backend, from the same checkout as the flow.
   caney_access:
     git:
       url: https://github.com/Boriken-Dev/caney.git
-      ref: 8e4519f0b8b27cf52d97ebe4be9fa44cd61cde53
+      ref: 3fa7c4841b7c4a6f66dcefad21b0a9788fa602cf
       path: packages/caney_access
   # The player of the system target: the browser's element, with hls.js loaded only for a playlist.
   caney_player:
     git:
       url: https://github.com/Boriken-Dev/caney.git
-      ref: 8e4519f0b8b27cf52d97ebe4be9fa44cd61cde53
+      ref: 3fa7c4841b7c4a6f66dcefad21b0a9788fa602cf
       path: packages/caney_player
   # Settings forms: drawn by caney from the schema the node answers.
   caney_forms:
     git:
       url: https://github.com/Boriken-Dev/caney.git
-      ref: 8e4519f0b8b27cf52d97ebe4be9fa44cd61cde53
+      ref: 3fa7c4841b7c4a6f66dcefad21b0a9788fa602cf
       path: packages/caney_forms
   # Values and the wire encoding the node answers in, at the commit the node's own guatiao is pinned to.
   guatiao:
     git:
       url: https://github.com/Boriken-Dev/guatiao.git
       path: bindings/dart/guatiao
-      ref: 0f8ef9acf2ef1baa42c2e353cda02d13a5797597
+      ref: 7dd8d3e27bce2e3e8520d7276b2af8d7e6e95552
   # The draft a form edits, and the module that checks it (built for the web by `dart run guatiao_intake:web`).
   guatiao_flutter:
     git:
       url: https://github.com/Boriken-Dev/guatiao.git
       path: bindings/dart/guatiao_flutter
-      ref: 0f8ef9acf2ef1baa42c2e353cda02d13a5797597
+      ref: 7dd8d3e27bce2e3e8520d7276b2af8d7e6e95552
   guatiao_intake:
     git:
       url: https://github.com/Boriken-Dev/guatiao.git
       path: bindings/dart/guatiao_intake
-      ref: 0f8ef9acf2ef1baa42c2e353cda02d13a5797597
+      ref: 7dd8d3e27bce2e3e8520d7276b2af8d7e6e95552
   http: ^1.6.0
   # Material widgets, which the pinned Flutter ships as a package of its own.
   material_ui: ^1.11.1
@@ -75,12 +75,12 @@ dependency_overrides:
     git:
       url: https://github.com/Boriken-Dev/guatiao.git
       path: bindings/dart/guatiao
-      ref: 0f8ef9acf2ef1baa42c2e353cda02d13a5797597
+      ref: 7dd8d3e27bce2e3e8520d7276b2af8d7e6e95552
   guatiao_intake:
     git:
       url: https://github.com/Boriken-Dev/guatiao.git
       path: bindings/dart/guatiao_intake
-      ref: 0f8ef9acf2ef1baa42c2e353cda02d13a5797597
+      ref: 7dd8d3e27bce2e3e8520d7276b2af8d7e6e95552
 
 flutter:
   uses-material-design: true
