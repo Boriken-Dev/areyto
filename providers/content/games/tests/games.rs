@@ -213,6 +213,11 @@ fn disc_images_need_their_folder_and_claim_their_tracks() {
     assert_eq!(track.confidence, 0);
     // An ISO outside a platform's folder may be anything.
     assert_eq!(recognise("Downloads/linux.iso", None, &[]).confidence, 0);
+    // A folder of something else counts only below the platform's.
+    assert_eq!(
+        recognise("config/psx/Game (USA).chd", None, &[]).confidence,
+        65
+    );
     assert_eq!(
         recognise("ps2/Game (Europe).iso", None, &[])
             .group
@@ -248,7 +253,10 @@ fn saves_collections_and_other_files_are_not_games() {
     for key in [
         "gba/1636 - Pokemon Fire Red (U)(Squirrels).srm",
         "nes/NES Complete Romset.rar",
+        "nes/NES Box Art/NES Box Art.part1.rar",
         "wii/apps/boot.dol",
+        "wii/backup/apps/wiiflow/bins/loader.bin",
+        "wii/backup/config/TitlesCache.bin",
         "Movies/Film (2010).mkv",
         "gbc/readme",
     ] {

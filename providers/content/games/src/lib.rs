@@ -401,7 +401,7 @@ impl ContentType for Games {
             name_hints: hints,
             records: vec![GameFile::declaration()?],
             // Raised whenever recognising or probing reads a file differently, so the next scan reads its files again.
-            reader_version: Some(3),
+            reader_version: Some(4),
             ..ContentTypeInfo::default()
         })
     }

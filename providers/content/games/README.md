@@ -16,7 +16,7 @@ Documentation: <https://boriken-dev.github.io/areyto/>.
   Each has a maker, a generation and a launch year.
 - **Told apart by extension, archive and folder**: an extension only one platform uses (`.gbc`, `.n64`, `.nds`);
   the first entry with such an extension inside a ZIP archive; or, for disc images and other archives, the folder a
-  collection files it under (`psx/`, `Game Gear/`).
+  collection files it under (`psx/`, `Game Gear/`), but not its folders of other things (`wii/apps/`, `nes/Box Art/`).
 - **Names**: GoodTools and No-Intro: title (`Addams Family, The` is `The Addams Family`), regions (`(U)`,
   `(USA, Europe)`), languages (`(En,Fr)`, `[T+Eng]`), revision, disc, a release-list number (`1636 - `), and dump
   flags (`[!]` verified, `[b]` bad, `[h]` hack, `(Beta)`, `(Proto)`, `(Unl)`).

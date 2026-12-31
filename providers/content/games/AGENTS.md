@@ -44,7 +44,8 @@ pub const PLATFORMS: &[Platform];
 pub fn by_id(id: &str) -> Option<&'static Platform>;
 pub fn by_extension(extension: &str) -> Option<&'static Platform>;   // lowercase extension, no dot
 pub fn by_folder(folder: &str) -> Option<&'static Platform>;         // case and surrounding space ignored
-pub fn by_path(key: &str) -> Option<&'static Platform>;              // the nearest folder of a `/` key that names one
+pub fn by_path(key: &str) -> Option<&'static Platform>;              // the nearest folder of a `/` key that names one;
+                                             // none past apps, config, covers, manuals, screenshots or art folders
 ```
 
 Ids: `atari2600`, `lynx`, `ws`, `pce`, `nes`, `gb`, `snes`, `n64`, `gbc`, `gba`, `gc`, `nds`, `wii`, `n3ds`, `sms`,
@@ -116,7 +117,7 @@ pub struct Games;
   terms), `release`, `disc` (numbers), `revision`, `internal_title`, `code` (text). Name hints `*.<ext>` for every
   platform extension, shared extension and archive. `records`: the `file` table (`GameFile::declaration`); the
   catalog keeps its `x-facet` fields as those facets' values of the game and the rest as columns.
-  `reader_version` 3: the header of a Wii or GameCube disc is read.
+  `reader_version` 4: files in folders of homebrew, settings and art under a platform's are not games.
 - `recognise`: not mine with no extension, or a stem naming a collection (`romset`, `rom set`, `complete set`,
   `full set`). Otherwise the platform comes from:
   - a platform's own extension (confidence 80);

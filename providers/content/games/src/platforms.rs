@@ -284,9 +284,29 @@ pub fn by_folder(folder: &str) -> Option<&'static Platform> {
         .find(|p| p.folders.contains(&folder.as_str()))
 }
 
-/// The platform the folders of `key` (a source key, `/`-separated) name, the nearest folder first.
+/// Folders beside a platform's games that hold something else: homebrew programs, their settings, pictures.
+const OTHER_FOLDERS: &[&str] = &[
+    "apps",
+    "config",
+    "art",
+    "artwork",
+    "boxart",
+    "covers",
+    "manuals",
+    "screenshots",
+];
+
+fn holds_other(folder: &str) -> bool {
+    let folder = folder.trim().to_lowercase();
+    OTHER_FOLDERS.contains(&folder.as_str()) || folder.ends_with(" art")
+}
+
+/// The platform the folders of `key` (a source key, `/`-separated) name, the nearest folder first; none when a
+/// nearer folder holds something other than games (`wii/apps/`, `nes/Box Art/`).
 pub fn by_path(key: &str) -> Option<&'static Platform> {
-    let mut folders: Vec<&str> = key.split('/').collect();
-    folders.pop();
-    folders.into_iter().rev().find_map(by_folder)
+    let (folders, _) = key.rsplit_once('/')?;
+    folders
+        .rsplit('/')
+        .take_while(|f| !holds_other(f))
+        .find_map(by_folder)
 }
