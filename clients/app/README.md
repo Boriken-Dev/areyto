@@ -54,7 +54,7 @@ lacks, so a reload or a link loads the app): `/` the home, `/all` everything, `/
 list shows in the query (`view`, an `f` per term picked, `sort` as `title` or `facet.<id>` with `-` for the reverse,
 `hidden=1`, `q`), `/item/<ref>` an item (its ref is the id as base64url, so any character of the id passes),
 `/item/<ref>/play` playing it, `/search?q=`, `/account/devices` the devices the account is signed in on, `/settings`
-and below it `libraries`, `libraries/<id>`, `extensions` and `extensions/<id>` the server's settings, for an account that may `manage`.
+and below it `libraries`, `libraries/<id>`, `extensions`, `extensions/<id>`, `people` and `people/<name>` the server's settings, for an account that may `manage`.
 `lib/routes.dart` reads and writes them, and caney's `PageStack` keeps the pages over the browser's history: a page
 opened adds an entry, a list's filters or the search's text replace it, back in the app is back in the browser, to a
 section too where the history already shows it. A dialog, a sheet or a menu closes at Back before the page does. After
@@ -96,6 +96,7 @@ whose detail did not come says why, and a refused action says so in the app's wo
 | --- | --- |
 | `GET /api/v1/account` | asked first when the page opens: whether the browser's cookie still signs it in, whose it is and the seconds it has left; asked again when the app's count of them runs out. Its `rights` say whether the menu has Settings |
 | `GET /api/v1/libraries`, `PUT`/`DELETE /api/v1/libraries/{id}`, `GET`/`POST /api/v1/libraries/{id}/scans` | the libraries' settings: the list and each library's page, its scans (asked every 2 s while one runs) and what the last one reported |
+| `GET`/`POST /api/v1/accounts`, `PATCH`/`DELETE /api/v1/accounts/{name}`, `DELETE /api/v1/accounts/{name}/sign-ins`, `POST /api/v1/keys/{name}/rotate`, `GET /api/v1/grants`, `PUT`/`DELETE /api/v1/grants/{subject}` | the people: each account, its groups, password or key and sign-ins, and who may do what |
 | `GET /api/v1/sources`, `PUT`/`DELETE /api/v1/sources/{id}` | a library's folders, added, changed and removed on its page |
 | `GET /api/v1/plugins`, `GET /api/v1/providers/{id}/form`, `PUT /api/v1/providers/{id}/settings`, `GET /api/v1/forms/library` | the extensions, on or off and why, and each one's form, saved on its page; which of them read files; a library's own settings |
 | `GET /api/v1/sign-in`, `POST /api/v1/sign-in?cookie=true`, `POST /api/v1/sign-in/certificate?cookie=true`, `DELETE /api/v1/sign-in` | in coqui-access's `SignInReply`: what methods the node offers from where the caller is, or that the cookie still signs somebody in (a kind the app does not know is said to be a newer node's, and anything else no sign-in), signing in with a password or the browser's or system's client certificate for the browser's cookie on the web (`?cookie` left out elsewhere, or where the node sets no cookie: a token sent as the bearer and kept in memory); sign-out, which takes the cookie back (its request is ended after ten seconds with no answer) |

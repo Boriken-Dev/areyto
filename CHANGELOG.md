@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   removed, scanned, set up and removed. Extensions are listed, each on or off and why, and set up by their own
   forms. Forms are drawn from the node's schemas, secrets never shown. The web build
   needs the forms' module (`dart run guatiao_intake:web`).
+- People in the app's Settings: accounts added with a password or a key, their groups, password or key changed, signed
+  out, turned off and on, removed; who may do what, by group and person.
+- `POST /api/v1/accounts`, `PATCH`/`DELETE /api/v1/accounts/{name}`, `DELETE /api/v1/accounts/{name}/sign-ins`,
+  `GET /api/v1/grants`, `PUT`/`DELETE /api/v1/grants/{subject}`; `GET /api/v1/accounts` lists the directory's signed
+  in too. `DELETE /api/v1/keys/{name}` is gone: remove the account.
 - `GET /api/v1/plugins` names each provider and says why one is off.
 - `GET /api/v1/libraries/{id}/scans`: whether a scan of the library runs, and what the last one reported.
 - A chapter's picture can be set from a time of the item and taken back (`PUT`, `DELETE

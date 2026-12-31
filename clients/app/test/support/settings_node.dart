@@ -71,6 +71,26 @@ class SettingsNodeFake {
   /// What the extension that starts turned off is set to.
   Map<String, Object?> mapper = {};
 
+  /// The accounts, each with its password where it has one.
+  final Map<String, Map<String, Object?>> accounts = {
+    'ana': {
+      'name': 'ana',
+      'kind': 'password',
+      'password': 'first password',
+      'groups': <Object?>['admin'],
+    },
+  };
+  final Map<String, Object?> grants = {
+    'group:admin': <Object?>['full'],
+  };
+
+  /// Whether the configuration file sets the grants.
+  bool configured = false;
+
+  /// Whether [name] would sign in with [password].
+  bool signsIn(String name, String password) =>
+      accounts[name] != null && accounts[name]!['password'] == password && accounts[name]!['disabled'] != true;
+
   /// The bodies of the sources put, in order.
   final List<Map<String, Object?>> put = [];
 
@@ -149,6 +169,49 @@ class SettingsNodeFake {
           throw const ApiRefusal(400, 'mapper: `address`: this is no address', code: 'bad_request');
         }
         mapper = settings;
+        return null;
+      case ('GET', ['accounts']):
+        return {
+          'accounts': [for (final a in accounts.values) _copy(a)..remove('password')],
+        };
+      case ('POST', ['accounts']):
+        final account = _copy(body);
+        final name = '${account['name']}';
+        if (accounts.containsKey(name)) {
+          throw ApiRefusal(409, '`name`: the account name `$name` is taken', code: 'conflict');
+        }
+        accounts[name] = account;
+        return {'key': account['kind'] == 'key' ? 'ck_made-once' : null};
+      case ('PATCH', ['accounts', final name]):
+        if (name == 'ana' && _copy(body)['disabled'] == true) {
+          throw const ApiRefusal(409, 'this would take away your own last way to `manage`', code: 'conflict');
+        }
+        accounts[name] = {...?accounts[name], ..._copy(body)};
+        return null;
+      case ('DELETE', ['accounts', final name]):
+        if (name == 'ana') {
+          throw const ApiRefusal(409, 'this would take away your own last way to `manage`', code: 'conflict');
+        }
+        accounts.remove(name);
+        return null;
+      case ('DELETE', ['accounts', _, 'sign-ins']):
+        return null;
+      case ('GET', ['grants']):
+        return {
+          'configured': configured,
+          'grants': [
+            for (final MapEntry(:key, :value) in grants.entries) {'subject': key, 'rights': value},
+          ],
+          'rights': [
+            {'name': 'view', 'about': "Open an item's page"},
+            {'name': 'manage', 'about': 'Change people, rights and settings'},
+          ],
+        };
+      case ('PUT', ['grants', final subject]):
+        grants[subject] = _copy(body)['rights'];
+        return null;
+      case ('DELETE', ['grants', final subject]):
+        grants.remove(subject);
         return null;
       case ('GET', ['forms', 'library']):
         return {'schema': libraryForm};

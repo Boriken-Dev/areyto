@@ -58,6 +58,7 @@ void main() {
       SettingsRoute(SettingsRoute.libraries),
       SettingsRoute(SettingsRoute.libraries, 'a b/c'),
       SettingsRoute(SettingsRoute.extensions, 'areyto_tiles'),
+      SettingsRoute(SettingsRoute.people, 'ana'),
     ];
     for (final route in routes) {
       expect(AppRoute.parse(Uri.parse(route.address.toString())), route, reason: '${route.address}');
@@ -168,6 +169,61 @@ void main() {
     expect(node.mapper, {'enabled': true, 'address': 'maps.example'});
     expect(find.text('set `enabled` to use it'), findsNothing);
     expect(tester.widget<Text>(find.byKey(const ValueKey('extension-state'))).data, strings.turnedOn);
+  });
+
+  testWidgets('a person is added, signs in, is turned off and is refused', (tester) async {
+    size(tester, const Size(1400, 900));
+    final node = SettingsNodeFake();
+    final address = TestPageAddress('/settings/people');
+    await tester.pumpWidget(catalogApp(api: node.api, address: address));
+    await settle(tester);
+
+    await press(tester, 'add-account');
+    await tester.enterText(find.byKey(const ValueKey('account-name')), 'ana');
+    await tester.enterText(find.byKey(const ValueKey('account-password')), 'a secret phrase');
+    await press(tester, 'account-add');
+    final name = tester.widget<TextField>(find.byKey(const ValueKey('account-name')));
+    expect(name.decoration?.errorText, contains('is taken'));
+
+    await tester.enterText(find.byKey(const ValueKey('account-name')), 'bo');
+    await tester.enterText(find.byKey(const ValueKey('account-groups')), 'family, guests');
+    await press(tester, 'account-add');
+    expect(address.route, '/settings/people/bo');
+    expect(node.accounts['bo']?['groups'], ['family', 'guests']);
+    expect(node.signsIn('bo', 'a secret phrase'), isTrue);
+
+    await press(tester, 'toggle-account');
+    expect(node.signsIn('bo', 'a secret phrase'), isFalse);
+    expect(find.text(strings.accountOff), findsOneWidget);
+    await press(tester, 'toggle-account');
+    expect(node.signsIn('bo', 'a secret phrase'), isTrue);
+
+    await press(tester, 'remove-account');
+    await tester.tap(button(strings.removeAccount));
+    await settle(tester);
+    expect(node.accounts.keys, ['ana']);
+  });
+
+  testWidgets('the last way to manage is kept, and the server says so', (tester) async {
+    size(tester, const Size(1400, 900));
+    final node = SettingsNodeFake();
+    await tester.pumpWidget(catalogApp(api: node.api, address: TestPageAddress('/settings/people/ana')));
+    await settle(tester);
+    await press(tester, 'toggle-account');
+    expect(find.textContaining('last way'), findsOneWidget);
+    expect(node.signsIn('ana', 'first password'), isTrue);
+  });
+
+  testWidgets('rights set in the configuration file are shown and not changed here', (tester) async {
+    size(tester, const Size(1400, 900));
+    final node = SettingsNodeFake()..configured = true;
+    await tester.pumpWidget(catalogApp(api: node.api, address: TestPageAddress('/settings/people')));
+    await settle(tester);
+    expect(find.text(strings.rightsInFile), findsOneWidget);
+    expect(find.text(strings.subject('group:admin')), findsOneWidget);
+    expect(find.byKey(const ValueKey('add-grant')), findsNothing);
+    expect(find.byKey(const ValueKey('change-grant-group:admin')), findsNothing);
+    expect(find.byKey(const ValueKey('remove-grant-group:admin')), findsNothing);
   });
 
   testWidgets('without the right to manage there is no settings entry, and the address says why', (tester) async {

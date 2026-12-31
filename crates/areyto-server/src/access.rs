@@ -34,8 +34,10 @@ use coqui_access_ldap::LdapAccounts;
 use coqui_access_password::{AccountRecord, PasswordAccounts};
 
 mod certificates;
+mod manage;
 
 pub use certificates::{Judged, PinError, Pinned, WAITS};
+pub use manage::{ABOUT, Change};
 
 /// areyto's rights. A right's bit is its place in [`ALL`](crate::access::rights::ALL): append new
 /// rights, never reorder.
@@ -886,21 +888,8 @@ impl Access {
     /// Whether `who` holds `right` (a right or an alias: every right it stands for). An unknown
     /// name is never held.
     pub fn allows(&self, who: &Who, right: &str) -> bool {
-        let schema = rights::schema();
-        let Ok(wanted) = schema.rights([right]) else {
-            return false;
-        };
-        if wanted.is_empty() {
-            return false;
-        }
-        let person = person(who);
-        let context = Context::new(schema).person(&person);
-        self.compiled().is_ok_and(|compiled| {
-            compiled
-                .acl
-                .check(&context, &wanted)
-                .is_ok_and(|decision| decision.allowed)
-        })
+        self.compiled()
+            .is_ok_and(|compiled| allowed(&compiled, who, right))
     }
 
     /// The current grants: the catalog's are read again only when their revision moved.
@@ -930,6 +919,23 @@ impl Access {
             Some((read.revision, Arc::clone(&fresh)));
         Ok(fresh)
     }
+}
+
+/// Whether `compiled` gives `who` every right `right` stands for; an unknown name is never held.
+fn allowed(compiled: &Compiled, who: &Who, right: &str) -> bool {
+    let schema = rights::schema();
+    let Ok(wanted) = schema.rights([right]) else {
+        return false;
+    };
+    if wanted.is_empty() {
+        return false;
+    }
+    let person = person(who);
+    let context = Context::new(schema).person(&person);
+    compiled
+        .acl
+        .check(&context, &wanted)
+        .is_ok_and(|decision| decision.allowed)
 }
 
 /// The first grant of a catalog, `group:admin` → `full`, written only while its grants were never written: of

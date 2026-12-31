@@ -13,7 +13,7 @@
 extern crate alloc;
 
 use alloc::borrow::Cow;
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::sync::Arc;
 use core::time::Duration;
 use std::sync::mpsc::{Receiver, Sender, SyncSender, channel, sync_channel};
@@ -621,6 +621,32 @@ impl SignIns {
             .collect();
         listed.sort_by(|a, b| b.used_unix.cmp(&a.used_unix).then(a.id.cmp(&b.id)));
         Ok(listed)
+    }
+
+    /// The directory's accounts signed in now, as it last answered: the only ones of its this node can name.
+    ///
+    /// # Errors
+    ///
+    /// [`ApiError::Unavailable`] when the sign-ins cannot be read.
+    pub fn directory_signed_in(&self) -> Result<Vec<Who>, ApiError> {
+        let records = self.table.load().map_err(|e| unavailable(&e))?.records;
+        let people: BTreeSet<String> = records
+            .iter()
+            .filter_map(|record| record.account())
+            .filter(|person| Access::of_directory(person))
+            .map(|person| person.into_owned())
+            .collect();
+        let mut signed_in = Vec::new();
+        for person in people {
+            if self.list(&person)?.is_empty() {
+                continue;
+            }
+            // One the directory is silent about is left out until it answers.
+            if let Ok(Some(who)) = self.who(&person) {
+                signed_in.push(who);
+            }
+        }
+        Ok(signed_in)
     }
 
     /// Who the account with id `person` is now. An account here is read again at each request; one of the directory's

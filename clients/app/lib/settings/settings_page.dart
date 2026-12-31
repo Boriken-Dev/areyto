@@ -11,6 +11,7 @@ import 'extensions.dart';
 import 'forms.dart';
 import 'libraries.dart';
 import 'node.dart';
+import 'people.dart';
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({
@@ -43,14 +44,21 @@ class _SettingsPageState extends State<SettingsPage> {
   static const Map<String, IconData> _icons = {
     SettingsRoute.libraries: Icons.inventory_2_outlined,
     SettingsRoute.extensions: Icons.extension_outlined,
+    SettingsRoute.people: Icons.people_outline,
   };
 
   String _title(String section) => switch (section) {
     SettingsRoute.extensions => strings.extensions,
+    SettingsRoute.people => strings.people,
     _ => strings.libraries,
   };
 
   Widget _section(String section) => switch (section) {
+    SettingsRoute.people => PeopleSettings(
+      node: _node,
+      chosen: widget.route.id,
+      onChoose: (id) => widget.onRoute(SettingsRoute(SettingsRoute.people, id)),
+    ),
     SettingsRoute.extensions => ExtensionsSettings(
       node: _node,
       chosen: widget.route.id,

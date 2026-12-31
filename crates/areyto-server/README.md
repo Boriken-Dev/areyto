@@ -44,7 +44,7 @@ areyto serve                       # `listening on http://127.0.0.1:8650`
 
 `areyto key --rotate NAME` prints a new key for the account, its groups kept, and `areyto key --remove NAME` removes
 its key. Every process serving the catalog refuses the old key from its next request, so a leaked key is dealt with
-while the server runs. `POST /api/v1/keys/{name}/rotate` and `DELETE /api/v1/keys/{name}` do the same for a key with
+while the server runs. `POST /api/v1/keys/{name}/rotate` and `DELETE /api/v1/accounts/{name}` do the same for a key with
 the `manage` right. `areyto accounts`, or `GET /api/v1/accounts` with the same right, lists the accounts and says why
 one cannot be used.
 

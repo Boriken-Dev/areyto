@@ -99,6 +99,69 @@ class FormAnswer {
   final Object? settings;
 }
 
+/// An account: one the node keeps (`password`, `key`), or one of its directory's (`directory`).
+class NodeAccount {
+  const NodeAccount({
+    required this.name,
+    required this.kind,
+    this.groups = const [],
+    this.disabled = false,
+    this.unreadable,
+  });
+
+  factory NodeAccount.of(Object? value) {
+    final f = Fields.of(value);
+    return NodeAccount(
+      name: f.text('name'),
+      kind: f.text('kind'),
+      groups: f.texts('groups'),
+      disabled: f.flag('disabled'),
+      unreadable: f.maybeText('unreadable_reason'),
+    );
+  }
+
+  final String name, kind;
+  final List<String> groups;
+  final bool disabled;
+
+  /// Why it cannot be used.
+  final String? unreadable;
+}
+
+/// The rights of a group, a person or everyone.
+class NodeGrant {
+  const NodeGrant(this.subject, this.rights);
+
+  factory NodeGrant.of(Object? value) {
+    final f = Fields.of(value);
+    return NodeGrant(f.text('subject'), f.texts('rights'));
+  }
+
+  final String subject;
+  final List<String> rights;
+}
+
+/// The grants, the rights there are in the node's words, and whether its configuration file sets them.
+class NodeGrants {
+  const NodeGrants({this.configured = false, this.grants = const [], this.rights = const []});
+
+  factory NodeGrants.of(Object? value) {
+    final f = Fields.of(value);
+    return NodeGrants(
+      configured: f.flag('configured'),
+      grants: f.list('grants', NodeGrant.of),
+      rights: f.list('rights', (r) {
+        final right = Fields.of(r);
+        return (name: right.text('name'), about: right.text('about'));
+      }),
+    );
+  }
+
+  final bool configured;
+  final List<NodeGrant> grants;
+  final List<({String name, String about})> rights;
+}
+
 class SettingsNode {
   const SettingsNode(this.api);
 
@@ -155,6 +218,44 @@ class SettingsNode {
 
   Future<void> putProvider(String id, Object? settings) =>
       api.send('PUT', '/api/v1/providers/${_segment(id)}/settings', body: settings);
+
+  Future<List<NodeAccount>> accounts() async => (await _get('/api/v1/accounts')).list('accounts', NodeAccount.of);
+
+  /// Makes an account, and answers its key when it signs in with one.
+  Future<String?> addAccount(
+    String name, {
+    required String kind,
+    String? password,
+    List<String> groups = const [],
+  }) async {
+    final made = await api.send(
+      'POST',
+      '/api/v1/accounts',
+      body: {'name': name, 'kind': kind, 'password': ?password, 'groups': groups},
+    );
+    return Fields.of(made).maybeText('key');
+  }
+
+  Future<void> changeAccount(String name, {List<String>? groups, bool? disabled, String? password}) => api.send(
+    'PATCH',
+    '/api/v1/accounts/${_segment(name)}',
+    body: {'groups': ?groups, 'disabled': ?disabled, 'password': ?password},
+  );
+
+  Future<void> removeAccount(String name) => api.send('DELETE', '/api/v1/accounts/${_segment(name)}');
+
+  /// A new key in place of the account's, answered once.
+  Future<String?> rotateKey(String name) async =>
+      Fields.of(await api.send('POST', '/api/v1/keys/${_segment(name)}/rotate')).maybeText('key');
+
+  Future<void> endSignIns(String name) => api.send('DELETE', '/api/v1/accounts/${_segment(name)}/sign-ins');
+
+  Future<NodeGrants> grants() async => NodeGrants.of(await api.send('GET', '/api/v1/grants'));
+
+  Future<void> putGrant(String subject, List<String> rights) =>
+      api.send('PUT', '/api/v1/grants/${_segment(subject)}', body: {'rights': rights});
+
+  Future<void> removeGrant(String subject) => api.send('DELETE', '/api/v1/grants/${_segment(subject)}');
 
   Future<FormAnswer> familyForm(String family) async => FormAnswer.of(await api.send('GET', '/api/v1/forms/$family'));
 

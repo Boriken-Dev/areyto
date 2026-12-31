@@ -141,9 +141,9 @@ fn keys_are_rotated_and_removed_through_the_api_with_manage() {
     let refused = lab.send_as("POST", "/api/v1/keys/other/rotate", &guest, &json!({}));
     assert_eq!(refused.status, 403, "{}", refused.text());
     assert!(refused.text().contains("manage"), "{}", refused.text());
-    let refused = lab.delete_as("/api/v1/keys/other", Some(&guest));
+    let refused = lab.delete_as("/api/v1/accounts/other", Some(&guest));
     assert_eq!(refused.status, 403, "{}", refused.text());
-    assert_eq!(lab.delete_as("/api/v1/keys/other", None).status, 401);
+    assert_eq!(lab.delete_as("/api/v1/accounts/other", None).status, 401);
     assert_eq!(opens(&other), 200, "a refused request changes nothing");
 
     let rotated = lab.post("/api/v1/keys/other/rotate", &json!({}));
@@ -173,12 +173,12 @@ fn keys_are_rotated_and_removed_through_the_api_with_manage() {
     assert_eq!(opens(&new), 401);
     assert_eq!(opens(&newer), 200);
 
-    let removed = lab.delete_as("/api/v1/keys/other", Some(&lab.admin));
+    let removed = lab.delete_as("/api/v1/accounts/other", Some(&lab.admin));
     assert_eq!(removed.status, 204, "{}", removed.text());
     assert_eq!(opens(&newer), 401, "a removed key");
     assert_eq!(opens(&guest), 200, "another account's key");
 
-    let gone = lab.delete_as("/api/v1/keys/other", Some(&lab.admin));
+    let gone = lab.delete_as("/api/v1/accounts/other", Some(&lab.admin));
     assert_eq!(gone.status, 404, "{}", gone.text());
     assert_eq!(gone.json()["code"], "not_found");
     assert!(gone.text().contains("other"), "{}", gone.text());

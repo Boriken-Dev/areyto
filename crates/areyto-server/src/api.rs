@@ -66,6 +66,7 @@ mod nodes;
 pub(crate) mod outputs;
 mod page;
 mod parts;
+mod people;
 mod personal;
 mod playback;
 mod records;
@@ -145,8 +146,6 @@ pub fn router_with_site(node: Shared, site: Option<std::path::PathBuf>) -> Route
         .route("/api/v1/items/{id}/play", post(start_play))
         .route("/api/v1/sessions", get(sessions))
         .route("/api/v1/sessions/{id}", axum::routing::delete(stop_session))
-        .route("/api/v1/accounts", get(accounts))
-        .route("/api/v1/keys/{name}", axum::routing::delete(remove_key))
         .route("/api/v1/keys/{name}/rotate", post(rotate_key))
         .route("/api/v1/map", get(map))
         .route("/api/v1/tiles", get(tile_sets))
@@ -154,6 +153,7 @@ pub fn router_with_site(node: Shared, site: Option<std::path::PathBuf>) -> Route
         .merge(nodes::routes())
         .merge(views::routes())
         .merge(visibility::routes())
+        .merge(people::routes())
         .merge(personal::routes())
         .merge(records::routes())
         .merge(matches::routes())
@@ -638,45 +638,6 @@ async fn delete_source(
         node.store().remove_entries(&id)?;
         node.rebuild()?;
         Ok(StatusCode::NO_CONTENT.into_response())
-    })
-    .await
-}
-
-async fn remove_key(
-    State(node): State<Shared>,
-    person: Person,
-    Path(name): Path<String>,
-) -> Answer {
-    person.needs(rights::MANAGE)?;
-    blocking(move || {
-        if node
-            .access
-            .remove_key(&name)
-            .map_err(|e| ApiError::Internal(e.to_string()))?
-        {
-            Ok(StatusCode::NO_CONTENT.into_response())
-        } else {
-            Err(ApiError::NotFound(format!("key `{name}`")))
-        }
-    })
-    .await
-}
-
-/// `GET /api/v1/accounts`: the catalog's accounts, and why any of them cannot be used.
-#[derive(Debug, ToValue)]
-#[map(crate = ::areyto_api::guatiao)]
-struct Accounts {
-    accounts: Vec<crate::access::Account>,
-}
-
-async fn accounts(State(node): State<Shared>, person: Person) -> Answer {
-    person.needs(rights::MANAGE)?;
-    blocking(move || {
-        let accounts = node
-            .access
-            .accounts()
-            .map_err(|e| ApiError::Internal(e.to_string()))?;
-        Ok(answer(Accounts { accounts }))
     })
     .await
 }

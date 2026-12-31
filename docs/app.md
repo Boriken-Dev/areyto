@@ -72,6 +72,12 @@ and settings, and Remove library, which says first how many items go; the files 
 **Extensions** (`/settings/extensions`) lists what the server has loaded, each with what it is for and whether it is on.
 An extension's page (`/settings/extensions/<id>`) says why when it is not, and has its own settings.
 
+**People** (`/settings/people`) lists the accounts with their groups and whether each signs in here with a password or a
+key, or in the directory. Add a person with a password or a key (the key is shown once). A person's page
+(`/settings/people/<name>`) changes their groups, password or key, signs them out everywhere, turns them off and on, or
+removes them. Under the list, who may do what: the rights of each group and person, or as `areyto.cfg` sets them, read
+only. Nobody can take away their own last way to `manage`.
+
 The forms are drawn from the schemas the node answers, so what an extension asks for needs nothing in the app. A secret
 is shown as set, never its value, and stays as it was unless typed again. What the node refuses is said at its field.
 
