@@ -55,7 +55,7 @@ class _ItemListViewState extends State<ItemListView> {
   String? _sortBy;
   bool _ascending = true;
 
-  String _cell(Item item, String column) => item.valueOf(column);
+  String _cell(Item item, String column) => widget.catalog.shownOf(column, item.values);
 
   List<Item> get _sorted {
     final by = _sortBy;

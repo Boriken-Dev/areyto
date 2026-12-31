@@ -41,6 +41,7 @@ pub struct Platform {
     pub card: &'static str,                      // areyto_api::names::card nearest to its boxes' shape
 }
 impl Platform { pub fn term(&self) -> String; }  // "<maker>/<id>": "nintendo/gbc"
+pub const MAKERS: &[(&str, &str)];             // a maker's word and its name: ("nec", "NEC")
 pub const PLATFORMS: &[Platform];
 pub fn by_id(id: &str) -> Option<&'static Platform>;
 pub fn by_extension(extension: &str) -> Option<&'static Platform>;   // lowercase extension, no dot
@@ -115,7 +116,7 @@ pub struct Games;
 - `describe`: one kind a platform (its `id`, `title` and `card`; `static` `single`, parent `platform`) and `platform`
   (card `square`, `static` `container`); list columns `platform`, `region`, `generation`. Facets, each for every
   platform's kind: `platform` (a
-  hierarchical term), `generation` and `launched` (numbers; filter, group, sort), `region` and `flags` (multi
+  hierarchical term, whose makers and platforms `terms` names), `generation` and `launched` (numbers; filter, group, sort), `region` and `flags` (multi
   terms), `release`, `disc` (numbers), `revision`, `internal_title`, `code` (text). Name hints `*.<ext>` for every
   platform extension, shared extension and archive. `records`: the `file` table (`GameFile::declaration`); the
   catalog keeps its `x-facet` fields as those facets' values of the game and the rest as columns.

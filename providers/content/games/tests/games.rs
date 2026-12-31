@@ -541,6 +541,28 @@ fn every_platform_is_a_kind_with_its_name_and_the_shape_of_its_boxes() {
     assert_eq!(ids.len(), info.item_kinds.len(), "each kind once");
 }
 
+#[test]
+fn every_platform_and_its_maker_has_a_name_to_show() {
+    let info = Games.describe().expect("described");
+    let named = info
+        .terms
+        .iter()
+        .find(|t| t.facet == facet::PLATFORM)
+        .expect("the platforms' names");
+    let label = |id: &str| {
+        named
+            .terms
+            .iter()
+            .find(|t| t.id == id)
+            .map(|t| t.label.as_str())
+    };
+    for platform in PLATFORMS {
+        assert_eq!(label(&platform.term()), Some(platform.title));
+        assert!(label(platform.maker).is_some(), "{}", platform.maker);
+    }
+    assert_eq!(label("nintendo"), Some("Nintendo"));
+}
+
 /// Games as a reader of an earlier version told them: every one of the kind `game`.
 #[derive(Debug, Default, areyto_api::guatiao::Provider)]
 #[provider(ContentType, crate = ::areyto_api::guatiao, id = "games_before", name = "Games")]

@@ -9,6 +9,7 @@ use guatiao::{Bytes, FromValue, Map, Schema, ToValue};
 
 use crate::facets::{FacetDef, FacetValue, Part, Selector};
 use crate::kinds::source::ByteStream;
+use crate::kinds::vocabulary::Term;
 use crate::models::{GroupKey, IconRef, Image, ItemRecord, Notice, OwnRows, RecordDecl};
 use crate::shape::{Position, Shape};
 use crate::time::TimeValue;
@@ -162,6 +163,9 @@ pub struct ContentTypeInfo {
     /// The facets it fills beyond the core's.
     #[map(default)]
     pub facets: Vec<FacetDef>,
+    /// What to show for the terms of its facets that are few and known: a value it does not list is shown as it is.
+    #[map(default)]
+    pub terms: Vec<FacetTerms>,
     /// The vocabularies its facets take terms from.
     #[map(default)]
     pub vocabularies: Vec<String>,
@@ -188,6 +192,15 @@ pub struct ContentTypeInfo {
     /// format is offered no `thumb`, so a client never asks for a picture that cannot be made.
     #[map(default)]
     pub thumbnail_formats: Vec<String>,
+}
+
+/// The terms of a facet, with what to show for each.
+#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+pub struct FacetTerms {
+    /// The facet, one of [`ContentTypeInfo::facets`].
+    pub facet: String,
+    /// Its terms. A hierarchical facet's term has the whole value as its id (`net/web`), each level a term.
+    pub terms: Vec<Term>,
 }
 
 /// One kind of item of a content type.

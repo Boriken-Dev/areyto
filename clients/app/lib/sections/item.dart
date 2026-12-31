@@ -31,9 +31,8 @@ String runningTime(Duration d) {
 
 /// The short facts under an item's title: its year, its length or count of units, then the first values of the
 /// facets its kind shows on its page.
-List<String> factsOf(Item item, List<FacetValue> values, ItemKindInfo? kind) {
-  String valueOf(String facet) =>
-      values.where((v) => v.facet == facet).map((v) => v.shown).where((s) => s.isNotEmpty).join(', ');
+List<String> factsOf(Item item, List<FacetValue> values, Catalog catalog) {
+  String valueOf(String facet) => catalog.shownOf(facet, values);
   final facts = <String>[];
   final year = valueOf('year');
   if (year.isNotEmpty) facts.add(year);
@@ -47,7 +46,7 @@ List<String> factsOf(Item item, List<FacetValue> values, ItemKindInfo? kind) {
   if (rating != null && rating > 0) facts.add(strings.rated(rating.toStringAsFixed(1)));
   final age = valueOf('age_rating');
   if (age.isNotEmpty && age.length <= 12) facts.add(age);
-  for (final facet in kind?.detail ?? const <String>[]) {
+  for (final facet in catalog.kindOf(item)?.detail ?? const <String>[]) {
     if (facts.length >= 5) break;
     if (const {'year', 'title', 'summary', 'rating', 'age_rating'}.contains(facet)) continue;
     final v = valueOf(facet);
@@ -419,7 +418,7 @@ class _ItemPageState extends State<ItemPage> {
               ),
               const SizedBox(height: 6),
               Text(
-                factsOf(item, values, kind).join('  ·  '),
+                factsOf(item, values, catalog).join('  ·  '),
                 key: const ValueKey('item-facts'),
                 style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
               ),
@@ -1093,7 +1092,7 @@ class FacetTable extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 SizedBox(width: 140, child: Text(catalog.facetTitle(v.facet), style: muted)),
-                Expanded(child: Text(v.shown)),
+                Expanded(child: Text(catalog.shown(v))),
                 if (v.source?.startsWith('person:') ?? false) Text(strings.setByPerson, style: muted),
               ],
             ),

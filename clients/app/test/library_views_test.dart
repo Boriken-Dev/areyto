@@ -58,6 +58,49 @@ void main() {
     expect(find.byKey(const ValueKey('facet:maker:maker 5')), findsOneWidget);
   });
 
+  testWidgets('a term with a name is shown by it and picked by its value', (tester) async {
+    final catalog = Catalog.of({
+      'types': [
+        {
+          'id': 'kit',
+          'title': 'Kit',
+          'facets': [
+            {'id': 'layer', 'title': 'Layer', 'hierarchical': true},
+          ],
+          'terms': [
+            {
+              'facet': 'layer',
+              'terms': [
+                {'id': 'net', 'label': 'Network'},
+                {'id': 'net/web', 'label': 'The web', 'parent': 'net'},
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    String? picked;
+    await tester.pumpWidget(
+      host(
+        SingleChildScrollView(
+          child: FacetFilters(
+            counts: const [
+              FacetCount(facet: 'layer', value: 'net/web', count: 3),
+              FacetCount(facet: 'layer', value: 'net/mail', count: 2),
+            ],
+            catalog: catalog,
+            onPick: (term) => picked = term,
+          ),
+        ),
+      ),
+    );
+    expect(find.text('Network'), findsOneWidget);
+    expect(find.text('mail'), findsOneWidget, reason: 'a term with no name reads as it is');
+    await tester.tap(find.text('The web'));
+    expect(picked, 'layer:under:net/web');
+    expect(catalog.shown(const FacetValue(facet: 'layer', value: 'net/web')), 'The web');
+  });
+
   testWidgets('the card view lays out each item kind in its card shape', (tester) async {
     final api = FakeApi(views: const ['card', 'list']);
     await tester.pumpWidget(host(LibrarySection(api: api, layout: MemoryLayoutStore(), section: 'all')));

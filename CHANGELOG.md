@@ -23,6 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - A device that cannot take an item is in the list of devices with why (`GET /api/v1/items/{ref}/targets`), and one
   that stopped answering is shown as away (`away` of a session's state). A session's state says `live`, `live_moves`
   and `behind_ms` too, so that a live item on a device has its live controls in the app.
+- A content type names the terms of its facets (`ContentTypeInfo::terms`), and the app shows the names in filters, lists
+  and an item's page: games are browsed under Nintendo, then Game Boy Color, in place of `nintendo/gbc`.
 - The app sets the server up, under Settings. Libraries are listed
   with their item counts and last scan, added by a name and where their files are, their folders added, changed and
   removed, scanned, set up and removed. Extensions are listed, each on or off and why, and set up by their own

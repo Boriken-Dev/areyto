@@ -60,7 +60,7 @@ pub trait ContentType: Send + Sync {
 ```
 
 - `describe`: `ContentTypeInfo { id, title, icon: Option<IconRef>, item_kinds: Vec<ItemKindInfo>, facets:
-  Vec<FacetDef>, vocabularies: Vec<String>, formats: Vec<String>, name_hints: Vec<String>, records:
+  Vec<FacetDef>, terms: Vec<FacetTerms>, vocabularies: Vec<String>, formats: Vec<String>, name_hints: Vec<String>, records:
   Vec<RecordDecl>, unit_formats: Vec<String>, reader_version: Option<u32>, thumbnails: bool,
   thumbnail_formats: Vec<String> }` (the type's own tables,
   below; `unit_formats`, patterns allowed, are the item formats whose units `unit` answers). `thumbnails` (default
@@ -69,6 +69,8 @@ pub trait ContentType: Send + Sync {
   the item formats it can draw, so an item of another (a comic in RAR) lists no `thumb` that would answer 404. `reader_version` (`None` is 0):
   raise it with a change to `recognise` or `probe` that reads an entry differently, and the next scan reads again
   every entry the type covers (its name hints match, or its item is of the type), the declined and failed included.
+  `FacetTerms { facet, terms: Vec<Term> }` names a facet's terms for a client to show (`Term.id` is the whole value,
+  each level of a hierarchical facet a term of its own); a value it does not list is shown as it is.
   `ItemKindInfo { id, title, icon, card: Option<String> (names::card), parent: Option<String>, shape: Shape, list_columns: Vec<String>, detail:
   Vec<String>, selectors: Vec<SelectorDef> }`. Every item kind has a shape the core presents (`Shape::check` empty); a
   container's structure is `container`.

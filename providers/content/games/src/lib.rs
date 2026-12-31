@@ -18,7 +18,10 @@ use std::io::Read;
 use areyto_api::facets::{FacetDef, id};
 use areyto_api::guatiao::library::ProviderError;
 use areyto_api::guatiao::{FromValue, List, Map, Provider, Schema, ToValue, Value};
-use areyto_api::kinds::content_type::{ContentTypeInfo, ItemKindInfo, Probe, Probed, Recognition};
+use areyto_api::kinds::content_type::{
+    ContentTypeInfo, FacetTerms, ItemKindInfo, Probe, Probed, Recognition,
+};
+use areyto_api::kinds::vocabulary::Term;
 use areyto_api::models::{GroupKey, IconRef, OwnRows, RecordDecl};
 use areyto_api::shape::{self, Shape};
 use areyto_api::{ByteStream, ContentType, error, names as vocab};
@@ -28,7 +31,7 @@ use zip::ZipArchive;
 pub use header::{HEAD, Header, read as read_header};
 pub use names::{Name, parse};
 pub use platforms::{
-    ARCHIVE_EXTENSIONS, PLATFORMS, Platform, SHARED_EXTENSIONS, by_extension, by_folder, by_id,
+    ARCHIVE_EXTENSIONS, MAKERS, PLATFORMS, Platform, SHARED_EXTENSIONS, by_extension, by_folder, by_id,
     by_path,
 };
 
@@ -272,6 +275,25 @@ fn hints(name: &Name, stem: &str, platform: &Platform) -> Map {
     hints
 }
 
+/// The names of the `platform` facet's terms: each maker, and each platform under its maker.
+fn platform_terms() -> FacetTerms {
+    let makers = MAKERS.iter().map(|(id, name)| Term {
+        id: id.to_string(),
+        label: name.to_string(),
+        ..Term::default()
+    });
+    let platforms = PLATFORMS.iter().map(|p| Term {
+        id: p.term(),
+        label: p.title.to_string(),
+        parent: Some(p.maker.to_string()),
+        ..Term::default()
+    });
+    FacetTerms {
+        facet: facet::PLATFORM.to_string(),
+        terms: makers.chain(platforms).collect(),
+    }
+}
+
 fn facet_defs() -> Vec<FacetDef> {
     use vocab::use_for::{FILTER, GROUP, SORT};
     let def = |id: &str, title: &str, value: &str, multi: bool, uses: &[&str]| FacetDef {
@@ -403,6 +425,7 @@ impl ContentType for Games {
             icon: Some(IconRef::symbol(SYMBOL)),
             item_kinds,
             facets: facet_defs(),
+            terms: vec![platform_terms()],
             formats: Vec::new(),
             name_hints: hints,
             records: vec![GameFile::declaration()?],

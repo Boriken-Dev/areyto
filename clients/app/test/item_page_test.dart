@@ -118,11 +118,23 @@ void main() {
   test('the facts are the year, the length, then the kind\'s own', () {
     final item = fakeItem('w', 'broad', shape: stream, format: 'video/x-film');
     expect(
-      factsOf(item, const [
-        FacetValue(facet: 'year', value: 2001),
-        FacetValue(facet: 'maker', value: 'North'),
-      ], const ItemKindInfo(id: 'broad', title: 'Broad', detail: ['maker'])),
-      ['2001', '1 h 40 min', 'North'],
+      factsOf(
+        item,
+        const [FacetValue(facet: 'year', value: 2001), FacetValue(facet: 'maker', value: 'north')],
+        const Catalog([
+          ContentTypeInfo(
+            id: 'kit',
+            title: 'Kit',
+            itemKinds: [
+              ItemKindInfo(id: 'broad', title: 'Broad', detail: ['maker']),
+            ],
+            terms: [
+              FacetTerms(facet: 'maker', labels: {'north': 'The North'}),
+            ],
+          ),
+        ]),
+      ),
+      ['2001', '1 h 40 min', 'The North'],
     );
   });
 

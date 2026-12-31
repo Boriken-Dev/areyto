@@ -17,8 +17,8 @@ use areyto_api::facets::{
 use areyto_api::guatiao::library::Kind;
 use areyto_api::guatiao::{Map, Schema, Value};
 use areyto_api::kinds::content_type::{
-    ContentTypeInfo, ItemKindInfo, Page, PageItem, PageLine, PageSection, Probe, Probed,
-    Recognition, SelectorDef,
+    ContentTypeInfo, FacetTerms, ItemKindInfo, Page, PageItem, PageLine, PageSection, Probe,
+    Probed, Recognition, SelectorDef,
 };
 use areyto_api::kinds::converter::{ConverterInfo, Cost, Edge};
 use areyto_api::kinds::enricher::{Applies, EnricherInfo, Enrichment, Job, ModelInfo};
@@ -212,6 +212,7 @@ fn every_model_requires_the_keys_built_extensions_send() {
         SelectorDef => ["kind", "title"],
         PageItem => ["item"],
         Page => [],
+        FacetTerms => ["facet", "terms"],
         PageSection => ["title", "lines"],
         PageLine => ["label", "text"],
         // metadata

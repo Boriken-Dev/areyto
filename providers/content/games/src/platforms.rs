@@ -58,6 +58,17 @@ const fn p(
     }
 }
 
+/// The makers' names, by the word [`Platform::maker`] has for each.
+pub const MAKERS: &[(&str, &str)] = &[
+    ("atari", "Atari"),
+    ("bandai", "Bandai"),
+    ("nec", "NEC"),
+    ("nintendo", "Nintendo"),
+    ("sega", "Sega"),
+    ("snk", "SNK"),
+    ("sony", "Sony"),
+];
+
 /// Every platform known, by maker then launch year.
 pub const PLATFORMS: &[Platform] = &[
     p(

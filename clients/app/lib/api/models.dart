@@ -632,9 +632,33 @@ class ItemKindInfo {
   final IconRef? icon;
 }
 
+/// What to show for the terms of a facet, by the whole value of each.
+class FacetTerms {
+  const FacetTerms({required this.facet, required this.labels});
+
+  factory FacetTerms.of(Object? value) {
+    final f = Fields.of(value);
+    return FacetTerms(facet: f.text('facet'), labels: Map.fromEntries(f.list('terms', _label)));
+  }
+
+  static MapEntry<String, String> _label(Object? value) {
+    final f = Fields.of(value);
+    return MapEntry(f.text('id'), f.text('label', f.text('id')));
+  }
+
+  final String facet;
+  final Map<String, String> labels;
+}
+
 /// A content type's description.
 class ContentTypeInfo {
-  const ContentTypeInfo({required this.id, required this.title, this.itemKinds = const [], this.facets = const []});
+  const ContentTypeInfo({
+    required this.id,
+    required this.title,
+    this.itemKinds = const [],
+    this.facets = const [],
+    this.terms = const [],
+  });
 
   factory ContentTypeInfo.of(Object? value) {
     final f = Fields.of(value);
@@ -643,6 +667,7 @@ class ContentTypeInfo {
       title: f.text('title', f.text('id')),
       itemKinds: f.list('item_kinds', ItemKindInfo.of),
       facets: f.list('facets', FacetDef.of),
+      terms: f.list('terms', FacetTerms.of),
     );
   }
 
@@ -650,6 +675,9 @@ class ContentTypeInfo {
   final String title;
   final List<ItemKindInfo> itemKinds;
   final List<FacetDef> facets;
+
+  /// The names of its facets' terms, where they have any.
+  final List<FacetTerms> terms;
 }
 
 /// Every content type the node knows, looked up by the ids an item carries.
@@ -680,6 +708,24 @@ class Catalog {
     final words = facet.replaceAll('_', ' ');
     return words.isEmpty ? facet : words[0].toUpperCase() + words.substring(1);
   }
+
+  /// The name of a facet's term, from whichever type gives it one.
+  String? termLabel(String facet, String term) {
+    for (final t in types) {
+      for (final n in t.terms) {
+        final label = n.facet == facet ? n.labels[term] : null;
+        if (label != null) return label;
+      }
+    }
+    return null;
+  }
+
+  /// A value as shown: its term's name, else the value itself.
+  String shown(FacetValue value) => termLabel(value.facet, value.shown) ?? value.shown;
+
+  /// The values of [facet] among [values] as shown, joined.
+  String shownOf(String facet, List<FacetValue> values) =>
+      values.where((v) => v.facet == facet).map(shown).where((s) => s.isNotEmpty).join(', ');
 
   bool hierarchical(String facet) => types.any((t) => t.facets.any((d) => d.id == facet && d.hierarchical));
 }

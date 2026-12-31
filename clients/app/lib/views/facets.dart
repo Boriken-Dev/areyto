@@ -146,7 +146,8 @@ class _FacetFiltersState extends State<FacetFilters> {
     }
   }
 
-  Widget _value(String facet, String value, String shown, int count, int depth, {required bool hierarchical}) {
+  /// A value to pick, by its name when it has one, else as [plain].
+  Widget _value(String facet, String value, String plain, int count, int depth, {required bool hierarchical}) {
     final term = facetTerm(facet, value, hierarchical: hierarchical);
     return InkWell(
       key: ValueKey('facet:$facet:$value'),
@@ -159,7 +160,7 @@ class _FacetFiltersState extends State<FacetFilters> {
             children: [
               Expanded(
                 child: Text(
-                  shown,
+                  catalog.termLabel(facet, value) ?? plain,
                   overflow: TextOverflow.ellipsis,
                   style: picked.contains(term) ? const TextStyle(fontWeight: FontWeight.bold) : null,
                 ),
