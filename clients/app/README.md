@@ -28,8 +28,9 @@ flutter build web
 
 `dart run guatiao_intake:web` builds the module the settings' forms are checked by, from the pinned guatiao sources,
 into `web/guatiao_intake.wasm`, which `flutter build web` then copies; it is not committed. It needs cargo and the
-target `rustup target add wasm32-unknown-unknown`. A build without it shows everything but the settings' pages, which
-say the forms could not be loaded. Off the web, and in the tests, the same library is built by cargo as the app is.
+target `rustup target add wasm32-unknown-unknown`. A build without it shows everything but the Settings pages that
+draw a form (Playback, Libraries, Extensions), which say the forms could not be loaded. Off the web, and in the tests,
+the same library is built by cargo as the app is.
 
 `web/` holds caney's start (`caney_bootstrap.js`, `caney_splash.css`, `caney_splash.js`, copied by `dart run caney:web
 --to web`; `--check` says whether they are caney's): `flutter_bootstrap.js` calls `caneyStart()`, which starts the
