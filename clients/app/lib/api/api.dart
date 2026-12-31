@@ -117,8 +117,23 @@ abstract interface class AreytoApi {
   /// first, each with a ticketed address.
   Future<Playback> playback(String ref, PlaybackAsk ask);
 
-  /// Starts a session of one of the node's targets for an item at a destination; answers the session's id.
-  Future<String> play(String ref, {required String target, String destination = ''});
+  /// Starts a session of one of the node's targets for an item at a destination, from [start], and with [paused]
+  /// loaded to stand there until told to play, which only a target that plays on a device takes. Answers the session's
+  /// id.
+  Future<String> play(
+    String ref, {
+    required String target,
+    String destination = '',
+    Duration? start,
+    bool paused = false,
+  });
+
+  /// The asking person's sessions, and everyone's with the right to manage them. The node forgets one that ended or
+  /// failed once it has answered it.
+  Future<List<TargetSession>> sessions();
+
+  /// Tells a session to do [name], with [value] where the command takes one; refused with 409 and why when it cannot.
+  Future<void> command(String session, String name, [Object? value]);
 
   /// The libraries: the sections the app shows. Refused with 401 when the key the app holds is not accepted.
   Future<List<LibraryInfo>> libraries({Future<void>? cancel});

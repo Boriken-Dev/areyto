@@ -180,11 +180,26 @@ size only while it holds ten seconds or more, and does not count that wait again
 An item opens in the first target here that fits it, inside the chrome its shape calls for: a reader for a sequence
 (right to left when the item reads that way, a double page alone across a spread), a transport bar for a recorded
 stream, a live badge for a live one, zoom and pan for a still, and its parts for a container. The node's own targets
-that fit (replay, export, casting) are offered beside it. When nothing fits, the app says so.
+that fit (replay, export) are offered beside it, and its devices under the player's button for them. When nothing fits, the app says so.
 
 A target of the node's that draws in the app plays in a session on the node: the app shows the session's rows as a
 table (its columns are the rows' fields; a live one keeps the newest row in view) or its pages in the reader, each
 rendered by the node at the size it is drawn. The session ends when the player closes.
+
+## Playing on another device
+
+Where the node can send the item to a television or a speaker, the player's top bar has a button that lists them, each
+with its model and who is using it. A press moves what plays here to that device, from the same place; a device that
+takes some seconds to start says so meanwhile, and Cancel calls it off. One that will not have the item says why, and it
+goes on here.
+
+While the item is on a device, the page's play, pause, skips, scrubber, chapters and the keys (the media keys too) drive
+that device, and the picture's place shows the item's artwork with what the device does, Stop there and Play here. The
+item is not played here as well: opening it shows the same. Elsewhere in the app a bar at the foot says what is on the
+device, and a press on it opens its page.
+
+The node keeps the person's place for what plays on a device, so the app can be closed. Signing in takes up what the
+person still has there; signing out stops it.
 
 Where the person stopped is kept on the node: written 2 seconds after the place settles, when play pauses, when the
 page is hidden, when the player closes and every 30 seconds while it moves; each write sets when it was last played,

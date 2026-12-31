@@ -67,6 +67,82 @@ void main() {
     expect(page.counts.single.count, 1);
   });
 
+  test('a device is sent an item to stand paused, told what to do, and its sessions read', () async {
+    final seen = <http.Request>[];
+    final api = HttpAreytoApi(
+      base: Uri.parse('http://node.test'),
+      token: 'ck_test',
+      client: MockClient((request) async {
+        seen.add(request);
+        return switch (request.url.path) {
+          '/api/v1/items/v/play' => wire({'session': 's1'}, status: 201),
+          '/api/v1/sessions' => wire({
+            'sessions': [
+              {
+                'session': 's1',
+                'item': 'v',
+                'target': 'cast',
+                'destination': {
+                  'id': 'living',
+                  'name': 'Living room',
+                  'kind': 'receiver',
+                  'detail': {'model': 'Box 2', 'shape': 'screen', 'busy_with': 'another app'},
+                },
+                'yours': true,
+                'state': {
+                  'state': 'paused',
+                  'position_ms': 600000,
+                  'duration_ms': null,
+                  'volume': 500,
+                  'muted': true,
+                  'can': ['play', 'seek'],
+                  'tracks': [
+                    {'id': '2', 'kind': 'text', 'language': 'es', 'title': null, 'chosen': true},
+                  ],
+                },
+                'age_ms': 1500,
+              },
+            ],
+          }),
+          _ => http.Response('', 204),
+        };
+      }),
+    );
+
+    final made = await api.play(
+      'v',
+      target: 'cast',
+      destination: 'living',
+      start: const Duration(minutes: 10),
+      paused: true,
+    );
+    final held = (await api.sessions()).single;
+    await api.command(made, 'seek', 630000);
+    await api.command(made, 'pause');
+
+    expect(made, 's1');
+    expect(wireToDart(seen[0].bodyBytes), {
+      'target': 'cast',
+      'destination': 'living',
+      'options': <String, Object?>{},
+      'start': {'ms': 600000},
+      'paused': true,
+    });
+    expect((seen[2].method, seen[2].url.path), ('POST', '/api/v1/sessions/s1/commands'));
+    expect(wireToDart(seen[2].bodyBytes), {'name': 'seek', 'value': 630000});
+    expect(wireToDart(seen[3].bodyBytes), {'name': 'pause'});
+    expect((held.yours, held.over, held.age), (true, false, const Duration(milliseconds: 1500)));
+    final to = held.destination;
+    expect((to.id, to.name, to.model, to.shape, to.inUse), ('living', 'Living room', 'Box 2', 'screen', true));
+    final state = held.state!;
+    expect(
+      (state.state, state.positionMs, state.durationMs, state.volume, state.muted),
+      ('paused', 600000, null, 500, true),
+    );
+    expect(state.can, ['play', 'seek']);
+    expect((state.tracks.single.kind, state.tracks.single.language, state.tracks.single.chosen), ('text', 'es', true));
+  });
+
   test('a refusal carries the node\'s words and code', () async {
     final api = HttpAreytoApi(
       base: Uri.parse('http://node.test'),

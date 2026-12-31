@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api/api.dart';
 import '../api/models.dart';
+import '../elsewhere/here.dart';
 import '../player/browser.dart';
 import '../player/chrome.dart';
 import '../player/progress.dart';
@@ -95,7 +96,10 @@ class _ItemPlayerState extends State<ItemPlayer> {
         .targets(widget.item.ref)
         .then(
           (offers) {
-            if (mounted) setState(() => _offers = offers.where((o) => o.fit.plays).toList());
+            if (!mounted) return;
+            // A device is listed by the page's button, one that cannot take the item too.
+            PlayerPagesScope.maybeOf(context)?.offered(widget.item.ref, offers);
+            setState(() => _offers = offers.where((o) => o.fit.plays && o.mode != 'cast').toList());
           },
           onError: (Object _) {
             if (mounted) setState(() => _offers = const []);
@@ -105,7 +109,7 @@ class _ItemPlayerState extends State<ItemPlayer> {
 
   Future<void> _start(Offer offer) async {
     try {
-      final session = await widget.api.play(widget.item.ref, target: offer.target, destination: offer.destination);
+      final session = await widget.api.play(widget.item.ref, target: offer.target, destination: offer.destination.id);
       if (mounted) setState(() => _started = session);
     } on ApiRefusal catch (e) {
       if (mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(failureWords(e))));
@@ -157,7 +161,7 @@ class _ItemPlayerState extends State<ItemPlayer> {
                     message: [if (o.needs.isNotEmpty) strings.needs(o.needs), ?o.notice].join('\n'),
                     child: ActionChip(
                       avatar: const Icon(Icons.play_arrow, size: 18),
-                      label: Text(o.destinationName.isEmpty ? o.title : '${o.title}: ${o.destinationName}'),
+                      label: Text(o.destination.name.isEmpty ? o.title : '${o.title}: ${o.destination.name}'),
                       onPressed: () => _start(o),
                     ),
                   ),

@@ -136,6 +136,7 @@ class ScaffoldShell extends StatefulWidget {
     this.collapseLabel = 'Icons only',
     this.selected,
     this.onSelected,
+    this.dock,
   });
 
   /// The id of the section shown, when the app owns it (from the page's address); the frame's own choice when unset.
@@ -143,6 +144,9 @@ class ScaffoldShell extends StatefulWidget {
 
   /// Told of the section the person chose, when the app owns the choice; the frame then shows what [selected] says.
   final ValueChanged<String>? onSelected;
+
+  /// What stands under the sections, above a phone's bottom bar.
+  final Widget? dock;
 
   final String title;
   final List<ShellSection> sections;
@@ -227,6 +231,7 @@ class _ScaffoldShellState extends State<ScaffoldShell> {
           );
     // A rail needs two destinations; with fewer the phone's frame serves at any width.
     final railed = sections.length >= 2 && layout != LayoutClass.compact;
+    final bar = railed || sections.length < 2 ? null : _bottomBar(context, at);
     // One frame for every width, so that the body keeps its place in the tree, and with it its state.
     return Scaffold(
       extendBodyBehindAppBar: true,
@@ -238,9 +243,20 @@ class _ScaffoldShellState extends State<ScaffoldShell> {
           Expanded(key: const ValueKey('shell-body'), child: body),
         ],
       ),
-      bottomNavigationBar: railed || sections.length < 2 ? null : _bottomBar(context, at),
+      bottomNavigationBar: _foot(widget.dock, bar),
     );
   }
+
+  /// A column whether or not there is a [dock], so that the bar under it keeps its state.
+  Widget? _foot(Widget? dock, Widget? bar) => dock == null && bar == null
+      ? null
+      : Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (dock != null) bar == null ? SafeArea(top: false, child: dock) : dock,
+            ?bar,
+          ],
+        );
 
   PreferredSizeWidget _topBar(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;

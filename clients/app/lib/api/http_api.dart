@@ -274,13 +274,33 @@ class HttpAreytoApi implements AreytoApi {
       '${_uri('/api/v1/items/$ref/matches/${Uri.encodeComponent(provider)}/candidates/$index/picture', {'edge': '$edge'})}';
 
   @override
-  Future<String> play(String ref, {required String target, String destination = ''}) async => Fields.of(
+  Future<String> play(
+    String ref, {
+    required String target,
+    String destination = '',
+    Duration? start,
+    bool paused = false,
+  }) async => Fields.of(
     await _send(
       'POST',
       '/api/v1/items/$ref/play',
-      body: {'target': target, 'destination': destination, 'options': <String, Object?>{}},
+      body: {
+        'target': target,
+        'destination': destination,
+        'options': <String, Object?>{},
+        if (start != null) 'start': {'ms': start.inMilliseconds},
+        if (paused) 'paused': true,
+      },
     ),
   ).text('session');
+
+  @override
+  Future<List<TargetSession>> sessions() async =>
+      Fields.of(await _send('GET', '/api/v1/sessions')).list('sessions', TargetSession.of);
+
+  @override
+  Future<void> command(String session, String name, [Object? value]) async =>
+      _send('POST', '/api/v1/sessions/${Uri.encodeComponent(session)}/commands', body: {'name': name, 'value': ?value});
 
   @override
   Future<Ticket> ticket(String ref) async => Ticket.of(await _send('POST', '/api/v1/items/$ref/ticket'));

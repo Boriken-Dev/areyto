@@ -242,15 +242,15 @@ class SessionTarget implements RenderTarget {
   bool operator ==(Object other) =>
       other is SessionTarget &&
       other.offer.target == offer.target &&
-      other.offer.destination == offer.destination &&
+      other.offer.destination.id == offer.destination.id &&
       other.output == output;
 
   @override
-  int get hashCode => Object.hash(offer.target, offer.destination, output);
+  int get hashCode => Object.hash(offer.target, offer.destination.id, output);
 
   @override
   Widget open(BuildContext context, Item item, AreytoApi api, {ProgressKeeper? progress}) => SessionView(
-    key: ValueKey('session:${offer.target}:${offer.destination}'),
+    key: ValueKey('session:${offer.target}:${offer.destination.id}'),
     target: this,
     item: item,
     api: api,
@@ -283,7 +283,7 @@ class _SessionViewState extends State<SessionView> {
     super.initState();
     final offer = widget.target.offer;
     widget.api
-        .play(widget.item.ref, target: offer.target, destination: offer.destination)
+        .play(widget.item.ref, target: offer.target, destination: offer.destination.id)
         .then(
           (id) {
             if (!mounted) {

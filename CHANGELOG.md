@@ -105,6 +105,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- The app plays an item on a device the node can cast to. A button on the player page lists the devices and moves what
+  plays there, from where it is; the page's transport then drives the device, and Play here brings it back. A bar at the
+  foot of the app shows what is on a device, signing in takes it up again and signing out stops it. A device is no
+  longer a chip over the player.
 - An item is sent to a device to stand paused (`paused` of `POST /api/v1/items/{ref}/play`), and a session says where
   it plays, whether it is the asker's own and how old its position is.
 - The node plays an item on a receiver (`cibucan_receivers`), with the same format and conversion choices it offers

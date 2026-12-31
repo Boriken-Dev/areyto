@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import 'api/api.dart';
 import 'api/models.dart';
 import 'deferred.dart';
+import 'elsewhere/holder.dart';
 import 'layout_store.dart';
 import 'node_address.dart';
 import 'player/player_page.dart' deferred as player;
@@ -118,6 +119,12 @@ class _AreytoAppState extends State<AreytoApp> {
     footInPlace: true,
   );
 
+  /// Where what a move to or from a device came to is said.
+  final _messenger = GlobalKey<ScaffoldMessengerState>();
+
+  /// Playing on devices, as the sign-in has it.
+  Casting? _casting;
+
   /// Tells that [_draw] has something else to draw.
   final _changed = ValueNotifier(0);
   late final RouterConfig<RouteInformation> _router = _pages.config(
@@ -148,6 +155,7 @@ class _AreytoAppState extends State<AreytoApp> {
   @override
   void dispose() {
     _lapse?.cancel();
+    _casting?.dispose();
     _pages.dispose();
     _changed.dispose();
     if (widget.layout == null) _layout.dispose();
@@ -183,6 +191,38 @@ class _AreytoAppState extends State<AreytoApp> {
     _door = _Door.signedIn;
     final lasts = session.lasts;
     _lapse = lasts == null ? null : LongTimer(lasts, _lapsed);
+    unawaited(_endCasting(leave: false));
+    final casting = _casting = Casting(
+      api: session.api,
+      // A part that is here is not asked for again, as its view does not.
+      load: () async {
+        if (!_playerPart.isReady) await _playerPart.load();
+      },
+      messenger: _messenger,
+      onOpen: _openPlayer,
+    );
+    unawaited(casting.find((casting) => player.castHost(casting)));
+  }
+
+  /// Lets the sign-in's playing on devices go, with [leave] ending what it has on one; answers once that is done.
+  Future<void> _endCasting({required bool leave}) {
+    final casting = _casting;
+    _casting = null;
+    if (casting == null) return Future.value();
+    final left = leave ? casting.leave() : Future<void>.value();
+    // After the frame: the pages that listen to it have gone by then.
+    unawaited(left.whenComplete(() => WidgetsBinding.instance.endOfFrame).whenComplete(casting.dispose));
+    return left;
+  }
+
+  /// Shows the player of the item of [ref], in place of another item's.
+  void _openPlayer(String ref) {
+    final top = _pages.pages.last;
+    if (top.page case ItemRoute(play: true, ref: final shown)) {
+      if (shown == ref) return;
+      _pages.removed(top.key);
+    }
+    unawaited(_pages.push(ItemRoute(ref, play: true)));
   }
 
   /// The shortest wait the node's answer sets, so an answer of no time left does not ask again at once.
@@ -222,6 +262,7 @@ class _AreytoAppState extends State<AreytoApp> {
   void _ended() {
     if (!mounted || _session == null) return;
     _lapse?.cancel();
+    unawaited(_endCasting(leave: false));
     // The page asked for stays, for whoever signs in next; what was read of it as this person does not.
     _pages.forget();
     _change(() {
@@ -244,7 +285,9 @@ class _AreytoAppState extends State<AreytoApp> {
     // A sign-in is ended on the node for every process, and the browser's cookie taken back; a key is only forgotten
     // here, unless every sign-in of its account is to end.
     final ends = session != null && (everywhere || session.signedIn);
-    final leaving = ends && session.cookie ? _Leaving(session, everywhere) : null;
+    // What plays on a device is stopped there while the sign-in still stands.
+    final left = _endCasting(leave: true);
+    final leaving = ends && session.cookie ? _Leaving(session, everywhere, left) : null;
     _change(() {
       _session = null;
       _notice = null;
@@ -254,7 +297,7 @@ class _AreytoAppState extends State<AreytoApp> {
     // Where the browser holds it, the screen that follows asks the node and stays until it has.
     if (leaving == null && ends) {
       // Its token is forgotten with the session, whatever the node says.
-      session.api.signOut(everywhere: everywhere).catchError((Object _) {});
+      unawaited(left.whenComplete(() => session.api.signOut(everywhere: everywhere)).catchError((Object _) {}));
     }
   }
 
@@ -262,6 +305,7 @@ class _AreytoAppState extends State<AreytoApp> {
   /// [givenUp]: a late answer would clear the cookie of whoever signed in since.
   Future<void> _leave(_Leaving leaving, Future<void> givenUp) async {
     if (leaving.elsewhere) _change(() => leaving.elsewhere = false);
+    await Future.any([leaving.left, givenUp]);
     try {
       await leaving.session.api.signOut(everywhere: leaving.everywhere, cancel: givenUp);
     } on ApiRefusal catch (e) {
@@ -326,6 +370,7 @@ class _AreytoAppState extends State<AreytoApp> {
         onSignOut: _signOut,
         onSignOutEverywhere: () => _signOut(everywhere: true),
         account: session.name,
+        casting: _casting!,
       );
     }
     final changeNode = widget.servedByNode ?? appServedByNode() ? null : _changeNode;
@@ -370,16 +415,20 @@ class _AreytoAppState extends State<AreytoApp> {
     theme: mediaTheme(),
     themeMode: ThemeMode.dark,
     builder: (context, child) => ShellWordsScope(words: const AppShellWords(), child: child!),
+    scaffoldMessengerKey: _messenger,
     routerConfig: _router,
   );
 }
 
 /// A sign-out the node has not said yes to.
 class _Leaving {
-  _Leaving(this.session, this.everywhere);
+  _Leaving(this.session, this.everywhere, this.left);
 
   final NodeSession session;
   final bool everywhere;
+
+  /// Completes once nothing of the sign-in's plays on a device.
+  final Future<void> left;
 
   /// Whether the node refused it for the address the page is at.
   bool elsewhere = false;
@@ -453,6 +502,7 @@ class CatalogHome extends StatefulWidget {
     required this.layout,
     required this.registry,
     required this.pages,
+    required this.casting,
     this.base,
     this.onSignOut,
     this.onSignOutEverywhere,
@@ -466,6 +516,7 @@ class CatalogHome extends StatefulWidget {
   final LayoutStore layout;
   final TargetRegistry registry;
   final PageStack<AppRoute> pages;
+  final Casting casting;
 
   /// The node's address, the app's own on the web: where a page opened in a new tab is.
   final Uri? base;
@@ -617,10 +668,16 @@ class _CatalogHomeState extends State<CatalogHome> {
     ),
   );
 
-  Widget _shellOf(SectionRoute shown) {
+  Widget _shellOf(SectionRoute shown) => ValueListenableBuilder<bool>(
+    valueListenable: widget.casting.showing,
+    builder: (context, _, _) => _frameOf(shown, widget.casting.bar()),
+  );
+
+  Widget _frameOf(SectionRoute shown, Widget? dock) {
     _lists[shown.section] = shown.list;
     return ScaffoldShell(
       key: _shell,
+      dock: dock,
       title: strings.appName,
       layout: widget.layout,
       expandLabel: strings.expandRail,
@@ -706,20 +763,23 @@ class _CatalogHomeState extends State<CatalogHome> {
     ),
     ItemRoute(play: false, :final ref) => MaterialPage(
       key: entry.key,
-      child: _ItemAt(
-        ref: ref,
-        entry: entry,
-        api: widget.api,
-        onHome: _home,
-        builder: (held) => SelectableTextArea(
-          child: ItemPage(
-            item: held.item,
-            api: widget.api,
-            registry: widget.registry,
-            catalog: _catalog,
-            onSearch: _search,
-            onOpen: _open,
-            onPlay: _play,
+      child: CastingDock(
+        casting: widget.casting,
+        child: _ItemAt(
+          ref: ref,
+          entry: entry,
+          api: widget.api,
+          onHome: _home,
+          builder: (held) => SelectableTextArea(
+            child: ItemPage(
+              item: held.item,
+              api: widget.api,
+              registry: widget.registry,
+              catalog: _catalog,
+              onSearch: _search,
+              onOpen: _open,
+              onPlay: _play,
+            ),
           ),
         ),
       ),
@@ -742,28 +802,35 @@ class _CatalogHomeState extends State<CatalogHome> {
             chapters: held.chapters,
             set: held.among,
             layout: widget.layout,
+            casting: widget.casting,
           ),
         ),
       ),
     ),
     SearchRoute(:final text) => MaterialPage(
       key: entry.key,
-      child: SelectableTextArea(
-        child: SearchPage(
-          api: widget.api,
-          types: _types,
-          onOpen: _open,
-          text: text,
-          onText: (t) {
-            if (entry.page != SearchRoute(t)) _pages.replace(SearchRoute(t), of: entry);
-          },
+      child: CastingDock(
+        casting: widget.casting,
+        child: SelectableTextArea(
+          child: SearchPage(
+            api: widget.api,
+            types: _types,
+            onOpen: _open,
+            text: text,
+            onText: (t) {
+              if (entry.page != SearchRoute(t)) _pages.replace(SearchRoute(t), of: entry);
+            },
+          ),
         ),
       ),
     ),
     DevicesRoute() => MaterialPage(
       key: entry.key,
-      child: SelectableTextArea(
-        child: DevicesPage(api: widget.api, onSignOut: widget.onSignOut),
+      child: CastingDock(
+        casting: widget.casting,
+        child: SelectableTextArea(
+          child: DevicesPage(api: widget.api, onSignOut: widget.onSignOut),
+        ),
       ),
     ),
     UnknownRoute() => MaterialPage(

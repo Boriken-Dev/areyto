@@ -62,6 +62,7 @@ class PlayPick {
 /// player is made for it, and what the menu offers beyond them. It notifies when the player's state or place does.
 class PlayerDesk extends ChangeNotifier {
   PlayerControls? _controls;
+  PlayerControls? _away;
   bool _stopped = false;
   bool _gone = false;
   PlayOptions? _options;
@@ -70,14 +71,26 @@ class PlayerDesk extends ChangeNotifier {
   /// What is drawn over the picture, in the space the picture is shown in; set before the player is made.
   WidgetBuilder? over;
 
-  /// The player's controls; null before one is made, and once nothing plays.
-  PlayerControls? get controls => _controls;
+  /// What the page drives: the device's controls while the item plays on one, else the player's; null before one is
+  /// made, and once nothing plays.
+  PlayerControls? get controls => _away ?? _controls;
+
+  /// The controls of the device the item plays on; null while it does not.
+  set away(PlayerControls? controls) {
+    if (identical(controls, _away)) return;
+    _away?.state.removeListener(notifyListeners);
+    _away?.position.removeListener(notifyListeners);
+    _away = controls;
+    controls?.state.addListener(notifyListeners);
+    controls?.position.addListener(notifyListeners);
+    notifyListeners();
+  }
 
   /// Whether nothing plays, and what would says why in its place, with a button of its own.
-  bool get stopped => _stopped;
+  bool get stopped => _away == null && _stopped;
 
-  /// What can be picked of how it plays, once what plays it knows.
-  PlayOptions? get options => _options;
+  /// What can be picked of how it plays here, once what plays it knows.
+  PlayOptions? get options => _away == null ? _options : null;
 
   set options(PlayOptions? options) {
     _options = options;
@@ -93,9 +106,9 @@ class PlayerDesk extends ChangeNotifier {
     notifyListeners();
   }
 
-  PlayerState? get state => _controls?.state.value;
+  PlayerState? get state => controls?.state.value;
 
-  Duration get position => _controls?.position.value ?? Duration.zero;
+  Duration get position => controls?.position.value ?? Duration.zero;
 
   Duration? get length => state?.length;
 
@@ -105,7 +118,7 @@ class PlayerDesk extends ChangeNotifier {
   };
 
   /// Where the player is at this instant, for what follows it more closely than [position] tells.
-  Duration get now => _controls?.positionNow ?? position;
+  Duration get now => controls?.positionNow ?? position;
 
   /// What plays the item open from now on.
   void take(PlayerControls controls) {
@@ -144,23 +157,25 @@ class PlayerDesk extends ChangeNotifier {
 
   /// Call it in the press itself, where the browser gives the sound back.
   void play() {
-    if (state?.silenced ?? false) _controls?.hear();
-    _controls?.play();
+    if (state?.silenced ?? false) controls?.hear();
+    controls?.play();
   }
 
-  void pause() => _controls?.pause();
+  void pause() => controls?.pause();
 
   void toggle() => playing ? pause() : play();
 
   void seek(Duration to) {
-    final controls = _controls, end = length;
-    if (controls == null) return;
-    controls.seek(to < Duration.zero ? Duration.zero : (end != null && to > end ? end : to));
+    final driven = controls, end = length;
+    if (driven == null) return;
+    driven.seek(to < Duration.zero ? Duration.zero : (end != null && to > end ? end : to));
   }
 
   @override
   void dispose() {
     _leave();
+    _away?.state.removeListener(notifyListeners);
+    _away?.position.removeListener(notifyListeners);
     _gone = true;
     super.dispose();
   }

@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api/api.dart';
 import '../api/models.dart';
+import '../elsewhere/here.dart';
 import '../layout_store.dart';
 import '../player/desk.dart';
 import '../player/progress.dart';
@@ -55,8 +56,14 @@ class SystemTarget implements RenderTarget {
   }
 
   @override
-  Widget open(BuildContext context, Item item, AreytoApi api, {ProgressKeeper? progress}) =>
-      SystemPlayer(item: item, api: api, target: this, progress: progress, desk: PlayerDeskScope.maybeOf(context));
+  Widget open(BuildContext context, Item item, AreytoApi api, {ProgressKeeper? progress}) => SystemPlayer(
+    item: item,
+    api: api,
+    target: this,
+    progress: progress,
+    desk: PlayerDeskScope.maybeOf(context),
+    pages: PlayerPagesScope.maybeOf(context),
+  );
 }
 
 /// The way [choice] is opened. [asSaid] false tries it whatever the device says of its codecs.
@@ -92,6 +99,7 @@ class SystemPlayer extends StatefulWidget {
     required this.target,
     this.progress,
     this.desk,
+    this.pages,
   });
 
   final Item item;
@@ -100,11 +108,14 @@ class SystemPlayer extends StatefulWidget {
   final ProgressKeeper? progress;
   final PlayerDesk? desk;
 
+  /// What opens it, where the item may play on a device; without it it opens itself.
+  final PlayerPages? pages;
+
   @override
   State<SystemPlayer> createState() => _SystemPlayerState();
 }
 
-class _SystemPlayerState extends State<SystemPlayer> {
+class _SystemPlayerState extends State<SystemPlayer> implements PagePlayer {
   PlayPick _pick = const PlayPick();
 
   /// Counts what was asked of the node: an answer to an earlier ask is dropped.
@@ -123,6 +134,15 @@ class _SystemPlayerState extends State<SystemPlayer> {
 
   /// Set while the player is told to open or close: what it says then is of no place in the item.
   bool _busy = false;
+
+  /// Set while the player is closed for the item to go to a device.
+  bool _leaving = false;
+
+  /// Whether the next way opened stands paused.
+  bool _paused = false;
+
+  /// The open asked of the page, until a way has opened or none will.
+  Completer<PlayerWay?>? _asking;
   bool _hushed = false;
   String? _failed;
   Duration? _at;
@@ -134,11 +154,58 @@ class _SystemPlayerState extends State<SystemPlayer> {
   void initState() {
     super.initState();
     if (widget.item.state?.positionMs case final int ms) _at = Duration(milliseconds: ms);
-    _ask();
+    final pages = widget.pages;
+    if (pages == null) {
+      _ask();
+      return;
+    }
+    // After the frame: the page this one replaces has gone by then.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      scheduleMicrotask(() {
+        if (!mounted) return;
+        pages.attach(this);
+        pages.openHere(this, start: _at);
+      });
+    });
   }
 
   @override
+  String get ref => widget.item.ref;
+
+  @override
+  AppPlayer get player => _player ??= _make();
+
+  @override
+  Future<PlayerWay?> open({Duration? start, required bool paused}) {
+    _answered(null);
+    final asking = _asking = Completer<PlayerWay?>();
+    _at = start;
+    _paused = paused;
+    if (_failed != null) setState(() => _failed = null);
+    _ask();
+    return asking.future;
+  }
+
+  void _answered(PlayerWay? way) {
+    final asking = _asking;
+    _asking = null;
+    asking?.complete(way);
+  }
+
+  @override
+  void leaving() {
+    _moved();
+    widget.progress?.pause();
+    _leaving = true;
+  }
+
+  @override
+  void left() => _leaving = false;
+
+  @override
   void dispose() {
+    _answered(null);
+    widget.pages?.detach(this);
     final player = _player;
     if (player != null) {
       player.state.removeListener(_told);
@@ -203,7 +270,8 @@ class _SystemPlayerState extends State<SystemPlayer> {
   }
 
   void _open(List<PlaybackChoice> choices, {required bool asSaid}) {
-    final player = _player ??= _make();
+    final player = this.player;
+    final asked = _asked;
     widget.desk?.take(player);
     final kbps = _linkKbps;
     setState(() {
@@ -213,16 +281,25 @@ class _SystemPlayerState extends State<SystemPlayer> {
     _offered = _ways.first.$2;
     _phase = PlayerPhase.opening;
     _busy = true;
-    unawaited(
-      player.open(
-        [for (final (_, way) in _ways) way],
-        start: _at == Duration.zero ? null : _at,
-        hasPicture: !(widget.item.format ?? '').toLowerCase().startsWith('audio/'),
-        linkBitsPerSecond: kbps == null ? null : kbps * 1000,
-        beginAtBitsPerSecond: kbps == null ? _beginAt : null,
-      ),
+    final opened = player.open(
+      [for (final (_, way) in _ways) way],
+      start: _at == Duration.zero ? null : _at,
+      paused: _paused,
+      hasPicture: !(widget.item.format ?? '').toLowerCase().startsWith('audio/'),
+      linkBitsPerSecond: kbps == null ? null : kbps * 1000,
+      beginAtBitsPerSecond: kbps == null ? _beginAt : null,
     );
     _busy = false;
+    unawaited(
+      opened.then(
+        (way) {
+          if (asked == _asked) _answered(way);
+        },
+        onError: (Object _) {
+          if (asked == _asked) _answered(null);
+        },
+      ),
+    );
     _offer(_ways.first.$1);
   }
 
@@ -240,6 +317,7 @@ class _SystemPlayerState extends State<SystemPlayer> {
     });
     widget.desk?.stop();
     _offer(null);
+    _answered(null);
   }
 
   /// The choice the player plays, or tries now.
@@ -254,7 +332,7 @@ class _SystemPlayerState extends State<SystemPlayer> {
   };
 
   void _told() {
-    if (_busy) return;
+    if (_busy || _leaving) return;
     final player = _player!;
     final state = player.state.value;
     final before = _phase;
@@ -276,8 +354,8 @@ class _SystemPlayerState extends State<SystemPlayer> {
   }
 
   void _moved() {
-    if (_busy) return;
-    final player = _player!;
+    final player = _player;
+    if (_busy || _leaving || player == null) return;
     final state = player.state.value;
     final playing = switch (state.phase) {
       PlayerPhase.playing || PlayerPhase.waiting => true,
@@ -306,6 +384,7 @@ class _SystemPlayerState extends State<SystemPlayer> {
   void _picked(PlayPick pick) {
     final before = _pick;
     _pick = pick;
+    _paused = false;
     final player = _player, choice = _choice, state = player?.state.value;
     // Another of the sizes playing, or none held any more: the player goes on where it is.
     final goesOn =
@@ -404,6 +483,7 @@ class _SystemPlayerState extends State<SystemPlayer> {
 
   void _again() {
     setState(() => _failed = null);
-    _ask();
+    final pages = widget.pages;
+    pages == null ? _ask() : pages.openHere(this, start: _at);
   }
 }

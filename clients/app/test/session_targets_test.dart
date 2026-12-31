@@ -27,8 +27,13 @@ class NoSession extends FakeApi {
   NoSession({super.items, super.offers});
 
   @override
-  Future<String> play(String ref, {required String target, String destination = ''}) async =>
-      throw const ApiRefusal(0, 'ClientException with SocketException');
+  Future<String> play(
+    String ref, {
+    required String target,
+    String destination = '',
+    Duration? start,
+    bool paused = false,
+  }) async => throw const ApiRefusal(0, 'ClientException with SocketException');
 }
 
 void main() {
@@ -122,31 +127,31 @@ void main() {
       items: [item],
       offers: [
         Offer.of({
-          'target': 'tv',
-          'title': 'Television',
-          'mode': 'cast',
+          'target': 'lab',
+          'title': 'Lab network',
+          'mode': 'replay',
           'fit': {
             'ask': {'takes': <Object>[]},
           },
           'notice': 'the node will prepare video/mp4',
         }),
         Offer.of({
-          'target': 'radio',
-          'title': 'Radio',
-          'mode': 'cast',
-          'fit': {'reason': 'no picture plays there'},
+          'target': 'spare',
+          'title': 'Spare port',
+          'mode': 'replay',
+          'fit': {'reason': 'nothing goes out there'},
         }),
       ],
     );
     await tester.pumpWidget(host(ItemPlayer(item: item, registry: TargetRegistry.standard(), api: api)));
     await tester.pumpAndSettle();
 
-    final chip = find.widgetWithText(ActionChip, 'Television');
+    final chip = find.widgetWithText(ActionChip, 'Lab network');
     expect(
       tester.widget<Tooltip>(find.ancestor(of: chip, matching: find.byType(Tooltip)).first).message,
       'the node will prepare video/mp4',
     );
-    expect(find.widgetWithText(ActionChip, 'Radio'), findsNothing);
+    expect(find.widgetWithText(ActionChip, 'Spare port'), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -158,11 +163,11 @@ void main() {
     );
     final api = NoSession(
       items: [item],
-      offers: const [Offer(target: 'tv', title: 'Television', mode: 'cast', fit: Fit(plays: true))],
+      offers: const [Offer(target: 'lab', title: 'Lab network', mode: 'replay', fit: Fit(plays: true))],
     );
     await tester.pumpWidget(host(ItemPlayer(item: item, registry: TargetRegistry.standard(), api: api)));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(ActionChip, 'Television'));
+    await tester.tap(find.widgetWithText(ActionChip, 'Lab network'));
     await tester.pumpAndSettle();
     expect(find.text(strings.nodeUnreachable), findsOneWidget);
     expect(find.textContaining('SocketException'), findsNothing);

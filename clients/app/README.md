@@ -72,7 +72,8 @@ whose detail did not come says why, and a refused action says so in the app's wo
 | `lib/sections/` | the home (a hero and rows), a section of the catalog (its views, sort and filters), search, an item's page (chapters, parts, facets, an entry made from chapters), and the devices signed in |
 | `lib/views/` | cards and their pictures, rows and the hero, the list, map, timeline and graph views, the facet filters, the item icon, the rows that keep their place and what a page that did not load shows |
 | `lib/player/` | the full-screen player, the bars' and keys' hold on the shared player; the chrome by shape: the reader, the transport and live bars, the still view, the parts browser, the keeper of the person's place |
-| `lib/players/` | what only some media have, which the rest of the app does not name: a link's sizes, the sound and quality picks, a picture's enhancement, subtitles |
+| `lib/players/` | what only some media have, which the rest of the app does not name: a link's sizes, the sound and quality picks, a picture's enhancement, subtitles; a device of the node's made caney's `DeviceLink` |
+| `lib/elsewhere/` | playing on another device: what the app holds of it from sign-in, and, in the player's deferred part, caney's `PlayElsewhere` over the node and the player of the page open now |
 | `lib/targets/` | the render targets the app hosts (`system`, `picture`, `pages`, `records`), the node's render targets drawn from a session, and the registry that picks one |
 | `lib/shell/` | the adaptive frame (bottom bar, rail, extended rail, by width), knowing nothing of the catalog, standing in for caney's shell |
 | `lib/theme.dart` | the look: dark, every colour from one seed, and the scrim text over a picture sits on |
@@ -103,7 +104,9 @@ whose detail did not come says why, and a refused action says so in the app's wo
 | `PUT /api/v1/items/{ref}/state/place` | the person's place: 2 s after it settles, on pause, when the page is hidden, on close and every 30 s while it moves; at the end, played once more and no place. The rest of their state is left as it is |
 | `GET /api/v1/items/{ref}/state` | the person's state where an item's page was given none (a link, a reload), and before the end of an item is sent again |
 | `PUT /api/v1/items/{ref}/state/hidden` | hiding an item for the person alone, or showing it again, from its menu; the rest of their state is left as it is |
-| `POST /api/v1/items/{ref}/play`, `DELETE /api/v1/sessions/{id}` | a session of the node's targets, stopped when the player closes |
+| `POST /api/v1/items/{ref}/play`, `DELETE /api/v1/sessions/{id}` | a session of the node's targets, stopped when the player closes; on a device, sent with the place and `paused`, and stopped by Stop there, Play here or signing out |
+| `GET /api/v1/sessions` | what the person has on a device, taken up at sign-in; then each second while a device is held and the app is shown, and at once after a command |
+| `POST /api/v1/sessions/{id}/commands` | play, pause, seek, volume, mute and track of what is on a device |
 | `GET /api/v1/sessions/{id}/rows` | the records table, a page of maps at a time, columns from their keys |
 | `GET /api/v1/sessions/{id}/pages/{unit}` | the reader's pages, `bgrx` pixels at the size drawn |
 | `GET /api/v1/map`, `/api/v1/tiles`, a tile | the map's clusters and lines over the node's first tile set, dimmed for the dark theme; its `attribution` on a plate over the tiles, linking its `copyright` page; a line when there is no set or no tile answers |
@@ -149,8 +152,8 @@ turns subtitles off and on wherever the keyboard is.
 A target the app hosts draws one output: `platform` (the shared player, on the web; none elsewhere yet),
 `image`, `pages` (a reader in the item's direction, a double page alone across a spread) and `records` (a virtual table
 that follows the clock when the item is live). A `render` target of the node's is drawn the same way from a session:
-its rows or its pages. The node's other targets (replay, export, casting) are offered beside them. An item nothing
-fits says "No way to play this here".
+its rows or its pages. The node's other targets (replay, export) are offered beside them, and those that cast are the
+devices under the player's button. An item nothing fits says "No way to play this here".
 
 The `platform` target is `AppPlayer` of caney's `caney_player`: the browser's own element for a file, and
 [hls.js](https://github.com/video-dev/hls.js) for a choice that is a playlist (`application/vnd.apple.mpegurl`). The app
@@ -163,6 +166,14 @@ through `PlayerControls.hold`. A browser with neither
 `MediaSource` nor `ManagedMediaSource` (an iPhone before iOS 17.1) plays files only. The full screen button asks the
 window where it can (`WindowFullscreen`), else the picture itself where the browser offers that alone
 (`AppPlayer.pictureFullscreen`, an iPhone).
+
+## Playing on another device
+
+The button, the list, the picture's place, the bar and the words of what a move came to are caney's
+(`elsewhere_widgets.dart`). One `PlayElsewhere` lasts as long as the sign-in: its devices are the cast offers of the
+item last asked, its "here" is the player of whichever page is open, and each device it holds is a `DeviceLink` whose
+states are the node's sessions. The node's offers leave out a device that cannot take the item, so the list does too.
+The code is in the part the player is loaded in, fetched at sign-in only when something is found on a device.
 
 ## Subtitles
 

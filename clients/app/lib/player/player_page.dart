@@ -5,11 +5,15 @@ import 'package:caney/measures.dart' show clockText;
 import 'package:caney/shell.dart'
     show PictureEdge, PictureFrame, PictureLayers, PictureList, ShellReach, ShellReachScope, Steering;
 import 'package:caney_player/caney_player.dart' show AppPlayer;
+import 'package:caney_player/elsewhere_widgets.dart' show ElsewhereButton, ElsewherePlace;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api/api.dart';
 import '../api/models.dart';
+import '../elsewhere/here.dart';
+import '../elsewhere/holder.dart';
+import '../elsewhere/host.dart';
 import '../layout_store.dart';
 import '../players/companion.dart';
 import '../players/track_label.dart';
@@ -22,6 +26,8 @@ import 'desk.dart';
 import 'outside.dart';
 import 'picture_keys.dart';
 import 'sizes.dart';
+
+export '../elsewhere/host.dart' show castHost;
 
 /// Where each chapter of [chapters] that is a time range starts.
 List<Duration> chapterMarks(List<Chapter> chapters) => [
@@ -51,7 +57,7 @@ Rect _middle(Size size) =>
 /// lists over it. A tap in the middle shows or hides the bars over anything, and over a moving picture that plays they
 /// also go by themselves. A stream the app's controls drive has a scrubber with the chapters marked on it, and beside
 /// the full screen button that of what goes along with it ([accompany]). A still opened from a [set] steps through the
-/// set's stills.
+/// set's stills. Its button sends a stream to a device, and while it plays there the bars drive the device.
 class PlayerPage extends StatefulWidget {
   const PlayerPage({
     super.key,
@@ -65,6 +71,7 @@ class PlayerPage extends StatefulWidget {
     this.system = const PlayerSystem(),
     this.layout,
     this.accompany = companionFor,
+    this.casting,
   });
 
   final Item item;
@@ -90,6 +97,9 @@ class PlayerPage extends StatefulWidget {
 
   /// What goes along with each opening of an item.
   final CompanionMaker accompany;
+
+  /// Playing on devices as the sign-in has it; without it there is no button.
+  final Casting? casting;
 
   @override
   State<PlayerPage> createState() => _PlayerPageState();
@@ -121,22 +131,54 @@ class _PlayerPageState extends State<PlayerPage> {
   /// What goes along with the item open.
   late Companion _companion;
 
+  late final ElsewhereHost? _host = switch (widget.casting) {
+    final casting? => castHost(casting),
+    null => null,
+  };
+
   /// What plays the item, made once per opening: built again, a browser's player would be a new element.
   late Widget _player = _makePlayer();
 
-  Widget _makePlayer() => PlayerDeskScope(
-    desk: _desk,
-    child: StillSetScope(
-      onNext: _step(1),
-      onPrevious: _step(-1),
-      child: PictureKeysScope(
-        keys: _pictureKeys,
-        child: SafeArea(
-          child: ItemPlayer(key: ValueKey('player:$_opened'), item: _item, registry: widget.registry, api: widget.api),
+  /// Keeps what plays as it moves between the picture's place and behind what stands there.
+  final GlobalKey _surface = GlobalKey();
+
+  Widget _makePlayer() {
+    final Widget player = PlayerDeskScope(
+      desk: _desk,
+      child: StillSetScope(
+        onNext: _step(1),
+        onPrevious: _step(-1),
+        child: PictureKeysScope(
+          keys: _pictureKeys,
+          child: SafeArea(
+            child: ItemPlayer(
+              key: ValueKey('player:$_opened'),
+              item: _item,
+              registry: widget.registry,
+              api: widget.api,
+            ),
+          ),
         ),
       ),
-    ),
-  );
+    );
+    final host = _host;
+    return host == null ? player : PlayerPagesScope(pages: host, child: player);
+  }
+
+  /// Whether the item is on a device or on its way there, with no picture of it here.
+  bool get _away => _host?.elsewhere.isElsewhere(_item.ref) ?? false;
+
+  bool _wasAway = false;
+
+  /// The page's bars and keys drive the device that has the item.
+  void _followDevice() {
+    final on = _host?.elsewhere.current;
+    final away = _away;
+    _desk.away = away && on != null && on.item == _item.ref ? on.player : null;
+    if (away == _wasAway) return;
+    _wasAway = away;
+    _changed();
+  }
 
   /// The stills of the set, in its order.
   late final List<Item> _stills = [
@@ -175,7 +217,7 @@ class _PlayerPageState extends State<PlayerPage> {
   }
 
   /// Whether a picture moves under the bars: a stream the page drives, playing, that is not sound alone.
-  bool get _moving => _desk.controls != null && _desk.playing && !_sound;
+  bool get _moving => _desk.controls != null && !_away && _desk.playing && !_sound;
 
   bool get _sound => (_item.format ?? '').toLowerCase().startsWith('audio/');
 
@@ -202,6 +244,8 @@ class _PlayerPageState extends State<PlayerPage> {
     _desk.addListener(_changed);
     _layers.covered.addListener(_cover);
     _accompany();
+    _host?.addListener(_followDevice);
+    _followDevice();
   }
 
   @override
@@ -214,6 +258,7 @@ class _PlayerPageState extends State<PlayerPage> {
   @override
   void dispose() {
     if (_filled) _fullscreen?.request(false);
+    _host?.removeListener(_followDevice);
     _outside.dispose();
     _companion.dispose();
     _desk
@@ -231,7 +276,8 @@ class _PlayerPageState extends State<PlayerPage> {
   /// The keys wherever the keyboard is in the frame, but those a focused button or a list walks by.
   KeyEventResult _key(FocusNode node, KeyEvent event) {
     for (final MapEntry(key: chord, value: act) in _companion.keys.entries) {
-      if (chord.accepts(event, HardwareKeyboard.instance)) {
+      // What goes along is of what plays here.
+      if (!_away && chord.accepts(event, HardwareKeyboard.instance)) {
         act();
         return KeyEventResult.handled;
       }
@@ -319,7 +365,7 @@ class _PlayerPageState extends State<PlayerPage> {
     child: Scaffold(
       backgroundColor: Colors.black,
       body: ListenableBuilder(
-        listenable: Listenable.merge([_desk, _companion]),
+        listenable: Listenable.merge([_desk, _companion, _host]),
         builder: (context, player) => _frame(context, player!),
         child: _player,
       ),
@@ -327,15 +373,36 @@ class _PlayerPageState extends State<PlayerPage> {
   );
 
   Widget _frame(BuildContext context, Widget player) {
+    final surface = KeyedSubtree(
+      key: _surface,
+      child: Stack(key: const ValueKey('player-surface'), fit: StackFit.expand, children: [if (_sound) _art(), player]),
+    );
+    final host = _host;
+    if (host == null) return _framed(context, surface, null);
+    return ElsewherePlace<String>(
+      elsewhere: host.elsewhere,
+      item: _item.ref,
+      picture: ItemArt(item: _item, api: widget.api, roles: ArtUse.square, iconSize: 96),
+      builder: (context, away) => _framed(context, surface, away),
+    );
+  }
+
+  /// The frame over [surface], or with [away] in the picture's place and what plays kept behind it.
+  Widget _framed(BuildContext context, Widget surface, Widget? away) {
     final drives = _desk.controls != null;
-    final along = _companion.list(_layers.close);
+    final along = _away ? null : _companion.list(_layers.close);
     return PictureFrame(
       layers: _layers,
-      picture: Stack(
-        key: const ValueKey('player-surface'),
-        fit: StackFit.expand,
-        children: [if (_sound) _art(), player],
-      ),
+      picture: away == null ? surface : null,
+      ground: away == null
+          ? null
+          : (_) => Stack(
+              fit: StackFit.expand,
+              children: [
+                Offstage(child: surface),
+                away,
+              ],
+            ),
       mayHide: _moves,
       hideAfter: widget.hideAfter,
       hideWhileFocused: true,
@@ -384,6 +451,17 @@ class _PlayerPageState extends State<PlayerPage> {
             style: Theme.of(context).textTheme.titleMedium,
           ),
         ),
+        if (_host case final host?
+            when host.castable(_item.ref) || host.elsewhere.current != null || host.elsewhere.moving)
+          ElsewhereButton<String>(
+            elsewhere: host.elsewhere,
+            item: _item.ref,
+            title: _item.title ?? strings.untitled,
+            start: switch (_item.state?.positionMs) {
+              final int ms => Duration(milliseconds: ms),
+              null => null,
+            },
+          ),
         if (_desk.options != null)
           IconButton(
             key: const ValueKey('player-options'),

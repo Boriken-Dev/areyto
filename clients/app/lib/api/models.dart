@@ -853,8 +853,7 @@ class Offer {
     required this.target,
     required this.title,
     required this.mode,
-    this.destination = '',
-    this.destinationName = '',
+    this.destination = const Destination(),
     this.fit = const Fit(),
     this.needs = const [],
     this.output,
@@ -863,13 +862,11 @@ class Offer {
 
   factory Offer.of(Object? value) {
     final f = Fields.of(value);
-    final d = f.maybe('destination') ?? const Fields({});
     return Offer(
       target: f.text('target'),
       title: f.text('title', f.text('target')),
       mode: f.text('mode'),
-      destination: d.text('id'),
-      destinationName: d.text('name'),
+      destination: Destination.of(f.map['destination']),
       fit: Fit.of(f.map['fit']),
       needs: f.texts('needs'),
       output: f.maybeText('output'),
@@ -880,8 +877,7 @@ class Offer {
   final String target;
   final String title;
   final String mode;
-  final String destination;
-  final String destinationName;
+  final Destination destination;
   final Fit fit;
   final List<String> needs;
 
@@ -890,6 +886,153 @@ class Offer {
 
   /// The node's words on how it will play there when not as it is, or why nothing it makes is played there.
   final String? notice;
+}
+
+/// A place a target plays to, as the node describes it.
+class Destination {
+  const Destination({this.id = '', this.name = '', this.kind = '', this.model, this.shape, this.inUse = false});
+
+  factory Destination.of(Object? value) {
+    final f = Fields.of(value);
+    final detail = f.maybe('detail') ?? const Fields({});
+    return Destination(
+      id: f.text('id'),
+      name: f.text('name'),
+      kind: f.text('kind'),
+      model: detail.maybeText('model'),
+      shape: detail.maybeText('shape'),
+      inUse: detail.maybeText('busy_with')?.isNotEmpty ?? false,
+    );
+  }
+
+  final String id;
+  final String name;
+
+  /// `receiver` for a device that plays for itself.
+  final String kind;
+
+  /// The device's model, when it says.
+  final String? model;
+
+  /// What it is made for, when it says: `screen`, `speaker`, `group` or another word.
+  final String? shape;
+
+  /// Whether something uses it now.
+  final bool inUse;
+}
+
+/// One of the node's sessions that plays at a destination (`GET /api/v1/sessions`).
+class TargetSession {
+  const TargetSession({
+    required this.session,
+    required this.item,
+    required this.target,
+    this.destination = const Destination(),
+    this.yours = true,
+    this.state,
+    this.age = Duration.zero,
+  });
+
+  factory TargetSession.of(Object? value) {
+    final f = Fields.of(value);
+    return TargetSession(
+      session: f.text('session'),
+      item: f.text('item'),
+      target: f.text('target'),
+      destination: Destination.of(f.map['destination']),
+      yours: f.flag('yours'),
+      state: f.maybe('state') == null ? null : TargetState.of(f.map['state']),
+      age: Duration(milliseconds: f.integer('age_ms')),
+    );
+  }
+
+  final String session;
+
+  /// The ref of the item it plays.
+  final String item;
+  final String target;
+  final Destination destination;
+
+  /// Whether the asking person started it.
+  final bool yours;
+
+  /// Null before the target has said anything.
+  final TargetState? state;
+
+  /// How long ago the [state]'s position was so.
+  final Duration age;
+
+  /// Whether it is over: the node forgets it once it has said so.
+  bool get over => state?.state == 'ended' || state?.state == 'failed';
+}
+
+/// How a session stands. A field the node does not say is null or empty here.
+class TargetState {
+  const TargetState({
+    required this.state,
+    this.positionMs,
+    this.durationMs,
+    this.rate,
+    this.reason,
+    this.volume,
+    this.muted = false,
+    this.can = const [],
+    this.tracks = const [],
+  });
+
+  factory TargetState.of(Object? value) {
+    final f = Fields.of(value);
+    return TargetState(
+      state: f.text('state'),
+      positionMs: f.maybeInteger('position_ms'),
+      durationMs: f.maybeInteger('duration_ms'),
+      rate: f.map['rate'] == null ? null : f.number('rate'),
+      reason: f.maybeText('reason'),
+      volume: f.maybeInteger('volume'),
+      muted: f.flag('muted'),
+      can: f.texts('can'),
+      tracks: f.list('tracks', TargetTrack.of),
+    );
+  }
+
+  /// The node's word for it: `idle`, `starting`, `playing`, `waiting`, `paused`, `ended`, `failed` or `other`.
+  final String state;
+  final int? positionMs;
+  final int? durationMs;
+  final double? rate;
+  final String? reason;
+
+  /// In thousandths.
+  final int? volume;
+  final bool muted;
+
+  /// The commands it takes now.
+  final List<String> can;
+  final List<TargetTrack> tracks;
+}
+
+/// One track of what a session plays.
+class TargetTrack {
+  const TargetTrack({required this.id, required this.kind, this.language, this.title, this.chosen = false});
+
+  factory TargetTrack.of(Object? value) {
+    final f = Fields.of(value);
+    return TargetTrack(
+      id: f.text('id'),
+      kind: f.text('kind'),
+      language: f.maybeText('language'),
+      title: f.maybeText('title'),
+      chosen: f.flag('chosen'),
+    );
+  }
+
+  final String id;
+
+  /// The node's word for what it is.
+  final String kind;
+  final String? language;
+  final String? title;
+  final bool chosen;
 }
 
 /// Something the node gives of an item besides playing it, or instead (`GET /api/v1/items/{ref}/outputs`): its

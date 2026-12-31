@@ -360,10 +360,22 @@ class FakeApi implements AreytoApi {
       'http://node.invalid/api/v1/items/$ref/content${maxEdge == null ? '' : '?limit.max_edge=$maxEdge'}';
 
   @override
-  Future<String> play(String ref, {required String target, String destination = ''}) async {
+  Future<String> play(
+    String ref, {
+    required String target,
+    String destination = '',
+    Duration? start,
+    bool paused = false,
+  }) async {
     asked.add('play $ref $target');
     return 's1';
   }
+
+  @override
+  Future<List<TargetSession>> sessions() async => const [];
+
+  @override
+  Future<void> command(String session, String name, [Object? value]) async => asked.add('command $session $name');
 
   /// How each item can be played, by ref; one not here plays as it is.
   final Map<String, Playback> playbacks = {};
