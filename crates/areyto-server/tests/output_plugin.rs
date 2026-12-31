@@ -225,6 +225,10 @@ fn a_listing_is_served_through_the_loaded_hls_outlet() {
 #[derive(Default)]
 struct ReceiverCase {
     direct: bool,
+    /// The device answers nothing yet.
+    asleep: bool,
+    /// The device cannot be reached.
+    unreachable: bool,
     mock: Option<MockReceivers>,
     loads: Vec<Media>,
 }
@@ -232,6 +236,8 @@ struct ReceiverCase {
 /// Connects the local Guatiao provider and its test, without a discovery socket.
 static RECEIVER_CASE: std::sync::Mutex<ReceiverCase> = std::sync::Mutex::new(ReceiverCase {
     direct: true,
+    asleep: false,
+    unreachable: false,
     mock: None,
     loads: Vec::new(),
 });
@@ -286,6 +292,12 @@ impl Receivers for ReceiverFixture {
         id: &str,
         events: Object<dyn RemoteEvents>,
     ) -> Result<Object<dyn Remote>, ProviderError> {
+        if RECEIVER_CASE.lock().expect("receiver fixture").unreachable {
+            return Err(areyto_api::error::refused("no answer"));
+        }
+        while RECEIVER_CASE.lock().expect("receiver fixture").asleep {
+            std::thread::sleep(Duration::from_millis(10));
+        }
         Ok(RecordLoads(Self::mock().open(id, events)?).into_object())
     }
 }
@@ -406,6 +418,26 @@ fn loaded() -> Media {
         .clone()
 }
 
+/// What the node says of `session` once its device has answered.
+fn settled(lab: &Lab, session: &str) -> serde_json::Value {
+    let until = Instant::now() + Duration::from_secs(20);
+    loop {
+        let listed = lab.get("/api/v1/sessions").json();
+        let state = listed["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|kept| kept["session"] == session)
+            .unwrap_or_else(|| panic!("no session {session}: {listed}"))["state"]
+            .clone();
+        if state["state"] != "starting" {
+            return state;
+        }
+        assert!(Instant::now() < until, "{state}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 fn local<'a>(lab: &Lab, address: &'a str) -> &'a str {
     address
         .strip_prefix(&lab.server.url())
@@ -491,7 +523,9 @@ fn a_cast_chooses_and_retries_ticketed_inputs_and_keeps_the_owners_place() {
     let start = |path: &str| {
         let response = lab.post(path, &body);
         assert_eq!(response.status, 201, "{}", response.text());
-        response.json()["session"].as_str().unwrap().to_string()
+        let session = response.json()["session"].as_str().unwrap().to_string();
+        settled(&lab, &session);
+        session
     };
     let session = start(&path);
     let direct = loaded();
@@ -630,6 +664,7 @@ fn a_cast_chooses_and_retries_ticketed_inputs_and_keeps_the_owners_place() {
     let converted = lab.post(&path, &standing);
     assert_eq!(converted.status, 201, "{}", converted.text());
     let converted = converted.json()["session"].as_str().unwrap().to_string();
+    settled(&lab, &converted);
     assert_eq!(loaded().format, LIST);
     assert!(loaded().paused);
     assert_eq!(
@@ -641,6 +676,7 @@ fn a_cast_chooses_and_retries_ticketed_inputs_and_keeps_the_owners_place() {
     let casting = lab.send_as("POST", &path, &caster, &body);
     assert_eq!(casting.status, 201, "{}", casting.text());
     let casting = casting.json()["session"].as_str().unwrap().to_string();
+    settled(&lab, &casting);
     let listed = loaded();
     cors(&lab, "GET", local(&lab, &listed.address), 200);
     assert_eq!(
@@ -650,6 +686,33 @@ fn a_cast_chooses_and_retries_ticketed_inputs_and_keeps_the_owners_place() {
     );
 
     RECEIVER_CASE.lock().unwrap().direct = true;
+    RECEIVER_CASE.lock().unwrap().asleep = true;
+    let asleep = lab.post(&path, &body);
+    assert_eq!(asleep.status, 201, "{}", asleep.text());
+    let asleep = asleep.json()["session"].as_str().unwrap().to_string();
+    let waiting = lab.get("/api/v1/sessions").json();
+    assert_eq!(waiting["sessions"][0]["state"]["state"], "starting");
+    let early = lab.post(
+        &format!("/api/v1/sessions/{asleep}/commands"),
+        &json!({"name": "pause"}),
+    );
+    assert_eq!(early.status, 409, "{}", early.text());
+    RECEIVER_CASE.lock().unwrap().asleep = false;
+    assert_eq!(settled(&lab, &asleep)["state"], "playing");
+    assert_eq!(
+        lab.delete_as(&format!("/api/v1/sessions/{asleep}"), Some(&lab.admin))
+            .status,
+        204
+    );
+
+    RECEIVER_CASE.lock().unwrap().unreachable = true;
+    let failed = lab.post(&path, &body);
+    assert_eq!(failed.status, 201, "{}", failed.text());
+    let failed = settled(&lab, failed.json()["session"].as_str().unwrap());
+    assert_eq!(failed["state"], "failed");
+    assert_eq!(failed["reason"], "the receiver could not be opened");
+    RECEIVER_CASE.lock().unwrap().unreachable = false;
+
     mock.refuse(ORIGINAL);
     let mut events = lab.node.listen();
     let session = start(&path);

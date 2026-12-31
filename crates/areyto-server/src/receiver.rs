@@ -5,7 +5,7 @@ extern crate alloc;
 use alloc::collections::VecDeque;
 use alloc::sync::Arc;
 use core::time::Duration;
-use std::sync::{Mutex, mpsc};
+use std::sync::{Mutex, OnceLock, mpsc};
 use std::thread;
 
 use areyto_api::guatiao::library::{Object, ProviderError};
@@ -111,10 +111,6 @@ impl PlayTarget for Target {
             .remote
             .ok_or_else(|| error::bad_value("receiver playback needs a session id"))?;
         let (send, receive) = mpsc::channel();
-        let remote = self
-            .receivers
-            .open(&request.destination, Observe(send.clone()).into_object())
-            .map_err(|_| error::refused("the receiver could not be opened"))?;
         let media = Media {
             address: request.input.url,
             format: request.format,
@@ -139,44 +135,72 @@ impl PlayTarget for Target {
             piece_format: choice.piece_format,
             ..media.clone()
         }));
-        let mut driver = Driver {
-            remote,
-            events,
-            choices,
-            current: media,
-            shown: SessionState::new(state::STARTING),
-            terminal: false,
-            owned: false,
-            position: None,
-        };
-        driver.load()?;
-        let driver = Arc::new(Mutex::new(driver));
-        let observe = Arc::clone(&driver);
+        let started = Arc::new(OnceLock::new());
+        let starting = Arc::clone(&started);
+        let receivers = Arc::clone(&self.receivers);
+        let observe = Observe(send.clone()).into_object();
         let worker = thread::Builder::new()
             .spawn(move || {
+                // A device that sleeps takes seconds to answer, so nobody waits for it but this thread.
+                let begun = receivers.open(&request.destination, observe);
+                let started = starting.get_or_init(|| start(begun, events, choices, media));
+                let Ok(driver) = started else {
+                    return;
+                };
                 // Position can change without an event. Poll even when the person has no session bar open.
                 loop {
                     match receive.recv_timeout(Duration::from_secs(5)) {
                         Ok(Signal::Leave) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                        Ok(Signal::Away) => lock(&observe).away(),
-                        Ok(Signal::Gone) => lock(&observe).fail("the receiver went away"),
+                        Ok(Signal::Away) => lock(driver).away(),
+                        Ok(Signal::Gone) => lock(driver).fail("the receiver went away"),
                         Ok(Signal::Changed) | Err(mpsc::RecvTimeoutError::Timeout) => {
-                            lock(&observe).refresh()
+                            lock(driver).refresh()
                         }
                     }
-                    if lock(&observe).terminal {
+                    if lock(driver).terminal {
                         break;
                     }
                 }
             })
             .map_err(|_| error::refused("the receiver could not be watched"))?;
         Ok(Session {
-            driver,
+            started,
             send,
             worker: Some(worker),
         }
         .into_object())
     }
+}
+
+/// A session's driver once its device answered, or why it never did.
+type Started = Result<Mutex<Driver>, &'static str>;
+
+fn start(
+    begun: Result<Object<dyn Remote>, ProviderError>,
+    mut events: Object<dyn PlayEvents>,
+    choices: VecDeque<Media>,
+    current: Media,
+) -> Started {
+    let Ok(remote) = begun else {
+        let reason = "the receiver could not be opened";
+        let _ = events.state_changed(failed(reason));
+        let _ = events.failed(reason);
+        return Err(reason);
+    };
+    let mut driver = Driver {
+        remote,
+        events,
+        choices,
+        current,
+        shown: SessionState::new(state::STARTING),
+        terminal: false,
+        owned: false,
+        position: None,
+    };
+    if let Err(why) = driver.load() {
+        driver.fail(&why.message);
+    }
+    Ok(Mutex::new(driver))
 }
 
 enum Signal {
@@ -281,9 +305,7 @@ impl Driver {
     fn fail(&mut self, reason: &str) {
         if !self.terminal {
             self.terminal = true;
-            let mut shown = SessionState::new(state::FAILED);
-            shown.reason = Some(reason.to_string());
-            self.show(shown);
+            self.show(failed(reason));
             let _ = self.events.failed(reason);
         }
     }
@@ -372,6 +394,12 @@ impl Driver {
         self.show(SessionState::new(state::ENDED));
         Ok(())
     }
+}
+
+fn failed(reason: &str) -> SessionState {
+    let mut shown = SessionState::new(state::FAILED);
+    shown.reason = Some(reason.to_string());
+    shown
 }
 
 fn action_name(action: &Action) -> Option<&str> {
@@ -481,7 +509,8 @@ fn command_for(command: &Command) -> Result<RemoteCommand, ProviderError> {
 }
 
 struct Session {
-    driver: Arc<Mutex<Driver>>,
+    /// Unset until the device answered.
+    started: Arc<OnceLock<Started>>,
     send: mpsc::Sender<Signal>,
     worker: Option<thread::JoinHandle<()>>,
 }
@@ -500,17 +529,30 @@ impl Drop for Session {
 
 impl PlaySession for Session {
     fn state(&mut self) -> Result<SessionState, ProviderError> {
-        let mut driver = lock(&self.driver);
-        driver.refresh();
-        Ok(driver.shown.clone())
+        Ok(match self.started.get() {
+            None => SessionState::new(state::STARTING),
+            Some(Err(reason)) => failed(reason),
+            Some(Ok(driver)) => {
+                let mut driver = lock(driver);
+                driver.refresh();
+                driver.shown.clone()
+            }
+        })
     }
 
     fn command(&mut self, command: Command) -> Result<(), ProviderError> {
-        let mut driver = lock(&self.driver);
         if command.name == command::CANCEL {
-            return driver.close();
+            // What is still being loaded would play on after an answer given now.
+            return match self.started.wait() {
+                Ok(driver) => lock(driver).close(),
+                Err(_) => Ok(()),
+            };
         }
         let command = command_for(&command)?;
+        let Some(Ok(driver)) = self.started.get() else {
+            return Err(error::refused("the receiver cannot do that now"));
+        };
+        let mut driver = lock(driver);
         let remote = driver
             .remote
             .state()
