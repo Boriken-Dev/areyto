@@ -59,7 +59,7 @@ impl Default for MetadataProfile {
 }
 
 /// How many jobs one device runs at once.
-#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema)]
 #[map(crate = ::areyto_api::guatiao)]
 pub struct DeviceLimit {
     /// A device: a compute word (`cpu`), or one of its units (`npu:0`, `gpu:1`).
@@ -67,6 +67,16 @@ pub struct DeviceLimit {
     /// Jobs at once, at least one.
     #[map(default = 1)]
     pub concurrency: u32,
+}
+
+impl Default for DeviceLimit {
+    /// One job at once on the CPU.
+    fn default() -> DeviceLimit {
+        DeviceLimit {
+            device: names::compute::CPU.to_string(),
+            concurrency: 1,
+        }
+    }
 }
 
 /// Where and when enrichment runs.
@@ -107,10 +117,7 @@ impl Default for ComputeProfile {
     fn default() -> ComputeProfile {
         ComputeProfile {
             name: "local".to_string(),
-            devices: vec![DeviceLimit {
-                device: names::compute::CPU.to_string(),
-                concurrency: 1,
-            }],
+            devices: vec![DeviceLimit::default()],
             idle_hours: (1..=5).collect(),
             sends_content: false,
         }
@@ -120,6 +127,15 @@ impl Default for ComputeProfile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_device_that_names_no_limit_runs_one_job_either_way() {
+        let cpu = DeviceLimit::default();
+        let mut named = areyto_api::guatiao::Map::new();
+        named.set("device", cpu.device.as_str());
+        let read = DeviceLimit::from_value(&named.into()).expect("read");
+        assert_eq!(read, cpu);
+    }
 
     #[test]
     fn a_library_nobody_chose_an_order_for_follows_the_builds_and_keeps_none() {

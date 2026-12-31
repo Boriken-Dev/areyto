@@ -280,7 +280,7 @@ impl Item {
     pub fn reference(&self) -> ItemRef;     // as a provider's slot names it
     pub fn record(&self) -> ItemRecord;     // as `icon`, `fit` and `EnrichInput::record` read it
 }
-pub struct Settings { pub max_zoom: u8, pub max_buckets: u32 }  // defaults Settings::MAX_ZOOM (20), MAX_BUCKETS (10 000)
+pub struct Settings { pub max_zoom: u8, pub max_buckets: u32 }  // defaults Settings::MAX_ZOOM (20), MAX_BUCKETS (10 000); no zoom past DEEPEST (30)
 ```
 
 `Item`, `SourceRef`, `PartOf` and `Settings` derive `ToValue`, `FromValue` and `Schema`, `Settings`' defaults in the
@@ -413,7 +413,7 @@ pub struct LibrarySettings { pub write_metadata: bool /* false */, pub grace_s: 
 pub struct MetadataProfile { pub name: String, pub order: Vec<String>, pub auto_accept: u8 /* 80 */ }
 pub struct ComputeProfile { pub name: String, pub devices: Vec<DeviceLimit>, pub idle_hours: Vec<u8>,
                             pub sends_content: bool }
-pub struct DeviceLimit { pub device: String, pub concurrency: u32 }
+pub struct DeviceLimit { pub device: String, pub concurrency: u32 }   // default: cpu, 1
 // library::
 pub struct SourceValue { pub facet: String, pub value: String }   // deny_unknown_fields
 pub fn layer(source: &str) -> String;                                // `source:<id>`

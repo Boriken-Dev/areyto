@@ -126,6 +126,7 @@ pub type Result<T, E = Error> = core::result::Result<T, E>;
 #[map(crate = ::areyto_api::guatiao)]
 pub struct Settings {
     /// The deepest zoom the map's clusters are computed for: the grid has `2^zoom` cells a side.
+    /// [`Settings::DEEPEST`] at most, whatever is set.
     #[map(default = Settings::MAX_ZOOM)]
     pub max_zoom: u8,
     /// The most buckets one histogram answers; a finer unit over a longer span is refused.
@@ -136,6 +137,8 @@ pub struct Settings {
 impl Settings {
     /// The default [`max_zoom`](Settings::max_zoom): cells of about 40 m at the equator.
     pub const MAX_ZOOM: u8 = 20;
+    /// The deepest zoom a grid is counted at: cells of about 4 cm.
+    pub const DEEPEST: u8 = 30;
     /// The default [`max_buckets`](Settings::max_buckets): over 27 years of days.
     pub const MAX_BUCKETS: u32 = 10_000;
 }

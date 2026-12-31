@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   the server and its workers together.
 - Cancelling a capture's replay stops it also when the helper already holds every frame: a short capture went on being
   sent to its end. A cancelled replay is no longer reported as failed.
+- The map refuses a zoom past 30 whatever `max_zoom` is set to; one past 31 overflowed.
 - What the export, Wireshark and replay targets did each in its own way is in `areyto-kit`: `feeding`, and
   `capture::pace` with `Timing` and `Pacer`, which leave `areyto-target-replay`.
 - **Breaking:** a play target's `fit` answers what its destination takes, an `OutputAsk`, in place of `direct` and

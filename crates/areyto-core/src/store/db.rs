@@ -1606,10 +1606,10 @@ impl Store for DbStore {
     }
 
     fn clusters(&self, query: &Query, zoom: u8) -> Result<Vec<Cluster>> {
-        if zoom > self.settings.max_zoom {
+        let deepest = self.settings.max_zoom.min(crate::Settings::DEEPEST);
+        if zoom > deepest {
             return Err(Error::Invalid(format!(
-                "zoom {zoom} is past the store's max_zoom of {}",
-                self.settings.max_zoom
+                "zoom {zoom} is past the store's max_zoom of {deepest}"
             )));
         }
         let t = &self.tables;

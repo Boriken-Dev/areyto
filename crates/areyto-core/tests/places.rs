@@ -7,7 +7,7 @@ use areyto_api::kinds::enricher::Enrichment;
 use areyto_api::names;
 use areyto_api::place::{BBox, Geometry, PlaceValue};
 use areyto_core::query::{Query, Term, op};
-use areyto_core::{DbStore, Store};
+use areyto_core::{DbStore, Settings, Store};
 use common::*;
 
 const POINTS: usize = 1_000;
@@ -148,6 +148,25 @@ fn a_zoom_past_the_setting_is_refused() {
         )
         .is_err()
     );
+}
+
+#[test]
+fn no_setting_takes_a_zoom_past_the_deepest_grid() {
+    let mut s = store_with(Settings {
+        max_zoom: u8::MAX,
+        ..Settings::default()
+    });
+    add(&mut s, &["a"]);
+    let layer = Enrichment {
+        places: vec![point(18.0, -66.0)],
+        ..Enrichment::default()
+    };
+    s.write_layer("a", ENRICHER, &layer).expect("its place");
+    let deepest = s.clusters(&Query::default(), Settings::DEEPEST);
+    assert_eq!(deepest.expect("clusters").len(), 1);
+    for zoom in [Settings::DEEPEST + 1, 32, u8::MAX] {
+        assert!(s.clusters(&Query::default(), zoom).is_err(), "{zoom}");
+    }
 }
 
 #[test]
