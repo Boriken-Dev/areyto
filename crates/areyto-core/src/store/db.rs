@@ -2585,9 +2585,17 @@ mod tests {
         // rows now.
         let rewritten = ["coqui_db_revisions", "leases", "settings"];
         for (table, rows) in &before {
-            if !rewritten.contains(&table.as_str()) {
-                assert_eq!(&after[table], rows, "{table}");
+            if rewritten.contains(&table.as_str()) {
+                continue;
             }
+            // The two columns the step adds to the artwork are empty in every row there was.
+            let added = if table == "artwork" {
+                ", NULL, NULL"
+            } else {
+                ""
+            };
+            let rows: Vec<String> = rows.iter().map(|row| format!("{row}{added}")).collect();
+            assert_eq!(after[table], rows, "{table}");
         }
         let others: Vec<&String> = before["settings"]
             .iter()

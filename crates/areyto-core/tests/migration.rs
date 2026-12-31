@@ -52,7 +52,7 @@ fn a_catalog_older_than_version_14_is_refused_by_its_version_and_left_as_it_was(
         let message = refusal(&db);
         assert!(
             message.contains(&format!("areyto-catalog are at version {version};"))
-                && message.contains("at version 14 (")
+                && message.contains("at version 15 (")
                 && message.contains(UPGRADES),
             "{message}"
         );
@@ -64,6 +64,7 @@ fn a_catalog_older_than_version_14_is_refused_by_its_version_and_left_as_it_was(
 /// Every column of bytes a new catalog holds, by table: a nested field of a record, kept in the wire encoding.
 const BYTES_COLUMNS: &[(&str, &str)] = &[
     ("access_records", "record"),
+    ("artwork", "art_slice"),
     ("collections", "query"),
     ("entities", "merged_from"),
     ("entities", "properties"),
