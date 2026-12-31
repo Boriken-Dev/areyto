@@ -82,6 +82,8 @@ pub trait Store: Send {
     fn plays(&self, person: &str, offset: usize, limit: usize) -> Result<(usize, Vec<Play>)>; // newest heard first
     fn remove_play(&mut self, person: &str, id: i64) -> Result<bool>;   // false when theirs has no such one
     fn remove_plays(&mut self, person: &str) -> Result<()>;
+    fn readers(&self, source: &str) -> Result<Readers>;                 // what its entries were read with
+    fn raise_readers(&mut self, source: &str, readers: &Readers) -> Result<()>;
     fn prune_plays(&mut self, now: Timestamp) -> Result<u64>;           // past `keep_plays_days`; all at 0
     fn user_state(&self, person: &str, item: &str) -> Result<Option<UserState>>;
     fn user_states(&self, person: &str, items: &[String]) -> Result<BTreeMap<String, UserState>>;   // one read
@@ -194,13 +196,15 @@ pub trait Store: Send {
   nothing; the jobs of its item that wait for nothing more are queued in the same write.
 - Waits on a lock are coqui-db's defaults (30 s for a busy file, 15 s for a lock), opening included. The records are
   version 15 under `areyto-catalog`. A catalog of version 14 is brought up as it opens, in one transaction that keeps
-  every row but its leases, which are let go; `DbStore::upgraded() -> Option<Duration>` says how long that opening took
+  every row but its leases, which are let go (the `scan_readers` settings become the `readers` table's rows in a second
+  write, which the next opening finishes if one was cut off); `DbStore::upgraded() -> Option<Duration>` says how long that opening took
   (`None` when nothing was brought up). Version 14 is the oldest this build opens: an older catalog, or one holding the
   catalog's tables with no version recorded, is refused as it opens (`Error::Invalid`, naming the catalog's version and
   saying to open one of version 4 to 13 once with an areyto build of main at commit 103d36ae, then with this one) and
   left as it was. A newer build's catalog is `Error::Database` (`SchemaNewer`).
 - Layout: `items`, `entities`, `relations`, `places`, `facet_values`, `times`, `links`, `user_state`, `stale`,
   `members`, `leases`, `nodes`, `playlists`, `settings`, `facet_defs`, `access_records`, `access_revisions`, `entries`,
+  `readers`, `plays`,
   `audit`, `collections`, `jobs` and `events` are coqui-db records (their version under `areyto-catalog` in `coqui_db_schema`): each model's fields are typed
   columns, a nested field (a list, a struct, a map, a setting's or a person's record's open value) one column in the
   wire encoding, beside a `coqui_db_revision` column. An item's `shape`, `part_of` (with its `selector`) and `source`
@@ -475,11 +479,11 @@ Vec<String>, notices: Vec<Notice> }`.
   with none) and those whose item is of its type, so the entries it declined or failed on are read again; a metadata
   provider covers the entries whose item is of a type it covers. Only the library's enabled types and the metadata
   providers its profile ranks are readers. Each moved reader is an `info` notice on a source that had entries.
-- Readers are recorded per source after it was listed whole: the setting `scan::READERS` (`"scan_readers"`) under
-  the source's id holds `Readers { layers: Vec<ReaderSeen { layer, version: u32 }> }` (`Readers::version(layer)`, 0
-  when absent; an unreadable record counts as none). Each version is raised to the highest a scan declared and never
-  lowered, so a node declaring an older reader (a mixed fleet) reads nothing again. `None` is version 0: a provider
-  declaring none is no reader.
+- Readers are recorded per source after it was listed whole, in the `readers` table: `Store::readers(source)` answers
+  `scan::Readers { layers: Vec<ReaderSeen { layer, version: u32 }> }` (`Readers::version(layer)`, 0 when absent) and
+  `raise_readers` raises each version to the highest a scan declared and never lowers one, so a node declaring an older
+  reader (a mixed fleet) reads nothing again. `None` is version 0: a provider declaring none is no reader.
+  `remove_entries(source)` removes them with the source's entries.
 - Recognising: every enabled type whose `name_hints` match the name (`glob`: `*`, `?`, case ignored) is asked, and a
   type with none always is; `head` holds the first 64 KiB (`access::HEAD`) when a hint matched, and `siblings` the
   names of the other entries in the same folder (the part of the key before its last `/`). Highest confidence

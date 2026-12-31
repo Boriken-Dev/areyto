@@ -16,7 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Changed
 
 - **Breaking:** the catalog is at records version 15. One of version 14 is brought up as it opens, every row but its
-  leases kept, and the server says how long that took. An older build no longer opens it.
+  leases kept, and the server says how long that took. An older build no longer opens it. What a scan read each
+  source with is a table of its own (`Store::readers`), no longer the `scan_readers` setting (`scan::READERS`).
 - **Breaking:** leases are coqui-db's (`DbStore::leases`, `nodes::LEADER`): `Store::hold_lease`, `release_lease`,
   `lease_holder` and the `lease` module are gone.
 - **Breaking:** an enricher asks its item in a format (`EnrichInput::convert`), and the node makes it as it makes what

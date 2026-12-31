@@ -285,6 +285,18 @@ pub(crate) struct Member {
     pub item: String,
 }
 
+/// The version one layer's reader last read a source's entries with.
+#[derive(Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(crate = ::areyto_api::guatiao)]
+pub(crate) struct ReaderRow {
+    /// The source.
+    pub source: String,
+    /// `type:<id>` or `metadata:<id>`.
+    pub layer: String,
+    /// Its `reader_version`.
+    pub version: u32,
+}
+
 /// A job as the jobs table keeps it: [`Job`] with its claim's end and its wait as instants on the database's clock,
 /// and what it needs as its lane ([`crate::nodes::Needs::lane`]), which a claim names.
 #[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
@@ -417,6 +429,8 @@ pub(crate) struct Tables {
     pub settings: Table<Setting>,
     pub facet_defs: Table<FacetDef>,
     pub entries: Table<EntryRow>,
+    /// What each source's entries were last read with.
+    pub readers: Table<ReaderRow>,
     /// Lines in the order appended: keyed by a number outside the line, the largest kept plus one.
     pub audit: Table<AuditLine>,
     pub collections: Table<Collection>,
@@ -483,6 +497,7 @@ impl Tables {
             settings: Table::new::<Setting>("settings").key(&["family", "id"]),
             facet_defs: Table::new::<FacetDef>("facet_defs").key(&["id"]),
             entries: Table::new::<EntryRow>("entries").key(&["source", "key"]),
+            readers: Table::new::<ReaderRow>("readers").key(&["source", "layer"]),
             audit: Table::new::<AuditLine>("audit")
                 .key_column(AUDIT_ID, ColumnKind::Int)
                 .index(&["item"]),
@@ -612,6 +627,7 @@ impl Tables {
         // The people's records are the kit's two tables, in the catalog's own schema so they are made with it.
         let schema = AccessTables::declare(schema, &TableNames::default())
             .table(&self.entries)
+            .table(&self.readers)
             .table(&self.audit)
             .table(&self.collections)
             .table(&self.items)
@@ -681,6 +697,7 @@ mod tests {
             instants(&t.settings),
             instants(&t.facet_defs),
             instants(&t.entries),
+            instants(&t.readers),
             instants(&t.audit),
             instants(&t.collections),
         ]

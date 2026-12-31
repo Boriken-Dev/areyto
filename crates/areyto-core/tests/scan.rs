@@ -8,7 +8,6 @@ mod common;
 use alloc::sync::Arc;
 use core::sync::atomic::Ordering;
 
-use areyto_api::guatiao::FromValue;
 use areyto_api::guatiao::library::ProviderError;
 use areyto_api::kinds::content_type::{ContentTypeInfo, Probe, Probed, Recognition};
 use areyto_api::kinds::metadata::{Candidate, Metadata, MetadataInfo};
@@ -690,11 +689,12 @@ fn a_full_scan_reads_every_entry_once_and_the_next_reads_none() {
 
 /// The readers recorded for the memory source.
 fn seen(s: &areyto_core::DbStore) -> Readers {
-    let value = s
-        .setting(scan::READERS, SOURCE)
-        .expect("read")
-        .expect("the source's readers are recorded");
-    Readers::from_value(&value).expect("a record of readers")
+    let readers = s.readers(SOURCE).expect("read");
+    assert!(
+        !readers.layers.is_empty(),
+        "the source's readers are recorded"
+    );
+    readers
 }
 
 /// The mock type, reading at `version`: from version 2 it puts nothing in a set, and it never can read the bytes.

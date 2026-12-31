@@ -113,7 +113,7 @@ fn a_person_reads_and_removes_their_own_log_and_nobody_elses() {
     assert_eq!(play["position_ms"], 1200);
     assert_eq!(play["finished"], false);
     assert!(play["target"].is_null(), "{play}");
-    assert_eq!(lab.ids("played-within:30d"), [id.clone()]);
+    assert_eq!(lab.ids("played-within:30d"), core::slice::from_ref(&id));
 
     assert_eq!(plays(&lab, &other)["total"], 0);
     let one = format!("/api/v1/plays/{}", play["id"]);

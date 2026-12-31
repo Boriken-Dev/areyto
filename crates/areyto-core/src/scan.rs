@@ -3,7 +3,7 @@
 //! provider's failure is a notice on the report, never the end of the scan.
 //!
 //! An unchanged entry is read again when a provider covering it declares a newer `reader_version` than the source's
-//! entries were last read with ([`READERS`]), or when the scan is [`full`](ScanOptions::full).
+//! entries were last read with ([`Readers`]), or when the scan is [`full`](ScanOptions::full).
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use core::cmp::Reverse;
@@ -61,10 +61,6 @@ pub struct ScanOptions {
     #[map(default)]
     pub full: bool,
 }
-
-/// The settings family a scan keeps, under each source's id, the reader versions its entries were last read with
-/// ([`Readers`]).
-pub const READERS: &str = "scan_readers";
 
 /// The reader versions a source's entries were last read with: per layer (`type:<id>`, `metadata:<id>`), the highest
 /// version a scan of the source declared. A layer not listed was read at version 0.
@@ -169,15 +165,6 @@ fn readers<'p>(providers: &'p Providers, library: &Library) -> Vec<Reader<'p>> {
     types.chain(metadata).collect()
 }
 
-/// The readers `source`'s entries were last read with; an unreadable record counts as none, so every declared
-/// reader reads its entries again and the record is written anew.
-fn readers_seen(store: &dyn Store, source: &str) -> Result<Readers> {
-    Ok(store
-        .setting(READERS, source)?
-        .and_then(|v| Readers::from_value(&v).ok())
-        .unwrap_or_default())
-}
-
 /// Whether an unchanged entry, of item `item`, is covered by one of the readers that `moved`.
 fn read_again(
     store: &dyn Store,
@@ -235,7 +222,7 @@ pub fn scan(store: &mut dyn Store, providers: &Providers, library: &Library) -> 
 /// Scans `library`'s sources into `store`. A new, changed or returning entry is read; so is an unchanged one when the
 /// scan is `full`, or when a type or metadata provider covering it declares a `reader_version` above the one the
 /// source's entries were last read with. A source listed whole has the versions of its readers recorded
-/// ([`READERS`]), each raised and never lowered: a node declaring an older reader reads nothing again.
+/// ([`Store::raise_readers`]), each raised and never lowered: a node declaring an older reader reads nothing again.
 ///
 /// # Errors
 ///
@@ -294,7 +281,7 @@ pub fn scan_with(
             ));
             continue;
         }
-        let seen_readers = readers_seen(store, source_id)?;
+        let seen_readers = store.readers(source_id)?;
         let moved: Vec<&Reader<'_>> = current
             .iter()
             .filter(|r| r.version > seen_readers.version(&r.layer))
@@ -391,7 +378,7 @@ pub fn scan_with(
         }
         let raised = seen_readers.raised(&current);
         if raised != seen_readers {
-            store.put_setting(READERS, source_id, &raised.to_value()?)?;
+            store.raise_readers(source_id, &raised)?;
         }
     }
     // A set whose last item was read as something else goes, then the set it was in.

@@ -38,6 +38,7 @@ use crate::places::{Bounds, Cluster, Line, cell, lines};
 use crate::play::AuditLine;
 use crate::playlists::Playlist;
 use crate::query::{self, Query, Term, field, op};
+use crate::scan::{ReaderSeen, Readers};
 use crate::state::{Place, Play, SITTING, UserState};
 use crate::store::joined;
 use crate::store::layers::{self, Owns, Placed};
@@ -47,11 +48,11 @@ use crate::store::tables::{
     self, AUDIT_ID, EVENT_ID, Member, PLAY_ID, PlaceRow, ROW_ID, RelationRow, Setting, StaleRow,
     Tables, TimeRow, ValueRow, column, words_of,
 };
-use crate::store::visible;
 use crate::store::{
     Declared, EVENTS_CHANNEL, EntryRow, EventRow, FacetCount, LayerWrite, Leases, Listener,
     QueryResult, RecordTable, Store,
 };
+use crate::store::{upgrade, visible};
 use crate::times::{Bucket, histogram, span};
 use crate::{Error, Result, Settings, views, wire};
 
@@ -253,7 +254,8 @@ impl DbStore {
             upgraded: None,
             held: Vec::new(),
         };
-        store.upgraded = ran.load(Ordering::Relaxed).then(|| began.elapsed());
+        let moved = upgrade::move_readers(&store.records, &store.tables)?;
+        store.upgraded = (moved || ran.load(Ordering::Relaxed)).then(|| began.elapsed());
         store.open_owns()?;
         Ok(store)
     }
@@ -2017,9 +2019,40 @@ impl Store for DbStore {
     fn remove_entries(&mut self, source: &str) -> Result<usize> {
         let t = &self.tables;
         let removed = self.records.write(|tx| {
-            Ok::<_, Error>(tx.delete_where(&t.entries, &Filter::eq("source", source))?)
+            let of_source = Filter::eq("source", source);
+            tx.delete_where(&t.readers, &of_source)?;
+            Ok::<_, Error>(tx.delete_where(&t.entries, &of_source)?)
         })?;
         Ok(usize::try_from(removed).unwrap_or(usize::MAX))
+    }
+
+    fn readers(&self, source: &str) -> Result<Readers> {
+        let t = &self.tables;
+        self.records.read(|tx| {
+            let kept = tx.find(
+                &t.readers,
+                &Filter::eq("source", source),
+                &Order::by_key(),
+                usize::MAX,
+            )?;
+            Ok(Readers {
+                layers: rows(kept)
+                    .into_iter()
+                    .map(|row| ReaderSeen {
+                        layer: row.layer,
+                        version: row.version,
+                    })
+                    .collect(),
+            })
+        })
+    }
+
+    fn raise_readers(&mut self, source: &str, readers: &Readers) -> Result<()> {
+        let t = &self.tables;
+        self.records.write(|tx| {
+            tx.hold(&[&t.readers])?;
+            upgrade::raise_readers_in(tx, t, source, readers)
+        })
     }
 
     fn record(&self, item: &str, layer: &str) -> Result<Option<Record>> {
@@ -2458,6 +2491,8 @@ impl Store for DbStore {
 mod tests {
     use coqui_db::testing::{Alone, Scratch};
 
+    use areyto_api::guatiao::ToValue as _;
+
     use super::*;
     use crate::store::tables::JobRow;
 
@@ -2513,6 +2548,28 @@ mod tests {
             .open()
             .expect("a database");
         raw.write(|tx| tx.batch(CATALOG_14)).expect("the catalog");
+        // What a scan of that build kept: the versions a source was read with, in a setting.
+        let readers = |versions: &[(&str, u32)]| Readers {
+            layers: versions
+                .iter()
+                .map(|(layer, version)| ReaderSeen {
+                    layer: layer.to_string(),
+                    version: *version,
+                })
+                .collect(),
+        };
+        let kept: String = wire::encode(&readers(&[("metadata:sidecar", 3), ("type:mock", 2)]))
+            .expect("encoded")
+            .iter()
+            .map(|byte| format!("{byte:02X}"))
+            .collect();
+        raw.write(|tx| {
+            tx.batch(&format!(
+                "INSERT INTO \"settings\" VALUES ('{}', 'media', X'{kept}', 1);",
+                upgrade::READERS_SETTING
+            ))
+        })
+        .expect("the setting");
         let before = raw_rows(&raw);
         let empty: Vec<&String> = before
             .iter()
@@ -2521,16 +2578,26 @@ mod tests {
             .collect();
         assert!(empty.is_empty(), "no rows to lose in {empty:?}");
 
-        let store = DbStore::open(scratch.location(), Settings::default()).expect("opened");
+        let mut store = DbStore::open(scratch.location(), Settings::default()).expect("opened");
         assert!(store.upgraded().is_some());
         let after = raw_rows(&raw);
-        // The counters move with the tables the step rewrote, and the leases are all free.
-        let rewritten = ["coqui_db_revisions", "leases"];
+        // The counters move with the tables rewritten, the leases are all free, and the readers' setting is a table's
+        // rows now.
+        let rewritten = ["coqui_db_revisions", "leases", "settings"];
         for (table, rows) in &before {
             if !rewritten.contains(&table.as_str()) {
                 assert_eq!(&after[table], rows, "{table}");
             }
         }
+        let others: Vec<&String> = before["settings"]
+            .iter()
+            .filter(|row| !row.starts_with("'scan_readers'"))
+            .collect();
+        assert_eq!(after["settings"].iter().collect::<Vec<_>>(), others);
+        assert_eq!(
+            store.readers("media").expect("read"),
+            readers(&[("metadata:sidecar", 3), ("type:mock", 2)])
+        );
         let leases = store
             .records
             .read(|tx| {
@@ -2572,6 +2639,7 @@ mod tests {
                     &t.settings,
                     &t.facet_defs,
                     &t.entries,
+                    &t.readers,
                     &t.audit,
                     &t.collections,
                     &t.items,
@@ -2649,6 +2717,33 @@ mod tests {
                 state::WAITING
             ]
         );
+
+        // An opening cut off after the step leaves the setting for the next, which only raises what the table holds.
+        let left = readers(&[("metadata:sidecar", 1), ("type:mock", 4), ("type:new", 1)]);
+        store
+            .put_setting(
+                upgrade::READERS_SETTING,
+                "media",
+                &left.to_value().expect("a value"),
+            )
+            .expect("the setting");
+        let resumed = DbStore::open(scratch.location(), Settings::default()).expect("resumed");
+        assert!(resumed.upgraded().is_some());
+        assert_eq!(
+            resumed.readers("media").expect("read"),
+            readers(&[("metadata:sidecar", 3), ("type:mock", 4), ("type:new", 1)])
+        );
+        assert_eq!(
+            resumed
+                .setting(upgrade::READERS_SETTING, "media")
+                .expect("read"),
+            None
+        );
+        store
+            .put_setting(upgrade::READERS_SETTING, "gone", &Value::from("no record"))
+            .expect("the setting");
+        let unreadable = DbStore::open(scratch.location(), Settings::default()).expect("opened");
+        assert!(unreadable.readers("gone").expect("read").layers.is_empty());
     }
 
     /// With 5,000 queued jobs of lanes a node may not take ahead of its own, its claim reads the queue's index, not

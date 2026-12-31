@@ -42,6 +42,7 @@ use crate::places::{Cluster, Line};
 use crate::play::AuditLine;
 use crate::playlists::Playlist;
 use crate::query::Query;
+use crate::scan::Readers;
 use crate::state::{Place, Play, UserState};
 use crate::times::Bucket;
 
@@ -321,8 +322,14 @@ pub trait Store: Send {
     /// Adds or replaces an entry.
     fn put_entry(&mut self, entry: &EntryRow) -> Result<()>;
 
-    /// Removes every entry of `source`; answers how many there were.
+    /// Removes `source`'s entries, and what a scan read them with; how many entries.
     fn remove_entries(&mut self, source: &str) -> Result<usize>;
+
+    /// The reader versions `source`'s entries were last read with.
+    fn readers(&self, source: &str) -> Result<Readers>;
+
+    /// Records `source`'s entries read with `readers`: each version raised, never lowered.
+    fn raise_readers(&mut self, source: &str, readers: &Readers) -> Result<()>;
 
     /// The record `layer` holds for `item`, as its tables keep it: fields (scalars from the layer's facet values),
     /// ids, people, positions, artwork, children and own rows; its times and places as the layer's, and its parts as

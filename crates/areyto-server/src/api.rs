@@ -620,6 +620,7 @@ async fn delete_source(
         if !node.store().remove_setting(family::SOURCE, &id)? {
             return Err(ApiError::NotFound(format!("source {id}")));
         }
+        node.store().remove_entries(&id)?;
         node.rebuild()?;
         Ok(StatusCode::NO_CONTENT.into_response())
     })
