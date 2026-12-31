@@ -746,19 +746,22 @@ void main() {
       ),
     );
     await tester.pump();
+    int asks() => api.asked.where((a) => a == 'account').length;
+    // The shell asks once as it opens, for what the account may do.
+    final opened = asks();
     await tester.pump(const Duration(seconds: 6));
     await tester.pump();
-    expect(api.asked.where((a) => a == 'account'), hasLength(1));
+    expect(asks(), opened + 1);
     expect(find.byType(SignInScreen), findsNothing, reason: 'another tab kept the sign-in going');
 
     // Signed out elsewhere meanwhile: the node's 60 seconds are counted before it is asked again.
     api.accountAnswer = null;
     await tester.pump(const Duration(seconds: 50));
-    expect(api.asked.where((a) => a == 'account'), hasLength(1));
+    expect(asks(), opened + 1);
     expect(find.byType(SignInScreen), findsNothing);
     await tester.pump(const Duration(seconds: 11));
     await tester.pumpAndSettle();
-    expect(api.asked.where((a) => a == 'account'), hasLength(2));
+    expect(asks(), opened + 2);
     expect(find.byType(SignInScreen), findsOneWidget);
     expect(find.text(strings.signInLapsed), findsOneWidget);
   });
