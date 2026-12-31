@@ -176,6 +176,50 @@ fn a_source_taken_from_a_library_takes_its_items_with_it() {
 }
 
 #[test]
+fn an_item_whose_file_is_gone_says_so_and_goes_when_cleared() {
+    let lab = two_libraries("missing-files");
+    let missing = "/api/v1/libraries/lab/missing";
+    assert_eq!(lab.get(missing).json()["count"], 0);
+    std::fs::remove_file(lab.media.0.join("one/a.pcap")).expect("removed");
+    lab.scan();
+    assert_eq!(held(&lab, "lab").len(), 3, "a scan takes nothing away");
+    let said = lab.get(missing).json();
+    assert_eq!(said["count"], 1, "{said}");
+    assert_eq!(said["items"][0]["source"], "one");
+    assert_eq!(said["items"][0]["key"], "a.pcap");
+    assert!(said["items"][0]["gone"].as_i64().is_some_and(|at| at > 0));
+    let page = format!(
+        "/api/v1/items/{}",
+        said["items"][0]["ref"].as_str().expect("a ref")
+    );
+    let notices = |path: &str| lab.get(path).json()["notices"].to_string();
+    assert!(
+        notices(&page).contains("file is gone"),
+        "{}",
+        notices(&page)
+    );
+
+    let guest = lab.node.access.add_key("guest", &["staff"]).expect("a key");
+    lab.node
+        .access
+        .grant("group:staff", &["read"])
+        .expect("a grant");
+    assert_eq!(lab.delete_as(missing, Some(&guest)).status, 403);
+    let cleared = lab.delete_as(missing, Some(&lab.admin));
+    assert_eq!(cleared.status, 204, "{}", cleared.text());
+    assert_eq!(lab.get(&page).status, 404);
+    assert_eq!(lab.get(missing).json()["count"], 0);
+    let left = held(&lab, "lab");
+    assert_eq!(left.len(), 2, "{left:?}");
+    assert!(
+        lab.media.0.join("one/b.pcap").is_file(),
+        "no file is touched"
+    );
+    lab.scan();
+    assert_eq!(held(&lab, "lab").len(), 2);
+}
+
+#[test]
 fn what_a_source_says_reaches_its_items_filters_them_and_changes_without_a_scan() {
     let lab = two_libraries("source-values");
     let root = lab.media.0.join("one").to_string_lossy().into_owned();

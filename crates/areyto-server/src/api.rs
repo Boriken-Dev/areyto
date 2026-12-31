@@ -135,6 +135,10 @@ pub fn router_with_site(node: Shared, site: Option<std::path::PathBuf>) -> Route
             put(put_library).get(get_library).delete(delete_library),
         )
         .route("/api/v1/libraries/{id}/scans", post(scan).get(scans))
+        .route(
+            "/api/v1/libraries/{id}/missing",
+            get(missing).delete(delete_missing),
+        )
         .route("/api/v1/tasks/{id}", get(task))
         .route("/api/v1/items", get(items))
         .route(
@@ -751,6 +755,67 @@ async fn delete_library(
     .await
 }
 
+/// `GET /api/v1/libraries/{id}/missing`: how many items' files a scan found gone, and the first [`MISSING_SHOWN`].
+#[derive(Debug, ToValue)]
+#[map(crate = ::areyto_api::guatiao)]
+struct MissingFiles {
+    count: usize,
+    items: Vec<MissingFile>,
+}
+
+#[derive(Debug, ToValue)]
+#[map(crate = ::areyto_api::guatiao)]
+struct MissingFile {
+    #[map(rename = "ref")]
+    reference: String,
+    title: Option<String>,
+    source: String,
+    key: String,
+    gone: i64,
+}
+
+/// The most missing files named in one answer.
+const MISSING_SHOWN: usize = 100;
+
+async fn missing(State(node): State<Shared>, person: Person, Path(id): Path<String>) -> Answer {
+    person.needs(rights::MANAGE)?;
+    blocking(move || {
+        let library = node.library(&id)?;
+        let missing = areyto_core::library::missing(&*node.store(), &library)?;
+        Ok(answer(MissingFiles {
+            count: missing.len(),
+            items: missing
+                .into_iter()
+                .take(MISSING_SHOWN)
+                .map(|m| MissingFile {
+                    reference: item_ref(&m.id),
+                    title: m.title,
+                    source: m.source,
+                    key: m.key,
+                    gone: m.gone,
+                })
+                .collect(),
+        }))
+    })
+    .await
+}
+
+/// `DELETE /api/v1/libraries/{id}/missing`: the items whose file a scan found gone leave the catalog.
+async fn delete_missing(
+    State(node): State<Shared>,
+    person: Person,
+    Path(id): Path<String>,
+) -> Answer {
+    person.needs(rights::MANAGE)?;
+    blocking(move || {
+        let library = node.library(&id)?;
+        forget(&node, &library, Gone::Missing, || Ok(()))?;
+        crate::output::lock(&node.named_outputs).invalidate(None);
+        Ok(StatusCode::NO_CONTENT.into_response())
+    })
+    .await
+}
+
 /// Takes `gone` out of `library` ([`areyto_core::library::forget`]), then runs `last`, which writes the library's
 /// setting: written last, a request cut off half-way finds the setting as it was and can be made again. Scans are held
 /// meanwhile, and one waiting reads the library anew once it runs ([`run_scan`]), so none puts the items back.
@@ -1332,7 +1397,7 @@ fn detail(node: &Node, id: &str, person: &Person) -> Result<ItemAnswer, ApiError
         .find(|people| !people.is_empty())
         .cloned()
         .unwrap_or_default();
-    let notices = areyto_core::lookup::notices(providers)
+    let mut notices: Vec<Notice> = areyto_core::lookup::notices(providers)
         .into_iter()
         .filter(|(provider, _)| {
             let layer =
@@ -1341,6 +1406,15 @@ fn detail(node: &Node, id: &str, person: &Person) -> Result<ItemAnswer, ApiError
         })
         .map(|(_, notice)| notice)
         .collect();
+    if let Some(source) = &item.source
+        && let Some(entry) = node.store().entry(&source.source, &source.key)?
+        && entry.gone.is_some()
+    {
+        notices.push(Notice::warning(
+            id,
+            "The last scan did not find it: its file is gone, or no extension reads it any more.",
+        ));
+    }
     let chapters = item.shape.chapters();
     let beside = media::belonging(&item, providers, &siblings);
     let media = media::of(

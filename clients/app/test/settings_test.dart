@@ -125,6 +125,36 @@ void main() {
     expect(address.route, '/settings/libraries');
   });
 
+  testWidgets('items whose files are gone are named after a scan and cleared', (tester) async {
+    size(tester, const Size(1400, 1400));
+    final node = SettingsNodeFake();
+    node.libraries['films'] = {'id': 'films', 'name': 'Films', 'sources': <Object?>[]};
+    await tester.pumpWidget(
+      catalogApp(
+        api: node.api,
+        address: TestPageAddress(const SettingsRoute(SettingsRoute.libraries, 'films').address.toString()),
+      ),
+    );
+    await settle(tester);
+    expect(find.text(strings.missingFiles), findsNothing);
+
+    node.missing['films'] = [for (var i = 0; i < 7; i++) 'gone-$i.film'];
+    await press(tester, 'scan-now');
+    await tester.pump(const Duration(seconds: 3));
+    await settle(tester);
+    expect(find.text(strings.missingFilesSay(7)), findsOneWidget);
+    expect(find.text('gone-4.film'), findsOneWidget);
+    expect(find.text('gone-5.film'), findsNothing);
+    expect(find.text(strings.andMore(2)), findsOneWidget);
+
+    await press(tester, 'clear-missing');
+    expect(find.text(strings.clearMissingAsk(7)), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, strings.clearMissing));
+    await settle(tester);
+    expect(node.api.asked, contains('DELETE /api/v1/libraries/films/missing'));
+    expect(find.text(strings.missingFiles), findsNothing);
+  });
+
   testWidgets('a folder the server refuses is said at its field', (tester) async {
     size(tester, const Size(1400, 900));
     final node = await oneLibrary(tester);

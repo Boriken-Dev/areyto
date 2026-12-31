@@ -266,6 +266,17 @@ class AppStrings {
   String unrecognised(int n) => n == 1 ? '1 file was not recognised.' : '$n files were not recognised.';
   String jobsFailed(int n) => n == 1 ? '1 task failed.' : '$n tasks failed.';
   String andMore(int n) => 'And $n more.';
+  String get missingFiles => 'Missing files';
+  String missingFilesSay(int n) => n == 1
+      ? 'The file of 1 item is gone, or no extension reads it any more. If its disk is only disconnected, connect it '
+            'and scan again.'
+      : 'The files of $n items are gone, or no extension reads them any more. If their disk is only disconnected, '
+            'connect it and scan again.';
+  String get clearMissing => 'Clear missing items';
+  String clearMissingAsk(int n) => n == 1 ? 'Clear 1 missing item?' : 'Clear $n missing items?';
+  String get clearMissingBody =>
+      'They leave the catalog with their ratings, places and lists. A file that comes back later is a new item. '
+      'No file is touched.';
   String get librarySettings => 'Name and settings';
   String get removeLibrary => 'Remove library';
   String removeLibraryAsk(String name) => 'Remove $name?';

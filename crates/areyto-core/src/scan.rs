@@ -42,7 +42,7 @@ pub struct ScanReport {
     /// The items of those entries, which a metadata provider set up since has not been asked about
     /// ([`crate::lookup::queue_unasked`]).
     pub kept: Vec<String>,
-    /// Entries no longer listed: marked gone, their items kept.
+    /// Entries no longer listed, and those with an item that no type reads any more: marked gone, their items kept.
     pub gone: usize,
     /// Entries no enabled type recognised.
     pub unrecognised: usize,
@@ -311,6 +311,7 @@ pub fn scan_with(
                 .push(entry.name.clone());
         }
         let mut seen = BTreeSet::new();
+        let now = crate::nodes::now_ms() / 1000;
         for entry in listed.iter().filter(|e| !e.dir) {
             let siblings: Vec<String> = folders
                 .get(folder_of(&entry.key))
@@ -355,12 +356,23 @@ pub fn scan_with(
                     touched.extend(now.parent);
                 }
             }
+            // An item nothing reads any more is kept as one whose file is gone: read again later, it is the same item.
+            let left = match (&item, &earlier) {
+                (None, Some(id)) if store.item(id)?.is_some() => Some(id.clone()),
+                _ => None,
+            };
+            let gone = left.as_ref().map(|_| {
+                previous.and_then(|p| p.gone).unwrap_or_else(|| {
+                    report.gone += 1;
+                    now
+                })
+            });
             store.put_entry(&EntryRow {
                 source: source_id.clone(),
                 key: entry.key.clone(),
                 stamp: entry.stamp.clone(),
-                item: item.clone(),
-                gone: None,
+                item: item.clone().or(left),
+                gone,
             })?;
             match (item, earlier) {
                 (None, _) => report.unrecognised += 1,
@@ -368,7 +380,6 @@ pub fn scan_with(
                 (Some(id), None) => report.new.push(id),
             }
         }
-        let now = crate::nodes::now_ms() / 1000;
         for (key, mut row) in known {
             if !seen.contains(&key) && row.gone.is_none() {
                 row.gone = Some(now);

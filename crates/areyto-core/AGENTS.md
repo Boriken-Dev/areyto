@@ -53,6 +53,7 @@ pub trait Store: Send {
     fn set_members(&mut self, id: &str, items: &[String]) -> Result<()>;
     fn collection_items(&self, id: &str, within: &Query) -> Result<Vec<String>>;
     fn entries(&self, source: &str) -> Result<Vec<EntryRow>>;
+    fn entry(&self, source: &str, key: &str) -> Result<Option<EntryRow>>;                 // gone or not
     fn entries_in(&self, source: &str, folder: &str) -> Result<Vec<EntryRow>>;   // directly in it, not gone; "": the top
     fn put_entry(&mut self, entry: &EntryRow) -> Result<()>;
     fn remove_entries(&mut self, source: &str) -> Result<usize>;   // all of the source's; how many
@@ -432,7 +433,8 @@ pub struct SourceValue { pub facet: String, pub value: String }   // deny_unknow
 pub fn layer(source: &str) -> String;                                // `source:<id>`
 pub fn check(providers: &Providers, values: &[SourceValue]) -> Result<()>;
 pub fn say(store: &mut dyn Store, providers: &Providers, source: &str) -> Result<Said>;   // Said { items, containers }
-pub enum Gone<'a> { Library, Sources(&'a [String]) }
+pub enum Gone<'a> { Library, Sources(&'a [String]), Missing }
+pub fn missing(store: &dyn Store, library: &Library) -> Result<Vec<Missing>>;   // Missing { id, title, source, key, gone }
 pub fn forget(store: &mut dyn Store, providers: &Providers, library: &Library, gone: Gone<'_>, shared: &[String])
     -> Result<Forgotten>;                                            // Forgotten { items, entries, cleared }
 ```
@@ -459,8 +461,11 @@ pub fn forget(store: &mut dyn Store, providers: &Providers, library: &Library, g
   else the library holds goes next (containers, what a person made). Then each source gone: its entries are removed,
   or, when `shared` names it (another library does), those that led to an item removed are cleared (no item, an
   empty stamp) so that library's next scan reads them as its own. With `Gone::Sources` the containers left empty go
-  (`empty_groups`) and those above what went are filled again. Sources and files are never touched; the library's
-  setting is the caller's to change, last, so a call cut off half-way is made again and finds only what is left.
+  (`empty_groups`) and those above what went are filled again. `Gone::Missing` takes the items `missing` names (their
+  own entry marked gone by a scan; no parts) and the containers left empty, and clears their entries instead of removing
+  them: a file that comes back later is a new item, while one that comes back before keeps its item. Sources and files
+  are never touched; the library's setting is the caller's to change, last, so a call cut off half-way is made again and
+  finds only what is left.
   A job claimed on a removed item finds its claim gone (`renew` false) and its answer is dropped.
 - `ComputeProfile::default()` is local only: `cpu` at concurrency 1, idle hours 1 to 5, `sends_content` false.
   `device_for(&compute) -> Option<&DeviceLimit>` matches a device's word before any `:` (`npu:0` serves `npu`);
@@ -474,9 +479,10 @@ unknown keys refused); `ScanReport { new, changed, kept: Vec<String>, unchanged,
 Vec<String>, notices: Vec<Notice> }`.
 
 - Each source is walked whole and diffed with `entries` by key and stamp. An unchanged entry is skipped: no type is
-  asked again, recognised or not. An entry no longer listed is marked gone; its item stays. A source that lists no file
-  though it had some is left as it was, with a warning: a disk not mounted looks so. A `full` scan takes it at its word. What a source says it `skipped` is a
-  warning with the first names.
+  asked again, recognised or not. An entry no longer listed is marked gone; its item stays. So is one with an item that
+  no enabled type recognises any more; being gone, it is read again at every scan. A source that lists no file though it
+  had some is left as it was, with a warning: a disk not mounted looks so. A `full` scan takes it at its word. What a
+  source says it `skipped` is a warning with the first names.
 - An unchanged entry is read again, as a changed one (its item in `changed`, or in `new` when it now has one), when
   the scan is `full`, or when a reader covering it moved: a type or metadata provider declaring a `reader_version`
   above the one the source's entries were last read with. A type covers the entries its `name_hints` match (all,
@@ -911,5 +917,5 @@ and `core::error::Error`; `Result<T>` is `Result<T, Error>`.
 - `NE` matches items with no value for the facet as well.
 - Times and buckets are UTC; a time zone in a `TimeValue` is kept but not applied.
 - An item's id is built from its library, source and key: moving an entry to another key makes another item.
-- An item whose file is gone stays: only `forget`, for its library or its source, removes it. Derived parts are not done
-  yet.
+- An item whose file is gone stays: only `forget`, for its library, its source or what is `Missing`, removes it.
+  Derived parts are not done yet.

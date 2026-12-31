@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Settings' You: your name, groups and what you may do; your password changed, or a new key made; your certificates
   removed. `PUT /api/v1/account/password` and `POST /api/v1/account/key` are a person's own; `GET /api/v1/account`
   says `may`, `groups` and `kind` too, and `GET /api/v1/account/certificates` says `taken`.
+- Items whose files are gone, or that no extension reads any more: an item's page says so, a library's page in Settings
+  lists them and clears them from the catalog (`GET`, `DELETE /api/v1/libraries/{id}/missing`).
 - A device that cannot take an item is in the list of devices with why (`GET /api/v1/items/{ref}/targets`), and one
   that stopped answering is shown as away (`away` of a session's state). A session's state says `live`, `live_moves`
   and `behind_ms` too, so that a live item on a device has its live controls in the app.
@@ -911,6 +913,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Fixed
 
 - Archives and `.bin` files in folders of homebrew, settings and art under a console's folder are no longer games.
+- An item whose file no extension reads any more kept standing with nothing leading to it; it is listed with the items
+  whose files are gone.
 - A film with surround sound played on a Chromecast-built-in television had no sound there: it is sent stereo AAC, which
   every such device plays.
 - A card whose picture waited for the converter when its viewer left was taken for one that cannot be made, and was never

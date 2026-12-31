@@ -124,6 +124,10 @@ records in its catalog.
   Both are refused (409) while a scan of the library runs here, and hold scans until they end; a scan that waited
   reads the library again when its turn comes, so it scans nothing back. A job already running on an item removed
   finds its claim gone and drops its answer.
+- **An item whose file is gone stays until somebody clears it**, with its ratings, places and lists: the file may come
+  back, and then it is the same item. So does one whose file no extension reads any more. Its page says so,
+  `GET /api/v1/libraries/{id}/missing` lists such items, and `DELETE` on it takes them out of the catalog. A folder
+  that lists no file at all, as a disk that is not there does, makes nothing missing unless everything is scanned again.
 - **Scans run as tasks**, one at a time; the request answers at once and the report follows. A library is also scanned
   by itself, by the leading node, a day after its last scan ended, or as long as its `settings.scan_every_s` says (five
   minutes at least; 0 turns it off); starting a server scans nothing. A source that lists no file at all where it had some,

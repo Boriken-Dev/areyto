@@ -16,6 +16,9 @@ import 'source_form.dart';
 /// How often a library being scanned is asked how it is.
 const Duration scanPoll = Duration(seconds: 2);
 
+/// The most missing files named on a library's page.
+const int missingNamed = 5;
+
 /// A library's id, from the name a person gave it.
 String libraryId(String name, Iterable<String> taken) {
   final said = name.toLowerCase().replaceAll(RegExp('[^a-z0-9]+'), '-').replaceAll(RegExp(r'^-+|-+$'), '');
@@ -425,11 +428,19 @@ class _LibraryPage extends StatefulWidget {
 class _LibraryPageState extends State<_LibraryPage> {
   FormModel? _draft;
   String? _failed;
+  MissingFiles _missing = const MissingFiles();
 
   @override
   void initState() {
     super.initState();
     _read();
+    _readMissing();
+  }
+
+  @override
+  void didUpdateWidget(_LibraryPage old) {
+    super.didUpdateWidget(old);
+    if (old.scans?.last?.at != widget.scans?.last?.at) _readMissing();
   }
 
   @override
@@ -454,6 +465,37 @@ class _LibraryPageState extends State<_LibraryPage> {
     } on ApiRefusal catch (e) {
       if (mounted && !e.unauthorized) setState(() => _failed = e.message);
     }
+  }
+
+  Future<void> _readMissing() async {
+    try {
+      final missing = await widget.node.missing(_idOf(widget.library));
+      if (mounted) setState(() => _missing = missing);
+    } on ApiRefusal {
+      // Asked again after the next scan.
+    }
+  }
+
+  Future<void> _clearMissing() async {
+    if (!await confirmRemoval(
+          context,
+          title: strings.clearMissingAsk(_missing.count),
+          body: strings.clearMissingBody,
+          action: strings.clearMissing,
+        ) ||
+        !mounted) {
+      return;
+    }
+    try {
+      await widget.node.clearMissing(_idOf(widget.library));
+    } on ApiRefusal catch (e) {
+      if (mounted && !e.unauthorized) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(strings.notRemoved(e.message))));
+      }
+      return;
+    }
+    await _readMissing();
+    await widget.onSaved();
   }
 
   Future<Map<String, String>?> _save(FormModel draft) async {
@@ -577,6 +619,30 @@ class _LibraryPageState extends State<_LibraryPage> {
             ),
           ],
         ),
+        if (_missing.count > 0) ...[
+          const SizedBox(height: 16),
+          SettingsGroup(
+            title: strings.missingFiles,
+            children: [
+              SettingsRow(
+                title: strings.missingFilesSay(_missing.count),
+                below: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    for (final name in _missing.names.take(missingNamed)) Text(name, style: theme.textTheme.bodySmall),
+                    if (_missing.count > missingNamed) Text(strings.andMore(_missing.count - missingNamed)),
+                    const SizedBox(height: 8),
+                    OutlinedButton(
+                      key: const ValueKey('clear-missing'),
+                      onPressed: scanning ? null : _clearMissing,
+                      child: Text(strings.clearMissing),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ],
         const SizedBox(height: 16),
         Text(strings.librarySettings, style: theme.textTheme.titleMedium),
         const SizedBox(height: 8),

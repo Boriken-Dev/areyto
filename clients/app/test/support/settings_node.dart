@@ -68,6 +68,9 @@ class SettingsNodeFake {
   final Map<String, int> _running = {};
   final Map<String, Map<String, Object?>> _last = {};
 
+  /// The items of each library whose file is gone, by their file's key.
+  final Map<String, List<String>> missing = {};
+
   /// What the extension that starts turned off is set to.
   Map<String, Object?> mapper = {};
 
@@ -118,6 +121,17 @@ class SettingsNodeFake {
         _running[id] = 1;
         _last[id] = {'at': DateTime.now().millisecondsSinceEpoch ~/ 1000, 'new': 3, 'changed': 0};
         return {'task': 't1'};
+      case ('GET', ['libraries', final id, 'missing']):
+        final gone = missing[id] ?? const [];
+        return {
+          'count': gone.length,
+          'items': [
+            for (final key in gone) {'ref': key, 'title': null, 'source': id, 'key': key, 'gone': 1},
+          ],
+        };
+      case ('DELETE', ['libraries', final id, 'missing']):
+        missing.remove(id);
+        return null;
       case ('GET', ['sources']):
         return {
           'sources': {

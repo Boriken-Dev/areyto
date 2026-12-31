@@ -82,8 +82,9 @@ series is not listed one by one: it comes back with it.
 
 **Libraries** (`/settings/libraries`) lists each library with how many items it has and how its last scan went. Add
 library asks its name and where its files are, then scans it. A library's page (`/settings/libraries/<id>`) has its
-folders (added, changed and removed there), Scan now and Scan everything again, what the last scan reported, its name
-and settings, and Remove library, which says first how many items go; the files stay.
+folders (added, changed and removed there), Scan now and Scan everything again, what the last scan reported, the items
+whose files are gone with Clear missing items, its name and settings, and Remove library, which says first how many
+items go; the files stay.
 
 **Extensions** (`/settings/extensions`) lists what the server has loaded, each with what it is for and whether it is on.
 An extension's page (`/settings/extensions/<id>`) says why when it is not, and has its own settings.

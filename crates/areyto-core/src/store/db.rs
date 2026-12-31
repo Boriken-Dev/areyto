@@ -1983,6 +1983,19 @@ impl Store for DbStore {
         })
     }
 
+    fn entry(&self, source: &str, key: &str) -> Result<Option<EntryRow>> {
+        let t = &self.tables;
+        self.records.read(|tx| {
+            let found = tx.find(
+                &t.entries,
+                &Filter::eq("source", source).and(Filter::eq("key", key)),
+                &Order::by_key(),
+                1,
+            )?;
+            Ok(rows(found).into_iter().next())
+        })
+    }
+
     fn entries_in(&self, source: &str, folder: &str) -> Result<Vec<EntryRow>> {
         let t = &self.tables;
         let start = if folder.is_empty() {

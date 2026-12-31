@@ -84,7 +84,7 @@ pub struct EntryRow {
     pub stamp: String,
     /// Its item; absent when no type recognised it.
     pub item: Option<String>,
-    /// When it was found gone (Unix seconds).
+    /// When it was found gone, or read by no type any more though it has an item (Unix seconds).
     pub gone: Option<i64>,
 }
 
@@ -317,6 +317,9 @@ pub trait Store: Send {
 
     /// The entries of `source` the last scan saw, gone ones included.
     fn entries(&self, source: &str) -> Result<Vec<EntryRow>>;
+
+    /// The entry `key` of `source` as the last scan saw it, gone or not.
+    fn entry(&self, source: &str, key: &str) -> Result<Option<EntryRow>>;
 
     /// The entries of `source` directly in `folder` (`""`: at its top) that are not gone, by key, in one read: the
     /// names beside an entry, as the last scan saw them.

@@ -325,6 +325,66 @@ pub enum Gone<'a> {
     Library,
     /// What these sources' entries made, and the containers left empty.
     Sources(&'a [String]),
+    /// The items whose file a scan found gone ([`missing`]), and the containers left empty.
+    Missing,
+}
+
+/// An item whose file a scan found gone, or that no type reads any more.
+#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue)]
+#[map(crate = ::areyto_api::guatiao)]
+pub struct Missing {
+    /// The item's id.
+    pub id: String,
+    /// Its title, when known.
+    pub title: Option<String>,
+    /// The source its file was in.
+    pub source: String,
+    /// The file's key there.
+    pub key: String,
+    /// When a scan found it gone (Unix seconds).
+    pub gone: i64,
+}
+
+/// The items of `library` whose own file a scan found gone or no type reads any more, by source and key; the parts cut
+/// from one are not named, since they stand and go with it. A scan that is not full takes a source listing no file for
+/// a disk that is not there, and finds nothing gone in it.
+///
+/// # Errors
+///
+/// When the store fails.
+pub fn missing(store: &dyn Store, library: &Library) -> Result<Vec<Missing>> {
+    let mut missing = Vec::new();
+    for source in &library.sources {
+        let gone: Vec<(String, String, i64)> = store
+            .entries(source)?
+            .into_iter()
+            .filter_map(|e| Some((e.item?, e.key, e.gone?)))
+            .collect();
+        for batch in gone.chunks(BATCH) {
+            let ids: Vec<String> = batch.iter().map(|(id, _, _)| id.clone()).collect();
+            let items: BTreeMap<String, Item> = store
+                .items(&ids)?
+                .into_iter()
+                .map(|i| (i.id.clone(), i))
+                .collect();
+            missing.extend(batch.iter().filter_map(|(id, key, gone)| {
+                let item = items.get(id)?;
+                let own = item
+                    .source
+                    .as_ref()
+                    .is_some_and(|s| s.source == *source && s.key == *key);
+                (own && item.part_of.is_none() && item.library.as_deref() == Some(&library.id))
+                    .then(|| Missing {
+                        id: id.clone(),
+                        title: item.title.clone(),
+                        source: source.clone(),
+                        key: key.clone(),
+                        gone: *gone,
+                    })
+            }));
+        }
+    }
+    Ok(missing)
 }
 
 /// What [`forget`] removed.
@@ -335,15 +395,16 @@ pub struct Forgotten {
     pub items: usize,
     /// Entries removed.
     pub entries: usize,
-    /// Entries kept for another library, cleared so its next scan reads them again.
+    /// Entries kept (another library's, or a missing file's), cleared so the next scan to see them reads them again.
     pub cleared: usize,
 }
 
 /// Takes `gone` out of `library`: its items, with all [`Store::remove_item`] takes with each, a batch at a time,
 /// then the entries of the sources gone, removed when `shared` does not name the source (another library does) and
-/// otherwise cleared where they lead to an item gone. With [`Gone::Sources`], the containers left empty go and those
-/// above what went are filled again ([`say`]'s rule). The library's setting is the caller's, written last, so a call
-/// cut off half-way is finished by making it again. Files are never touched.
+/// otherwise cleared where they lead to an item gone. With [`Gone::Sources`] and [`Gone::Missing`], the containers left
+/// empty go and those above what went are filled again ([`say`]'s rule); with [`Gone::Missing`] every source's entries
+/// are kept, those of the items gone cleared, so a file that comes back is a new item. The library's setting is the
+/// caller's, written last, so a call cut off half-way is finished by making it again. Files are never touched.
 ///
 /// # Errors
 ///
@@ -363,12 +424,18 @@ pub fn forget(
         ..Query::default()
     };
     let sources: Vec<String> = match gone {
-        Gone::Library => library.sources.clone(),
+        Gone::Library | Gone::Missing => library.sources.clone(),
         Gone::Sources(sources) => sources.to_vec(),
     };
     let mut forgotten = Forgotten::default();
     let mut parents = BTreeSet::new();
-    let ids = store.query(&everything)?.ids;
+    let ids = match gone {
+        Gone::Library | Gone::Sources(_) => store.query(&everything)?.ids,
+        Gone::Missing => missing(&*store, library)?
+            .into_iter()
+            .map(|m| m.id)
+            .collect(),
+    };
     for batch in ids.chunks(BATCH) {
         let going: Vec<Item> = store
             .items(batch)?
@@ -376,7 +443,7 @@ pub fn forget(
             .filter(|i| {
                 i.part_of.is_none()
                     && i.source.as_ref().is_some_and(|s| match gone {
-                        Gone::Library => true,
+                        Gone::Library | Gone::Missing => true,
                         Gone::Sources(sources) => sources.contains(&s.source),
                     })
             })
@@ -395,7 +462,7 @@ pub fn forget(
                 forgotten.items += batch.len();
             }
         }
-        Gone::Sources(_) => {
+        Gone::Sources(_) | Gone::Missing => {
             loop {
                 let empty = store.empty_groups(&library.id)?;
                 if empty.is_empty() {
@@ -409,7 +476,7 @@ pub fn forget(
         }
     }
     for source in &sources {
-        if shared.contains(source) {
+        if gone == Gone::Missing || shared.contains(source) {
             // By what the catalog holds, not by what went now: a call cut off before this left entries leading to
             // items gone, which a scan would pass over as unchanged.
             for batch in store.entries(source)?.chunks(BATCH) {

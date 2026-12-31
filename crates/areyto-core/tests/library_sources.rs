@@ -20,6 +20,7 @@ use areyto_core::jobs::Job;
 use areyto_core::library::{self, Forgotten, Gone, Library, SourceValue};
 use areyto_core::query::{Query, Term, field, op, visibility};
 use areyto_core::registry::Providers;
+use areyto_core::scan::{ScanOptions, scan_with};
 use areyto_core::state::UserState;
 use areyto_core::store::LayerWrite;
 use areyto_core::{DbStore, Store};
@@ -393,6 +394,91 @@ fn a_source_dropped_from_a_library_takes_its_items_and_the_containers_left_empty
     );
     assert!(s.entries(SOURCE).expect("entries").is_empty());
     assert_eq!(s.entries(OTHER).expect("entries").len(), 2);
+}
+
+#[test]
+fn a_missing_item_goes_when_cleared_and_one_that_comes_back_before_stays() {
+    let files = [
+        ("a.mock", "#title A"),
+        ("back.mock", "#title B"),
+        ("gone/s01e01.mock", "#title G"),
+    ];
+    let second = Counted::new(&[]);
+    let mut s = store();
+    let lib = library_of(LIBRARY, &[SOURCE]);
+    let whole = two(&Counted::new(&files), &second);
+    let few = two(&Counted::new(&files[..1]), &second);
+    scan(&mut s, &whole, &lib);
+    let all = held(&s, LIBRARY).len();
+    let back = read(&s, SOURCE, "back.mock");
+    let episode = read(&s, SOURCE, "gone/s01e01.mock");
+    assert!(library::missing(&s, &lib).expect("missing").is_empty());
+
+    scan(&mut s, &few, &lib);
+    assert_eq!(held(&s, LIBRARY).len(), all, "nothing goes by itself");
+    let missing = library::missing(&s, &lib).expect("missing");
+    let ids: Vec<&str> = missing.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(ids, [back.as_str(), episode.as_str()]);
+    assert_eq!(missing[0].key, "back.mock");
+    let entry = s.entry(SOURCE, "back.mock").expect("read").expect("kept");
+    assert_eq!(entry.gone, Some(missing[0].gone));
+    assert!(s.entry(SOURCE, "never.mock").expect("read").is_none());
+
+    // Back before anybody cleared it: the same item.
+    let two_of = two(&Counted::new(&files[..2]), &second);
+    scan(&mut s, &two_of, &lib);
+    assert_eq!(read(&s, SOURCE, "back.mock"), back);
+    let forgotten = library::forget(&mut s, &two_of, &lib, Gone::Missing, &[]).expect("forgotten");
+    assert!(
+        forgotten.items >= 2,
+        "the episode and its containers: {forgotten:?}"
+    );
+    assert_eq!((forgotten.entries, forgotten.cleared), (0, 1));
+    let left = held(&s, LIBRARY);
+    assert_eq!(left.len(), 2, "{left:?}");
+    assert!(left.contains(&back), "{left:?}");
+    assert_eq!(
+        library::forget(&mut s, &two_of, &lib, Gone::Missing, &[]).expect("again"),
+        Forgotten::default()
+    );
+
+    // Back after: read as new.
+    scan(&mut s, &whole, &lib);
+    assert_eq!(held(&s, LIBRARY).len(), all);
+}
+
+#[test]
+fn an_item_no_type_reads_any_more_is_missing_until_one_does() {
+    let providers = two(&Counted::new(&[("a.mock", "#title A")]), &Counted::new(&[]));
+    let mut s = store();
+    let lib = library_of(LIBRARY, &[SOURCE]);
+    scan(&mut s, &providers, &lib);
+    let item = read(&s, SOURCE, "a.mock");
+
+    let none = Library {
+        content_types: vec!["none".to_string()],
+        ..lib.clone()
+    };
+    let full = ScanOptions { full: true };
+    for newly in [1, 0] {
+        let report = scan_with(&mut s, &providers, &none, &full).expect("scanned");
+        assert_eq!((report.unrecognised, report.gone), (1, newly), "{report:?}");
+        let missing = library::missing(&s, &lib).expect("missing");
+        assert_eq!(missing.len(), 1, "{missing:?}");
+        assert_eq!(missing[0].id, item);
+    }
+
+    // Unchanged, and read again all the same.
+    scan(&mut s, &providers, &lib);
+    assert_eq!(read(&s, SOURCE, "a.mock"), item);
+    assert!(library::missing(&s, &lib).expect("missing").is_empty());
+
+    // Cleared, it leaves nothing to clear again.
+    scan_with(&mut s, &providers, &none, &full).expect("scanned");
+    library::forget(&mut s, &providers, &none, Gone::Missing, &[]).expect("forgotten");
+    let report = scan(&mut s, &providers, &none);
+    assert_eq!((report.unrecognised, report.gone), (1, 0), "{report:?}");
+    assert!(held(&s, LIBRARY).is_empty());
 }
 
 #[test]

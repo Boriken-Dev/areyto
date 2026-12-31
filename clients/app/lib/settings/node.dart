@@ -50,6 +50,14 @@ class Scans {
   final LastScan? last;
 }
 
+/// How many of a library's items have lost their file, and what the first of them are called.
+class MissingFiles {
+  const MissingFiles({this.count = 0, this.names = const []});
+
+  final int count;
+  final List<String> names;
+}
+
 /// A source as the node keeps it: the provider that reads it and that provider's settings.
 class Source {
   const Source({required this.provider, this.settings = const <String, Object?>{}, this.values = const []});
@@ -267,6 +275,20 @@ class SettingsNode {
   /// Starts a scan; a [full] one reads every file again.
   Future<void> scan(String id, {bool full = false}) =>
       api.send('POST', '/api/v1/libraries/${_segment(id)}/scans', body: full ? const {'full': true} : null);
+
+  Future<MissingFiles> missing(String id) async {
+    final f = await _get('/api/v1/libraries/${_segment(id)}/missing');
+    return MissingFiles(
+      count: f.integer('count'),
+      names: f.list('items', (i) {
+        final item = Fields.of(i);
+        return item.maybeText('title') ?? item.text('key');
+      }),
+    );
+  }
+
+  /// Takes the items whose file is gone out of the catalog.
+  Future<void> clearMissing(String id) => api.send('DELETE', '/api/v1/libraries/${_segment(id)}/missing');
 
   Future<Map<String, Source>> sources() async {
     final sources = (await _get('/api/v1/sources')).maybe('sources')?.map ?? const {};
