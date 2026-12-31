@@ -38,9 +38,14 @@ pub const PAGE: u32 = 500;
 #[map(crate = ::areyto_api::guatiao)]
 pub struct FsConfig {
     /// The folder whose contents the source serves.
+    #[schema(
+        title = "Folder",
+        description = "As the server sees it, such as /media/films."
+    )]
     pub root: String,
     /// Entries in one page of a listing.
     #[map(default = PAGE)]
+    #[schema(title = "Files read at a time")]
     pub page: u32,
 }
 
@@ -63,7 +68,14 @@ impl TryFrom<FsConfig> for Fs {
 
     fn try_from(config: FsConfig) -> Result<Fs, ProviderError> {
         // Named, so that a form says it at the field.
-        let mut fs = Fs::new(&config.root).map_err(|e| error::bad_value(&format!("`root`: {e}")))?;
+        let mut fs = Fs::new(&config.root).map_err(|e| {
+            let why = if error::is_not_found(&e) {
+                "the server finds no such folder"
+            } else {
+                e.message()
+            };
+            error::bad_value(&format!("`root`: {why}"))
+        })?;
         fs.page = usize::try_from(config.page.max(1)).unwrap_or(usize::MAX);
         Ok(fs)
     }

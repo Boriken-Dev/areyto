@@ -287,8 +287,14 @@ impl PluginHost {
         let instance = offer
             .instantiate(settings.unwrap_or(&empty))
             .map_err(|e| match &e {
-                InstantiateError::Refused(why) if areyto_api::error::is_off(why) => {
-                    PluginError::Off(format!("{id}: {e}"))
+                // Its own words, for a person: the status would only name a code.
+                InstantiateError::Refused(why) if !why.message().is_empty() => {
+                    let said = format!("{id}: {}", why.message());
+                    if areyto_api::error::is_off(why) {
+                        PluginError::Off(said)
+                    } else {
+                        PluginError::Unavailable(said)
+                    }
                 }
                 _ => PluginError::Unavailable(format!("{id}: {e}")),
             })?;
