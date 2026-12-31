@@ -913,6 +913,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Fixed
 
 - Archives and `.bin` files in folders of homebrew, settings and art under a console's folder are no longer games.
+- A change of quality or a player opened again was answered busy while what it had just left was still ending; it waits up
+  to a second for that.
 - An item whose file no extension reads any more kept standing with nothing leading to it; it is listed with the items
   whose files are gone.
 - A film with surround sound played on a Chromecast-built-in television had no sound there: it is sent stereo AAC, which

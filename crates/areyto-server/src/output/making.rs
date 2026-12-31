@@ -41,6 +41,8 @@ const ROOM_S: u64 = 10;
 const REACH: usize = 3;
 /// How long a request waits for a piece.
 const WAIT: Duration = Duration::from_secs(60);
+/// How long a request waits for a call of a making that ended to answer.
+const SETTLE: Duration = Duration::from_secs(1);
 const IDLE: Duration = Duration::from_secs(IDLE_S);
 const ROOM: Duration = Duration::from_secs(ROOM_S);
 
@@ -381,9 +383,23 @@ impl Makings {
                         }
                         continue;
                     }
-                    if running.active() >= self.limit || running.blocked(&job.provider, self.limit)
-                    {
+                    if running.active() >= self.limit {
                         return Err(ApiError::Busy(running.retry_after()));
+                    }
+                    if let Some(ending) = running.blocked(&job.provider, self.limit) {
+                        let after = running.retry_after();
+                        drop(running);
+                        let left = deadline
+                            .saturating_duration_since(Instant::now())
+                            .min(SETTLE);
+                        let (_progress, timed) = ending
+                            .changed
+                            .wait_timeout_while(lock(&ending.state), left, |state| state.calling)
+                            .unwrap_or_else(PoisonError::into_inner);
+                        if timed.timed_out() {
+                            return Err(ApiError::Busy(after));
+                        }
+                        continue;
                     }
                     let shared = Arc::new(Shared::new(wanted, Arc::clone(&self.clock)));
                     lock(&shared.state).waiters = 1;
@@ -539,17 +555,20 @@ impl Running {
             .max(1)
     }
 
-    /// Whether as many of `provider`'s calls as makings may run have not answered though their makings ended.
-    fn blocked(&self, provider: &str, limit: usize) -> bool {
-        self.live
+    /// The last begun of `provider`'s makings that ended with a call not answered, once they are as many as may run.
+    fn blocked(&self, provider: &str, limit: usize) -> Option<Arc<Shared>> {
+        let ending: Vec<_> = self
+            .live
             .iter()
             .filter(|live| live.provider == provider)
             .filter(|live| {
                 let state = lock(&live.shared.state);
                 state.calling && state.end.is_some()
             })
-            .count()
-            >= limit.max(2)
+            .collect();
+        (ending.len() >= limit.max(2))
+            .then(|| ending.last().map(|live| Arc::clone(&live.shared)))
+            .flatten()
     }
 
     /// The making that has what is asked, or soon makes it: the viewer's own before another's.
@@ -766,6 +785,7 @@ fn work(job: Job, first: usize, shared: &Arc<Shared>, cache: &Cache, key: &str) 
         result
     }));
     lock(&shared.state).calling = false;
+    shared.changed.notify_all();
     let end = match result {
         Ok(Ok(end)) => end,
         Ok(Err(why)) => End::Failed(why),

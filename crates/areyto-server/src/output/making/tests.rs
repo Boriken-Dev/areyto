@@ -74,6 +74,8 @@ enum Behavior {
     Panic,
     Silent,
     Blocked(Arc<Mutex<std::sync::mpsc::Receiver<()>>>),
+    /// It takes a while to end.
+    Lingering,
     Backward,
     Forward,
     Large,
@@ -224,6 +226,9 @@ impl Making for TestMaking {
     }
 
     fn cancel(&mut self) -> Result<(), ProviderError> {
+        if matches!(self.behavior, Behavior::Lingering) {
+            std::thread::sleep(Duration::from_millis(300));
+        }
         Ok(())
     }
 }
@@ -435,6 +440,24 @@ fn renditions_played_together_stay_and_one_left_for_another_goes() {
     // Neither of these is played with the one asked for.
     ask("third", "nothing", 0);
     assert_eq!(running(&makings), 1);
+}
+
+#[test]
+fn places_just_left_are_waited_for() {
+    let folder = Folder::new();
+    let mut makings = folder.service(2);
+    makings.timeout = Duration::from_secs(10);
+    let provider = Provider::new(Behavior::Lingering);
+    let one = viewer("one", "a");
+    for (rendition, beside) in [("first", "second"), ("second", "first")] {
+        let job = provider.rendition("a", rendition, &[beside]);
+        assert_eq!(piece(&makings, job, 0, &one).unwrap(), [0]);
+    }
+    makings.leave("one");
+    // Time for both to begin ending, and not to end.
+    std::thread::sleep(Duration::from_millis(100));
+    let third = provider.rendition("a", "third", &[]);
+    assert_eq!(piece(&makings, third, 0, &one).unwrap(), [0]);
 }
 
 #[test]
