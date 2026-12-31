@@ -131,6 +131,9 @@ pub struct Settings {
     /// The most buckets one histogram answers; a finer unit over a longer span is refused.
     #[map(default = Settings::MAX_BUCKETS)]
     pub max_buckets: u32,
+    /// How many days the log of plays ([`state::Play`]) is kept; 0 keeps none.
+    #[map(default = Settings::PLAYS_DAYS)]
+    pub keep_plays_days: u32,
 }
 
 impl Settings {
@@ -140,6 +143,8 @@ impl Settings {
     pub const DEEPEST: u8 = 30;
     /// The default [`max_buckets`](Settings::max_buckets): over 27 years of days.
     pub const MAX_BUCKETS: u32 = 10_000;
+    /// The default [`keep_plays_days`](Settings::keep_plays_days): a year.
+    pub const PLAYS_DAYS: u32 = 365;
 }
 
 impl Default for Settings {
@@ -147,6 +152,7 @@ impl Default for Settings {
         Settings {
             max_zoom: Settings::MAX_ZOOM,
             max_buckets: Settings::MAX_BUCKETS,
+            keep_plays_days: Settings::PLAYS_DAYS,
         }
     }
 }

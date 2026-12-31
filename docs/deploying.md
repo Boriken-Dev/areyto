@@ -62,6 +62,12 @@ Claims are exclusive, so any number of workers share the queue and a job whose w
 Every process tries for the catalog's `leader` lease, whatever its roles: when the leader stops, another holds the
 lease within one `lease_s` of its lapsing.
 
+### The log of plays
+
+The node keeps, for each person, when they played what, how far they got and on which device, and only they can read
+it (`GET /api/v1/plays`) or remove it. `[server] plays_days` says how many days it is kept (default 365; 0 keeps none
+and removes what there is). Give every process sharing a catalog the same value.
+
 ### What the processes share
 
 - **Events.** An event one process sends is kept in the catalog's `events` table and its id announced to the

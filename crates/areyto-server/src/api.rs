@@ -1710,6 +1710,7 @@ struct Forward {
     session: String,
     owner: String,
     item: String,
+    target: String,
     remote: bool,
     grants: alloc::sync::Weak<PlayGrants>,
 }
@@ -1725,9 +1726,13 @@ impl Forward {
         if self.remote
             && let Some(node) = self.node.upgrade()
             && let Ok(at) = areyto_api::guatiao::Timestamp::from_unix(node.now(), 0)
-            && let Err(why) =
-                node.store()
-                    .set_place(&format!("person:{}", self.owner), &self.item, place, at)
+            && let Err(why) = node.store().set_place(
+                &format!("person:{}", self.owner),
+                &self.item,
+                place,
+                at,
+                Some(&self.target),
+            )
         {
             eprintln!("areyto: a playback place was not kept: {why}");
         }
@@ -1933,6 +1938,7 @@ async fn start_play(
             session: session.clone(),
             owner: person.who.person.clone(),
             item: id.clone(),
+            target: body.target.clone(),
             remote,
             grants: Arc::downgrade(&grants),
         }

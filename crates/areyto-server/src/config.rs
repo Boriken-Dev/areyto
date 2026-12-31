@@ -283,6 +283,9 @@ pub struct Server {
     pub site: Option<String>,
     /// TLS on `listen`; plain HTTP when absent.
     pub tls: Option<Tls>,
+    /// How many days each person's log of plays is kept; 0 keeps none and removes what there is. Default 365. Give
+    /// every process sharing a catalog the same.
+    pub plays_days: u32,
 }
 
 /// `[server] tls`: PEM files, relative to the configuration file's folder.
@@ -304,6 +307,7 @@ impl Default for Server {
             roles: crate::roles::ALL.iter().map(ToString::to_string).collect(),
             site: None,
             tls: None,
+            plays_days: areyto_core::Settings::PLAYS_DAYS,
         }
     }
 }

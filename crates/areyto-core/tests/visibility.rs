@@ -325,7 +325,13 @@ fn a_place_keeps_the_rest_of_the_persons_state() {
     s.put_user_state(&before).expect("a state");
     let at = |position_ms, unit| Place::At { position_ms, unit };
     let kept = s
-        .set_place(PERSON, "e1", at(Some(5_000), None), when(1_800_000_000))
+        .set_place(
+            PERSON,
+            "e1",
+            at(Some(5_000), None),
+            when(1_800_000_000),
+            None,
+        )
         .expect("a place");
     let moved = UserState {
         position_ms: Some(5_000),
@@ -339,14 +345,14 @@ fn a_place_keeps_the_rest_of_the_persons_state() {
         "still hidden"
     );
     let unit = s
-        .set_place(PERSON, "e1", at(None, Some(3)), when(1_800_000_001))
+        .set_place(PERSON, "e1", at(None, Some(3)), when(1_800_000_001), None)
         .expect("a unit");
     assert_eq!(
         (unit.position_ms, unit.unit, unit.played),
         (None, Some(3), 2)
     );
     let done = s
-        .set_place(PERSON, "e1", Place::Finished, when(1_800_000_002))
+        .set_place(PERSON, "e1", Place::Finished, when(1_800_000_002), None)
         .expect("the end");
     assert_eq!(
         done,
@@ -360,7 +366,7 @@ fn a_place_keeps_the_rest_of_the_persons_state() {
     );
     // With no state yet, a place makes one that says nothing else.
     let fresh = s
-        .set_place(OTHER, "x", at(Some(1), None), when(1_800_000_003))
+        .set_place(OTHER, "x", at(Some(1), None), when(1_800_000_003), None)
         .expect("a first place");
     assert_eq!(
         fresh,

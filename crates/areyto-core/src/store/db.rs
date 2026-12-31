@@ -38,14 +38,14 @@ use crate::places::{Bounds, Cluster, Line, cell, lines};
 use crate::play::AuditLine;
 use crate::playlists::Playlist;
 use crate::query::{self, Query, Term, field, op};
-use crate::state::{Place, UserState};
+use crate::state::{Place, Play, SITTING, UserState};
 use crate::store::joined;
 use crate::store::layers::{self, Owns, Placed};
 use crate::store::own::{self, Change, OwnTable};
 use crate::store::queue;
 use crate::store::tables::{
-    self, AUDIT_ID, EVENT_ID, Member, PlaceRow, ROW_ID, RelationRow, Setting, StaleRow, Tables,
-    TimeRow, ValueRow, column, words_of,
+    self, AUDIT_ID, EVENT_ID, Member, PLAY_ID, PlaceRow, ROW_ID, RelationRow, Setting, StaleRow,
+    Tables, TimeRow, ValueRow, column, words_of,
 };
 use crate::store::visible;
 use crate::store::{
@@ -870,6 +870,106 @@ fn state_word(t: &Tables, person: &str, word: &str) -> Result<Filter> {
     ))
 }
 
+/// A term on [`field::PLAYED_WITHIN`], as a filter of the items: those the query's person's log has a sitting with,
+/// heard of in the last `<N>d` days, `=` or `!=`. A query with no person answers no item for it.
+fn played_within(t: &Tables, person: Option<&str>, term: &Term) -> Result<Filter> {
+    let days: i64 = term
+        .value
+        .trim()
+        .strip_suffix('d')
+        .and_then(|days| days.parse::<u32>().ok())
+        .map(i64::from)
+        .ok_or_else(|| {
+            Error::Invalid(format!(
+                "'{}' takes a number of days (30d), not '{}'",
+                field::PLAYED_WITHIN,
+                term.value
+            ))
+        })?;
+    let since = days_before(crate::visibility::now()?, days)?;
+    let played = match person {
+        Some(person) => Filter::in_query(
+            "id",
+            records::Query::table(&t.plays)
+                .columns(&["item"])
+                .filter(Filter::eq("person", person).and(Filter::ge("heard", since))),
+        ),
+        None => Filter::in_list("id", Vec::<DbValue>::new()),
+    };
+    match term.op.as_str() {
+        op::EQ => Ok(played),
+        op::NE => Ok(played.not()),
+        other => Err(Error::Invalid(format!(
+            "'{other}' does not apply to '{}'",
+            field::PLAYED_WITHIN
+        ))),
+    }
+}
+
+/// The instant `days` days before `now`, no earlier than the Unix epoch.
+fn days_before(now: Timestamp, days: i64) -> Result<Timestamp> {
+    let seconds = now.seconds().saturating_sub(days.saturating_mul(86_400));
+    Timestamp::from_unix(seconds.max(0), 0)
+        .map_err(|e| Error::Invalid(format!("{days} days ago is no instant: {e:?}")))
+}
+
+/// Writes `place`, heard of at `at` on `target`, to the person's sitting with the item, or begins another when none
+/// goes on: the last one was heard of more than [`SITTING`] ago, or played somewhere else.
+fn log_play_in(
+    tx: &mut RecordTx<'_>,
+    t: &Tables,
+    person: &str,
+    item: &str,
+    place: Place,
+    at: Timestamp,
+    target: Option<&str>,
+) -> Result<()> {
+    let theirs = Filter::eq("person", person).and(Filter::eq("item", item));
+    let newest = Order::desc("heard").then_desc(PLAY_ID);
+    let going = tx
+        .find(&t.plays, &theirs, &newest, 1)?
+        .into_iter()
+        .next()
+        .filter(|last| {
+            last.row.target.as_deref() == target
+                && epoch_ms(at).saturating_sub(epoch_ms(last.row.heard)) <= millis(SITTING)
+        });
+    let (mut play, kept) = match going {
+        Some(last) => (last.row, Some((last.key, last.revision))),
+        None => (
+            Play {
+                person: person.to_string(),
+                item: item.to_string(),
+                id: 0,
+                began: at,
+                heard: at,
+                position_ms: None,
+                unit: None,
+                finished: false,
+                target: target.map(str::to_string),
+            },
+            None,
+        ),
+    };
+    play.heard = at;
+    match place {
+        Place::At { position_ms, unit } => {
+            play.position_ms = position_ms;
+            play.unit = unit;
+        }
+        Place::Finished => play.finished = true,
+    }
+    match kept {
+        Some((key, revision)) => {
+            tx.update_if(&t.plays, &key, revision, &play)?;
+        }
+        None => {
+            tx.insert_assigned(&t.plays, &play)?;
+        }
+    }
+    Ok(())
+}
+
 /// A term on [`field::STATE`], as a filter of the items: what the query's person has done with them, `=`, `!=` or
 /// `in` a list of words. A query with no person answers no item for it.
 fn state_term(t: &Tables, person: Option<&str>, term: &Term) -> Result<Filter> {
@@ -913,6 +1013,9 @@ fn item_filter(t: &Tables, person: Option<&str>, term: &Term) -> Result<Option<F
     }
     if term.facet == field::STATE {
         return state_term(t, person, term).map(Some);
+    }
+    if term.facet == field::PLAYED_WITHIN {
+        return played_within(t, person, term).map(Some);
     }
     item_column(term)
         .map(|column| item_term(column, term))
@@ -993,6 +1096,7 @@ fn remove_in(tx: &mut RecordTx<'_>, t: &Tables, owns: &Owns, id: &str) -> Result
     tx.delete_where(&t.stale, &of_item)?;
     tx.delete_where(&t.members, &of_item)?;
     tx.delete_where(&t.user_state, &of_item)?;
+    tx.delete_where(&t.plays, &of_item)?;
     tx.delete_where(&t.jobs, &of_item)?;
     tx.delete(&t.items, &[DbValue::from(id)])?;
     visible::removed_in(tx, t, id)
@@ -2132,8 +2236,10 @@ impl Store for DbStore {
         item: &str,
         place: Place,
         at: Timestamp,
+        target: Option<&str>,
     ) -> Result<UserState> {
         let t = &self.tables;
+        let logged = self.settings.keep_plays_days > 0;
         self.records.write(|tx| {
             let (state, _) = change_state(tx, t, person, item, |s| {
                 match place {
@@ -2149,8 +2255,54 @@ impl Store for DbStore {
                 }
                 s.last_played = Some(at);
             })?;
+            if logged {
+                log_play_in(tx, t, person, item, place, at, target)?;
+            }
             Ok(state)
         })
+    }
+
+    fn plays(&self, person: &str, offset: usize, limit: usize) -> Result<(usize, Vec<Play>)> {
+        let t = &self.tables;
+        let theirs = Filter::eq("person", person);
+        let newest = Order::desc("heard").then_desc(PLAY_ID);
+        self.records.read(|tx| {
+            let total = tx.count(&t.plays, &theirs)?;
+            let found = tx.find(&t.plays, &theirs, &newest, offset.saturating_add(limit))?;
+            Ok((
+                usize::try_from(total).unwrap_or(usize::MAX),
+                rows(found).into_iter().skip(offset).collect(),
+            ))
+        })
+    }
+
+    fn remove_play(&mut self, person: &str, id: i64) -> Result<bool> {
+        let t = &self.tables;
+        let one = Filter::eq("person", person).and(Filter::eq(PLAY_ID, id));
+        self.records
+            .write(|tx| Ok(tx.delete_where(&t.plays, &one)? > 0))
+    }
+
+    fn remove_plays(&mut self, person: &str) -> Result<()> {
+        let t = &self.tables;
+        let theirs = Filter::eq("person", person);
+        self.records.write(|tx| {
+            tx.delete_where(&t.plays, &theirs)?;
+            Ok(())
+        })
+    }
+
+    fn prune_plays(&mut self, now: Timestamp) -> Result<u64> {
+        let t = &self.tables;
+        let days = self.settings.keep_plays_days;
+        if days == 0 {
+            return self
+                .records
+                .write(|tx| Ok::<_, Error>(tx.delete_all(&t.plays)?));
+        }
+        let old = Filter::lt("heard", days_before(now, i64::from(days))?);
+        self.records
+            .write(|tx| Ok::<_, Error>(tx.delete_where(&t.plays, &old)?))
     }
 
     fn user_state(&self, person: &str, item: &str) -> Result<Option<UserState>> {
@@ -2428,6 +2580,7 @@ mod tests {
                     &t.places,
                     &t.links,
                     &t.user_state,
+                    &t.plays,
                     &t.veils,
                     &t.stale,
                     &t.members,
@@ -2450,6 +2603,7 @@ mod tests {
         for (table, rows) in &read {
             assert_eq!(*rows, after[table].len(), "{table}");
         }
+        assert!(after["plays"].is_empty());
         let read: BTreeSet<&str> = read.iter().map(|(table, _)| table.as_str()).collect();
         let others: Vec<&str> = after
             .keys()

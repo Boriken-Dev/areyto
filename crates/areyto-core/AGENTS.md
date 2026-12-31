@@ -77,7 +77,12 @@ pub trait Store: Send {
     fn playlist(&self, id: &str) -> Result<Option<Playlist>>;
     fn put_user_state(&mut self, state: &UserState) -> Result<()>;
     fn set_hidden(&mut self, person: &str, item: &str, hidden: bool) -> Result<UserState>; // that alone, one write
-    fn set_place(&mut self, person: &str, item: &str, place: Place, at: Timestamp) -> Result<UserState>; // the same
+    fn set_place(&mut self, person: &str, item: &str, place: Place, at: Timestamp,
+                 target: Option<&str>) -> Result<UserState>;            // the same, and the log of plays
+    fn plays(&self, person: &str, offset: usize, limit: usize) -> Result<(usize, Vec<Play>)>; // newest heard first
+    fn remove_play(&mut self, person: &str, id: i64) -> Result<bool>;   // false when theirs has no such one
+    fn remove_plays(&mut self, person: &str) -> Result<()>;
+    fn prune_plays(&mut self, now: Timestamp) -> Result<u64>;           // past `keep_plays_days`; all at 0
     fn user_state(&self, person: &str, item: &str) -> Result<Option<UserState>>;
     fn user_states(&self, person: &str, items: &[String]) -> Result<BTreeMap<String, UserState>>;   // one read
     fn put_audit(&mut self, line: &AuditLine) -> Result<()>;            // appended; outlives its item
@@ -278,7 +283,7 @@ impl Item {
     pub fn reference(&self) -> ItemRef;     // as a provider's slot names it
     pub fn record(&self) -> ItemRecord;     // as `icon`, `fit` and `EnrichInput::record` read it
 }
-pub struct Settings { pub max_zoom: u8, pub max_buckets: u32 }  // defaults Settings::MAX_ZOOM (20), MAX_BUCKETS (10 000); no zoom past DEEPEST (30)
+pub struct Settings { pub max_zoom: u8, pub max_buckets: u32, pub keep_plays_days: u32 }  // defaults Settings::MAX_ZOOM (20), MAX_BUCKETS (10 000), PLAYS_DAYS (365); no zoom past DEEPEST (30)
 ```
 
 `Item`, `SourceRef`, `PartOf` and `Settings` derive `ToValue`, `FromValue` and `Schema`, `Settings`' defaults in the
@@ -375,6 +380,8 @@ pub fn text::parse(source: &str) -> Result<Query>;
   `Store::query_sorted` with `query::sort::PLAYED` answers the matching items `person` played latest first, then the
   rest by id (`sort::ID`, what `query` does): what a person is going on with is `state:going` sorted so, however far
   down the catalog it is.
+- `field::PLAYED_WITHIN` `played-within:<N>d` (`EQ`, `NE`) matches the items `person`'s log of plays has heard of in the
+  last N days, so a play they removed or one past its time is not matched; with no `person` it matches none.
 - Text form: `facet:value`, `facet:op:value` (`under`, `within`, `during`, `in`, `text`, `exists`), `facet>=value`
   and the other comparisons, `-term` for `not`, a bare word for `* text word`, double quotes around spaces. An
   unterminated quote or a term with no facet is `Error::Invalid`.
@@ -808,7 +815,13 @@ played: u32, last_played: Option<Timestamp>, favourite: bool, rating: Option<u8>
 the item and all below it out of that person's view. `Place::{At { position_ms, unit }, Finished}` is what
 `set_place` keeps: `Finished` counts `played` up by one and clears the place, either sets `last_played` to `at`.
 `set_hidden` and `set_place` change their own fields only, and writers at once lose nothing of each other's
-(`put_user_state` replaces the row). `playlists::entries(store, id, within) -> Result<Vec<PlaylistEntry>>` answers a
+(`put_user_state` replaces the row).
+
+`Play { id, person, item, began, heard, position_ms: Option<u64>, unit: Option<u32>, finished: bool,
+target: Option<String> }` is one sitting of a person with an item, `target` the play target's id (none for their own
+player). `set_place` writes it in the transaction that keeps the place: the sitting goes on when it was heard of no
+more than `state::SITTING` (30 min) before and on the same target, else another begins. `put_user_state` and
+`set_hidden` log nothing. An item removed takes its rows with it. `playlists::entries(store, id, within) -> Result<Vec<PlaylistEntry>>` answers a
 playlist's entries whose items `within` answers.
 
 ## Visibility (`visibility`)

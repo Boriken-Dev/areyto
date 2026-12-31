@@ -20,7 +20,7 @@ pub(crate) fn steps(schema: RecordSchemaBuilder, ran: &Arc<AtomicBool>) -> Recor
     let ran = Arc::clone(ran);
     let leases = Table::new::<LeaseV14>("leases").key(&["name"]);
     // Every lease is let go: who holds one is asked again by the processes that are running.
-    schema.step(
+    schema.step(15, Step::add_table("plays")).step(
         15,
         Step::copy(&leases, "leases", move |row| {
             ran.store(true, Ordering::Relaxed);

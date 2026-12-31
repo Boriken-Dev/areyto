@@ -28,7 +28,7 @@ use crate::nodes::Node;
 use crate::pair::MetaLink;
 use crate::play::AuditLine;
 use crate::playlists::Playlist;
-use crate::state::UserState;
+use crate::state::{Play, UserState};
 use crate::store::{EntryRow, EventRow, RecordTable, upgrade};
 use coqui_access_kit::db::{AccessTables, TableNames};
 
@@ -427,6 +427,8 @@ pub(crate) struct Tables {
     pub places: Table<PlaceRow>,
     pub links: Table<MetaLink>,
     pub user_state: Table<UserState>,
+    /// The log of plays: a row for each sitting of a person with an item, keyed by a number the database assigns.
+    pub plays: Table<Play>,
     /// What each person's own hiding keeps out of their view.
     pub veils: Table<Veil>,
     pub stale: Table<StaleRow>,
@@ -457,6 +459,9 @@ pub(crate) const JOB_ID: &str = "id";
 
 /// The events' key: the event's own id.
 pub(crate) const EVENT_ID: &str = "id";
+
+/// The log's key: a sitting's own number.
+pub(crate) const PLAY_ID: &str = "id";
 
 /// The key column of relations, places, facet values and times: a number the database assigns, in the order rows are
 /// written.
@@ -508,6 +513,13 @@ impl Tables {
             user_state: Table::new::<UserState>("user_state")
                 .key(&["person", "item"])
                 .index(&["item"]),
+            // A person's log newest first, their latest sitting with an item, an item's rows, and what is too old.
+            plays: Table::new::<Play>("plays")
+                .assigned_key_field(PLAY_ID)
+                .index(&["person", "heard", PLAY_ID])
+                .index(&["person", "item", "heard"])
+                .index(&["item"])
+                .index(&["heard"]),
             veils: Table::new::<Veil>("veils")
                 .key(&["person", "item"])
                 .index(&["item"]),
@@ -608,6 +620,7 @@ impl Tables {
             .table(&self.places)
             .table(&self.links)
             .table(&self.user_state)
+            .table(&self.plays)
             .table(&self.veils)
             .table(&self.stale)
             .table(&self.members)
@@ -680,6 +693,7 @@ mod tests {
             instants(&t.places),
             instants(&t.links),
             instants(&t.user_state),
+            instants(&t.plays),
             instants(&t.veils),
             instants(&t.stale),
             instants(&t.members),
@@ -695,6 +709,8 @@ mod tests {
                 "items.visibility_at",
                 "items.visibility_until",
                 "user_state.last_played",
+                "plays.began",
+                "plays.heard",
                 "leases.expires",
                 "facet_values.value_at",
                 "times.time_start",

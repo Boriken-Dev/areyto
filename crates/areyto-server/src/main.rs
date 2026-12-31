@@ -159,6 +159,10 @@ fn catalog(loaded: &Loaded) -> Result<Opener, String> {
     Ok(Opener {
         catalog,
         password: loaded.database_password().map_err(|e| e.to_string())?,
+        settings: Settings {
+            keep_plays_days: loaded.config.server.plays_days,
+            ..Settings::default()
+        },
     })
 }
 
@@ -166,6 +170,7 @@ fn catalog(loaded: &Loaded) -> Result<Opener, String> {
 struct Opener {
     catalog: Location,
     password: Option<String>,
+    settings: Settings,
 }
 
 impl Opener {
@@ -173,7 +178,7 @@ impl Opener {
         let store = DbStore::open_with_password(
             self.catalog.clone(),
             self.password.as_deref(),
-            Settings::default(),
+            self.settings.clone(),
         )
         .map_err(|e| format!("{}: {e}", self.catalog.redacted()))?;
         if let Some(took) = store.upgraded() {
@@ -304,7 +309,7 @@ fn serve(loaded: &Loaded) -> Result<(), String> {
 
 /// Holds the catalog's `leader` lease for this node on a connection of its own, so a scan holding the catalog
 /// does not let it lapse: tried every third of `ttl`, taken when free or lapsed. While it holds it, it ends the
-/// temporary entries whose end passed ([`areyto_core::visibility::sweep`]).
+/// temporary entries whose end passed ([`areyto_core::visibility::sweep`]) and removes the plays past their time.
 fn hold_leader(
     node: Arc<Node>,
     mut store: DbStore,
@@ -328,10 +333,15 @@ fn hold_leader(
                 // Vouch for two thirds of the lease: the next try comes at one third.
                 node.set_leader(held.then(|| asked + ttl * 2 / 3));
                 if held {
-                    let swept = areyto_core::visibility::now()
-                        .and_then(|now| areyto_core::visibility::sweep(&mut store, now));
-                    if let Err(e) = swept {
+                    let now = areyto_core::visibility::now();
+                    let swept = now
+                        .as_ref()
+                        .map(|now| areyto_core::visibility::sweep(&mut store, *now));
+                    if let Ok(Err(e)) = swept {
                         eprintln!("areyto: the temporary entries: {e}");
+                    }
+                    if let Err(e) = now.and_then(|now| store.prune_plays(now)) {
+                        eprintln!("areyto: the log of plays: {e}");
                     }
                 }
                 if held != leading {

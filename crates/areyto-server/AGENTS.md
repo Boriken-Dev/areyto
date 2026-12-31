@@ -67,7 +67,7 @@ pub struct Database { pub path: Option<String> /* in the state directory */, pub
                       pub password_file: Option<String> }
 pub struct Server { pub listen: String, pub state_dir: Option<String>, pub public_url: Option<String>,
                     pub roles: Vec<String> /* ["web", "worker"] */, pub site: Option<String>,
-                    pub tls: Option<Tls> }
+                    pub tls: Option<Tls>, pub plays_days: u32 /* 365; 0 keeps no log of plays */ }
 pub struct Tls { pub certificate: String, pub key: String }      // PEM files beside the configuration file
 pub struct Access { pub grants: Option<Vec<access::Grant>>,     // `[access]`; `[[access.grants]]` subject, rights
                     pub sign_in_s: Option<u64>,                  // the most a sign-in lasts from when it is made
@@ -112,6 +112,8 @@ pub fn default_state_dir() -> PathBuf;
   `EXTENSIONS`. Every section and `Config` deny unknown keys; a refusal names the key or position, never a value.
 - `public_url`: what the stream URLs handed to clients start with (behind a proxy, the proxy's); default the
   address it listens on.
+- `plays_days`: how long each person's log of plays is kept; 0 keeps none, and the leader removes what there is.
+  Every process sharing a catalog is given the same.
 - `site`: a folder of static files (a web build of the app) served at every path outside `/api/`, its `index.html`
   answering a path it lacks; relative to the file's folder (`Loaded::site()`). Its answers carry a
   `Content-Security-Policy` that lets a page load only the node's own files and API (WebAssembly and inline styles
@@ -630,7 +632,10 @@ is a `Refusal` `{"error", "code"}` in the negotiated format; every answer has `X
 | `PUT /api/v1/visibility` [edit_metadata] | body `{items: [ref], visibility, until?}`, all or none (an unknown ref: 404, none set); 200 `{items}` |
 | `GET`/`PUT /api/v1/items/{ref}/state` [view] | the asking person's own `UserState` `{person, item, position_ms, unit, played, last_played, favourite, rating, hidden}` (`person` is `person:<id>`; empty when none); `PUT` body the same without `person` and `item`, unknown keys and a rating outside 1 to 5 refused with 400; it replaces the whole state |
 | `PUT /api/v1/items/{ref}/state/hidden` [view] | `{hidden}`: the item out of the asking person's own view, or back in it, the rest of their state as it was; answers the state as kept |
-| `PUT /api/v1/items/{ref}/state/place` [view] | `{position_ms?, unit?, finished?}`: where the asking person has got to, or with `finished` (no `position_ms` or `unit`: else 400) once more played to the end and no place; nothing else changes, `last_played` is the node's clock; answers the state as kept |
+| `PUT /api/v1/items/{ref}/state/place` [view] | `{position_ms?, unit?, finished?}`: where the asking person has got to, or with `finished` (no `position_ms` or `unit`: else 400) once more played to the end and no place; nothing else changes, `last_played` is the node's clock; the person's log of plays is written with it; answers the state as kept |
+| `GET /api/v1/plays?offset=&limit=` [view] | `{total, plays: [{id, item, ref, began, heard, position_ms, unit, finished, target}]}`: the asking person's own sittings, the latest heard of first, at most 100 |
+| `DELETE /api/v1/plays/{id}` [view] | 204; 404 for a number their log has not |
+| `DELETE /api/v1/plays` [view] | 204: their whole log |
 | `GET /api/v1/items/{ref}/records` [view] | `{records: [{layer, record: Record}]}`: the item's record as each layer wrote it, own rows included |
 | `GET /api/v1/records` [list] | `{tables: [RecordTable]}`: providers' tables the catalog keeps, loaded or not, not the dropped |
 | `DELETE /api/v1/records/{table}` [manage] | 204, else 404; `{table}` is its name in the database or its record schema's name (escaped); its rows and their facet values go at once |

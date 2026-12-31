@@ -336,7 +336,7 @@ fn ends_counted_at_once(open: &(dyn Fn() -> DbStore + Sync)) {
                 let mut s = open();
                 start.wait();
                 for _ in 0..ENDS {
-                    s.set_place(PERSON, "a", Place::Finished, at)
+                    s.set_place(PERSON, "a", Place::Finished, at, None)
                         .expect("an end");
                 }
             });

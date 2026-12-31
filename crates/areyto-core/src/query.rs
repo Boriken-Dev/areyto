@@ -13,6 +13,7 @@
 //! | a place's reason (`taken_at`), or [`field::ANY_PLACE`] | its places, with [`op::WITHIN`] or [`op::EXISTS`] |
 //! | [`field::VISIBILITY`] | whether it is in view, by a word of [`visibility`], with [`op::EQ`], [`op::NE`] or [`op::IN`] |
 //! | [`field::STATE`] | what the query's person did with it, by a word of [`state`], with [`op::EQ`], [`op::NE`] or [`op::IN`] |
+//! | [`field::PLAYED_WITHIN`] | whether the query's person played it in the last `<N>d` days, by their log, with [`op::EQ`] or [`op::NE`] |
 //!
 //! A query answers only what is in view of the one asking: an item whose visibility, or that of anything it is in
 //! or a part of, is not `shown` ([`Item::out_of_view`](crate::Item::out_of_view)), and one the [`Query::person`]
@@ -94,6 +95,9 @@ pub mod field {
     /// What the query's person has done with it ([`state`](super::state)): `state:going` is what they have begun and
     /// not finished. A query with no person answers none.
     pub const STATE: &str = "state";
+    /// Whether the query's person played it in the last `<N>d` days, by their log of plays: `played-within:30d`. A
+    /// query with no person answers none.
+    pub const PLAYED_WITHIN: &str = "played-within";
     /// What starts a provider column's term, `@<table>.<column>`: `<table>` is the table's name in the database
     /// ([`RecordTable::table`](crate::store::RecordTable::table)), `<column>` one of its columns of text, a number
     /// or a bool. A column kept as a facet's value is queried as that facet.

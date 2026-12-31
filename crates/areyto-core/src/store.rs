@@ -42,7 +42,7 @@ use crate::places::{Cluster, Line};
 use crate::play::AuditLine;
 use crate::playlists::Playlist;
 use crate::query::Query;
-use crate::state::{Place, UserState};
+use crate::state::{Place, Play, UserState};
 use crate::times::Bucket;
 
 /// What a query answers.
@@ -384,15 +384,34 @@ pub trait Store: Send {
     /// they had none), and works out what is out of their view under it; answers the state as kept.
     fn set_hidden(&mut self, person: &str, item: &str, hidden: bool) -> Result<UserState>;
 
-    /// Keeps where `person` is in `item`, played `at`, in one write that changes nothing else of their state (an empty
-    /// one when they had none): a write of another connection is never undone by it. Answers the state as kept.
+    /// Keeps where `person` is in `item`, heard of `at`, played on `target` (a play target's id; none for the
+    /// person's own player), in one write that changes nothing else of their state (an empty one when they had none):
+    /// a write of another connection is never undone by it. The same write keeps their log: their sitting with the
+    /// item goes on when it was heard of no more than [`SITTING`](crate::state::SITTING) before and on the same
+    /// target, else another begins; none is kept when [`Settings::keep_plays_days`](crate::Settings) is 0. Answers
+    /// the state as kept.
     fn set_place(
         &mut self,
         person: &str,
         item: &str,
         place: Place,
         at: Timestamp,
+        target: Option<&str>,
     ) -> Result<UserState>;
+
+    /// How many sittings `person`'s log holds, and up to `limit` of them from the `offset`th, the latest heard of
+    /// first.
+    fn plays(&self, person: &str, offset: usize, limit: usize) -> Result<(usize, Vec<Play>)>;
+
+    /// Removes sitting `id` of `person`'s log; `false` when their log has none of that number.
+    fn remove_play(&mut self, person: &str, id: i64) -> Result<bool>;
+
+    /// Removes `person`'s whole log.
+    fn remove_plays(&mut self, person: &str) -> Result<()>;
+
+    /// Removes the sittings last heard of more than [`Settings::keep_plays_days`](crate::Settings) days before `now`,
+    /// all of them when it is 0; how many.
+    fn prune_plays(&mut self, now: Timestamp) -> Result<u64>;
 
     /// `person`'s state of `item`.
     fn user_state(&self, person: &str, item: &str) -> Result<Option<UserState>>;
