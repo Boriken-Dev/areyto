@@ -660,6 +660,7 @@ is a `Refusal` `{"error", "code"}` in the negotiated format; every answer has `X
 | `DELETE /api/v1/account/sessions/{id}` [signed in, or a key] | 204, the cookie cleared when it was this one's; 404 for one not the account's own |
 | `PUT /api/v1/account/password` [signed in] | `{password, new_password}`, the present one asked for, a try the throttle counts: 204, the account's other sign-ins ended; 400 naming the field (`` `password`: ``, `` `new_password`: ``); 409 for an account with no password kept here |
 | `POST /api/v1/account/key` [signed in, or a key] | `{key}`, the caller's new key, once; the old one is refused from then on. 409 for an account that does not sign in with a key |
+| `GET`, `PUT /api/v1/account/settings` [signed in, or a key] | the caller's own record, a map the server keeps by account and reads nothing of: `GET` answers it, `{}` when never put; `PUT` replaces it whole, 204; 400 for a body that is no map |
 | `GET /api/v1/account/certificates` [signed in] | `{taken, certificates: [{fingerprint, presented}]}`: the caller's own; `taken` whether a certificate signs anybody in from where the caller is |
 | `PUT /api/v1/account/certificates` [signed in] | `{fingerprint, presented}`: pins the certificate the request came with; body `{password}`, the caller's again; 403 `not_offered` where the rules allow no `enrol`; 409 when it is another account's or four are held |
 | `DELETE /api/v1/account/certificates/{fingerprint}` [signed in] | 204, else 404; the caller's own alone |

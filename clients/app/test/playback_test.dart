@@ -62,6 +62,8 @@ Future<(Players, FakeApi)> open(
   int? at,
   LayoutStore? links,
   String format = 'video/x-film',
+  Map<String, Object?>? record,
+  List<Chapter> chapters = const [],
 }) async {
   tester.view.physicalSize = const Size(390, 844);
   tester.view.devicePixelRatio = 1;
@@ -76,12 +78,14 @@ Future<(Players, FakeApi)> open(
   );
   final api = FakeApi(items: [item])..playbacks['v'] = answer;
   if (at != null) api.states['v'] = item.state!;
+  if (record != null) api.routes = (_, _, _) async => record;
   await tester.pumpWidget(
     MaterialApp(
       theme: mediaTheme(),
       home: PlayerPage(
         item: item,
         api: api,
+        chapters: chapters,
         registry: TargetRegistry([SystemTarget(links: links ?? MemoryLayoutStore())]),
       ),
     ),
@@ -399,5 +403,63 @@ void main() {
     final (none, _) = await open(tester, answer, plays: (_, format) => format == 'x/film' ? Plays.no : Plays.yes);
     expect(none.made, isEmpty);
     expect(find.text('its codecs are not known'), findsOneWidget);
+  });
+
+  const spoken = Playback(
+    choices: [original, sound, picture],
+    sounds: [
+      MediaTrack(kind: MediaTrack.sound, language: 'es', isDefault: true),
+      MediaTrack(kind: MediaTrack.sound, language: 'fre'),
+    ],
+  );
+  List<int?> sounds(FakeApi api) => [for (final ask in api.playbackAsks) ask.sound];
+
+  testWidgets('the sound an account prefers is asked for, and an item starts where it was left all the same', (
+    tester,
+  ) async {
+    final (players, api) = await open(
+      tester,
+      spoken,
+      at: 90000,
+      record: {
+        'sound': {'language': 'fr'},
+      },
+    );
+    expect(sounds(api), [null, 1]);
+    expect(players.last.told, ['open sound picture start 0:01:30.000000 begin at 3000000']);
+    await tester.pump(const Duration(seconds: 40));
+  });
+
+  testWidgets('a sound picked goes on in what the player opens next, by language, and not past it', (tester) async {
+    const parts = [
+      Chapter(
+        title: 'One',
+        selector: Selector(kind: Selector.units, value: '0-1'),
+      ),
+      Chapter(
+        title: 'Two',
+        selector: Selector(kind: Selector.units, value: '2-3'),
+      ),
+    ];
+    final (players, api) = await open(tester, spoken, chapters: parts);
+    players.last.shows(sound);
+    await tester.pumpAndSettle();
+    await pick(tester, 'play-sound:1');
+    expect(sounds(api), [null, 1]);
+
+    // The same two the other way round: the language is what is matched.
+    api.playbacks['v'] = Playback(choices: spoken.choices, sounds: spoken.sounds.reversed.toList());
+    players.last.shows(sound);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('player-chapters')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('chapter-row:1')));
+    await tester.pumpAndSettle();
+    expect(sounds(api), [null, 1, null, 0]);
+    await tester.pumpWidget(const SizedBox());
+
+    final (_, after) = await open(tester, spoken);
+    expect(sounds(after), [null]);
+    await tester.pump(const Duration(seconds: 40));
   });
 }

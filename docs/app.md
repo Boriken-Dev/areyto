@@ -70,6 +70,11 @@ changes it there, giving the present one; your other sign-ins end. An account th
 shown once, and the old one stops working. For an account of the directory the password is changed in the directory.
 Where the server takes certificates, the ones pinned to you are listed and can be removed.
 
+**Playback** (`/settings/playback`) is what an item starts with, on every device you sign in on: the language of sound
+and of subtitles you prefer, and whether subtitles show always, only when the sound is in another language than the one
+you read (your subtitle language, else your sound language), or never. With nothing set, an item plays its own default
+sound, and only the forced subtitles of that language show.
+
 ### The server's
 
 **Libraries** (`/settings/libraries`) lists each library with how many items it has and how its last scan went. Add
@@ -198,8 +203,10 @@ file. A retry is there only for what may pass: a node that was busy or not reach
 A film or a sound the browser cannot play as it is plays all the same when the node can convert it: the app tells the
 node which formats and codecs the browser says it plays, and takes the first of the node's answers it can play, going
 on to the next when one fails. A line under the controls says what is being converted ("sound converted from AC-3 to
-AAC"). The player's menu has the sound tracks, the quality and "As it is", which asks for the file untouched. The
-place is the item's own either way, so resuming, chapters and the scrubber are the same. What is converted is a playlist
+AAC"). The player's menu has the sound tracks, the quality and "As it is", which asks for the file untouched. An
+item starts with what you prefer (Settings, Playback); a sound or subtitles you pick while it plays go on for as long
+as the player stays open, matched by language. The place is the item's own either way, so resuming, chapters and the
+scrubber are the same. What is converted is a playlist
 (HLS), played with `hls.js`, which the app fetches only when it first plays one. An iPhone needs iOS 17.1 or later for
 it.
 

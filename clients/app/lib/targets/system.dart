@@ -11,6 +11,7 @@ import '../layout_store.dart';
 import '../player/desk.dart';
 import '../player/progress.dart';
 import '../player/sizes.dart';
+import '../players/start.dart';
 import '../strings.dart';
 import '../views/failed.dart';
 import 'takes.dart';
@@ -63,6 +64,7 @@ class SystemTarget implements RenderTarget {
     progress: progress,
     desk: PlayerDeskScope.maybeOf(context),
     pages: PlayerPagesScope.maybeOf(context),
+    start: PlayStartScope.maybeOf(context),
   );
 }
 
@@ -100,6 +102,7 @@ class SystemPlayer extends StatefulWidget {
     this.progress,
     this.desk,
     this.pages,
+    this.start,
   });
 
   final Item item;
@@ -110,6 +113,9 @@ class SystemPlayer extends StatefulWidget {
 
   /// What opens it, where the item may play on a device; without it it opens itself.
   final PlayerPages? pages;
+
+  /// What the open player starts an item with; without it the item's own.
+  final PlayStart? start;
 
   @override
   State<SystemPlayer> createState() => _SystemPlayerState();
@@ -220,19 +226,28 @@ class _SystemPlayerState extends State<SystemPlayer> implements PagePlayer {
 
   Future<void> _ask() async {
     final asked = ++_asked;
-    final pick = _pick;
-    final size = pick.size;
     try {
-      final ask = PlaybackAsk(
-        takes: await widget.target.takes,
-        sound: pick.sound,
-        maxHeight: pick.height ?? size?.height,
-        maxRateKbps: size?.rateKbps,
-      );
+      final takes = await widget.target.takes;
       if (!mounted || asked != _asked) return;
-      final answer = await widget.api.playback(widget.item.ref, ask);
+      Future<Playback> node(PlayPick pick) {
+        final size = pick.size;
+        return widget.api.playback(
+          widget.item.ref,
+          PlaybackAsk(
+            takes: takes,
+            sound: pick.sound,
+            maxHeight: pick.height ?? size?.height,
+            maxRateKbps: size?.rateKbps,
+          ),
+        );
+      }
+
+      final start = widget.start;
+      final (answer, pick) = start == null ? (await node(_pick), _pick) : await start.answerFor(_pick, node);
+      if (!mounted || asked != _asked) return;
       final choices = await _toTry(answer, pick);
       if (!mounted || asked != _asked) return;
+      _pick = pick;
       _answer = answer;
       if (choices.isEmpty) {
         _fail(answer.why ?? strings.playFailed);
@@ -385,6 +400,7 @@ class _SystemPlayerState extends State<SystemPlayer> implements PagePlayer {
     final before = _pick;
     _pick = pick;
     _paused = false;
+    widget.start?.picked(before, pick, _answer);
     final player = _player, choice = _choice, state = player?.state.value;
     // Another of the sizes playing, or none held any more: the player goes on where it is.
     final goesOn =

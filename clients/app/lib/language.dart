@@ -9,6 +9,22 @@ String? languageName(String? code) {
   return parts.length < 2 ? name : '$name (${parts.skip(1).join('-')})';
 }
 
+/// Whether [a] and [b] name one language, whatever region of it each is of; not where either says none.
+bool sameLanguage(String? a, String? b) {
+  String? of(String? code) => languageName(code?.split(RegExp('[-_]')).first);
+  final one = of(a);
+  return one != null && one == of(b);
+}
+
+/// The languages a person can prefer, by name: each with one code, the first the list has for it.
+List<(String code, String name)> languagesOffered() {
+  final codes = <String, String>{};
+  for (final MapEntry(key: code, value: name) in _names.entries) {
+    if (code != 'mul' && code != 'zxx') codes.putIfAbsent(name, () => code);
+  }
+  return [for (final name in codes.keys.toList()..sort()) (codes[name]!, name)];
+}
+
 /// By ISO 639-1, and both spellings of ISO 639-2 where they differ.
 const Map<String, String> _names = {
   'en': 'English',

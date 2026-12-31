@@ -3,7 +3,7 @@ import 'package:flutter/widgets.dart';
 
 import '../api/api.dart';
 import '../api/models.dart';
-import '../layout_store.dart';
+import '../players/start.dart';
 import 'desk.dart';
 
 /// A list a companion's button opens over the picture, by a name of its own among the player's lists.
@@ -33,5 +33,5 @@ typedef CompanionMaker = Companion Function({
   required AreytoApi api,
   required PlayerDesk desk,
   required ValueListenable<EdgeInsets> covered,
-  required LayoutStore layout,
+  required PlayStart start,
 });

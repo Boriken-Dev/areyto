@@ -238,6 +238,7 @@ class AppStrings {
   String get nameNeeded => 'Give it a name.';
   String get add => 'Add';
   String get save => 'Save';
+  String get saved => 'Saved';
   String get edit => 'Change';
   String get remove => 'Remove';
   String get noSourceKind => 'Nothing this server has loaded can read files.';

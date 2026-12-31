@@ -1,5 +1,6 @@
 import '../api/models.dart';
 import '../language.dart';
+import 'settings.dart';
 import 'subtitle_words.dart';
 
 /// One subtitle track the node offers of an item.
@@ -55,28 +56,16 @@ class SubtitleTrack {
 /// The language [code] names, whatever region it is of, so that two spellings of one compare equal.
 String? _spoken(String? code) => languageName(code?.split(RegExp('[-_]')).first);
 
-/// What a person chose, as it is kept for the next item: the language, and whether forced and for the hard of hearing.
+/// What a person chose, as the next item is matched to it: the language, and whether forced and for the hard of hearing.
 class SubtitleChoice {
   const SubtitleChoice({required this.language, this.forced = false, this.hearing = false});
 
   SubtitleChoice.of(SubtitleTrack track)
     : this(language: track.language ?? '', forced: track.forced, hearing: track.hearing);
 
-  /// What [kept] says; null for nothing, for Off and for what another version wrote.
-  static SubtitleChoice? read(String? kept) {
-    final parts = (kept ?? '').split(';');
-    if (parts.length != 4 || parts.first != 'on') return null;
-    return SubtitleChoice(language: parts[1], forced: parts[2] == '1', hearing: parts[3] == '1');
-  }
-
-  /// What keeps Off.
-  static const String off = 'off';
-
   final String language;
   final bool forced;
   final bool hearing;
-
-  String get kept => 'on;${language.replaceAll(';', '')};${forced ? 1 : 0};${hearing ? 1 : 0}';
 
   /// The track of [tracks] that fits best: one of this language with the same marks, else its default one, else its
   /// first; none when no track is of this language.
@@ -103,6 +92,27 @@ SubtitleTrack? forcedFor(List<SubtitleTrack> tracks, String? sound) {
       if (t.forced && _spoken(t.language) == spoken) t,
   ];
   return found.where((t) => t.isDefault).firstOrNull ?? found.where((t) => !t.hearing).firstOrNull ?? found.firstOrNull;
+}
+
+/// The track of [tracks] that shows as an item starts with the sound of [sound], by what [preferences] ask. The
+/// language a person reads is that preferred of subtitles, else of the sound.
+SubtitleTrack? startingTrack(List<SubtitleTrack> tracks, String? sound, PlayPreferences preferences) {
+  final chosen = preferences.subtitles;
+  final mine = chosen ?? preferences.sound;
+  final wanted = mine == null ? null : SubtitleChoice(language: mine).among(tracks);
+  final forced = forcedFor(tracks, sound);
+  return switch (preferences.show) {
+    SubtitlesShown.never => null,
+    SubtitlesShown.always =>
+      chosen != null
+          ? wanted ?? forced
+          : wanted ??
+                tracks.where((t) => t.isDefault).firstOrNull ??
+                tracks.where((t) => !t.forced).firstOrNull ??
+                tracks.firstOrNull,
+    SubtitlesShown.other =>
+      mine != null && _spoken(sound) != null && !sameLanguage(sound, mine) ? wanted ?? forced : forced,
+  };
 }
 
 /// What each of [tracks] is called in the list: its language, its name and its marks, none said twice; those that would

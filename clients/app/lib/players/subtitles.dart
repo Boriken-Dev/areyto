@@ -8,18 +8,15 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api/api.dart';
 import '../api/models.dart';
-import '../layout_store.dart';
 import '../player/companion.dart';
 import '../player/desk.dart';
 import 'cues.dart';
+import 'settings.dart';
+import 'start.dart';
 import 'subtitle_list.dart';
 import 'subtitle_overlay.dart';
 import 'subtitle_tracks.dart';
 import 'subtitle_words.dart';
-
-/// Where what a person chose is kept, and the last track they chose, which `c` turns on again.
-const String subtitleChoiceKey = 'captions';
-const String subtitleLastKey = 'captions.last';
 
 /// How many units are kept, so that a jump back asks for nothing.
 const int _kept = 6;
@@ -34,16 +31,23 @@ typedef _Unit = ({String track, int n});
 /// The subtitles of one opening of an item: the tracks the node offers, the one showing, its units as the film comes to
 /// them, and the screen due now. While none shows it asks for nothing and draws nothing.
 class Subtitles extends Companion {
-  Subtitles({required this.item, required this.api, required this.desk, required this.covered, required this.layout}) {
+  Subtitles({required this.item, required this.api, required this.desk, required this.covered, required this.start}) {
     desk.addListener(_follow);
     _follow();
+    unawaited(
+      start.preferences.then((said) {
+        _preferences = said;
+        _follow();
+      }),
+    );
   }
 
   final Item item;
   final AreytoApi api;
   final PlayerDesk desk;
   final ValueListenable<EdgeInsets> covered;
-  final LayoutStore layout;
+  final PlayStart start;
+  PlayPreferences? _preferences;
 
   bool _gone = false;
   Completer<void>? _asking;
@@ -84,10 +88,13 @@ class Subtitles extends Companion {
   /// Whether the units of the track showing cannot be read.
   bool get unreadable => _inRow.length >= 3;
 
-  /// The track that shows with no choice made for this opening.
+  /// The track that shows with no choice made for this opening: what was picked since the player opened, else what
+  /// the account asks for.
   SubtitleTrack? _byItself() {
-    final chosen = SubtitleChoice.read(layout.read(subtitleChoiceKey));
-    return chosen != null ? chosen.among(_tracks) : forcedFor(_tracks, _sound());
+    final picked = start.subtitles;
+    if (picked != null) return picked.choice?.among(_tracks);
+    final preferences = _preferences;
+    return preferences == null ? null : startingTrack(_tracks, _sound(), preferences);
   }
 
   /// The language of the sound that plays, as far as the player says.
@@ -100,7 +107,7 @@ class Subtitles extends Companion {
     return at < sounds.length ? sounds[at].language : null;
   }
 
-  /// Shows [track], or nothing, and keeps the choice for the next item.
+  /// Shows [track], or nothing, here and in what the player opens next.
   void choose(SubtitleTrack? track) {
     if (_gone) return;
     _turnedOff = null;
@@ -110,8 +117,9 @@ class Subtitles extends Companion {
   void _choose(SubtitleTrack? track) {
     _decided = true;
     _decision = track;
-    layout.write(subtitleChoiceKey, track == null ? SubtitleChoice.off : SubtitleChoice.of(track).kept);
-    if (track != null) layout.write(subtitleLastKey, SubtitleChoice.of(track).kept);
+    final choice = track == null ? null : SubtitleChoice.of(track);
+    start.subtitles = (choice: choice);
+    start.shownLast = choice ?? start.shownLast;
     _follow();
   }
 
@@ -120,7 +128,7 @@ class Subtitles extends Companion {
     if (_gone || _tracks.isEmpty) return;
     final on = showing;
     if (on != null) {
-      final byItself = !_decided && SubtitleChoice.read(layout.read(subtitleChoiceKey)) == null;
+      final byItself = !_decided && start.subtitles == null;
       _turnedOff = (track: on, byItself: byItself);
       _choose(null);
       return;
@@ -130,15 +138,18 @@ class Subtitles extends Companion {
     if (before != null && before.byItself) {
       // Back to showing by itself, which follows the sound.
       _decided = false;
+      start.subtitles = null;
       _follow();
       return;
     }
-    final last = SubtitleChoice.read(layout.read(subtitleLastKey));
+    final last = start.shownLast;
+    final preferred = _preferences?.subtitles;
     final track =
         before?.track ??
         (last != null
             ? last.among(_tracks)
-            : _tracks.where((t) => t.isDefault).firstOrNull ??
+            : (preferred == null ? null : SubtitleChoice(language: preferred).among(_tracks)) ??
+                  _tracks.where((t) => t.isDefault).firstOrNull ??
                   _tracks.where((t) => !t.forced).firstOrNull ??
                   _tracks.first);
     if (track != null) _choose(track);

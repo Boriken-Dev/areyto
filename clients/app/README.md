@@ -53,8 +53,8 @@ Every page has an address, a path under that base (`usePathUrlStrategy()`; the n
 lacks, so a reload or a link loads the app): `/` the home, `/all` everything, `/library/<id>` a library, with what its
 list shows in the query (`view`, an `f` per term picked, `sort` as `title` or `facet.<id>` with `-` for the reverse,
 `hidden=1`, `q`), `/item/<ref>` an item (its ref is the id as base64url, so any character of the id passes),
-`/item/<ref>/play` playing it, `/search?q=`, `/settings` and below it the person's own `you` (the account) and
-`devices` (the devices it is signed in on), then, for an account that may `manage`, the server's `libraries`, `libraries/<id>`,
+`/item/<ref>/play` playing it, `/search?q=`, `/settings` and below it the person's own `you` (the account),
+`devices` (the devices it is signed in on) and `playback` (what they prefer), then, for an account that may `manage`, the server's `libraries`, `libraries/<id>`,
 `extensions`, `extensions/<id>`, `people`, `people/<name>` and `server`.
 `lib/routes.dart` reads and writes them, and caney's `PageStack` keeps the pages over the browser's history: a page
 opened adds an entry, a list's filters or the search's text replace it, back in the app is back in the browser, to a
@@ -82,7 +82,7 @@ whose detail did not come says why, and a refused action says so in the app's wo
 | `lib/settings/` | Settings, a deferred part: the person's own sections and the server's, the one chosen, the node's routes they ask, and caney_forms over the schemas the node answers, secrets kept and refusals said at their fields |
 | `lib/views/` | cards and their pictures, rows and the hero, the list, map, timeline and graph views, the facet filters, the item icon, the rows that keep their place and what a page that did not load shows |
 | `lib/player/` | the full-screen player, the bars' and keys' hold on the shared player; the chrome by shape: the reader, the transport and live bars, the still view, the parts browser, the keeper of the person's place |
-| `lib/players/` | what only some media have, which the rest of the app does not name: a link's sizes, the sound and quality picks, a picture's enhancement, subtitles; a device of the node's made caney's `DeviceLink` |
+| `lib/players/` | what only some media have, which the rest of the app does not name: a link's sizes, the sound and quality picks, a picture's enhancement, subtitles, what a person can set of playing (by its own schema) and what an open player starts each item with; a device of the node's made caney's `DeviceLink` |
 | `lib/elsewhere/` | playing on another device: what the app holds of it from sign-in, and, in the player's deferred part, caney's `PlayElsewhere` over the node and the player of the page open now |
 | `lib/targets/` | the render targets the app hosts (`system`, `picture`, `pages`, `records`), the node's render targets drawn from a session, and the registry that picks one |
 | `lib/shell/` | the adaptive frame (bottom bar, rail, extended rail, by width), knowing nothing of the catalog, standing in for caney's shell |
@@ -97,6 +97,7 @@ whose detail did not come says why, and a refused action says so in the app's wo
 | --- | --- |
 | `GET /api/v1/account` | asked first when the page opens: whether the browser's cookie still signs it in, whose it is and the seconds it has left; asked again when the app's count of them runs out. Its `rights` say whether Settings has the server's sections |
 | `GET /api/v1/account`, `PUT /api/v1/account/password`, `POST /api/v1/account/key`, `GET /api/v1/account/certificates`, `DELETE /api/v1/account/certificates/{fingerprint}` | Settings' You: the name, groups and what the account may do; the password changed, or a new key (which a client signed in by its key goes on with); the certificates, where the node takes them |
+| `GET`, `PUT /api/v1/account/settings` | the account's own record of what a person prefers: read as a player opens, and by Settings' Playback page, which writes what its schema names and keeps the rest |
 | `GET /api/v1/libraries`, `PUT`/`DELETE /api/v1/libraries/{id}`, `GET`/`POST /api/v1/libraries/{id}/scans` | the libraries' settings: the list and each library's page, its scans (asked every 2 s while one runs) and what the last one reported |
 | `GET`/`POST /api/v1/accounts`, `PATCH`/`DELETE /api/v1/accounts/{name}`, `DELETE /api/v1/accounts/{name}/sign-ins`, `POST /api/v1/keys/{name}/rotate`, `GET /api/v1/grants`, `PUT`/`DELETE /api/v1/grants/{subject}` | the people: each account, its groups, password or key and sign-ins, and who may do what |
 | `GET /api/v1/server`, `POST /api/v1/jobs/retry` | the server page: version, uptime, nodes, catalog, tasks and why some failed, free space and what areyto.cfg says; a failed task tried again |
@@ -195,9 +196,17 @@ The code is in the part the player is loaded in, fetched at sign-in only when so
 
 The player of an item with subtitle tracks has a button beside the full screen one. Its list is Off and each track by
 its language, name and marks (forced, for the hard of hearing, a file beside the item). The key `c` turns them off,
-and on again as last chosen. They are off until chosen, but that a forced track in the language of the sound shows by
-itself. What a person chose is kept in the browser (`LayoutStore`, `captions`): Off, or a language with its marks,
-taken again for the next item that has it.
+and on again as last chosen. What shows as an item starts is what the account asks (Settings' Playback): a language,
+and always, only for another language, or never; with nothing set, a forced track in the language of the sound shows by
+itself and no other. A choice made while playing goes on for as long as the player is open, matched by language and on
+or off in whatever it opens next, and is kept nowhere after.
+
+## What a person prefers
+
+`lib/players/settings.dart` says by a schema what of playing a person can set; Settings draws it with caney_forms and
+keeps it with the account. A player that opens reads it once (`PlayStart`): the sound asked of the node is the
+preferred language's where the item has one and would give another, and the subtitles start as above. A pick in the
+player's menu holds over it until the player closes. Where an item was left is the item's own and is not touched.
 
 The app draws them over the picture: text in its lower part, pictures where their canvas puts them on the film's own
 picture, both kept clear of the player's bars, at the top and the foot, and of a list that comes from the foot. They

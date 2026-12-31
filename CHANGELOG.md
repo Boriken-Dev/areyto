@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - Everybody signed in has Settings in the app's account menu (`/settings`): their own sections first, then the server's
   for an account with `manage`. Signed-in devices is one of them, at `/settings/devices`.
+- Settings' Playback: the language of sound and of subtitles you prefer, and when subtitles show, kept with your
+  account (`GET`, `PUT /api/v1/account/settings`), so that it follows you to every device. What was picked while
+  playing goes on while the player is open; the browser no longer keeps a subtitle choice of its own.
 - Settings' You: your name, groups and what you may do; your password changed, or a new key made; your certificates
   removed. `PUT /api/v1/account/password` and `POST /api/v1/account/key` are a person's own; `GET /api/v1/account`
   says `may`, `groups` and `kind` too, and `GET /api/v1/account/certificates` says `taken`.
@@ -177,8 +180,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   had no tracks and no length, a `.mpg` was never converted, and a `.vob` was not catalogued at all. A scan reads
   these files again. Their picture is always encoded again; the subtitle tracks inside them are not given.
 - The app shows subtitles: a button in the player lists a film's tracks, `c` turns them off and on, they are drawn
-  over the picture in every way it is played, and the choice is kept for the next film. A forced track in the
-  language of the sound shows by itself.
+  over the picture in every way it is played. A forced track in the language of the sound shows by itself.
 - A film's subtitle tracks, and the subtitle files beside it, are given 30 seconds at a time as what shows on the
   screen, text or pictures (`application/vnd.areyto.cues`), by the video library's second output,
   `areyto_output_video_cues`, listed by `/outputs`. It needs a converter engine that reads subtitles.

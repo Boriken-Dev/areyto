@@ -13,6 +13,7 @@ import 'forms.dart';
 import 'libraries.dart';
 import 'node.dart';
 import 'people.dart';
+import 'playback.dart';
 import 'server.dart';
 import 'you.dart';
 
@@ -55,6 +56,7 @@ class _SettingsPageState extends State<SettingsPage> {
   static const Map<String, IconData> _icons = {
     SettingsRoute.you: Icons.person_outline,
     SettingsRoute.devices: Icons.devices,
+    SettingsRoute.playback: Icons.play_circle_outline,
     SettingsRoute.libraries: Icons.inventory_2_outlined,
     SettingsRoute.extensions: Icons.extension_outlined,
     SettingsRoute.people: Icons.people_outline,
@@ -64,6 +66,7 @@ class _SettingsPageState extends State<SettingsPage> {
   String _title(String section) => switch (section) {
     SettingsRoute.you => strings.you,
     SettingsRoute.devices => strings.devices,
+    SettingsRoute.playback => strings.playback,
     SettingsRoute.extensions => strings.extensions,
     SettingsRoute.people => strings.people,
     SettingsRoute.server => strings.server,
@@ -71,7 +74,7 @@ class _SettingsPageState extends State<SettingsPage> {
   };
 
   /// The sections that draw a form, which wait for the module forms are checked by.
-  static const Set<String> _formed = {SettingsRoute.libraries, SettingsRoute.extensions};
+  static const Set<String> _formed = {SettingsRoute.playback, SettingsRoute.libraries, SettingsRoute.extensions};
 
   Widget _whenFormed(Widget Function() child) => FutureBuilder<void>(
     future: _forms,
@@ -99,6 +102,7 @@ class _SettingsPageState extends State<SettingsPage> {
   Widget _section(String section) => switch (section) {
     SettingsRoute.you => YouSettings(api: widget.api),
     SettingsRoute.devices => DevicesSettings(api: widget.api, onSignOut: widget.onSignOut, now: widget.now),
+    SettingsRoute.playback => PlaybackSettings(api: widget.api),
     SettingsRoute.server => ServerSettings(node: _node, now: widget.now),
     SettingsRoute.people => PeopleSettings(
       node: _node,

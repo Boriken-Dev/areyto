@@ -824,7 +824,6 @@ class _CatalogHomeState extends State<CatalogHome> {
             registry: widget.registry,
             chapters: held.chapters,
             set: held.among,
-            layout: widget.layout,
             casting: widget.casting,
           ),
         ),

@@ -14,8 +14,8 @@ import '../api/models.dart';
 import '../elsewhere/here.dart';
 import '../elsewhere/holder.dart';
 import '../elsewhere/host.dart';
-import '../layout_store.dart';
 import '../players/companion.dart';
+import '../players/start.dart';
 import '../players/track_label.dart';
 import '../strings.dart';
 import '../targets/picture.dart';
@@ -69,7 +69,6 @@ class PlayerPage extends StatefulWidget {
     this.hideAfter = const Duration(seconds: 3),
     this.fullscreenOf = WindowFullscreen.of,
     this.system = const PlayerSystem(),
-    this.layout,
     this.accompany = companionFor,
     this.casting,
   });
@@ -92,9 +91,6 @@ class PlayerPage extends StatefulWidget {
   /// Where the media keys and a screen that stays on are asked for.
   final PlayerSystem system;
 
-  /// Where a person's choices about playing are kept; the browser's storage, or memory, when unset.
-  final LayoutStore? layout;
-
   /// What goes along with each opening of an item.
   final CompanionMaker accompany;
 
@@ -115,7 +111,8 @@ class _PlayerPageState extends State<PlayerPage> {
   /// Whether this page asked for the window's full screen, and so gives it back when it goes.
   bool _filled = false;
 
-  late final LayoutStore _layout = widget.layout ?? LayoutStore.lasting();
+  /// What each item opened here starts with.
+  late final PlayStart _start = PlayStart(widget.api);
 
   /// What lies over the picture, and whether the bars may go by themselves.
   final PictureLayers _layers = PictureLayers();
@@ -145,17 +142,20 @@ class _PlayerPageState extends State<PlayerPage> {
   Widget _makePlayer() {
     final Widget player = PlayerDeskScope(
       desk: _desk,
-      child: StillSetScope(
-        onNext: _step(1),
-        onPrevious: _step(-1),
-        child: PictureKeysScope(
-          keys: _pictureKeys,
-          child: SafeArea(
-            child: ItemPlayer(
-              key: ValueKey('player:$_opened'),
-              item: _item,
-              registry: widget.registry,
-              api: widget.api,
+      child: PlayStartScope(
+        start: _start,
+        child: StillSetScope(
+          onNext: _step(1),
+          onPrevious: _step(-1),
+          child: PictureKeysScope(
+            keys: _pictureKeys,
+            child: SafeArea(
+              child: ItemPlayer(
+                key: ValueKey('player:$_opened'),
+                item: _item,
+                registry: widget.registry,
+                api: widget.api,
+              ),
             ),
           ),
         ),
@@ -202,7 +202,7 @@ class _PlayerPageState extends State<PlayerPage> {
   });
 
   void _accompany() {
-    _companion = widget.accompany(item: _item, api: widget.api, desk: _desk, covered: _covered, layout: _layout);
+    _companion = widget.accompany(item: _item, api: widget.api, desk: _desk, covered: _covered, start: _start);
     _desk.over = _companion.overlay;
   }
 
@@ -268,7 +268,6 @@ class _PlayerPageState extends State<PlayerPage> {
     _layers.dispose();
     _moves.dispose();
     _covered.dispose();
-    if (widget.layout == null) _layout.dispose();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     super.dispose();
   }

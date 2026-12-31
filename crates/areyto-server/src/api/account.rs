@@ -4,11 +4,13 @@
 //!
 //! Where the account is signed in: each of its sign-ins, listed, and ended one by one.
 //!
-//! What a person changes of their own account: the password kept here, and the key.
+//! What a person changes of their own account: the password kept here, and the key; and the record they set for
+//! themselves, kept by their account and read by their app alone.
 
 use core::time::Duration;
 
-use areyto_api::guatiao::{FromValue, ToValue};
+use areyto_api::guatiao::{FromValue, Map, ToValue, Value};
+use areyto_core::Store as _;
 use axum::extract::Path;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::IntoResponse as _;
@@ -19,7 +21,7 @@ use super::{
 };
 use crate::access::{Access, Change, Who, kinds};
 use crate::caller::Caller;
-use crate::node::{Node, SignIn};
+use crate::node::{Node, SignIn, family};
 
 /// The routes, merged into the API's.
 pub(super) fn routes() -> axum::Router<Shared> {
@@ -28,6 +30,7 @@ pub(super) fn routes() -> axum::Router<Shared> {
         .route("/api/v1/account", get(asking))
         .route("/api/v1/account/password", put(password))
         .route("/api/v1/account/key", post(key))
+        .route("/api/v1/account/settings", get(settings).put(put_settings))
         .route("/api/v1/account/sessions", get(sessions))
         .route("/api/v1/account/sessions/{id}", delete(end))
 }
@@ -178,6 +181,33 @@ async fn key(State(node): State<Shared>, person: Person) -> Answer {
             .map_err(|e| ApiError::Internal(e.to_string()))?
             .ok_or_else(|| ApiError::NotFound(format!("key `{}`", person.who.name)))?;
         Ok(answer(NewKey { key }))
+    })
+    .await
+}
+
+/// `GET /api/v1/account/settings`: the record the caller last put, an empty one when they never did.
+async fn settings(State(node): State<Shared>, person: Person) -> Answer {
+    blocking(move || {
+        let held = node.store().setting(family::ACCOUNT, &person.who.person)?;
+        Ok(answer(held.unwrap_or_else(|| Map::new().into())))
+    })
+    .await
+}
+
+/// `PUT /api/v1/account/settings`: the caller's record, whole.
+async fn put_settings(
+    State(node): State<Shared>,
+    person: Person,
+    body: Result<Model<Value>, ApiError>,
+) -> Answer {
+    let Model(record) = body?;
+    if Map::try_from(record.clone()).is_err() {
+        return Err(ApiError::BadRequest("the settings are a map".into()));
+    }
+    blocking(move || {
+        node.store()
+            .put_setting(family::ACCOUNT, &person.who.person, &record)?;
+        Ok(StatusCode::NO_CONTENT.into_response())
     })
     .await
 }

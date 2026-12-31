@@ -56,6 +56,7 @@ void main() {
     const routes = [
       SettingsRoute(),
       SettingsRoute(SettingsRoute.devices),
+      SettingsRoute(SettingsRoute.playback),
       SettingsRoute(SettingsRoute.libraries),
       SettingsRoute(SettingsRoute.libraries, 'a b/c'),
       SettingsRoute(SettingsRoute.extensions, 'areyto_tiles'),

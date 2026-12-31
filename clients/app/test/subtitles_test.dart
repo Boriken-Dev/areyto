@@ -4,9 +4,9 @@ import 'dart:ui' as ui;
 import 'package:areyto_app/api/api.dart';
 import 'package:areyto_app/api/models.dart';
 import 'package:areyto_app/api/wire.dart';
-import 'package:areyto_app/layout_store.dart';
 import 'package:areyto_app/player/desk.dart';
 import 'package:areyto_app/player/player_page.dart';
+import 'package:areyto_app/players/settings.dart';
 import 'package:areyto_app/players/cues.dart';
 import 'package:areyto_app/players/subtitle_overlay.dart';
 import 'package:areyto_app/players/subtitle_tracks.dart';
@@ -182,21 +182,34 @@ const english = MediaTrack(kind: MediaTrack.sound, language: 'en', isDefault: tr
 const french = MediaTrack(kind: MediaTrack.sound, language: 'fre');
 
 class Opened {
-  Opened(this.screen, this.api, this.units, this.layout);
+  Opened(this.screen, this.api, this.units);
 
   final Screen screen;
   final FakeApi api;
   final Units units;
-  final LayoutStore layout;
 }
 
-/// The player page open on a film that comes with [offers], in a view of [view].
+/// Chapters told by no time: picking one opens the item again in the same player.
+const List<Chapter> parts = [
+  Chapter(
+    title: 'One',
+    selector: Selector(kind: Selector.units, value: '0-1'),
+  ),
+  Chapter(
+    title: 'Two',
+    selector: Selector(kind: Selector.units, value: '2-3'),
+  ),
+];
+
+/// The player page open on a film that comes with [offers], in a view of [view], for an account whose record is
+/// [record].
 Future<Opened> open(
   WidgetTester tester, {
   List<OutputOffer>? offers,
   Units? units,
   Screen? screen,
-  LayoutStore? layout,
+  Map<String, Object?>? record,
+  List<Chapter> chapters = const [],
   List<MediaTrack> sounds = const [english, french],
   Size view = const Size(800, 450),
   Size? coded = const Size(1920, 1080),
@@ -206,7 +219,6 @@ Future<Opened> open(
   addTearDown(tester.view.reset);
   final viewers = screen ?? Screen();
   final nodes = units ?? Units();
-  final store = layout ?? MemoryLayoutStore();
   final item = fakeItem(
     'v',
     'broad',
@@ -222,13 +234,14 @@ Future<Opened> open(
     )
     ..outputLists['v'] = offers ?? [offer('en', language: 'eng'), offer('es', language: 'spa')]
     ..reader = nodes.read;
+  if (record != null) api.routes = (_, path, _) async => record;
   await tester.pumpWidget(
     MaterialApp(
       theme: mediaTheme(),
       home: PlayerPage(
         item: item,
         api: api,
-        layout: store,
+        chapters: chapters,
         // The bars stay, unless a test takes them away.
         hideAfter: const Duration(hours: 1),
         registry: TargetRegistry([SystemTarget()]),
@@ -238,7 +251,18 @@ Future<Opened> open(
   await frames(tester);
   viewers.start();
   await frames(tester);
-  return Opened(viewers, api, nodes, store);
+  return Opened(viewers, api, nodes);
+}
+
+/// Opens the item again in the same player, coming with [offers] this time.
+Future<void> again(WidgetTester tester, Opened opened, {List<OutputOffer>? offers}) async {
+  if (offers != null) opened.api.outputLists['v'] = offers;
+  await tester.tap(find.byKey(const ValueKey('player-chapters')));
+  await frames(tester);
+  await tester.tap(find.byKey(const ValueKey('chapter-row:1')));
+  await frames(tester);
+  opened.screen.tell();
+  await frames(tester);
 }
 
 /// A few frames: a film that plays with subtitles on never stops asking for the next one.
@@ -625,50 +649,83 @@ void main() {
     expect(take(const SubtitleChoice(language: 'eng', forced: true, hearing: true)), 'p:deaf', reason: 'the default');
     expect(take(const SubtitleChoice(language: 'eng'), tracks.sublist(1, 2)), 'p:forced', reason: 'the first there is');
     expect(take(const SubtitleChoice(language: 'fr')), isNull);
-    final kept = SubtitleChoice.of(tracks[2]).kept;
-    expect(SubtitleChoice.read(kept)?.among(tracks)?.id, 'p:deaf');
-    expect(SubtitleChoice.read(SubtitleChoice.off), isNull);
-    expect(SubtitleChoice.read('nonsense'), isNull);
+    expect(take(SubtitleChoice.of(tracks[2])), 'p:deaf');
   });
 
-  testWidgets('what was chosen is taken for the next film, and kept when a film lacks it', (tester) async {
-    final layout = MemoryLayoutStore();
-    await open(tester, layout: layout);
-    await choose(tester, 'subtitles-track:1');
-    await tester.pumpWidget(const SizedBox());
-
-    final units = Units()
-      ..screens['es2/0'] = [
-        said(0, ['hola']),
-      ];
-    await open(
-      tester,
-      layout: layout,
-      units: units,
-      offers: [
+  test('what an account asks for shows: never, only for another language, or always', () {
+    final tracks = [
+      for (final o in [
         offer('en', language: 'eng'),
-        offer('es2', language: 'es'),
-      ],
+        offer('es', language: 'spa'),
+        offer('fr-forced', language: 'fra', forced: true),
+      ])
+        SubtitleTrack.of(o),
+    ];
+    String? show(SubtitlesShown when, {String? read, String? heard, String? sound}) =>
+        startingTrack(tracks, sound, PlayPreferences(subtitles: read, sound: heard, show: when))?.id;
+    expect(show(SubtitlesShown.never, read: 'es', sound: 'fre'), isNull);
+    expect(show(SubtitlesShown.other, read: 'es', sound: 'en'), 'p:es');
+    expect(
+      show(SubtitlesShown.other, read: 'es', sound: 'spa'),
+      isNull,
+      reason: 'the language they read',
     );
-    expectLine('hola');
-    expect(tooltip(tester), subtitleWords.button('Spanish'));
-    await tester.pumpWidget(const SizedBox());
+    expect(
+      show(SubtitlesShown.other, read: 'de', sound: 'fre'),
+      'p:fr-forced',
+      reason: 'none of theirs: the forced',
+    );
+    expect(
+      show(SubtitlesShown.other, heard: 'es', sound: 'en'),
+      'p:es',
+      reason: 'by the sound they prefer',
+    );
+    expect(show(SubtitlesShown.other, read: 'es'), isNull, reason: 'the sound does not say its language');
+    expect(show(SubtitlesShown.other, sound: 'fre'), 'p:fr-forced', reason: 'nothing set');
+    expect(show(SubtitlesShown.always, read: 'es', sound: 'spa'), 'p:es');
+    expect(
+      show(SubtitlesShown.always, read: 'de', sound: 'en'),
+      isNull,
+      reason: 'not in another one instead',
+    );
+    expect(show(SubtitlesShown.always, sound: 'en'), 'p:en');
+  });
 
-    final without = await open(
+  testWidgets('the account\'s subtitle language is what an item starts with', (tester) async {
+    final opened = await open(
       tester,
-      layout: layout,
+      record: {
+        'subtitles': {'language': 'es', 'show': 'always'},
+      },
+    );
+    expect(tooltip(tester), subtitleWords.button('Spanish'));
+    expect(opened.units.asked, ['es/0', 'es/1']);
+  });
+
+  testWidgets('what was chosen goes on while the player is open, by language, and not past it', (tester) async {
+    final opened = await open(tester, chapters: parts);
+    await choose(tester, 'subtitles-track:1');
+    await again(
+      tester,
+      opened,
       offers: [
-        offer('en', language: 'eng', forced: true),
-        offer('fr', language: 'fra'),
+        offer('es2', language: 'es'),
+        offer('en', language: 'eng'),
       ],
     );
-    expect(tooltip(tester), subtitleWords.button('Off'), reason: 'a language it has not: none, forced ones too');
-    expect(without.units.asks, isEmpty);
+    expect(tooltip(tester), subtitleWords.button('Spanish'));
+    expect(opened.units.asked, contains('es2/0'));
+
+    await choose(tester, 'subtitles-off');
+    await again(tester, opened, offers: [offer('en-forced', language: 'eng', forced: true)]);
+    expect(tooltip(tester), subtitleWords.button('Off'), reason: 'off too, forced ones and all');
     await tester.pumpWidget(const SizedBox());
 
-    final back = await open(tester, layout: layout);
-    expect(tooltip(tester), subtitleWords.button('Spanish'), reason: 'the choice stayed');
-    expect(back.units.asked, ['es/0', 'es/1']);
+    await open(tester);
+    expect(tooltip(tester), subtitleWords.button('Off'), reason: 'a player opened again starts from the account');
+    await tester.pumpWidget(const SizedBox());
+    await open(tester, offers: [offer('en-forced', language: 'eng', forced: true)]);
+    expect(tooltip(tester), subtitleWords.button('English · Forced'));
   });
 
   testWidgets('a forced track of the sound\'s language shows by itself, until Off is chosen for the film', (
@@ -679,12 +736,11 @@ void main() {
       offer('en-forced', language: 'eng', forced: true),
       offer('fr-forced', language: 'fra', forced: true),
     ];
-    final layout = MemoryLayoutStore();
     final units = Units()
       ..screens['en-forced/0'] = [
         said(0, ['sign']),
       ];
-    await open(tester, offers: offers, layout: layout, units: units);
+    await open(tester, offers: offers, units: units);
     expectLine('sign');
     await openList(tester);
     expect(marked(tester, 'subtitles-track:1'), isTrue);
@@ -703,10 +759,9 @@ void main() {
     desk(tester).options = const PlayOptions(picked: PlayPick(), onPick: _nothing, sounds: [english, french]);
     await frames(tester);
     expect(tooltip(tester), subtitleWords.button('Off'), reason: 'off for this film, whatever the sound');
-    expect(layout.read('captions'), 'off');
     await tester.pumpWidget(const SizedBox());
 
-    await open(tester, offers: offers, layout: layout, units: units);
+    await open(tester, offers: offers, units: units);
     expectLine('sign');
   });
 
@@ -727,8 +782,7 @@ void main() {
   });
 
   testWidgets('c turns them off, and on again as last chosen', (tester) async {
-    final layout = MemoryLayoutStore();
-    await open(tester, layout: layout, sounds: const []);
+    final opened = await open(tester, sounds: const [], chapters: parts);
     Future<void> c() async {
       await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
       await frames(tester);
@@ -740,23 +794,32 @@ void main() {
     await c();
     expect(tooltip(tester), subtitleWords.button('Spanish'));
     await c();
-    await tester.pumpWidget(const SizedBox());
 
-    // Off in the next film too; c brings the last chosen.
-    await open(tester, layout: layout, sounds: const []);
+    // Off in what the player opens next too; c brings the last chosen.
+    await again(tester, opened);
     expect(tooltip(tester), subtitleWords.button('Off'));
     await c();
     expect(tooltip(tester), subtitleWords.button('Spanish'));
     await tester.pumpWidget(const SizedBox());
 
-    // With nothing ever chosen it takes the default track.
+    // With nothing chosen in this player it takes the default track.
+    final two = [offer('a', language: 'eng'), offer('b', language: 'spa', isDefault: true)];
+    await open(tester, offers: two, sounds: const []);
+    await c();
+    expect(tooltip(tester), subtitleWords.button('Spanish'));
+    await tester.pumpWidget(const SizedBox());
+
+    // With a language preferred, that one.
     await open(
       tester,
       offers: [
-        offer('a', language: 'eng'),
-        offer('b', language: 'spa', isDefault: true),
+        offer('a', language: 'eng', isDefault: true),
+        offer('b', language: 'spa'),
       ],
       sounds: const [],
+      record: {
+        'subtitles': {'language': 'es'},
+      },
     );
     await c();
     expect(tooltip(tester), subtitleWords.button('Spanish'));

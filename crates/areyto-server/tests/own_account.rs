@@ -1,5 +1,5 @@
 //! What a person does about their own account through the API: what it may do, said; the password changed with the
-//! present one, the other sign-ins ended; a new key in place of the old.
+//! present one, the other sign-ins ended; a new key in place of the old; a record of their own settings.
 
 extern crate alloc;
 
@@ -116,4 +116,28 @@ fn a_node_with_no_certificates_says_it_takes_none() {
     let lab = lab("own-certificates");
     let listed = lab.get_as("/api/v1/account/certificates", Some(&token(&lab)), &[]);
     assert_eq!(listed.json(), json!({ "taken": false, "certificates": [] }));
+}
+
+#[test]
+fn an_account_keeps_its_own_record_and_never_reads_anothers() {
+    let lab = lab("own-record");
+    let (here, elsewhere) = (token(&lab), token(&lab));
+    let route = "/api/v1/account/settings";
+    let read = |by: &str| lab.get_as(route, Some(by), &[]).json();
+    assert_eq!(read(&here), json!({}), "nothing set yet");
+
+    let record = json!({ "play": { "tongue": "ja", "often": true, "n": 3 } });
+    let put = lab.send_as("PUT", route, &here, &record);
+    assert_eq!(put.status, 204, "{}", put.text());
+    assert_eq!(read(&elsewhere), record, "signed in elsewhere");
+    assert_eq!(read(&lab.admin), json!({}), "another account's");
+
+    let other = json!({ "play": { "tongue": "es" } });
+    assert_eq!(lab.send_as("PUT", route, &lab.admin, &other).status, 204);
+    assert_eq!(read(&here), record);
+    assert_eq!(read(&lab.admin), other);
+
+    let list = lab.send_as("PUT", route, &here, &json!([1]));
+    assert_eq!(list.status, 400, "{}", list.text());
+    assert_eq!(lab.get_as(route, None, &[]).status, 401);
 }

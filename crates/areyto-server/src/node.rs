@@ -47,6 +47,8 @@ pub mod family {
     pub const PROVIDER: &str = "provider";
     /// A person's play profile, by account id: [`areyto_core::play::PlayProfile`].
     pub const PLAY_PROFILE: &str = "play_profile";
+    /// What a person set for themselves, by account id: a map its app reads, and nothing here does.
+    pub const ACCOUNT: &str = "account";
     /// When a library was last scanned, by its id: seconds since the Unix epoch.
     pub const SCANNED: &str = "library_scanned";
     /// What the last scan of a library to end reported, by its id.
