@@ -10,6 +10,7 @@ const Key genericIconKey = ValueKey('generic-icon');
 const Map<String, IconData> symbols = {
   'audio': Icons.music_note_outlined,
   'book': Icons.menu_book_outlined,
+  'controller': Icons.sports_esports_outlined,
   'document': Icons.description_outlined,
   'film': Icons.theaters_outlined,
   'folder': Icons.folder_outlined,

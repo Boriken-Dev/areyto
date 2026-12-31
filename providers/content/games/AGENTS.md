@@ -14,7 +14,7 @@ pub const ID: &str = "games";
 pub const HEAD: usize = 0x8000;                  // the first bytes a header is looked for in
 pub const SHARED_EXTENSIONS: &[&str];            // iso cue chd bin img pbp ccd mds rom: platform from the folder, else the header
 pub const ARCHIVE_EXTENSIONS: &[&str];           // zip 7z rar
-pub mod kind { GAME = "game", PLATFORM = "platform" }
+pub mod kind { PLATFORM = "platform" }           // the container; a game's kind is its Platform id
 pub mod facet { PLATFORM = "platform", GENERATION = "generation", LAUNCHED = "launched", REGION = "region",
                 FLAGS = "flags", RELEASE = "release", REVISION = "revision", DISC = "disc",
                 INTERNAL_TITLE = "internal_title", CODE = "code" }
@@ -38,6 +38,7 @@ pub struct Platform {
     pub generation: u8, pub year: u16,
     pub extensions: &'static [&'static str],     // extensions only its images carry
     pub folders: &'static [&'static str],        // lowercase folder names a collection files it under
+    pub card: &'static str,                      // areyto_api::names::card nearest to its boxes' shape
 }
 impl Platform { pub fn term(&self) -> String; }  // "<maker>/<id>": "nintendo/gbc"
 pub const PLATFORMS: &[Platform];
@@ -111,13 +112,14 @@ pub fn zip_entries(head: &[u8]) -> Vec<String>;
 pub struct Games;
 ```
 
-- `describe`: kinds `game` (card `poster`, `static` `single`, parent `platform`) and `platform` (card `square`,
-  `static` `container`); list columns `platform`, `region`, `generation`. Facets, each for `game`: `platform` (a
+- `describe`: one kind a platform (its `id`, `title` and `card`; `static` `single`, parent `platform`) and `platform`
+  (card `square`, `static` `container`); list columns `platform`, `region`, `generation`. Facets, each for every
+  platform's kind: `platform` (a
   hierarchical term), `generation` and `launched` (numbers; filter, group, sort), `region` and `flags` (multi
   terms), `release`, `disc` (numbers), `revision`, `internal_title`, `code` (text). Name hints `*.<ext>` for every
   platform extension, shared extension and archive. `records`: the `file` table (`GameFile::declaration`); the
   catalog keeps its `x-facet` fields as those facets' values of the game and the rest as columns.
-  `reader_version` 4: files in folders of homebrew, settings and art under a platform's are not games.
+  `reader_version` 5: a game's kind is its platform; files in folders of homebrew, settings and art under a platform's are not games.
 - `recognise`: not mine with no extension, or a stem naming a collection (`romset`, `rom set`, `complete set`,
   `full set`). Otherwise the platform comes from:
   - a platform's own extension (confidence 80);
@@ -126,7 +128,7 @@ pub struct Games;
   - a shared extension under a platform's folder, else by the header in its head (65), except a `.bin`/`.img` beside a
     `.cue`, `.ccd` or `.mds` that its name starts with.
 
-  No platform is not mine. Disc 2 or later has confidence 50. The game is grouped in `{platform, <id>, <title>}`.
+  No platform is not mine. The item kind is the platform's id. Disc 2 or later has confidence 50. The game is grouped in `{platform, <id>, <title>}`.
   Parts: a `.cue`'s `.bin`/`.img`/`.wav` siblings, a `.ccd`'s `.img`/`.sub`, an `.mds`'s `.mdf` (names starting with
   its stem, case ignored), and for disc 1 the siblings with the same extension, the same title and a later disc.
   Hints: `title` (the stem when the name gives none), `platform`, `generation`, `launched`, and when known
@@ -136,7 +138,7 @@ pub struct Games;
   (`zip`), `entry` and `size`, then from a header found `format`, `maker`, `mapper`, and the `platform`,
   `internal_title` and `code` facets. No facts and no facets of its own. An image with no known header is probed
   with the archive's fields only, and a bare one with no row, never an error.
-- `icon`: the symbol of the record's item kind.
+- `icon`: the symbol `controller`, for every item.
 - Errors: an archive that does not open or has no files is `bad_value`; the stream's own errors as
   `areyto_kit::from_io` maps them.
 

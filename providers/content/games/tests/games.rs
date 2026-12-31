@@ -8,12 +8,13 @@ use std::io::{Cursor, Write};
 use areyto_api::Memory;
 
 use areyto_api::ContentType;
+use areyto_api::guatiao::library::ProviderError;
 use areyto_api::guatiao::{Bytes, FromValue, List, Map};
-use areyto_api::kinds::content_type::{Probe, Probed, Recognition};
+use areyto_api::kinds::content_type::{ContentTypeInfo, Probe, Probed, Recognition};
 use areyto_api::testing::mocks::MemorySource;
 use areyto_api::testing::suites;
 use areyto_content_games::{
-    FILE_RECORD, GameFile, Games, facet, kind, parse, read_header, zip_entries,
+    FILE_RECORD, GameFile, Games, PLATFORMS, facet, kind, parse, read_header, zip_entries,
 };
 use areyto_core::library::Library;
 use areyto_core::registry::Providers;
@@ -147,7 +148,7 @@ fn no_intro_names_say_regions_languages_revision_and_disc() {
 #[test]
 fn a_platforms_own_extension_files_the_game_under_it() {
     let r = recognise("roms/Banjo-Kazooie (USA).n64", None, &[]);
-    assert_eq!(r.item_kind, kind::GAME);
+    assert_eq!(r.item_kind, "n64");
     assert_eq!(r.confidence, 80);
     let group = r.group.expect("a platform");
     assert_eq!(
@@ -518,4 +519,79 @@ fn a_scanned_game_s_row_reads_back_from_its_table_each_value_kept_once() {
         .map(|(f, v)| (f.to_string(), v.to_string())),
         "the header's facets and the name's once each, the header's other fields columns"
     );
+}
+
+#[test]
+fn every_platform_is_a_kind_with_its_name_and_the_shape_of_its_boxes() {
+    let info = Games.describe().expect("a description");
+    for platform in PLATFORMS {
+        let kind = info
+            .item_kinds
+            .iter()
+            .find(|k| k.id == platform.id)
+            .expect("the platform's kind");
+        assert_eq!(kind.title, platform.title);
+        assert_eq!(kind.card.as_deref(), Some(platform.card));
+        assert_eq!(kind.parent.as_deref(), Some(kind::PLATFORM));
+    }
+    assert_eq!(info.item_kinds.len(), PLATFORMS.len() + 1);
+    let mut ids: Vec<&str> = info.item_kinds.iter().map(|k| k.id.as_str()).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    assert_eq!(ids.len(), info.item_kinds.len(), "each kind once");
+}
+
+/// Games as a reader of an earlier version told them: every one of the kind `game`.
+#[derive(Debug, Default, areyto_api::guatiao::Provider)]
+#[provider(ContentType, crate = ::areyto_api::guatiao, id = "games_before", name = "Games")]
+struct Before;
+
+impl ContentType for Before {
+    fn describe(&self) -> Result<ContentTypeInfo, ProviderError> {
+        let mut info = Games.describe()?;
+        info.item_kinds[0].id = "game".to_string();
+        info.reader_version = Some(4);
+        Ok(info)
+    }
+
+    fn recognise(&self, probe: Probe) -> Result<Recognition, ProviderError> {
+        let mut found = Games.recognise(probe)?;
+        if found.confidence > 0 {
+            found.item_kind = "game".to_string();
+        }
+        Ok(found)
+    }
+}
+
+#[test]
+fn a_rescan_gives_a_game_its_platform_s_kind_and_keeps_its_id() {
+    let mut store = DbStore::in_memory(areyto_core::Settings::default()).expect("a store");
+    let mut scanned = |content: Arc<dyn ContentType>| {
+        let source = MemorySource::with_files([("psx/Some Game (U).iso", b"disc".as_slice())]);
+        let mut providers = Providers::default();
+        providers
+            .add_source("disk", Arc::new(source))
+            .expect("the source");
+        providers.add_content_type(content, 0).expect("the type");
+        areyto_core::records::register(&mut store, &providers).expect("the tables");
+        areyto_core::scan::scan(&mut store, &providers, &Library::new("games", &["disk"]))
+            .expect("a scan");
+        let id = store
+            .query(&areyto_core::query::Query::default())
+            .expect("a query")
+            .ids
+            .into_iter()
+            .find(|i| i.ends_with("Some Game (U).iso"))
+            .expect("the game");
+        let kind = store
+            .item(&id)
+            .expect("a read")
+            .expect("the item")
+            .item_kind;
+        (id, kind)
+    };
+    let (before, old) = scanned(Arc::new(Before));
+    let (after, new) = scanned(Arc::new(Games));
+    assert_eq!((old.as_str(), new.as_str()), ("game", "ps1"));
+    assert_eq!(before, after);
 }

@@ -45,6 +45,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **Breaking:** a game's kind is its platform (`ps1`, `gbc`, `wii`), with the platform's name and a card in the shape
+  of its boxes, in place of one kind `game`. The next scan gives the games already in a catalog their platform's kind;
+  their ids, marks and places stay.
 - **Breaking:** options and settings that take a few values or a path say so in their schema, so a form offers the
   choices and an unknown one is refused by name: replay's `timing` and `profile`, Wireshark's `pace`, and the paths of
   the files source, the export, Wireshark's pipes, GeoIP, GeoNames and PMTiles. GeoIP's `date` and PMTiles' `title` and

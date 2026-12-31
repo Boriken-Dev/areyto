@@ -3,8 +3,8 @@
 //! [`Games`] is the content type. A game's platform comes from its extension when only one platform uses it
 //! (`.gbc`, `.n64`), from the entry inside a ZIP archive, or from the folder a collection files it under (`psx/`,
 //! `Game Boy Color/`) for disc images and other archives. The name says the rest in the GoodTools and No-Intro
-//! styles: title, regions, languages, revision, disc and dump flags. Each game sits in its platform, and the
-//! platform's maker, console generation and launch year are facets, so a catalog groups games by era. The probe
+//! styles: title, regions, languages, revision, disc and dump flags. Each game's kind is its platform, it sits in
+//! that platform's container, and the platform's maker, console generation and launch year are facets, so a catalog groups games by era. The probe
 //! reads a cartridge's own header (inside a ZIP archive too) for its internal title and product code.
 
 #![forbid(unsafe_code)]
@@ -35,13 +35,15 @@ pub use platforms::{
 /// The content type's id.
 pub const ID: &str = "games";
 
-/// The item kinds of games.
+/// The item kind that is not a platform's id. A game (an image, an archive holding one, or a disc image with its
+/// tracks) is of the kind its [`Platform::id`] names.
 pub mod kind {
-    /// One game: an image, an archive holding one, or a disc image with its tracks.
-    pub const GAME: &str = "game";
     /// A platform, the container its games sit in.
     pub const PLATFORM: &str = "platform";
 }
+
+/// The symbol of games and their platforms.
+const SYMBOL: &str = "controller";
 
 /// The facets games fill.
 pub mod facet {
@@ -278,7 +280,7 @@ fn facet_defs() -> Vec<FacetDef> {
         value: value.to_string(),
         multi,
         hierarchical: id == facet::PLATFORM,
-        applies_to: vec![kind::GAME.to_string()],
+        applies_to: PLATFORMS.iter().map(|p| p.id.to_string()).collect(),
         use_for: uses.iter().map(|u| u.to_string()).collect(),
         ..FacetDef::default()
     };
@@ -358,7 +360,7 @@ impl ContentType for Games {
                 ItemKindInfo {
                     id: id.to_string(),
                     title: title.to_string(),
-                    icon: Some(IconRef::symbol(id)),
+                    icon: Some(IconRef::symbol(SYMBOL)),
                     card: Some(card.to_string()),
                     parent: parent.map(String::from),
                     shape: Shape::new(shape::temporality::STATIC, structure),
@@ -376,34 +378,42 @@ impl ContentType for Games {
             .map(|e| format!("*.{e}"))
             .collect();
         hints.dedup();
+        let mut item_kinds: Vec<ItemKindInfo> = PLATFORMS
+            .iter()
+            .map(|p| {
+                kind_info(
+                    p.id,
+                    p.title,
+                    p.card,
+                    shape::structure::SINGLE,
+                    Some(kind::PLATFORM),
+                )
+            })
+            .collect();
+        item_kinds.push(kind_info(
+            kind::PLATFORM,
+            "Platform",
+            vocab::card::SQUARE,
+            shape::structure::CONTAINER,
+            None,
+        ));
         Ok(ContentTypeInfo {
             id: ID.to_string(),
             title: "Games".to_string(),
-            icon: Some(IconRef::symbol(kind::GAME)),
-            item_kinds: vec![
-                kind_info(
-                    kind::GAME,
-                    "Game",
-                    vocab::card::POSTER,
-                    shape::structure::SINGLE,
-                    Some(kind::PLATFORM),
-                ),
-                kind_info(
-                    kind::PLATFORM,
-                    "Platform",
-                    vocab::card::SQUARE,
-                    shape::structure::CONTAINER,
-                    None,
-                ),
-            ],
+            icon: Some(IconRef::symbol(SYMBOL)),
+            item_kinds,
             facets: facet_defs(),
             formats: Vec::new(),
             name_hints: hints,
             records: vec![GameFile::declaration()?],
             // Raised whenever recognising or probing reads a file differently, so the next scan reads its files again.
-            reader_version: Some(4),
+            reader_version: Some(5),
             ..ContentTypeInfo::default()
         })
+    }
+
+    fn icon(&self, _item: &Map) -> Result<IconRef, ProviderError> {
+        Ok(IconRef::symbol(SYMBOL))
     }
 
     fn recognise(&self, probe: Probe) -> Result<Recognition, ProviderError> {
@@ -450,7 +460,7 @@ impl ContentType for Games {
         let mut parts = disc_parts(stem, &ext, &probe.siblings);
         parts.extend(later_discs(stem, &ext, &name, &probe.siblings));
         Ok(Recognition {
-            item_kind: kind::GAME.to_string(),
+            item_kind: platform.id.to_string(),
             confidence,
             group: Some(GroupKey {
                 kind: kind::PLATFORM.to_string(),

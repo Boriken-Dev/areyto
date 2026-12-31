@@ -1,10 +1,12 @@
 //! The platforms a game is known for: their makers, generations and launch years, the extensions their
-//! images carry and the folder names a collection files them under.
+//! images carry, the folder names a collection files them under and the shape of their boxes. Each is an item kind.
+
+use areyto_api::names::card;
 
 /// One platform.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Platform {
-    /// Its id, a lowercase word: `gbc`, `ps1`.
+    /// Its id, a lowercase word: `gbc`, `ps1`. Also the item kind of its games.
     pub id: &'static str,
     /// What to show.
     pub title: &'static str,
@@ -18,12 +20,20 @@ pub struct Platform {
     pub extensions: &'static [&'static str],
     /// Folder names, lowercased, a collection files its games under.
     pub folders: &'static [&'static str],
+    /// The card (`areyto_api::names::card`) nearest to the shape of its games' boxes.
+    pub card: &'static str,
 }
 
 impl Platform {
     /// Its term in the hierarchical `platform` facet: `<maker>/<id>`.
     pub fn term(&self) -> String {
         format!("{}/{}", self.maker, self.id)
+    }
+
+    /// With another card than the square one.
+    const fn boxed(mut self, card: &'static str) -> Self {
+        self.card = card;
+        self
     }
 }
 
@@ -44,6 +54,7 @@ const fn p(
         year,
         extensions,
         folders,
+        card: card::SQUARE,
     }
 }
 
@@ -57,7 +68,8 @@ pub const PLATFORMS: &[Platform] = &[
         1977,
         &["a26"],
         &["atari2600", "atari 2600", "2600"],
-    ),
+    )
+    .boxed(card::PORTRAIT),
     p(
         "lynx",
         "Atari Lynx",
@@ -66,7 +78,8 @@ pub const PLATFORMS: &[Platform] = &[
         1989,
         &["lnx"],
         &["lynx", "atari lynx"],
-    ),
+    )
+    .boxed(card::PORTRAIT),
     p(
         "ws",
         "WonderSwan",
@@ -93,7 +106,8 @@ pub const PLATFORMS: &[Platform] = &[
         1983,
         &["nes", "fds", "unf"],
         &["nes", "famicom", "fc"],
-    ),
+    )
+    .boxed(card::POSTER),
     p(
         "gb",
         "Game Boy",
@@ -147,7 +161,8 @@ pub const PLATFORMS: &[Platform] = &[
         2001,
         &["gcm", "gcz"],
         &["gc", "gamecube", "ngc"],
-    ),
+    )
+    .boxed(card::POSTER),
     p(
         "nds",
         "Nintendo DS",
@@ -165,7 +180,8 @@ pub const PLATFORMS: &[Platform] = &[
         2006,
         &["wbfs", "rvz", "wad"],
         &["wii"],
-    ),
+    )
+    .boxed(card::POSTER),
     p(
         "n3ds",
         "Nintendo 3DS",
@@ -183,7 +199,8 @@ pub const PLATFORMS: &[Platform] = &[
         1985,
         &["sms"],
         &["sms", "master system", "mastersystem"],
-    ),
+    )
+    .boxed(card::POSTER),
     p(
         "md",
         "Mega Drive",
@@ -192,7 +209,8 @@ pub const PLATFORMS: &[Platform] = &[
         1988,
         &["md", "gen", "smd"],
         &["md", "genesis", "megadrive", "mega drive"],
-    ),
+    )
+    .boxed(card::POSTER),
     p(
         "gg",
         "Game Gear",
@@ -201,7 +219,8 @@ pub const PLATFORMS: &[Platform] = &[
         1990,
         &["gg"],
         &["gg", "gamegear", "game gear"],
-    ),
+    )
+    .boxed(card::POSTER),
     p(
         "saturn",
         "Saturn",
@@ -210,7 +229,8 @@ pub const PLATFORMS: &[Platform] = &[
         1994,
         &[],
         &["saturn", "sega saturn"],
-    ),
+    )
+    .boxed(card::POSTER),
     p(
         "dc",
         "Dreamcast",
@@ -246,7 +266,8 @@ pub const PLATFORMS: &[Platform] = &[
         2000,
         &[],
         &["ps2", "playstation 2"],
-    ),
+    )
+    .boxed(card::POSTER),
     p(
         "psp",
         "PlayStation Portable",
@@ -255,7 +276,8 @@ pub const PLATFORMS: &[Platform] = &[
         2004,
         &["cso"],
         &["psp", "playstation portable"],
-    ),
+    )
+    .boxed(card::POSTER),
 ];
 
 /// Extensions of disc images and dumps any of several platforms use: their platform comes from the folder.

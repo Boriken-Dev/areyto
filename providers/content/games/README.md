@@ -52,12 +52,12 @@ assert_eq!((platform.generation, platform.year), (5, 1998));
 
 | item | what |
 | --- | --- |
-| `Games` | the content type `games` (a Guatiao provider): kinds `game` and `platform` |
+| `Games` | the content type `games` (a Guatiao provider): a kind for each platform (`ps1`, `gbc`) and their container `platform` |
 | `parse`, `Name` | what a GoodTools or No-Intro file name says |
 | `read_header`, `Header`, `HEAD` | what a cartridge's own header says |
 | `PLATFORMS`, `Platform`, `by_id`, `by_extension`, `by_folder`, `by_path` | the platforms and how a file finds its own |
 | `zip_entries` | the entry names a ZIP archive's first bytes hold |
-| `kind`, `facet`, `SHARED_EXTENSIONS`, `ARCHIVE_EXTENSIONS` | the item kinds, facets and extensions it knows |
+| `kind`, `facet`, `SHARED_EXTENSIONS`, `ARCHIVE_EXTENSIONS` | the container kind, facets and extensions it knows |
 | `GameFile`, `FILE_RECORD` | the type's own table: a row per image, the archive entry read and its header |
 
 The full surface is in `AGENTS.md` beside this file.
