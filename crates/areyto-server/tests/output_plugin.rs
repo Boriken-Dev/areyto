@@ -497,6 +497,7 @@ fn a_cast_chooses_and_retries_ticketed_inputs_and_keeps_the_owners_place() {
     assert_eq!(direct.format, ORIGINAL);
     assert_eq!(direct.title.as_deref(), Some("one"));
     assert_eq!(direct.range.as_ref().unwrap().start, 20);
+    assert!(!direct.paused);
     let address = local(&lab, &direct.address);
     let got = cors(&lab, "GET", address, 200);
     assert_eq!(got.body, support::capture(false));
@@ -542,7 +543,13 @@ fn a_cast_chooses_and_retries_ticketed_inputs_and_keeps_the_owners_place() {
         let response = lab.post(&commands, &command);
         assert_eq!(response.status, 204, "{}", response.text());
     }
-    let state = lab.get("/api/v1/sessions").json()["sessions"][0]["state"].clone();
+    let listed = lab.get("/api/v1/sessions").json()["sessions"][0].clone();
+    assert_eq!(listed["target"], "test_receivers");
+    assert_eq!(listed["destination"]["id"], DEVICE);
+    assert_eq!(listed["destination"]["name"], receiver().name);
+    assert_eq!(listed["yours"], true);
+    assert!(listed["age_ms"].is_number());
+    let state = listed["state"].clone();
     assert_eq!(state["position_ms"], 1000);
     assert_eq!(state["state"], "paused");
     assert_eq!(state["volume"], 400);
@@ -597,8 +604,13 @@ fn a_cast_chooses_and_retries_ticketed_inputs_and_keeps_the_owners_place() {
             .unwrap()
             .contains("prepare")
     );
-    let converted = start(&path);
+    let mut standing = body.clone();
+    standing["paused"] = json!(true);
+    let converted = lab.post(&path, &standing);
+    assert_eq!(converted.status, 201, "{}", converted.text());
+    let converted = converted.json()["session"].as_str().unwrap().to_string();
     assert_eq!(loaded().format, LIST);
+    assert!(loaded().paused);
     assert_eq!(
         lab.delete_as(&format!("/api/v1/sessions/{converted}"), Some(&lab.admin))
             .status,

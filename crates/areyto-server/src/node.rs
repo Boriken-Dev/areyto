@@ -14,7 +14,7 @@ use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError, RwLock};
 use areyto_api::guatiao::library::Object;
 use areyto_api::guatiao::schema::read::SchemaRef;
 use areyto_api::guatiao::{FromValue, Map, Schema, ToValue, Value};
-use areyto_api::kinds::play_target::{Command, SessionState};
+use areyto_api::kinds::play_target::{Command, Destination, SessionState};
 use areyto_api::names;
 use areyto_api::{PlaySession, Source};
 use areyto_core::library::{Library, LibrarySettings, SourceValue};
@@ -170,6 +170,8 @@ pub enum Happening {
         item: String,
         /// The state.
         state: Box<SessionState>,
+        /// How long ago, in milliseconds, its position was so.
+        age_ms: Option<u64>,
     },
     /// A play session's progress, in the target's units.
     #[map(rename = "play.progress")]
@@ -253,6 +255,10 @@ pub struct Kept {
     pub owner: String,
     /// The item's id.
     pub item: String,
+    /// The target that plays it.
+    pub target: String,
+    /// Where it plays, as the target named it then.
+    pub destination: Destination,
     /// Access granted for the inputs, released when the session stops.
     pub grants: Arc<PlayGrants>,
     /// The target's session.
@@ -1087,14 +1093,15 @@ impl Node {
         unpoisoned(self.sessions.lock()).insert(id.to_string(), kept);
     }
 
-    /// The sessions `person` may see (their own; every one with `manage`), with each one's item
-    /// and state (`None` when it would not say). One that has ended or failed is answered once,
-    /// then forgotten and its ticket revoked.
-    pub fn session_states(
+    /// The sessions `person` may see (their own; every one with `manage`), as `say` answers each from its id, what is
+    /// kept of it and its state (`None` when it would not say). One that has ended or failed is answered once, then
+    /// forgotten and its ticket revoked.
+    pub fn session_states<R>(
         &self,
         person: &str,
         manages: bool,
-    ) -> Vec<(String, String, Option<SessionState>)> {
+        mut say: impl FnMut(&str, &Kept, Option<SessionState>) -> R,
+    ) -> Vec<R> {
         let mut sessions = unpoisoned(self.sessions.lock());
         let mut out = Vec::new();
         let mut finished = Vec::new();
@@ -1109,7 +1116,7 @@ impl Node {
             {
                 finished.push(id.clone());
             }
-            out.push((id.clone(), kept.item.clone(), state));
+            out.push(say(id, kept, state));
         }
         let ended: Vec<Kept> = finished
             .iter()

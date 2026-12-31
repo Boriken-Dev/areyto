@@ -376,7 +376,7 @@ pub trait PlayEvents: Send {
   Its ask gives the destination’s formats and limits. An absent ask means it cannot play the item and carries a reason.
 - `PlayRequest { item: ItemRef, destination, input: Input { url, expires_s }, format, selector: Option<Selector>, start:
   Option<Resume { ms, unit }>, remote: Option<RemotePlayback>, options: Map }`. The node selects the input and
-  format before calling `open`. `RemotePlayback { id, artwork: Option<Input>, piece_format, alternatives: Vec<Alternative>,
+  format before calling `open`. `RemotePlayback { id, artwork: Option<Input>, piece_format, paused, alternatives: Vec<Alternative>,
   live, duration_ms }`. Each `Alternative { input, format, piece_format }` is another playable choice.
 - `SessionState { state (names::state), position_ms, position_unix_ms, duration_ms, unit, rate, reason, seekable,
   volume, muted, can, tracks }`, `SessionState::new(state)`. The observation time is Unix milliseconds. `seekable`

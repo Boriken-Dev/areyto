@@ -127,6 +127,7 @@ impl PlayTarget for Target {
                 end: None,
             }),
             live: context.live,
+            paused: context.paused,
             length_ms: context.duration_ms,
             id: Some(context.id),
             ..Media::default()

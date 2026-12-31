@@ -81,6 +81,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- An item is sent to a device to stand paused (`paused` of `POST /api/v1/items/{ref}/play`), and a session says where
+  it plays, whether it is the asker's own and how old its position is.
 - The node plays an item on a receiver (`cibucan_receivers`), with the same format and conversion choices it offers
   browser players. A session takes commands, keeps the person's place and tries the next choice when the device
   refuses a format.

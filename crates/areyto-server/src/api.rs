@@ -16,7 +16,9 @@ use core::time::Duration;
 use areyto_api::facets::FacetValue;
 use areyto_api::guatiao::library::ProviderError;
 use areyto_api::guatiao::{FromValue, Map, Status, ToValue, Value, Walk};
-use areyto_api::kinds::play_target::{Alternative, Input, RemotePlayback, Resume, SessionState};
+use areyto_api::kinds::play_target::{
+    Alternative, Destination, Input, RemotePlayback, Resume, SessionState,
+};
 use areyto_api::models::Notice;
 use areyto_api::{ByteStream, PlayEvents};
 use areyto_core::jobs::RunReport;
@@ -1651,6 +1653,8 @@ struct PlayBody {
     destination: String,
     options: Option<Map>,
     start: Option<Resume>,
+    #[map(default)]
+    paused: bool,
 }
 
 /// `text` with every ticket a URL in it carries replaced by `…`: a target's reasons quote the
@@ -1680,6 +1684,13 @@ fn scrubbed(state: &SessionState) -> SessionState {
     let mut state = state.clone();
     state.reason = state.reason.as_deref().map(scrub);
     state
+}
+
+/// How long ago, in milliseconds, the position of `state` was so: a client's clock is not the node's.
+fn age_ms(state: &SessionState) -> Option<u64> {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
+    Some((now.as_millis() as u64).saturating_sub(state.position_unix_ms?))
 }
 
 /// Forwards a session's events to its owner (and managers) on the event stream.
@@ -1740,6 +1751,7 @@ impl PlayEvents for Forward {
         self.send(&Happening::PlayState {
             session: self.session.clone(),
             item: item_ref(&self.item),
+            age_ms: age_ms(&state),
             state: Box::new(scrubbed(&state)),
         });
         Ok(())
@@ -1803,11 +1815,25 @@ async fn start_play(
             .ok_or_else(|| ApiError::NotFound(format!("play target {}", body.target)))?;
         person.needs(&target.info.right)?;
         let remote = target.info.mode == areyto_api::names::mode::CAST;
+        if body.paused && !remote {
+            return Err(ApiError::BadRequest(
+                "only an item sent to a device can be loaded paused".to_string(),
+            ));
+        }
+        let destination = target
+            .provider
+            .destinations()
+            .ok()
+            .and_then(|all| all.into_iter().find(|d| d.id == body.destination))
+            .unwrap_or_else(|| Destination {
+                id: body.destination.clone(),
+                ..Destination::default()
+            });
         let mut opening = Opening {
             person: person.who.person.clone(),
             rights: person.rights.clone(),
             profile: node.play_profile(&person.who),
-            target: body.target,
+            target: body.target.clone(),
             destination: body.destination,
             start: body.start,
             options: body.options.unwrap_or_default(),
@@ -1888,6 +1914,7 @@ async fn start_play(
                     })
                     .collect(),
                 live: item.shape.temporality == areyto_api::shape::temporality::LIVE,
+                paused: body.paused,
                 duration_ms: plan.item.duration_ms,
             });
         }
@@ -1909,6 +1936,8 @@ async fn start_play(
             Kept {
                 owner: person.who.person.clone(),
                 item: id,
+                target: body.target,
+                destination,
                 grants,
                 session: opened,
             },
@@ -1925,31 +1954,42 @@ struct Sessions {
     sessions: Vec<SessionAnswer>,
 }
 
-/// A session, its item's ref, and its state (null when the target would not say).
+/// A session, its item's ref, where it plays, whether the person asking started it, its state (null when the target
+/// would not say) and how long ago, in milliseconds, the state's position was so.
 #[derive(Debug, ToValue)]
 #[map(crate = ::areyto_api::guatiao)]
 struct SessionAnswer {
     session: String,
     item: String,
+    target: String,
+    destination: Destination,
+    yours: bool,
     state: Value,
+    age_ms: Option<u64>,
 }
 
 async fn sessions(State(node): State<Shared>, person: Person) -> Answer {
     person.needs(rights::PLAY)?;
     blocking(move || {
         let manages = person.rights.iter().any(|r| r == rights::MANAGE);
-        let mut sessions = Vec::new();
-        for (id, item, state) in node.session_states(&person.who.person, manages) {
-            let state = match state {
-                Some(state) => valued(&scrubbed(&state))?,
-                None => Value::null(),
-            };
-            sessions.push(SessionAnswer {
-                session: id,
-                item: item_ref(&item),
-                state,
-            });
-        }
+        let me = &person.who.person;
+        let sessions = node
+            .session_states(me, manages, |id, kept, state| {
+                Ok(SessionAnswer {
+                    session: id.to_string(),
+                    item: item_ref(&kept.item),
+                    target: kept.target.clone(),
+                    destination: kept.destination.clone(),
+                    yours: kept.owner == *me,
+                    age_ms: state.as_ref().and_then(age_ms),
+                    state: match state {
+                        Some(state) => valued(&scrubbed(&state))?,
+                        None => Value::null(),
+                    },
+                })
+            })
+            .into_iter()
+            .collect::<Result<_, ApiError>>()?;
         Ok(answer(Sessions { sessions }))
     })
     .await

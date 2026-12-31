@@ -188,6 +188,8 @@ pub struct RemotePlayback {
     pub alternatives: Vec<Alternative>,
     /// Whether the item is still being made.
     pub live: bool,
+    /// Whether it is loaded to stand paused at its start until told to play.
+    pub paused: bool,
     /// Duration of a finite item, when known.
     pub duration_ms: Option<u64>,
 }
