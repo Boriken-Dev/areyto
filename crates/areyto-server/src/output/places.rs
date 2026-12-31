@@ -3,7 +3,7 @@
 //! place, and no making takes one of these.
 
 use alloc::sync::Arc;
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use core::time::Duration;
 use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::Instant;
@@ -27,6 +27,8 @@ pub(crate) struct Places {
     free: Mutex<usize>,
     changed: Condvar,
     wait: Duration,
+    /// The requests of people waiting, changed under `free`'s lock: a job takes no place while there is one.
+    watched: AtomicUsize,
 }
 
 impl Places {
@@ -35,6 +37,7 @@ impl Places {
             free: Mutex::new(most.max(1)),
             changed: Condvar::new(),
             wait: WAIT,
+            watched: AtomicUsize::new(0),
         }
     }
 }
@@ -44,6 +47,8 @@ impl Places {
 pub(crate) struct Asker {
     places: Arc<Places>,
     gone: AtomicBool,
+    /// A job's, which waits behind people's requests.
+    behind: bool,
 }
 
 impl Asker {
@@ -51,6 +56,15 @@ impl Asker {
         Asker {
             places,
             gone: AtomicBool::new(false),
+            behind: false,
+        }
+    }
+
+    /// A job's: it takes a place only when nobody's request waits for one.
+    pub(crate) fn behind(places: Arc<Places>) -> Asker {
+        Asker {
+            behind: true,
+            ..Asker::new(places)
         }
     }
 
@@ -79,17 +93,21 @@ impl Asker {
             .free
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        loop {
+        let watched = &self.places.watched;
+        if !self.behind {
+            watched.fetch_add(1, Ordering::Relaxed);
+        }
+        let got = loop {
             if self.gone.load(Ordering::Acquire) {
-                return Err(error::gone("whoever asked has gone"));
+                break Err(error::gone("whoever asked has gone"));
             }
-            if *free > 0 {
+            if *free > 0 && !(self.behind && watched.load(Ordering::Relaxed) > 0) {
                 *free -= 1;
-                return Ok(Place(Arc::clone(&self.places)));
+                break Ok(Place(Arc::clone(&self.places)));
             }
             let left = until.saturating_duration_since(Instant::now());
             if left.is_zero() {
-                return Err(error::busy_for(
+                break Err(error::busy_for(
                     AGAIN_S,
                     "the node is reading as many stretches as it may",
                 ));
@@ -100,7 +118,13 @@ impl Asker {
                 .wait_timeout(free, left)
                 .unwrap_or_else(PoisonError::into_inner)
                 .0;
+        };
+        if !self.behind {
+            watched.fetch_sub(1, Ordering::Relaxed);
+            // A job waiting behind may have a place now.
+            self.places.changed.notify_all();
         }
+        got
     }
 }
 
@@ -325,6 +349,29 @@ mod tests {
         let answered = Arc::new(Asker::new(Arc::clone(&places)));
         Waiting::new(Arc::clone(&answered)).answered();
         drop(answered.place().expect("still there"));
+    }
+
+    #[test]
+    fn a_job_takes_a_place_after_the_person_who_waits_for_one() {
+        let places = places(1, Duration::from_secs(60));
+        let held = Asker::new(Arc::clone(&places)).place().expect("a place");
+        let person = Asker::new(Arc::clone(&places));
+        let job = Asker::behind(Arc::clone(&places));
+        let order = Mutex::new(Vec::new());
+        let take = |asker: &Asker, who| {
+            let place = asker.place().expect("a place");
+            order.lock().expect("the order").push(who);
+            drop(place);
+        };
+        std::thread::scope(|threads| {
+            threads.spawn(|| take(&job, "job"));
+            threads.spawn(|| take(&person, "person"));
+            while places.watched.load(Ordering::Relaxed) == 0 {
+                std::thread::yield_now();
+            }
+            drop(held);
+        });
+        assert_eq!(*order.lock().expect("the order"), ["person", "job"]);
     }
 
     #[test]

@@ -8,6 +8,11 @@ mod common;
 use alloc::sync::Arc;
 use core::sync::atomic::Ordering;
 
+use areyto_api::guatiao::Map;
+use areyto_api::guatiao::library::{Object, ProviderError};
+use areyto_api::kinds::enricher::{EnricherInfo, Enrichment, Job};
+use areyto_api::{ByteStream, EnrichInput, Enricher, error, names};
+use areyto_core::forms::{Forms, Subject};
 use areyto_core::jobs::{Scheduler, priority, state};
 use areyto_core::profile::{ComputeProfile, DeviceLimit};
 use areyto_core::registry::Providers;
@@ -186,4 +191,86 @@ fn a_required_enricher_runs_first() {
         .expect("queued");
     scheduler.run(&mut s, &providers, false).expect("ran");
     assert_eq!(*order.order.lock().expect("the order"), ["first", "second"]);
+}
+
+const WANTED: &str = "text/x-wanted";
+
+/// Reads its item as [`WANTED`].
+struct Reads;
+
+impl Enricher for Reads {
+    fn describe(&self) -> Result<EnricherInfo, ProviderError> {
+        Ok(EnricherInfo {
+            id: "reads".to_string(),
+            input: WANTED.to_string(),
+            compute: vec![names::compute::CPU.to_string()],
+            when: names::when::INGEST.to_string(),
+            ..EnricherInfo::default()
+        })
+    }
+
+    fn enrich(&self, _: Job, input: &mut dyn EnrichInput) -> Result<Enrichment, ProviderError> {
+        let mut form = input.convert(WANTED, Map::new())?;
+        form.read(&mut [0; 8])?;
+        Ok(Enrichment::default())
+    }
+}
+
+fn no_turn() -> ProviderError {
+    error::busy_for(3600, "no turn came")
+}
+
+/// Forms that are busy when asked, or once read.
+#[derive(Debug)]
+struct Busy {
+    when_read: bool,
+}
+
+impl ByteStream for Busy {
+    fn read(&mut self, _: &mut [u8]) -> Result<i64, ProviderError> {
+        Err(no_turn())
+    }
+
+    fn size(&mut self) -> Result<i64, ProviderError> {
+        Ok(-1)
+    }
+}
+
+impl Forms for Busy {
+    fn form(&self, _: &Subject, _: &str, _: &Map) -> Result<Object<dyn ByteStream>, ProviderError> {
+        if self.when_read {
+            Ok(Busy { when_read: true }.into_object())
+        } else {
+            Err(no_turn())
+        }
+    }
+}
+
+#[test]
+fn a_job_whose_form_cannot_be_made_now_is_left_for_later() {
+    for when_read in [false, true] {
+        let (mut s, mut providers, new) = with(Vec::new(), &FILES[..1]);
+        providers
+            .add_enricher(Arc::new(Reads))
+            .expect("an enricher");
+        let mut scheduler = Scheduler::new(ComputeProfile::default());
+        scheduler.forms = Arc::new(Busy { when_read });
+        scheduler
+            .queue_new(&mut s, &providers, &new)
+            .expect("queued");
+        let report = scheduler.run(&mut s, &providers, false).expect("ran");
+        assert_eq!((report.failed, report.blocked), (0, 0), "{report:?}");
+        let jobs = s.jobs(Some(state::QUEUED)).expect("jobs");
+        let [job] = jobs.as_slice() else {
+            panic!("{jobs:?}");
+        };
+        assert!(
+            job.reason
+                .as_deref()
+                .is_some_and(|why| why.ends_with("no turn came")),
+            "{job:?}"
+        );
+        assert!(job.not_before.is_some(), "{job:?}");
+        assert_eq!(job.attempts, 1, "{job:?}");
+    }
 }

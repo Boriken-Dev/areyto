@@ -150,7 +150,7 @@ that is not blank, and the server shows it as the chapter's: `GET /api/v1/items/
   which the person sees and allows before its first use.
 - **A slot is offered only when it is honoured.** A source lists its capabilities, and the core calls only those.
 - **No extension opens a path.** A metadata provider reads and writes beside an item through what the core lends it;
-  an enricher reads the item through its input.
+  an enricher reads the item through its input: its record, its bytes, or a format the node's outputs make of it.
 - **What leaves the machine is declared**: `sends_content` and `sends_coordinates` in a provider's description.
 - **A probe says what it could not read.** It gives what stands whole and names the rest in `notices`, which the scan
   reports under the entry's name.

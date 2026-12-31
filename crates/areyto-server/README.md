@@ -71,8 +71,8 @@ trusted proxy forwards.
 - **Providers' records**: an item's record in each layer, the tables providers keep, and dropping one
   (`areyto records list|drop` too; `areyto records check` names a table of the catalog's that is not as it should be); a query can compare a provider table's column (`@r_type_pcap_flows.bytes>1000`).
 - **Workers**: `areyto worker` is a node with no catalog. It checks in with a server, claims the jobs it can run
-  (a GPU box beside a NAS), reads their bytes from a mount it shares or through the stream API, and sends back what
-  they found, with a key holding `node.work`.
+  (a GPU box beside a NAS), reads their bytes from a mount it shares or through the stream API, asks the server for the
+  format an enricher reads, and sends back what they found, with a key holding `node.work`.
 - **Scans** as tasks: `POST /api/v1/libraries/{id}/scans` answers at once, and the task's report follows.
 - **Bytes, proxied**: `GET /api/v1/items/{ref}/stream` with a short-lived ticket or a key holding `play.stream`, with
   ranges; a part streams as its own slice.

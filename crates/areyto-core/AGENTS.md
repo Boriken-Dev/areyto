@@ -10,7 +10,7 @@ the people's tables), `sha2` 0.10, and `unicode-normalization` and `unicode-prop
 
 Imports: the root re-exports `Item`, `PartOf`, `DbStore`, `People`, `Store`, `EntryRow`, `EventRow`, `QueryResult`, `FacetCount`,
 `LayerWrite`, `RecordTable`, `Declared`, and defines
-`Error`, `Result` and `Settings`. Public modules: `access`, `collections`, `entities`, `facets`, `geocode`, `hash`, `icon`, `jobs`,
+`Error`, `Result` and `Settings`. Public modules: `access`, `collections`, `entities`, `facets`, `forms`, `geocode`, `hash`, `icon`, `jobs`,
 `lease`, `library`, `lookup`, `merge`, `model`, `nodes`, `pair`, `parts`, `places`, `playlists`, `profile`, `query` (with `query::text`), `records`, `registry`,
 `scan`, `state`, `store` (with `store::db`, `store::EVENTS_CHANNEL` (`"areyto_events"`), and coqui-db's
 `Location`, `Listener`, `Notification` and `Event` as `Heard`), `times`, `views`. The core names no content type, nor a facet only a type
@@ -604,9 +604,10 @@ pub struct Job { pub id: i64, pub item: String, pub task: String, pub device: Op
                  pub needs: Needs, pub requires: Vec<String>, pub node: Option<String>, pub lease_until: Option<i64>,
                  pub not_before: Option<i64> }   // ms since the epoch: not claimed before then
 pub const LEASE: Duration = 60 s;   pub const LOCAL: &str = "local";
-pub struct Scheduler { pub profile: ComputeProfile, pub node: Node, pub lease: Duration }   // Default: new(default)
+pub struct Scheduler { pub profile: ComputeProfile, pub node: Node, pub lease: Duration,
+                       pub forms: Arc<dyn Forms> }                  // Default: new(default)
 impl Scheduler {
-    pub fn new(profile: ComputeProfile) -> Scheduler;            // node LOCAL, lease LEASE
+    pub fn new(profile: ComputeProfile) -> Scheduler;            // node LOCAL, lease LEASE, forms NoForms
     pub fn claiming_node(&self, providers: &Providers) -> Node;  // devices (the profile's if none), every source
     pub fn queue_new(&self, store: &mut dyn Store, providers: &Providers, items: &[String]) -> Result<usize>;
     pub fn refresh_models(&self, store: &mut dyn Store, providers: &Providers) -> Result<usize>;
@@ -615,13 +616,16 @@ impl Scheduler {
     pub fn device_for_work(&self, providers: &Providers, work: &Work) -> Result<String, String>;
     pub fn execute_work(&self, providers: &Providers, work: &Work, source: Arc<dyn Source>) -> Outcome;
     pub fn accept(&self, store: &mut dyn Store, providers: &Providers, node: &str, id: i64, outcome: Outcome)
-        -> Result<Option<(bool, Vec<String>)>>;   // None: node does not hold it; else (done, new part ids)
+        -> Result<Option<(&'static str, Vec<String>)>>;   // None: node does not hold it; else (state, new part ids)
 }
+pub fn form_asked<'a>(providers: &'a Providers, task: &str) -> Option<&'a str>;   // its enricher's input, a format
+pub fn reconsider(store: &mut dyn Store, providers: &Providers) -> Result<usize>;  // blocked jobs queued again
 pub fn describe(store: &dyn Store, providers: &Providers, job: &Job) -> Result<Work>;   // NotFound when gone
 pub fn requeue(store: &mut dyn Store, providers: &Providers, task: &str, items: &[String]) -> Result<usize>;
 pub struct Work { pub job: Job, pub item: ItemRef, pub record: Map, pub selector: Option<Selector>,
                   pub source: String, pub key: String, pub bytes: String /* the item whose bytes are the entry */ }
-pub enum Outcome { Enriched(Box<Enrichment>, Option<String>), Hashed(String), Failed(String) }
+pub enum Outcome { Enriched(Box<Enrichment>, Option<String>), Hashed(String), Failed(String),
+                   Blocked(String), Later(String, Duration) }   // why; and how long to leave it
 pub struct RunReport { pub done: usize, pub failed: usize, pub blocked: usize }
 pub fn applies(applies: &[Applies], item: &Item) -> bool;
 pub fn hash::of_stream(stream: &mut dyn ByteStream) -> Result<String, ProviderError>;     // "sha256:<hex>", every byte
@@ -659,6 +663,13 @@ pub const hash::{SHA256 = "sha256:", SAMPLED = "sample256:", SAMPLE: u64 = 1 MiB
   is dropped, and the parts' notices are the job's `reason`. A job on a part carries the part's selector in `enricher::Job::selector`, and its
   input serves the whole's bytes.
 
+- A job whose enricher reads a format (`form_asked`) is lent `forms` for its item; `execute_work`, on a node with no
+  catalog, hands them a `Subject` holding the item's id alone. When the enricher fails after a form was not had, the job
+  is not `failed`: a `not_found` form leaves it `blocked` with why, a busy one `queued` again, not claimed before the
+  wait it said (a minute when it said none), whether the refusal came when the form was asked or while it was read.
+- `reconsider` queues again each `blocked` job that is the latest of its task on its item and whose enricher is loaded,
+  its reason and node cleared; one that still cannot run is blocked again. A server calls it when its providers are
+  built.
 - `describe`'s `record` is `records::item_record` of the item (the default library's order). `requeue` marks
   `task`'s done jobs on `items` stale and queues each again at `IDLE`, as `refresh_models` does.
 
@@ -715,8 +726,27 @@ their lists were ordered, and `from_lane` reads it back (the devices sorted). `a
 `Access::new(Arc<dyn Source>, SourceInfo, writable)` is a `SourceAccess` over a source: `stat` falls back to a walk
 when the source does not offer it, `write` and `set_xattr` are refused unless `writable` and offered, `xattr` only
 when offered. `Input::new(Arc<dyn Source>, key, record: Map)` is an `EnrichInput` serving the entry's bytes and record;
-`convert` and `frames` answer unsupported for now. `walk(&dyn Source) -> Result<Vec<Entry>, ProviderError>` lists
+`with_forms(Arc<dyn Forms>, Subject)` has `convert` answer what `forms` make of the subject, and without it `convert` is
+`unsupported`. `walk(&dyn Source) -> Result<Vec<Entry>, ProviderError>` lists
 every page; `read_up_to(&mut dyn ByteStream, limit)`.
+
+## Forms (`forms`)
+
+```rust
+pub struct Subject { pub item: Item, pub whole: Option<Item>, pub siblings: Vec<String>, pub values: Vec<FacetValue>,
+                     pub facts: Map }                                        // Default
+impl Subject { pub fn read(store: &dyn Store, item: &Item) -> Result<Subject>; }
+pub fn siblings(store: &dyn Store, item: &Item) -> Result<Vec<String>>;    // names beside its file; none for a part
+pub trait Forms: Send + Sync + Debug {
+    fn form(&self, of: &Subject, format: &str, options: &Map) -> Result<Object<dyn ByteStream>, ProviderError>;
+}
+pub struct NoForms;                                                          // every form is `not_found`
+```
+
+An item in another format, for a job. The core names no format: whoever fills `Forms` (a server, with its outputs)
+reads no catalog, only the `Subject` read before the job runs (`facts` the fields of its type's layer). `options` are
+named as an output's ask names them (`limit.max_edge`). The stream is read as it is made. `not_found` says nothing
+gives that form of the item, `busy` (`error::retry_after`) that it cannot be made now; anything else is a failure.
 
 ## Playing (`play`)
 

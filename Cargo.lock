@@ -322,6 +322,7 @@ dependencies = [
  "areyto-core",
  "areyto-kit",
  "flate2",
+ "image 0.25.10",
  "ort",
  "sha2 0.10.9",
  "tar",

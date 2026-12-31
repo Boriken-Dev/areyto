@@ -1,4 +1,4 @@
-//! The labeller: its preparation of a frame and its ranking everywhere; the model itself where
+//! The labeller: its preparation of a picture and its ranking everywhere; the model itself where
 //! `$AREYTO_MODELS` holds it and ONNX Runtime (the `fetch` example puts both there).
 
 extern crate alloc;
@@ -8,25 +8,24 @@ use alloc::sync::Arc;
 use areyto_api::Enricher;
 use areyto_api::guatiao::library::{Object, ProviderError};
 use areyto_api::guatiao::{FromValue, Map, Status};
-use areyto_api::kinds::enricher::{EnrichInput, FrameInfo, FrameList, FrameSpec, Job};
+use areyto_api::kinds::enricher::{EnrichInput, Job};
 use areyto_api::shape::{self, Shape};
-use areyto_api::testing::mocks::{MemoryInput, MemorySource};
-use areyto_api::{ByteStream, names};
+use areyto_api::testing::mocks::{MemoryInput, MemorySource, MockStream};
+use areyto_api::{ByteStream, error};
 use areyto_core::registry::Providers;
 use areyto_core::{DbStore, Item, LayerWrite, Store};
 use areyto_enricher_labels::{
     LabelScore, Labels, LabelsConfig, SCORE_RECORD, SIDE, TOP, class_names, edge, labelled, model,
-    ranked, tensor, verify_model,
+    picture as prepared, ranked, tensor, verify_model,
 };
 
-/// A picture `width` by `height`, offered as frames scaled to the edge asked: a pattern of
-/// stripes, the same at every scale. Keeps the specs it was asked for.
+/// An input giving its item as a JPEG `width` by `height`, no larger than the edge asked: red above, blue below.
+/// Keeps what it was asked.
 struct Picture {
     inner: MemoryInput,
     width: u32,
     height: u32,
-    asked: Vec<u32>,
-    size: (u32, u32),
+    asked: Vec<(String, Option<u32>)>,
 }
 
 fn source() -> MemorySource {
@@ -39,8 +38,22 @@ fn picture(source: &MemorySource, width: u32, height: u32) -> Picture {
         width,
         height,
         asked: Vec::new(),
-        size: (0, 0),
     }
+}
+
+fn jpeg(width: u32, height: u32) -> Vec<u8> {
+    let picture = image::RgbImage::from_fn(width, height, |_, y| {
+        image::Rgb(if y < height / 2 {
+            [255, 0, 0]
+        } else {
+            [0, 0, 255]
+        })
+    });
+    let mut out = std::io::Cursor::new(Vec::new());
+    picture
+        .write_to(&mut out, image::ImageFormat::Jpeg)
+        .expect("a JPEG");
+    out.into_inner()
 }
 
 impl EnrichInput for Picture {
@@ -55,40 +68,57 @@ impl EnrichInput for Picture {
         format: &str,
         options: Map,
     ) -> Result<Object<dyn ByteStream>, ProviderError> {
-        self.inner.convert(format, options)
-    }
-    fn frames(&mut self, spec: FrameSpec) -> Result<FrameList, ProviderError> {
-        self.asked.push(spec.edge);
-        let long = self.width.max(self.height);
-        let scale = |n: u32| (u64::from(n) * u64::from(spec.edge) / u64::from(long)) as u32;
-        self.size = (scale(self.width), scale(self.height));
-        Ok(FrameList {
-            frames: vec![FrameInfo {
-                index: 0,
-                width: self.size.0,
-                height: self.size.1,
-                ..FrameInfo::default()
-            }],
-        })
-    }
-    fn frame(&mut self, index: u32, dst: &mut [u8]) -> Result<i64, ProviderError> {
-        assert_eq!(index, 0);
-        let (w, h) = self.size;
-        for y in 0..h as usize {
-            for x in 0..w as usize {
-                let at = (y * w as usize + x) * 4;
-                let stripe = (x * 8 / w as usize + y * 8 / h as usize).is_multiple_of(2);
-                dst[at..at + 4].copy_from_slice(if stripe {
-                    &[30, 120, 200, 0]
-                } else {
-                    &[240, 230, 220, 0]
-                });
-            }
+        let edge = options
+            .get("limit.max_edge")
+            .and_then(|v| u32::from_value(v).ok());
+        self.asked.push((format.to_string(), edge));
+        if format != "image/jpeg" {
+            return Err(error::not_found("only a JPEG"));
         }
-        Ok(i64::from(w * h * 4))
+        let long = self.width.max(self.height);
+        let to = edge.map_or(long, |edge| edge.min(long));
+        let scale = |n: u32| (u64::from(n) * u64::from(to) / u64::from(long)) as u32;
+        Ok(MockStream::new(jpeg(scale(self.width), scale(self.height))).into_object())
     }
     fn progress(&mut self, done: f64) -> Result<bool, ProviderError> {
         self.inner.progress(done)
+    }
+}
+
+/// The colour of the model's input at `x`, `y`: which of the red and blue planes is high.
+fn colour(input: &[f32], x: u32, y: u32) -> &'static str {
+    let plane = (SIDE * SIDE) as usize;
+    let at = (y * SIDE + x) as usize;
+    match (input[at] > 1.0, input[2 * plane + at] > 1.0) {
+        (true, false) => "red",
+        (false, true) => "blue",
+        _ if input[at] == 0.0 => "none",
+        _ => "other",
+    }
+}
+
+#[test]
+fn a_photo_is_asked_as_a_jpeg_and_scaled_and_cut_to_the_models_square() {
+    let source = source();
+    // Held upright, larger than asked: given at 896, then scaled so its width is the model's side.
+    let mut photo = picture(&source, 1200, 1800);
+    let input = prepared(&mut photo).expect("prepared");
+    assert_eq!(photo.asked, [("image/jpeg".to_string(), Some(SIDE * 4))]);
+    assert_eq!(input.len(), (3 * SIDE * SIDE) as usize);
+    assert_eq!(colour(&input, 0, 0), "red");
+    assert_eq!(colour(&input, SIDE - 1, SIDE - 1), "blue", "no border");
+}
+
+#[test]
+fn a_films_still_is_scaled_and_cut_as_any_picture() {
+    let source = source();
+    // 16:9, its shorter side the model's once scaled: the sides are cut, none of the height.
+    let mut still = picture(&source, 1920, 1080);
+    let input = prepared(&mut still).expect("prepared");
+    assert_eq!(still.asked, [("image/jpeg".to_string(), Some(SIDE * 4))]);
+    for x in [0, SIDE - 1] {
+        assert_eq!(colour(&input, x, 0), "red", "{x}");
+        assert_eq!(colour(&input, x, SIDE - 1), "blue", "{x}");
     }
 }
 
@@ -100,7 +130,7 @@ fn job(device: &str) -> Job {
 }
 
 #[test]
-fn asks_frames_whose_shorter_side_is_the_models() {
+fn the_longer_side_gives_the_shorter_the_models() {
     assert_eq!(edge(224, 224), SIDE);
     assert_eq!(edge(448, 224), 448);
     assert_eq!(edge(100, 300), 672);
@@ -111,16 +141,16 @@ fn asks_frames_whose_shorter_side_is_the_models() {
 }
 
 #[test]
-fn a_frame_becomes_the_centre_square_in_rgb_planes_normalised() {
+fn a_picture_becomes_the_centre_square_in_rgb_planes_normalised() {
     let plane = (SIDE * SIDE) as usize;
     // 230 wide: three columns are cut from each side. The first column kept is red.
     let (w, h) = (230u32, 224u32);
-    let mut bgrx = vec![0u8; (w * h * 4) as usize];
+    let mut rgb = vec![0u8; (w * h * 3) as usize];
     for y in 0..h as usize {
-        let at = (y * w as usize + 3) * 4;
-        bgrx[at..at + 4].copy_from_slice(&[0, 0, 255, 0]);
+        let at = (y * w as usize + 3) * 3;
+        rgb[at..at + 3].copy_from_slice(&[255, 0, 0]);
     }
-    let input = tensor(&bgrx, w, h);
+    let input = tensor(&rgb, w, h);
     assert_eq!(input.len(), 3 * plane);
     let red = |c: usize, x: usize| input[c * plane + x];
     assert!(
@@ -134,8 +164,8 @@ fn a_frame_becomes_the_centre_square_in_rgb_planes_normalised() {
         "the next column is black"
     );
 
-    // A frame smaller than the square sits in its centre, on zeros.
-    let small = tensor(&[255u8; 2 * 2 * 4], 2, 2);
+    // A picture smaller than the square sits in its centre, on zeros.
+    let small = tensor(&[255u8; 2 * 2 * 3], 2, 2);
     let centre = 111 * SIDE as usize + 111;
     assert!(small[centre] > 2.0 && small[centre + 2] == 0.0 && small[0] == 0.0);
 }
@@ -180,7 +210,7 @@ fn describes_its_model_and_where_it_runs() {
     );
     assert_eq!(model_info.licence.as_deref(), Some("Apache-2.0"));
     assert_eq!(model::VERSION, &model::SHA256[..8]);
-    assert_eq!(info.input, names::input::FRAMES);
+    assert_eq!(info.input, "image/jpeg");
     assert_eq!(info.compute, ["cpu", "npu", "gpu"]);
     assert!(!info.sends_content);
 }
@@ -201,9 +231,11 @@ fn a_device_it_does_not_run_on_is_a_bad_value() {
 fn asking_for_an_npu_where_there_is_none_fails_with_the_reason() {
     let source = source();
     let (width, height) = (224, 224);
+    let mut photo = picture(&source, width, height);
     let error = Labels::default()
-        .enrich(job("npu:0"), &mut picture(&source, width, height))
+        .enrich(job("npu:0"), &mut photo)
         .unwrap_err();
+    assert!(photo.asked.is_empty(), "nothing is made for it");
     assert_eq!(
         error.status,
         Status::GUATIAO_ERR_UNSUPPORTED,
@@ -261,11 +293,7 @@ fn labels_a_generated_picture_with_sorted_confidences_and_the_model() {
     let found = Labels::default()
         .enrich(job("cpu"), &mut picture)
         .expect("labels");
-    assert_eq!(
-        picture.asked,
-        [SIDE, 448],
-        "asked again so the shorter side is {SIDE}"
-    );
+    assert_eq!(picture.asked.len(), 1, "asked once");
     assert!(!found.facets.is_empty() && found.facets.len() <= TOP);
     let mut last = 101u8;
     for value in &found.facets {

@@ -98,6 +98,8 @@ pub(crate) struct Viewer {
     /// Their session, else their account: whose places are freed when another item is begun.
     pub(crate) owner: String,
     pub(crate) item: String,
+    /// A job: it takes a free place only, and gives it up to a person who finds none.
+    pub(crate) behind: bool,
 }
 
 pub(crate) struct Makings {
@@ -127,6 +129,7 @@ struct Watch {
     owner: String,
     /// Whether the last piece they asked was of another rendition.
     away: bool,
+    behind: bool,
 }
 
 struct Live {
@@ -285,6 +288,17 @@ impl Makings {
         running.reap();
     }
 
+    /// `who` is done watching.
+    pub(crate) fn leave(&self, who: &str) {
+        let mut running = lock(&self.running);
+        for live in &mut running.live {
+            if live.viewers.contains_key(who) {
+                live.leave(who);
+            }
+        }
+        running.reap();
+    }
+
     /// The bytes asked for: kept, or waited for from the making that reaches them, or from one begun there.
     ///
     /// It blocks: never call it on an async worker.
@@ -341,13 +355,17 @@ impl Makings {
                     if moves {
                         running.relocate(viewer, &job, None);
                     }
-                    if running.active() >= self.limit {
+                    if running.active() >= self.limit && !viewer.behind {
                         running.release(viewer);
                     }
-                    if running.active() >= self.limit {
+                    if running.active() >= self.limit && !viewer.behind {
+                        running.displace();
+                    }
+                    if running.active() >= self.limit && !viewer.behind {
                         running.reclaim();
                     }
                     if running.active() >= self.limit
+                        && !viewer.behind
                         && let Some(owing) = running.owing(viewer)
                     {
                         drop(running);
@@ -618,6 +636,17 @@ impl Running {
         }
     }
 
+    /// Ends one making that only jobs watch: its place was free when they took it, and a person wants it now.
+    fn displace(&self) {
+        let jobs = self.live.iter().find(|live| {
+            lock(&live.shared.state).end.is_none()
+                && live.viewers.values().all(|watch| watch.behind)
+        });
+        if let Some(live) = jobs {
+            live.shared.finish(End::Dropped);
+        }
+    }
+
     /// Ends one making to make room: one everybody went on from, else the longest unasked past [`ROOM_S`].
     fn reclaim(&self) {
         let quiet = self.live.iter().filter_map(|live| {
@@ -662,6 +691,7 @@ impl Live {
         let watch = Watch {
             owner: viewer.owner.clone(),
             away: false,
+            behind: viewer.behind,
         };
         self.viewers.insert(viewer.who.clone(), watch);
         self.check_away();

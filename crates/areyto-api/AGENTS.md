@@ -210,14 +210,12 @@ pub trait EnrichInput: Send {
     fn record(&mut self) -> Result<Map, ProviderError>; // an ItemRecord
     fn open(&mut self, offset: u64) -> Result<Object<dyn ByteStream>, ProviderError>;
     fn convert(&mut self, format: &str, options: Map) -> Result<Object<dyn ByteStream>, ProviderError>;
-    fn frames(&mut self, spec: FrameSpec) -> Result<FrameList, ProviderError>;
-    fn frame(&mut self, index: u32, dst: &mut [u8]) -> Result<i64, ProviderError>; // BGRX rows, top down
     fn progress(&mut self, done: f64) -> Result<bool, ProviderError>;             // false: cancelled, stop
 }
 ```
 
 - `EnricherInfo { id, title, applies_to: Vec<Applies>, produces: Vec<FacetDef>, requires: Vec<String>, input
-  (names::input), compute: Vec<String> (names::compute), sends_content, model: Option<ModelInfo { name, version,
+  (names::input, or the format it asks of `convert`: `image/jpeg`, `text/plain`), compute: Vec<String> (names::compute), sends_content, model: Option<ModelInfo { name, version,
   licence }>, when (names::when), records: Vec<RecordDecl> }`. `Applies { content_types, item_kinds, structures, temporalities, formats,
   selectors }` matches a whole when every non-empty list names it, and a part only when `selectors` also names the
   kind of its slice (an enricher reads a part's slice itself; empty `selectors`: wholes only).
@@ -226,8 +224,11 @@ pub trait EnrichInput: Send {
   slice. `Enrichment { facets, entities,
   relations, places, times, parts: Vec<Part>, sensitivity: Option<Sensitivity>, notices, own: Vec<OwnRows> }`; a part an enricher reports
   is kept until its next run stops reporting it. Every value is of a facet in `produces` and names
-  `enricher:<id>` as its source (`names::source::of`). `FrameSpec { edge, count, every_ms, units }`; `FrameList {
-  frames: Vec<FrameInfo { index, width, height, at_ms, unit }> }`.
+  `enricher:<id>` as its source (`names::source::of`).
+- `convert(format, options)` gives the item in a format, made by the outputs of its content type as `/content` makes it.
+  Options are named as `/content` names them (`limit.max_edge`, `track.sound`, `output`, `unit`, an output's own). Only
+  an enricher whose `input` is a format is lent it. `not_found` (nothing gives that form of the item) and `busy` are
+  passed on, not handled: the node settles the job by them. The bytes come as they are made, so a read may fail too.
 - An enricher never decodes video and never opens a path: it reads through `input`.
 
 ## `areyto_converter` (`kinds::converter`)
@@ -529,7 +530,7 @@ How a client and a node agree on how an item is played, for every kind of item; 
   `mockset` container; `check_selector` normalises a declared core kind; `unit` answers a one-pixel PNG for each line
   of a mock book and for a mock still, `unit_formats` the mock format; `probes()`, `item(kind) -> Map`);
   `MemorySource::with_files(..)` (pages of two; `write`, `create`, `remove`, `seek`; `access(writable) -> MemoryAccess`,
-  `enrich_input(key) -> MemoryInput`); `MockMetadata::{embedded(), sidecar()}` (a `#title` line; a `<key>.meta` file it
+  `enrich_input(key) -> MemoryInput`, which serves bytes and no form of them: `convert` is `not_found`); `MockMetadata::{embedded(), sidecar()}` (a `#title` line; a `<key>.meta` file it
   also writes); `MockLent::new(bytes)` (`with_beside(name, bytes)`, `with_outlet(takes)` under `MOCK_OUTLET`,
   `with_step(id, Arc<dyn cibucan::Step>)`, `refusing()`, `lend() -> Object<dyn Lent>`, `kept()`; clones share it);
   `MockOutput` (`item(beside)`; a mock item's lines whole in capitals, by unit, and in pairs through an outlet; its

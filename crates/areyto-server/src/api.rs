@@ -77,6 +77,7 @@ mod views;
 mod visibility;
 
 pub use artwork::{DEFAULT_EDGE, EDGES, KEPT_FOR, edge};
+pub(crate) use outputs::NodeForms;
 pub use sessions::{MOST_PIXELS, PIXELS};
 
 type Shared = Arc<Node>;
@@ -1258,7 +1259,7 @@ fn detail(node: &Node, id: &str, person: &Person) -> Result<ItemAnswer, ApiError
             areyto_core::query::members(&*store, id, &within)?,
             layers,
             own,
-            media::siblings(&*store, &item)?,
+            areyto_core::forms::siblings(&*store, &item)?,
             record,
         )
     };
@@ -1368,6 +1369,15 @@ async fn part_list(
 /// The path that streams item `id` with `ticket`.
 fn stream_path(id: &str, ticket: &str) -> String {
     format!("/api/v1/items/{}/stream?ticket={ticket}", item_ref(id))
+}
+
+/// What the ticket of a job's form opens: that format of that item.
+fn form_scope(id: &str, format: &str) -> String {
+    format!("form:{}", crate::output::digest(&[id, format]))
+}
+
+fn form_path(id: &str, ticket: &str) -> String {
+    format!("/api/v1/items/{}/form?ticket={ticket}", item_ref(id))
 }
 
 /// A ticket for `person` to read `id`, through `store`: the caller may already hold the node's catalog.

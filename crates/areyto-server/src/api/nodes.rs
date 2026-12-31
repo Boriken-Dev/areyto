@@ -9,8 +9,8 @@ use areyto_core::jobs::{self, Outcome, Work};
 use areyto_core::nodes::Node as NodeRecord;
 
 use super::{
-    Answer, ApiError, Model, Path, Person, Shared, State, StatusCode, answer, blocking, issue,
-    rights, stream_path,
+    Answer, ApiError, Model, Path, Person, Shared, State, StatusCode, answer, blocking, form_path,
+    form_scope, issue, rights, stream_path,
 };
 use axum::response::IntoResponse as _;
 
@@ -53,7 +53,8 @@ struct FailBody {
     reason: String,
 }
 
-/// The body of a result: `enrichment` (with `model_version`) or `hash`; a null `enrichment` is none.
+/// The body of a result: `enrichment` (with `model_version`), `hash`, `blocked` or `later` (with `wait_s`); a null
+/// `enrichment` is none.
 #[derive(Debug, Default, FromValue)]
 #[map(crate = ::areyto_api::guatiao, default)]
 struct ResultBody {
@@ -61,6 +62,9 @@ struct ResultBody {
     hash: Option<String>,
     enrichment: Option<Enrichment>,
     model_version: Option<String>,
+    blocked: Option<String>,
+    later: Option<String>,
+    wait_s: Option<u64>,
 }
 
 /// `POST /api/v1/nodes/{id}/claim`: the jobs claimed.
@@ -70,12 +74,14 @@ struct Claimed {
     jobs: Vec<ClaimedJob>,
 }
 
-/// A job claimed: the work, and the path of its bytes' stream (null when the node reads its source itself).
+/// A job claimed: the work, the path of its bytes' stream (null when the node reads its source itself), and the path
+/// its enricher's form is asked at (null when it reads none).
 #[derive(Debug, ToValue)]
 #[map(crate = ::areyto_api::guatiao)]
 struct ClaimedJob {
     work: Work,
     path: Value,
+    form: Value,
 }
 
 fn lease(seconds: u64) -> core::time::Duration {
@@ -151,9 +157,20 @@ async fn claim(
                             issue(&node, &mut *store, &work.bytes, &person.who.person)?;
                         Some(stream_path(&work.bytes, &ticket))
                     };
+                    let built = node.built();
+                    let form = match jobs::form_asked(built.providers(), &work.job.task) {
+                        None => None,
+                        Some(format) => {
+                            let scope = form_scope(&work.item.id, format);
+                            let (ticket, _) =
+                                issue(&node, &mut *store, &scope, &person.who.person)?;
+                            Some(form_path(&work.item.id, &ticket))
+                        }
+                    };
                     answered.push(ClaimedJob {
                         work,
                         path: path.map_or_else(Value::null, Value::from),
+                        form: form.map_or_else(Value::null, Value::from),
                     });
                 }
                 Err(e) => {
@@ -199,14 +216,19 @@ async fn result(
     person.needs(rights::NODE_WORK)?;
     let id = job_id(&id)?;
     let Model(body) = body?;
-    let outcome = match (body.hash, body.enrichment) {
-        (Some(hash), _) => Outcome::Hashed(hash),
-        (None, Some(enrichment)) => Outcome::Enriched(Box::new(enrichment), body.model_version),
-        (None, None) => {
-            return Err(ApiError::BadRequest(
-                "a result carries `enrichment` or `hash`".to_string(),
-            ));
-        }
+    let outcome = if let Some(hash) = body.hash {
+        Outcome::Hashed(hash)
+    } else if let Some(enrichment) = body.enrichment {
+        Outcome::Enriched(Box::new(enrichment), body.model_version)
+    } else if let Some(why) = body.blocked {
+        Outcome::Blocked(why)
+    } else if let Some(why) = body.later {
+        let wait = core::time::Duration::from_secs(body.wait_s.unwrap_or(60));
+        Outcome::Later(why, wait)
+    } else {
+        return Err(ApiError::BadRequest(
+            "a result carries `enrichment`, `hash`, `blocked` or `later`".to_string(),
+        ));
     };
     accept(node, id, body.node, outcome).await
 }

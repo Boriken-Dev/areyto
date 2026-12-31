@@ -14,17 +14,21 @@ extern crate alloc;
 
 use alloc::collections::BTreeMap;
 use std::fs::File;
+use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use areyto_api::facets::FacetValue;
 use areyto_api::guatiao::library::ProviderError;
-use areyto_api::guatiao::{FromValue, Provider, Schema, ToValue, Value};
+use areyto_api::guatiao::{FromValue, Map, Provider, Schema, ToValue, Value};
 use areyto_api::kinds::enricher::{
-    Applies, EnrichInput, Enricher, EnricherInfo, Enrichment, FrameSpec, Job, ModelInfo,
+    Applies, EnrichInput, Enricher, EnricherInfo, Enrichment, Job, ModelInfo,
 };
-use areyto_api::models::{Notice, OwnRows, RecordDecl};
-use areyto_api::{error, names};
+use areyto_api::models::{OwnRows, RecordDecl};
+use areyto_api::{error, formats, names};
+use image::codecs::jpeg::JpegDecoder;
+use image::imageops::FilterType;
+use image::{DynamicImage, ImageDecoder};
 use ort::environment::Environment;
 use ort::ep::{self, ExecutionProvider, ExecutionProviderDispatch};
 use ort::session::Session;
@@ -36,6 +40,9 @@ pub const ID: &str = "labels";
 
 /// The side of the square the model sees, in pixels.
 pub const SIDE: u32 = 224;
+
+/// The most of a picture read.
+const MOST_BYTES: u64 = 16 * 1024 * 1024;
 
 /// The most labels a picture gets.
 pub const TOP: usize = 5;
@@ -135,18 +142,18 @@ pub mod model {
 const MEAN: [f32; 3] = [0.485, 0.456, 0.406];
 const STD: [f32; 3] = [0.229, 0.224, 0.225];
 
-/// The longer side to ask frames at, so their shorter side is [`SIDE`]: a picture `width` by
-/// `height` at any scale. A panorama past four to one is asked at four times `SIDE` and cropped.
+/// The longer side a picture `width` by `height` is scaled to, so its shorter side is [`SIDE`]. A panorama past four
+/// to one is scaled to four times `SIDE` and cropped.
 pub fn edge(width: u32, height: u32) -> u32 {
     let (long, short) = (width.max(height), width.min(height).max(1));
     let edge = (u64::from(SIDE) * u64::from(long)).div_ceil(u64::from(short));
     edge.clamp(u64::from(SIDE), u64::from(SIDE) * 4) as u32
 }
 
-/// A frame of BGRX rows, top down, as the model's input: the centre `SIDE` square, RGB planes,
-/// each value normalised by the ImageNet mean and deviation. A frame smaller than the square sits
-/// in its centre on the mean, which normalises to zero.
-pub fn tensor(bgrx: &[u8], width: u32, height: u32) -> Vec<f32> {
+/// RGB rows, top down, as the model's input: the centre `SIDE` square, a plane a channel, each value normalised by the
+/// ImageNet mean and deviation. A picture smaller than the square sits in its centre on the mean, which normalises to
+/// zero.
+pub fn tensor(rgb: &[u8], width: u32, height: u32) -> Vec<f32> {
     let side = SIDE as usize;
     let (w, h) = (width as usize, height as usize);
     let mut out = vec![0f32; 3 * side * side];
@@ -155,18 +162,44 @@ pub fn tensor(bgrx: &[u8], width: u32, height: u32) -> Vec<f32> {
     let (dx, dy) = ((side - cw) / 2, (side - ch) / 2);
     for y in 0..ch {
         for x in 0..cw {
-            let at = ((sy + y) * w + sx + x) * 4;
-            let Some(px) = bgrx.get(at..at + 3) else {
+            let at = ((sy + y) * w + sx + x) * 3;
+            let Some(px) = rgb.get(at..at + 3) else {
                 continue;
             };
             let to = (dy + y) * side + dx + x;
-            // BGRX: blue first; the model's planes are red, green, blue.
-            for (c, byte) in [px[2], px[1], px[0]].into_iter().enumerate() {
-                out[c * side * side + to] = (f32::from(byte) / 255.0 - MEAN[c]) / STD[c];
+            for (c, byte) in px.iter().enumerate() {
+                out[c * side * side + to] = (f32::from(*byte) / 255.0 - MEAN[c]) / STD[c];
             }
         }
     }
     out
+}
+
+/// The item's picture as the model's input: asked as a JPEG, turned as it says it is held, scaled by [`edge`] and cut
+/// by [`tensor`].
+///
+/// # Errors
+///
+/// What the input answers (`not_found` when nothing gives the item as a JPEG), or `bad_value` for bytes that are none.
+pub fn picture(input: &mut dyn EnrichInput) -> Result<Vec<f32>, ProviderError> {
+    let mut options = Map::new();
+    // The longer side of the widest picture the model is shown.
+    options.set("limit.max_edge", Value::from(SIDE * 4));
+    let mut form = input.convert(formats::JPEG, options)?;
+    let mut bytes = Vec::new();
+    areyto_kit::Reader::new(&mut *form)
+        .take(MOST_BYTES)
+        .read_to_end(&mut bytes)
+        .map_err(|e| areyto_kit::from_io(&e))?;
+    let broken = |e: image::ImageError| error::bad_value(&format!("the item's picture: {e}"));
+    let mut decoder = JpegDecoder::new(Cursor::new(bytes)).map_err(broken)?;
+    let turned = decoder.orientation().map_err(broken)?;
+    let mut picture = DynamicImage::from_decoder(decoder).map_err(broken)?;
+    picture.apply_orientation(turned);
+    let (width, height) = (picture.width(), picture.height());
+    let to = edge(width, height);
+    let scaled = picture.resize(to, to, FilterType::Triangle).to_rgb8();
+    Ok(tensor(scaled.as_raw(), scaled.width(), scaled.height()))
 }
 
 /// Class names from the model's synset file, one a line: the first name of each
@@ -442,7 +475,7 @@ impl Enricher for Labels {
                 ..areyto_api::facets::FacetDef::default()
             }],
             requires: Vec::new(),
-            input: names::input::FRAMES.to_string(),
+            input: formats::JPEG.to_string(),
             compute: vec![
                 names::compute::CPU.to_string(),
                 names::compute::NPU.to_string(),
@@ -466,7 +499,7 @@ impl Enricher for Labels {
         };
         let device = device(text)?;
         let mut state = runtime();
-        let runtime = ready(&mut state, text, device)?;
+        let ready = ready(&mut state, text, device)?;
         let models = self
             .models
             .clone()
@@ -478,53 +511,22 @@ impl Enricher for Labels {
                     fetch_hint()
                 ))
             })?;
-        let key = open(runtime, text, device, &models)?;
+        let key = open(ready, text, device, &models)?;
+        drop(state);
+        // Asked once the model is open, so a node without it has nothing made, and outside the lock, since it may
+        // wait its turn.
+        let pixels = picture(input)?;
+        let mut state = runtime();
         let Runtime {
             sessions, classes, ..
-        } = runtime;
+        } = state.as_mut().expect("loaded above");
         let session = sessions.get_mut(&key).expect("opened above");
-        let spec = |edge| FrameSpec {
-            edge,
-            count: Some(1),
-            every_ms: None,
-            units: Vec::new(),
-        };
-        let mut frames = input.frames(spec(SIDE))?;
-        let Some(first) = frames.frames.first() else {
-            return Ok(Enrichment {
-                notices: vec![Notice::warning("frames", "the item has no frame to label")],
-                ..Enrichment::default()
-            });
-        };
-        let wanted = edge(first.width, first.height);
-        if wanted != SIDE {
-            frames = input.frames(spec(wanted))?;
-        }
-        let frame = frames
-            .frames
-            .first()
-            .cloned()
-            .ok_or_else(|| error::gone("the item's frame went away"))?;
-        let mut bgrx = vec![0u8; frame.width as usize * frame.height as usize * 4];
-        let written = input.frame(frame.index, &mut bgrx)?;
-        if usize::try_from(written).ok() != Some(bgrx.len()) {
-            return Err(error::bad_value(&format!(
-                "frame {} is {}×{}, but {written} bytes came, not {}",
-                frame.index,
-                frame.width,
-                frame.height,
-                bgrx.len()
-            )));
-        }
         if !input.progress(0.5)? {
             return Err(error::gone("the job was cancelled"));
         }
         let side = SIDE as usize;
-        let tensor = Tensor::from_array((
-            [1usize, 3, side, side],
-            tensor(&bgrx, frame.width, frame.height),
-        ))
-        .map_err(|e| failed(text, e))?;
+        let tensor =
+            Tensor::from_array(([1usize, 3, side, side], pixels)).map_err(|e| failed(text, e))?;
         let outputs = session
             .run(ort::inputs![tensor])
             .map_err(|e| failed(text, e))?;

@@ -76,7 +76,8 @@ records in its catalog.
   sharing a catalog never run one job twice and a job whose node stops runs again elsewhere. One node at a time holds
   the `leader` lease for work that must run once, such as forgetting the `temporary` items whose time is up. A worker (`areyto worker`) is a node with
   no catalog: it claims through the server's API with a key holding `node.work`, reads bytes from a mount it shares
-  or through the stream API, and sends results back; a GPU box beside a NAS needs no shared database.
+  or through the stream API, asks the node for the format an enricher reads, and sends results back; a GPU box beside a
+  NAS needs no shared database.
 - **The catalog.** In the database a coqui-db location names (a file, memory, a server), through coqui-db's records
   alone: areyto writes no SQL and knows no database. Claims and leases are judged on the database's clock, so nodes on
   several hosts sharing a catalog agree on when a claim lapsed. Items, entities, relations, places, links, people's

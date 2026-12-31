@@ -1,7 +1,7 @@
 //! Enrichment jobs and the content hash: queued per item, run on the devices the compute profile allows, each
 //! device at its concurrency, an enricher after those it requires.
 
-use alloc::collections::{BTreeSet, VecDeque};
+use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::sync::Arc;
 use core::time::Duration;
 use std::sync::Mutex;
@@ -13,7 +13,8 @@ use areyto_api::kinds::enricher::{self, Applies, Enrichment};
 use areyto_api::{Source, formats, names};
 
 use crate::Result;
-use crate::access::Input;
+use crate::access::{Input, Unmet};
+use crate::forms::{Forms, NoForms, Subject};
 use crate::library::Library;
 use crate::model::Item;
 use crate::nodes::{Needs, Node};
@@ -143,6 +144,8 @@ struct Ready {
     reference: areyto_api::models::ItemRef,
     record: Map,
     selector: Option<areyto_api::facets::Selector>,
+    /// For an enricher that reads a form.
+    subject: Option<Subject>,
 }
 
 /// What running a job answered.
@@ -154,6 +157,10 @@ pub enum Outcome {
     Hashed(String),
     /// Why it failed.
     Failed(String),
+    /// Why nothing here can do it: the job is blocked until the providers are built again.
+    Blocked(String),
+    /// Why it could not be done now, and how long to leave it.
+    Later(String, Duration),
 }
 
 /// A claimed job as a node that has no catalog runs it: the job, the item as its enricher sees it, and where the
@@ -252,6 +259,37 @@ pub fn requeue(
     Ok(count)
 }
 
+/// Queues again each blocked job that is still the last of its task on its item: the providers may do it now. One
+/// that still cannot run is blocked again. Answers how many it queued.
+///
+/// # Errors
+///
+/// When the store fails.
+pub fn reconsider(store: &mut dyn Store, providers: &Providers) -> Result<usize> {
+    let blocked = store.jobs(Some(state::BLOCKED))?;
+    if blocked.is_empty() {
+        return Ok(0);
+    }
+    let mut last: BTreeMap<(String, String), i64> = BTreeMap::new();
+    for job in store.jobs(None)? {
+        let id = last.entry((job.item, job.task)).or_default();
+        *id = (*id).max(job.id);
+    }
+    let mut count = 0;
+    for mut job in blocked {
+        let loaded = enricher_id(&job.task).is_none_or(|id| providers.enricher(id).is_some());
+        if !loaded || last.get(&(job.item.clone(), job.task.clone())) != Some(&job.id) {
+            continue;
+        }
+        job.state = state::QUEUED.to_string();
+        job.reason = None;
+        job.node = None;
+        store.put_job(&job)?;
+        count += 1;
+    }
+    Ok(count)
+}
+
 /// How long a claim holds a job before another node may take it, unless renewed.
 pub const LEASE: Duration = Duration::from_secs(60);
 
@@ -268,6 +306,8 @@ pub struct Scheduler {
     pub node: Node,
     /// How long each claim holds a job; renewed every third of it while the job runs.
     pub lease: Duration,
+    /// Who makes the forms its jobs ask.
+    pub forms: Arc<dyn Forms>,
 }
 
 impl Default for Scheduler {
@@ -286,6 +326,7 @@ impl Scheduler {
                 ..Node::default()
             },
             lease: LEASE,
+            forms: Arc::new(NoForms),
         }
     }
 
@@ -573,6 +614,11 @@ impl Scheduler {
             .map_err(|e| failed(e.to_string()))?
             .to_map()
             .map_err(|e| failed(e.to_string()))?;
+        let subject = if form_asked(providers, &job.task).is_some() {
+            Some(Subject::read(store, &item).map_err(|e| failed(e.to_string()))?)
+        } else {
+            None
+        };
         Ok(Ready {
             job: job.clone(),
             device,
@@ -581,6 +627,7 @@ impl Scheduler {
             reference: item.reference(),
             record,
             selector: item.part_of.map(|p| p.selector),
+            subject,
         })
     }
 
@@ -657,12 +704,20 @@ impl Scheduler {
             reference: work.item.clone(),
             record: work.record.clone(),
             selector: work.selector.clone(),
+            subject: form_asked(providers, &work.job.task).map(|_| Subject {
+                item: Item {
+                    id: work.item.id.clone(),
+                    ..Item::default()
+                },
+                ..Subject::default()
+            }),
         };
-        execute(providers, &ready)
+        execute(providers, &ready, &self.forms)
     }
 
-    /// Writes what job `id` answered when `node` still holds its claim, and ends the job: `None` when it does not (the
-    /// answer is dropped), else whether the job is done, with the ids of the parts it added.
+    /// Writes what job `id` answered when `node` still holds its claim: `None` when it does not (the answer is
+    /// dropped), else the [`state`] the job is left in, with the ids of the parts it added. An [`Outcome::Later`]
+    /// queues it again, not claimed before its wait passes.
     ///
     /// # Errors
     ///
@@ -674,7 +729,7 @@ impl Scheduler {
         node: &str,
         id: i64,
         outcome: Outcome,
-    ) -> Result<Option<(bool, Vec<String>)>> {
+    ) -> Result<Option<(&'static str, Vec<String>)>> {
         // A claim that lapsed while the job ran is another node's now: its answer is dropped.
         if !store.renew(id, node, self.lease)? {
             return Ok(None);
@@ -685,9 +740,9 @@ impl Scheduler {
         let mut new_parts = Vec::new();
         if store.item(&job.item)?.is_none() {
             // A part its whole's rerun no longer reports went while its job ran: its job went with it.
-            return Ok(Some((false, new_parts)));
+            return Ok(Some((state::FAILED, new_parts)));
         }
-        let done = match outcome {
+        let ended = match outcome {
             Outcome::Enriched(mut enrichment, version) => {
                 crate::geocode::name_layer(providers, &mut enrichment);
                 let (parts, mut notices) = crate::parts::prepare(
@@ -710,22 +765,32 @@ impl Scheduler {
                     job.reason = Some(texts.join("; "));
                 }
                 job.model_version = version;
-                true
+                state::DONE
             }
             Outcome::Hashed(hash) => {
                 if let Some(mut item) = store.item(&job.item)? {
                     item.hash = Some(hash);
                     store.put_item(&item)?;
                 }
-                true
+                state::DONE
             }
             Outcome::Failed(reason) => {
                 job.reason = Some(reason);
-                false
+                state::FAILED
+            }
+            Outcome::Blocked(reason) => {
+                job.reason = Some(reason);
+                state::BLOCKED
+            }
+            Outcome::Later(reason, wait) => {
+                job.reason = Some(reason);
+                let wait = i64::try_from(wait.as_millis()).unwrap_or(i64::MAX);
+                job.not_before = Some(crate::nodes::now_ms().saturating_add(wait));
+                state::QUEUED
             }
         };
-        job.state = if done { state::DONE } else { state::FAILED }.to_string();
-        Ok(store.finish(&job, node)?.then_some((done, new_parts)))
+        job.state = ended.to_string();
+        Ok(store.finish(&job, node)?.then_some((ended, new_parts)))
     }
 
     /// Runs claimed jobs: each device's on as many workers as its concurrency. Their claims are renewed while they
@@ -759,6 +824,7 @@ impl Scheduler {
         }
         let renew_every = (self.lease / 3).max(Duration::from_millis(10));
         let (send, receive) = mpsc::channel::<(Job, Outcome)>();
+        let forms = &self.forms;
         std::thread::scope(|scope| -> Result<()> {
             for (_, concurrency, queue) in by_device {
                 let queue = Arc::new(Mutex::new(queue));
@@ -766,7 +832,7 @@ impl Scheduler {
                     let (queue, send) = (Arc::clone(&queue), send.clone());
                     scope.spawn(move || {
                         while let Some(ready) = queue.lock().ok().and_then(|mut q| q.pop_front()) {
-                            let outcome = execute(providers, &ready);
+                            let outcome = execute(providers, &ready, forms);
                             if send.send((ready.job, outcome)).is_err() {
                                 return;
                             }
@@ -811,12 +877,13 @@ impl Scheduler {
         report: &mut RunReport,
         new_parts: &mut Vec<String>,
     ) -> Result<()> {
-        if let Some((done, parts)) = self.accept(store, providers, &node.id, job.id, outcome)? {
+        if let Some((ended, parts)) = self.accept(store, providers, &node.id, job.id, outcome)? {
             new_parts.extend(parts);
-            if done {
-                report.done += 1;
-            } else {
-                report.failed += 1;
+            match ended {
+                state::DONE => report.done += 1,
+                state::FAILED => report.failed += 1,
+                state::BLOCKED => report.blocked += 1,
+                _ => {}
             }
         }
         Ok(())
@@ -861,8 +928,19 @@ fn cyclic(queued: Vec<Job>) -> Vec<Job> {
         .collect()
 }
 
+/// How long a job whose form could not be made now is left, when nobody said.
+const AGAIN: Duration = Duration::from_secs(60);
+
+/// The format `task`'s enricher asks its item in, when it reads one.
+pub fn form_asked<'a>(providers: &'a Providers, task: &str) -> Option<&'a str> {
+    enricher_id(task)
+        .and_then(|id| providers.enricher(id))
+        .map(|e| e.info.input.as_str())
+        .filter(|input| input.contains('/'))
+}
+
 /// Runs one job on this thread.
-fn execute(providers: &Providers, ready: &Ready) -> Outcome {
+fn execute(providers: &Providers, ready: &Ready, forms: &Arc<dyn Forms>) -> Outcome {
     if ready.job.task == HASH {
         return match ready.source.open(&ready.key, 0) {
             Ok(mut stream) => match crate::hash::fingerprint(&mut *stream) {
@@ -883,6 +961,9 @@ fn execute(providers: &Providers, ready: &Ready) -> Outcome {
         selector: ready.selector.clone(),
     };
     let mut input = Input::new(Arc::clone(&ready.source), &ready.key, ready.record.clone());
+    if let Some(subject) = &ready.subject {
+        input = input.with_forms(Arc::clone(forms), subject.clone());
+    }
     let version = enricher
         .provider
         .describe()
@@ -891,6 +972,10 @@ fn execute(providers: &Providers, ready: &Ready) -> Outcome {
         .map(|m| m.version);
     match enricher.provider.enrich(job, &mut input) {
         Ok(enrichment) => Outcome::Enriched(alloc::boxed::Box::new(enrichment), version),
-        Err(e) => Outcome::Failed(format!("'{}' failed: {e}", enricher.info.id)),
+        Err(e) => match input.unmet() {
+            Some(Unmet::Nothing(why)) => Outcome::Blocked(why),
+            Some(Unmet::Later(why, wait)) => Outcome::Later(why, wait.unwrap_or(AGAIN)),
+            None => Outcome::Failed(format!("'{}' failed: {e}", enricher.info.id)),
+        },
     }
 }

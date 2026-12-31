@@ -22,7 +22,7 @@ use crate::kinds::content_type::{
     Recognition, SelectorDef, Unit, UnitAsk,
 };
 use crate::kinds::converter::{ConverterInfo, Cost, Edge};
-use crate::kinds::enricher::{EnricherInfo, Enrichment, FrameList, FrameSpec, Job};
+use crate::kinds::enricher::{EnricherInfo, Enrichment, Job};
 use crate::kinds::geocoder::GeocoderInfo;
 use crate::kinds::metadata::{Candidate, MetadataInfo, Written};
 use crate::kinds::play_target::{
@@ -608,7 +608,7 @@ fn read_entry(at: &mut dyn SourceAccess, key: &str) -> Result<Vec<u8>, ProviderE
     }
 }
 
-/// An entry of a [`MemorySource`] as an enricher's input. It serves bytes only: no conversions, no frames.
+/// An entry of a [`MemorySource`] as an enricher's input. It serves bytes only: no form of them.
 #[derive(Debug)]
 pub struct MemoryInput {
     files: Files,
@@ -643,18 +643,10 @@ impl EnrichInput for MemoryInput {
         format: &str,
         options: Map,
     ) -> Result<Object<dyn ByteStream>, ProviderError> {
-        let _ = (format, options);
-        Err(error::unsupported("the mock input converts nothing"))
-    }
-
-    fn frames(&mut self, spec: FrameSpec) -> Result<FrameList, ProviderError> {
-        let _ = spec;
-        Err(error::unsupported("the mock input has no frames"))
-    }
-
-    fn frame(&mut self, index: u32, dst: &mut [u8]) -> Result<i64, ProviderError> {
-        let _ = (index, dst);
-        Err(error::unsupported("the mock input has no frames"))
+        let _ = options;
+        Err(error::not_found(&format!(
+            "nothing makes `{format}` of this item"
+        )))
     }
 
     fn progress(&mut self, done: f64) -> Result<bool, ProviderError> {

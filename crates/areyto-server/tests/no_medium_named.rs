@@ -32,12 +32,12 @@ const HELD: &[Held] = &[
     },
     Held {
         part: "crates/areyto-api",
-        names: 261,
+        names: 244,
         dependencies: 0,
     },
     Held {
         part: "crates/areyto-core",
-        names: 22,
+        names: 15,
         dependencies: 0,
     },
     Held {

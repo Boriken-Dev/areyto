@@ -597,9 +597,16 @@ pub fn enricher(provider: &dyn Enricher, input: &mut dyn EnrichInput) -> Report 
         "the enricher's id is a lowercase word",
         || info.id.clone(),
     );
-    r.check(is_id(&info.input), "the input is a lowercase word", || {
-        info.input.clone()
+    let format = info.input.split_once('/').is_some_and(|(kind, sub)| {
+        [kind, sub]
+            .iter()
+            .all(|part| !part.is_empty() && !part.contains('*'))
     });
+    r.check(
+        format || [names::input::RECORD, names::input::BYTES].contains(&info.input.as_str()),
+        "the input is `record`, `bytes` or one format",
+        || info.input.clone(),
+    );
     r.check(
         is_id(&info.when),
         "when it runs is a lowercase word",

@@ -1,7 +1,7 @@
-//! `areyto_enricher`: facets added as a job, from the record, the bytes, frames, pages or text.
+//! `areyto_enricher`: facets added as a job, from the record, the bytes or a form of the item.
 //!
 //! An enricher never decodes video itself and never opens a path: it reads through the [`EnrichInput`] the core
-//! lends for the job, which serves bytes, converted forms and decoded frames.
+//! lends for the job, which serves bytes and converted forms.
 
 use guatiao::library::{Object, ProviderError};
 use guatiao::{FromValue, Map, Schema, ToValue};
@@ -32,18 +32,14 @@ pub trait EnrichInput: Send {
     /// The item's bytes from `offset`.
     fn open(&mut self, offset: u64) -> Result<Object<dyn ByteStream>, ProviderError>;
 
-    /// The item converted to `format` by a chain the core plans.
+    /// The item as `format` under `options`, named as an output's ask names them in `/content` (`limit.max_edge`,
+    /// `track.sound`, an output's own). Lent to an enricher whose [`EnricherInfo::input`] is a format. `not_found`
+    /// when nothing gives that form of the item and `busy` when it cannot be made now; an enricher passes both on.
     fn convert(
         &mut self,
         format: &str,
         options: Map,
     ) -> Result<Object<dyn ByteStream>, ProviderError>;
-
-    /// Which frames or pages `spec` selects, and their sizes.
-    fn frames(&mut self, spec: FrameSpec) -> Result<FrameList, ProviderError>;
-
-    /// The frame `index` of the last list, as BGRX rows, top down; answers the bytes written.
-    fn frame(&mut self, index: u32, dst: &mut [u8]) -> Result<i64, ProviderError>;
 
     /// Reports how much is done, 0 to 1; `false` means the job was cancelled and the enricher stops.
     fn progress(&mut self, done: f64) -> Result<bool, ProviderError>;
@@ -65,7 +61,8 @@ pub struct EnricherInfo {
     /// Facet ids another enricher fills first.
     #[map(default)]
     pub requires: Vec<String>,
-    /// What it reads: [`names::input`](crate::names::input).
+    /// What it reads: a word of [`names::input`](crate::names::input), or the format it asks of
+    /// [`EnrichInput::convert`] (`image/jpeg`, `text/plain`).
     pub input: String,
     /// Where it may run: [`names::compute`](crate::names::compute).
     #[map(default)]
@@ -163,40 +160,4 @@ pub struct Enrichment {
     /// Rows of its own tables, each declared in `EnricherInfo::records`.
     #[map(default)]
     pub own: Vec<OwnRows>,
-}
-
-/// Which frames or pages an enricher wants.
-#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
-pub struct FrameSpec {
-    /// The longer side, in pixels.
-    pub edge: u32,
-    /// At most this many, spread evenly.
-    pub count: Option<u32>,
-    /// One every this many milliseconds.
-    pub every_ms: Option<u64>,
-    /// These units of a sequence, from zero.
-    #[map(default)]
-    pub units: Vec<u32>,
-}
-
-/// The frames a [`FrameSpec`] selected.
-#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
-pub struct FrameList {
-    /// In order.
-    pub frames: Vec<FrameInfo>,
-}
-
-/// One frame.
-#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
-pub struct FrameInfo {
-    /// Its index in the list.
-    pub index: u32,
-    /// Its width in pixels.
-    pub width: u32,
-    /// Its height in pixels.
-    pub height: u32,
-    /// Its time on the item's clock.
-    pub at_ms: Option<u64>,
-    /// Its unit in a sequence.
-    pub unit: Option<u32>,
 }

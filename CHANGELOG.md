@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **Breaking:** an enricher asks its item in a format (`EnrichInput::convert`), and the node makes it as it makes what
+  people are given. `frames`, `frame` and their types are gone, and `EnricherInfo::input` says `record`, `bytes` or the
+  format read. Rebuild enricher plugins with this version. `labels`, whose every job failed for want of a picture, asks
+  for a JPEG.
+- A job whose form nothing gives is `blocked` with the reason, and one that cannot be made now is queued for later.
+  Every blocked job is looked at again when a node builds its providers. A job waits behind whoever is watching.
+- A worker on another host asks the node for the form, at an address whose ticket opens that format of that item. Update
+  the server and its workers together.
 - **Breaking:** a play target's `fit` answers what its destination takes, an `OutputAsk`, in place of `direct` and
   `needs_format`; `PlayRequest` and `SessionState` say more. Rebuild play target and output plugins with this version.
 - macOS's `._` files beside others are no items of their own, and a scan reports the parts of a changed item as changed;

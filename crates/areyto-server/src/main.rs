@@ -257,7 +257,7 @@ fn serve(loaded: &Loaded) -> Result<(), String> {
     node.set_gate(Gate::new(&loaded.config.access)?)?;
     node.set_scan_store(opener.open()?);
     node.set_artwork_dir(&state.join("artwork"));
-    if roles::has(served, roles::WEB) {
+    if roles::has(served, roles::WEB) || roles::has(served, roles::WORKER) {
         node.set_output_dir(&state, &loaded.config.convert)
             .map_err(|e| format!("{}: {e}", state.display()))?;
     }

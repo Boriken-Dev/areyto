@@ -3,12 +3,15 @@
 
 use alloc::collections::BTreeSet;
 use alloc::sync::Arc;
+use core::time::Duration;
+use std::sync::{Mutex, PoisonError};
 
 use areyto_api::guatiao::Map;
 use areyto_api::guatiao::library::{Object, ProviderError};
-use areyto_api::kinds::enricher::{FrameList, FrameSpec};
 use areyto_api::kinds::source::{Entry, SourceInfo};
 use areyto_api::{ByteStream, EnrichInput, Source, SourceAccess, error, names};
+
+use crate::forms::{Forms, Subject};
 
 /// The most bytes of an entry read for its type to recognise it.
 pub const HEAD: usize = 64 * 1024;
@@ -143,11 +146,75 @@ impl SourceAccess for Access {
     }
 }
 
-/// One item's bytes and record, lent to an enricher. It converts nothing and has no frames yet.
+/// Why a form asked of an [`Input`] was not had, when it is no failure of the job.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Unmet {
+    /// Nothing gives that form of the item.
+    Nothing(String),
+    /// It cannot be made now: why, and how long to wait when said.
+    Later(String, Option<Duration>),
+}
+
+/// What the last form asked was not had for, shared with the stream it is read from.
+#[derive(Debug, Clone, Default)]
+struct Missed(Arc<Mutex<Option<Unmet>>>);
+
+impl Missed {
+    fn note<T>(&self, answer: Result<T, ProviderError>) -> Result<T, ProviderError> {
+        if let Err(why) = &answer {
+            let unmet = if error::is_not_found(why) {
+                Some(Unmet::Nothing(why.message().to_string()))
+            } else if error::is_busy(why) {
+                let wait = error::retry_after(why).map(Duration::from_secs);
+                Some(Unmet::Later(why.message().to_string(), wait))
+            } else {
+                None
+            };
+            *self.0.lock().unwrap_or_else(PoisonError::into_inner) = unmet;
+        }
+        answer
+    }
+
+    fn clear(&self) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+
+    fn get(&self) -> Option<Unmet> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+}
+
+/// A form's stream, noting why it stopped.
+struct Watched {
+    stream: Object<dyn ByteStream>,
+    missed: Missed,
+}
+
+impl ByteStream for Watched {
+    fn read(&mut self, dst: &mut [u8]) -> Result<i64, ProviderError> {
+        let answer = self.stream.read(dst);
+        self.missed.note(answer)
+    }
+
+    fn size(&mut self) -> Result<i64, ProviderError> {
+        ByteStream::size(&mut *self.stream)
+    }
+
+    fn seek(&mut self, offset: u64) -> Result<u64, ProviderError> {
+        self.stream.seek(offset)
+    }
+}
+
+/// One item's bytes and record, lent to an enricher, and its other forms when it was given who makes them.
 pub struct Input {
     source: Arc<dyn Source>,
     key: String,
     record: Map,
+    forms: Option<(Arc<dyn Forms>, Subject)>,
+    missed: Missed,
 }
 
 impl core::fmt::Debug for Input {
@@ -165,7 +232,20 @@ impl Input {
             source,
             key: key.to_string(),
             record,
+            forms: None,
+            missed: Missed::default(),
         }
+    }
+
+    /// The same, with `forms` making `subject` in the formats asked.
+    #[must_use]
+    pub fn with_forms(mut self, forms: Arc<dyn Forms>, subject: Subject) -> Input {
+        self.forms = Some((forms, subject));
+        self
+    }
+
+    pub(crate) fn unmet(&self) -> Option<Unmet> {
+        self.missed.get()
     }
 }
 
@@ -183,24 +263,18 @@ impl EnrichInput for Input {
         format: &str,
         options: Map,
     ) -> Result<Object<dyn ByteStream>, ProviderError> {
-        let _ = (format, options);
-        Err(error::unsupported(
-            "conversion is not offered to enrichers yet",
-        ))
-    }
-
-    fn frames(&mut self, spec: FrameSpec) -> Result<FrameList, ProviderError> {
-        let _ = spec;
-        Err(error::unsupported(
-            "frames are not offered to enrichers yet",
-        ))
-    }
-
-    fn frame(&mut self, index: u32, dst: &mut [u8]) -> Result<i64, ProviderError> {
-        let _ = (index, dst);
-        Err(error::unsupported(
-            "frames are not offered to enrichers yet",
-        ))
+        let Some((forms, subject)) = &self.forms else {
+            return Err(error::unsupported(
+                "an enricher that reads a form says which in its input",
+            ));
+        };
+        let stream = self.missed.note(forms.form(subject, format, &options))?;
+        self.missed.clear();
+        Ok(Watched {
+            stream,
+            missed: self.missed.clone(),
+        }
+        .into_object())
     }
 
     fn progress(&mut self, done: f64) -> Result<bool, ProviderError> {

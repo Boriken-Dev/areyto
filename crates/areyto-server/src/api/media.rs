@@ -9,8 +9,8 @@ use areyto_api::codecs;
 use areyto_api::guatiao::{FromValue, Map, Timestamp, ToValue};
 use areyto_api::kinds::content_type::Probe;
 use areyto_api::shape::{self, Track, detail};
+use areyto_core::Item;
 use areyto_core::registry::Providers;
-use areyto_core::{Item, Store};
 
 /// What an item's file is made of.
 #[derive(Debug, Clone, Default, PartialEq, ToValue)]
@@ -217,25 +217,6 @@ fn subtitle_file(name: &str, file: &str) -> Option<SubtitleLine> {
         }
     }
     Some(line)
-}
-
-/// The names of the other files in `item`'s folder of its source, as the last scan saw them; none for an item with no
-/// file of its own.
-///
-/// # Errors
-///
-/// When the store fails.
-pub fn siblings(store: &dyn Store, item: &Item) -> areyto_core::Result<Vec<String>> {
-    let Some(source) = item.source.as_ref().filter(|_| item.part_of.is_none()) else {
-        return Ok(Vec::new());
-    };
-    let (folder, name) = source.key.rsplit_once('/').unwrap_or(("", &source.key));
-    Ok(store
-        .entries_in(&source.source, folder)?
-        .into_iter()
-        .filter_map(|e| e.key.rsplit('/').next().map(str::to_string))
-        .filter(|n| n != name)
-        .collect())
 }
 
 /// The subtitles in files beside `item`'s file `name`: of `siblings`, the names its content type pairs with it

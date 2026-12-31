@@ -8,6 +8,9 @@ use std::time::Instant;
 
 extern crate alloc;
 
+mod form;
+pub(crate) use form::NodeForms;
+
 use areyto_api::ByteStream;
 use areyto_api::facets::Selector;
 use areyto_api::formats;
@@ -19,6 +22,7 @@ use areyto_api::kinds::output::{
 };
 use areyto_api::models::Image;
 use areyto_api::playback::limit;
+use areyto_core::forms::Subject;
 use areyto_core::{Item, Store};
 use axum::body::Body;
 use axum::extract::RawQuery;
@@ -56,6 +60,7 @@ pub(super) fn byte_routes() -> axum::Router<Shared> {
             "/api/v1/items/{id}/content",
             axum::routing::get(content).options(super::cors::preflight),
         )
+        .route("/api/v1/items/{id}/form", axum::routing::get(form::route))
         .route(
             "/api/v1/items/{id}/content/{ticket}/{provider}/{key}/{*name}",
             axum::routing::get(named).options(super::cors::preflight),
@@ -170,34 +175,34 @@ fn ask_fits(info: &OutputInfo, ask: &OutputAsk) -> bool {
 }
 
 fn input(node: &Node, built: &Built, item: &Item) -> Result<Input, ApiError> {
-    let (siblings, values, facts) = {
-        let store = node.store();
-        let layer =
-            areyto_api::names::source::of(areyto_api::names::source::TYPE, &item.content_type);
-        (
-            super::media::siblings(&*store, item)?,
-            store.values(&item.id)?,
-            store
-                .record(&item.id, &layer)?
-                .map_or_else(Map::new, |record| record.fields),
-        )
-    };
-    let beside = super::media::belonging(item, built.providers(), &siblings);
-    let mut input = Input::new(node, built, item, beside);
-    input.item.facets = facts;
-    crate::output::facets(&mut input.item, values);
-    Ok(input)
+    let subject = Subject::read(&*node.store(), item)?;
+    Ok(input_of(built, &subject))
+}
+
+/// What outputs are shown of an item, from what was read of it.
+fn input_of(built: &Built, subject: &Subject) -> Input {
+    let item = &subject.item;
+    let beside = super::media::belonging(item, built.providers(), &subject.siblings);
+    let mut input = Input::new(built, item, subject.whole.as_ref(), beside);
+    input.item.facets = subject.facts.clone();
+    crate::output::facets(&mut input.item, subject.values.clone());
+    input
+}
+
+/// An option's value as a parameter of an address spells it.
+fn as_text(value: &Value) -> String {
+    String::from_value(value).unwrap_or_else(|_| {
+        let bytes = crate::negotiate::Format::Json
+            .render(value)
+            .unwrap_or_default();
+        String::from_utf8_lossy(&bytes).into_owned()
+    })
 }
 
 /// Each of `fields` as a parameter named after `prefix`.
 fn push_fields(path: &mut String, prefix: &str, fields: &Map) {
     for field in fields {
-        let text = String::from_value(field.value()).unwrap_or_else(|_| {
-            let bytes = crate::negotiate::Format::Json
-                .render(field.value())
-                .unwrap_or_default();
-            String::from_utf8_lossy(&bytes).into_owned()
-        });
+        let text = as_text(field.value());
         path.push_str(&format!(
             "&{prefix}{}={}",
             escape(field.key()),
@@ -236,18 +241,18 @@ enum Wants<'a> {
 }
 
 fn available(
-    node: &Node,
+    state: Option<&crate::output::State>,
     built: &Arc<Built>,
     item: &Item,
     input: &Input,
     ask: &OutputAsk,
     wanted: Wants<'_>,
+    failure: &mut Option<ProviderError>,
 ) -> Result<Available, ApiError> {
     let only = match wanted {
         Wants::Listed => None,
         Wants::Played(only) => only,
     };
-    let state = node.outputs.get();
     let mut available = Available {
         original: item.source.as_ref().map(|_| AsIs {
             format: item.format.clone().unwrap_or_else(|| RAW.to_string()),
@@ -329,6 +334,7 @@ fn available(
             }
             Err(why) => {
                 available.why.push(format!("{}: {why}", info.id));
+                failure.get_or_insert(why);
                 continue;
             }
         };
@@ -446,7 +452,7 @@ pub(super) fn drawn(
 ) -> Result<Option<Image>, ProviderError> {
     let input =
         input(node, built, item).map_err(|why| areyto_api::error::internal(&why.to_string()))?;
-    let state = node.outputs.get();
+    let state = node.outputs.get().map(Arc::as_ref);
     let ask = picture_ask(slice, edge);
     let made = |info: &OutputInfo, provider: &dyn Output| {
         let lent = input.lent(built, state, &info.id);
@@ -493,12 +499,13 @@ async fn outputs(State(node): State<Shared>, person: Person, Path(id): Path<Stri
         let built = node.built();
         let input = input(&node, &built, &item)?;
         Ok(answer(available(
-            &node,
+            node.outputs.get().map(Arc::as_ref),
             &built,
             &item,
             &input,
             &OutputAsk::default(),
             Wants::Listed,
+            &mut None,
         )?))
     })
     .await
@@ -735,6 +742,42 @@ fn query_value(text: &str) -> Result<Value, ApiError> {
     }
 }
 
+/// Whether a request is answered by the item as it is with no output asked: then none has anything to say.
+fn plainly(query: &Query, item: &Item, takes: &[Take]) -> bool {
+    query.output.is_none()
+        && query.unit.is_none()
+        && query.fields.is_empty()
+        && item.source.is_some()
+        && takes_best(item.format.as_deref().unwrap_or(RAW), takes)
+}
+
+/// What gives `ask`: the item as it is, or the best offer of the outputs asked. `as_made` judges an offer by the format
+/// it makes, not by what an outlet hands its pieces out as. `failure` is the first output's that failed.
+#[allow(clippy::too_many_arguments)]
+fn chosen(
+    state: Option<&crate::output::State>,
+    built: &Arc<Built>,
+    item: &Item,
+    input: &Input,
+    (query, takes, ask): (&Query, &[Take], &OutputAsk),
+    as_made: bool,
+    failure: &mut Option<ProviderError>,
+    why: &mut Vec<String>,
+) -> Result<Chosen, ApiError> {
+    if ask.key.as_deref().is_some_and(|key| !is_key(key)) {
+        return Ok(Chosen::Missing);
+    }
+    let only = query
+        .output
+        .as_deref()
+        .and_then(|selected| selected.split(':').next());
+    let constrained = !ask.limits.is_empty() || !ask.tracks.is_empty();
+    let found = available(state, built, item, input, ask, Wants::Played(only), failure)?;
+    let chosen = choose(&found, query, takes, constrained, as_made);
+    *why = found.why;
+    Ok(chosen)
+}
+
 /// The unit of `offered` a request that names `unit` or none means: an item of one unit is that unit.
 fn unit_of(offered: &Offered, unit: Option<u64>) -> Option<u64> {
     let one = offered.offer.given == given::UNITS && offered.offer.units == Some(1);
@@ -747,7 +790,13 @@ enum Chosen {
     Missing,
 }
 
-fn choose(available: &Available, query: &Query, takes: &[Take], constrained: bool) -> Chosen {
+fn choose(
+    available: &Available,
+    query: &Query,
+    takes: &[Take],
+    constrained: bool,
+    as_made: bool,
+) -> Chosen {
     let mut best = None;
     let mut chosen = Chosen::Missing;
     // An offer named by its key was judged when it was offered.
@@ -783,15 +832,19 @@ fn choose(available: &Available, query: &Query, takes: &[Take], constrained: boo
         {
             continue;
         }
-        let score = core::iter::once(offered.format())
-            .chain(
-                offered
-                    .outlet
-                    .iter()
-                    .flat_map(|outlet| outlet.also.iter().map(String::as_str)),
-            )
-            .filter_map(|format| rank(format, takes))
-            .max();
+        let score = if as_made {
+            rank(&offered.offer.format, takes)
+        } else {
+            core::iter::once(offered.format())
+                .chain(
+                    offered
+                        .outlet
+                        .iter()
+                        .flat_map(|outlet| outlet.also.iter().map(String::as_str)),
+                )
+                .filter_map(|format| rank(format, takes))
+                .max()
+        };
         if let Some(score) = score
             && best.is_none_or(|best| score > best)
         {
@@ -1011,14 +1064,13 @@ async fn content(
             };
             let default_format = (!headers.contains_key(header::ACCEPT)).then_some(unsaid);
             let takes = takes(query.format.as_deref().or(default_format), &headers);
-            // Then no output has anything to say, and none is asked.
-            let original = query.output.is_none()
-                && query.unit.is_none()
-                && query.fields.is_empty()
-                && item.source.is_some()
-                && takes_best(item.format.as_deref().unwrap_or(RAW), &takes);
+            let original = plainly(&query, &item, &takes);
             let input = if original {
-                Input::new(&node, &built, &item, Vec::new())
+                let whole = match (&item.part_of, &item.parent) {
+                    (Some(_), Some(parent)) => node.store().item(parent)?,
+                    _ => None,
+                };
+                Input::new(&built, &item, whole.as_ref(), Vec::new())
             } else {
                 input(&node, &built, &item)?
             };
@@ -1032,28 +1084,22 @@ async fn content(
                     .map(|(info, _)| info.clone())
                     .collect::<Vec<_>>(),
             )?;
-            let constrained = !ask.limits.is_empty() || !ask.tracks.is_empty();
-            let state = node.outputs.get();
+            let state = node.outputs.get().map(Arc::as_ref);
             let chosen = if original {
                 Chosen::Original
             } else {
-                let only = query
-                    .output
-                    .as_deref()
-                    .and_then(|selected| selected.split(':').next());
-                let found = if ask.key.as_deref().is_some_and(|key| !is_key(key)) {
-                    Chosen::Missing
-                } else {
-                    choose(
-                        &available(&node, &built, &item, &input, &ask, Wants::Played(only))?,
-                        &query,
-                        &takes,
-                        constrained,
-                    )
-                };
-                match found {
+                match chosen(
+                    state,
+                    &built,
+                    &item,
+                    &input,
+                    (&query, &takes, &ask),
+                    false,
+                    &mut None,
+                    &mut Vec::new(),
+                )? {
                     Chosen::Missing => {
-                        let available = available_for_refusal(&node, &built, &item, &input)?;
+                        let available = available_for_refusal(state, &built, &item, &input)?;
                         return Ok(Content::Response(Box::new(answer_with(
                             StatusCode::NOT_ACCEPTABLE,
                             available,
@@ -1177,18 +1223,19 @@ fn as_header(text: &str) -> Result<HeaderValue, ApiError> {
 }
 
 fn available_for_refusal(
-    node: &Node,
+    state: Option<&crate::output::State>,
     built: &Arc<Built>,
     item: &Item,
     input: &Input,
 ) -> Result<Available, ApiError> {
     let mut available = available(
-        node,
+        state,
         built,
         item,
         input,
         &OutputAsk::default(),
         Wants::Listed,
+        &mut None,
     )?;
     available.error = Some("nothing this item is given in fits what was asked".to_string());
     available.code = Some("not_acceptable".to_string());
@@ -1221,7 +1268,15 @@ pub(super) fn playback_choices(
         return Ok(PlaybackOutputs::default());
     }
     let input = input(node, built, item)?;
-    let offers = available(node, built, item, &input, ask, Wants::Played(None))?;
+    let offers = available(
+        node.outputs.get().map(Arc::as_ref),
+        built,
+        item,
+        &input,
+        ask,
+        Wants::Played(None),
+        &mut None,
+    )?;
     let has_units = offers
         .offers
         .iter()
@@ -1394,7 +1449,9 @@ fn named_listing(
             return Ok(kept.listing.clone());
         }
     }
-    let lent = input.input.lent(&input.built, node.outputs.get(), provider);
+    let lent = input
+        .input
+        .lent(&input.built, node.outputs.get().map(Arc::as_ref), provider);
     let listing = RequestListing(Arc::new(Mutex::new(
         output
             .listing(input.input.item.clone(), key.to_string(), lent)
@@ -1460,6 +1517,7 @@ async fn named(State(node): State<Shared>, path: NamedPath, uri: Uri, method: Me
             who: granted.session.clone().unwrap_or(ticket.clone()),
             owner: granted.session.unwrap_or(granted.person),
             item: id.clone(),
+            behind: false,
         };
         let item = known(&node, &id)?;
         let built = node.built();
@@ -1527,16 +1585,7 @@ async fn named(State(node): State<Shared>, path: NamedPath, uri: Uri, method: Me
                     .into_iter()
                     .find(|r| r.id == rendition)
                     .ok_or_else(|| ApiError::NotFound("rendition".to_string()))?;
-                let pieces = listing.pieces(&rendition).map_err(failed)?.pieces;
-                if pieces.is_empty()
-                    || pieces
-                        .windows(2)
-                        .any(|pair| pair[0].number.checked_add(1) != Some(pair[1].number))
-                {
-                    return Err(ApiError::Provider(
-                        "the listing has no pieces or is out of order".to_string(),
-                    ));
-                }
+                let pieces = listed(&mut listing, &rendition)?;
                 let request = match piece {
                     None => PieceRequest::Start,
                     Some(number) => {
@@ -1580,6 +1629,24 @@ async fn named(State(node): State<Shared>, path: NamedPath, uri: Uri, method: Me
         Ok(response)
     })
     .await
+}
+
+/// A rendition's pieces, in the order they are made.
+fn listed(
+    listing: &mut RequestListing,
+    rendition: &str,
+) -> Result<Vec<cibucan::outlet::Piece>, ApiError> {
+    let pieces = listing.pieces(rendition).map_err(failed)?.pieces;
+    if pieces.is_empty()
+        || pieces
+            .windows(2)
+            .any(|pair| pair[0].number.checked_add(1) != Some(pair[1].number))
+    {
+        return Err(ApiError::Provider(
+            "the listing has no pieces or is out of order".to_string(),
+        ));
+    }
+    Ok(pieces)
 }
 
 fn served(format: &str, bytes: Vec<u8>, head: bool) -> Answer {

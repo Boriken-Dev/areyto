@@ -5,7 +5,7 @@ gotchas, so the crate can be used without reading its source. It ships inside th
 Development documentation lives with the source at <https://github.com/Boriken-Dev/areyto>.
 
 No Cargo features. MSRV: Rust 1.100. Depends on `areyto-api`, `areyto-kit`, `ort` =2.0.0-rc.15 (features `std`,
-`load-dynamic`, `api-22`, `qnn`, `cuda`, `directml`) and `sha2` 0.10. No `unsafe`. A build script sets the cfg
+`load-dynamic`, `api-22`, `qnn`, `cuda`, `directml`), `image` (its JPEG decoder and scaler) and `sha2` 0.10. No `unsafe`. A build script sets the cfg
 `labels_ready` for the crate's tests (below). `plugin/` beside it is the `cdylib` areyto loads:
 `areyto_api::guatiao::providers!(areyto_enricher_labels::Labels)`.
 
@@ -32,7 +32,8 @@ pub mod paths {
 }
 
 pub fn edge(width: u32, height: u32) -> u32;
-pub fn tensor(bgrx: &[u8], width: u32, height: u32) -> Vec<f32>;
+pub fn tensor(rgb: &[u8], width: u32, height: u32) -> Vec<f32>;
+pub fn picture(input: &mut dyn EnrichInput) -> Result<Vec<f32>, ProviderError>;
 pub fn class_names(text: &str) -> Vec<String>;
 pub fn ranked(logits: &[f32], classes: &[String]) -> Vec<(String, u8)>;
 pub fn verify_model(path: &Path) -> Result<(), ProviderError>;
@@ -48,11 +49,15 @@ pub struct Labels;                                    // `Default`: the folder o
 pub struct LabelsConfig { pub models: Option<String> } // its settings; ONNX Runtime's library is none
 ```
 
-- `edge`: the longer side to ask frames at so the shorter is `SIDE`, rounded up; at least `SIDE`, at most `4 * SIDE`
-  (a wider panorama is cropped more). A zero side counts as one.
-- `tensor`: BGRX rows, top down, as `[1, 3, SIDE, SIDE]` floats: the centre square, red, green and blue planes, each
-  `(byte / 255 - mean) / std` with ImageNet's mean `[0.485, 0.456, 0.406]` and deviation `[0.229, 0.224, 0.225]`. A
-  frame smaller than the square is centred on zeros (the mean).
+- `edge`: the longer side a picture is scaled to so the shorter is `SIDE`, rounded up; at least `SIDE`, at most
+  `4 * SIDE` (a wider panorama is cropped more). A zero side counts as one.
+- `tensor`: RGB rows, top down, three bytes a pixel, as `[1, 3, SIDE, SIDE]` floats: the centre square, red, green and
+  blue planes, each `(byte / 255 - mean) / std` with ImageNet's mean `[0.485, 0.456, 0.406]` and deviation
+  `[0.229, 0.224, 0.225]`. A picture smaller than the square is centred on zeros (the mean).
+- `picture`: asks the input for `image/jpeg` with `limit.max_edge` `4 * SIDE`, reads at most 16 MiB of it, turns it as
+  its orientation says, scales it so its longer side is `edge(width, height)` and answers `tensor`'s floats. What the
+  input answers is passed on (`not_found` when nothing gives the item as a JPEG); bytes that are no JPEG are
+  `bad_value`.
 - `class_names`: one name a non-empty line, the first after the synset id and before a comma.
 - `labelled`: what `enrich` answers for `ranked`'s labels: each a `labels` value with its confidence, source
   `enricher:labels` and model `mobilenetv2-12@c0c3f76d`, and a `score` row in `own`. A name `ranked` gives twice
@@ -67,7 +72,7 @@ pub struct LabelsConfig { pub models: Option<String> } // its settings; ONNX Run
 ## `Labels` as an `Enricher`
 
 - `describe`: applies to content type `pictures`, item kind `photo`; produces `labels` (term, multi, applies to
-  `photo`); input `frames`; compute `cpu`, `npu`, `gpu`; when `ingest`; sends no content; model `mobilenetv2-12`
+  `photo`); input `image/jpeg`; compute `cpu`, `npu`, `gpu`; when `ingest`; sends no content; model `mobilenetv2-12`
   version `c0c3f76d`, licence `Apache-2.0`; `records`: the `score` table (`LabelScore::declaration`), one row a
   label of a picture, keyed by the label, which is also its `labels` value. The catalog keeps no confidence with a
   facet value: a label's score is the row's.
@@ -82,8 +87,8 @@ pub struct LabelsConfig { pub models: Option<String> } // its settings; ONNX Run
   3. The session for the device is opened on first use: no `models` set and `$AREYTO_MODELS` unset, or the model or
      class names missing are `unsupported` with the fetch command; a model of another digest, or class names that are
      not 1000, are `refused`.
-  4. Frames: one frame at edge `SIDE`, then, if its shape needs it, again at `edge(width, height)`. No frame answers
-     no labels and a warning notice `frames`. A frame whose bytes are not `width × height × 4` is `bad_value`.
+  4. `picture(input)`, outside the lock the sessions sit behind, and only once the model is open: a node without it
+     has nothing made.
   5. `progress(0.5)`; `false` is `gone` (cancelled). Then the model runs, and `progress(1.0)`.
   Answers `labelled(ranked(..))`.
 

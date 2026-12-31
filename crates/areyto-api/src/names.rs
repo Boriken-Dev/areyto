@@ -152,18 +152,13 @@ pub mod source {
     }
 }
 
-/// What an enricher reads ([`EnricherInfo::input`](crate::kinds::enricher::EnricherInfo)).
+/// What an enricher reads ([`EnricherInfo::input`](crate::kinds::enricher::EnricherInfo)): one of these, or the
+/// format it asks the item in.
 pub mod input {
     /// The item's record and facets only.
     pub const RECORD: &str = "record";
     /// The item's bytes.
     pub const BYTES: &str = "bytes";
-    /// Decoded frames of a video or images of a sequence.
-    pub const FRAMES: &str = "frames";
-    /// Rendered pages.
-    pub const PAGES: &str = "pages";
-    /// The item's text.
-    pub const TEXT: &str = "text";
 }
 
 /// When an enricher runs ([`EnricherInfo::when`](crate::kinds::enricher::EnricherInfo)).

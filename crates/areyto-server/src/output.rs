@@ -11,7 +11,7 @@ use areyto_api::guatiao::library::{Object, ProviderError};
 use areyto_api::guatiao::{Bytes, Map};
 use areyto_api::kinds::output::{Engine, Lent, OutputItem};
 use areyto_api::{ByteStream, Source};
-use areyto_core::{Item, Store};
+use areyto_core::Item;
 use cibucan::outlet::OutletInfo;
 use cibucan::{Edges, Open, Run, Signal};
 use sha2::{Digest as _, Sha256};
@@ -19,7 +19,7 @@ use sha2::{Digest as _, Sha256};
 use crate::config::Convert;
 use crate::convert::cache::Cache;
 use crate::convert::reader::{Opener, buffered};
-use crate::node::{Built, Node};
+use crate::node::Built;
 use crate::plugins::BuiltEngine;
 
 mod making;
@@ -139,6 +139,11 @@ impl State {
     pub(crate) fn asker(&self) -> Arc<Asker> {
         Arc::new(Asker::new(Arc::clone(&self.places)))
     }
+
+    /// A job's request for a unit, which waits behind people's.
+    pub(crate) fn behind(&self) -> Arc<Asker> {
+        Arc::new(Asker::behind(Arc::clone(&self.places)))
+    }
 }
 
 /// A view of the item and the exact source names belonging to it.
@@ -150,7 +155,13 @@ pub(crate) struct Input {
 }
 
 impl Input {
-    pub(crate) fn new(node: &Node, built: &Built, item: &Item, beside: Vec<String>) -> Self {
+    /// `whole` is what a part is cut from.
+    pub(crate) fn new(
+        built: &Built,
+        item: &Item,
+        whole: Option<&Item>,
+        beside: Vec<String>,
+    ) -> Self {
         let providers = built.providers();
         let source = item.source.as_ref().and_then(|reference| {
             providers
@@ -180,14 +191,11 @@ impl Input {
             },
         );
         let selected = item.part_of.as_ref().and_then(|part| {
-            let whole = node
-                .store()
-                .item(item.parent.as_deref().unwrap_or_default())
-                .ok()??;
+            let whole = whole?;
             let kind = providers.content_type(&whole.content_type)?;
             Some((
                 Arc::clone(&kind.provider),
-                whole.item_kind,
+                whole.item_kind.clone(),
                 part.selector.clone(),
             ))
         });
@@ -221,6 +229,11 @@ impl Input {
             open,
             source,
         }
+    }
+
+    /// The item's bytes from `offset`, a part's cut from its whole.
+    pub(crate) fn bytes(&self, offset: u64) -> Result<Object<dyn ByteStream>, ProviderError> {
+        (self.open)(offset)
     }
 
     pub(crate) fn lent(

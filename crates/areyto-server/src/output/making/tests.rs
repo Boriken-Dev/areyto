@@ -238,6 +238,7 @@ fn player(who: &str, owner: &str, item: &str) -> Viewer {
         who: who.to_string(),
         owner: owner.to_string(),
         item: item.to_string(),
+        behind: false,
     }
 }
 
@@ -507,6 +508,27 @@ fn a_full_node_answers_busy() {
         axum::response::IntoResponse::into_response(busy).headers()["retry-after"],
         "6"
     );
+}
+
+#[test]
+fn a_person_takes_a_jobs_place_and_a_job_takes_none_of_theirs() {
+    let folder = Folder::new();
+    let makings = folder.service(1);
+    makings.set_clock(Arc::new(|| 1_000));
+    let provider = Provider::new(Behavior::Normal);
+    let job = Viewer {
+        behind: true,
+        ..viewer("job:0", "a")
+    };
+    assert_eq!(piece(&makings, provider.job("a"), 0, &job).unwrap(), [0]);
+    let person = viewer("one", "b");
+    assert_eq!(piece(&makings, provider.job("b"), 0, &person).unwrap(), [0]);
+    assert_eq!(running(&makings), 1);
+    // However long the person's making goes unasked, it is not a job's to end.
+    makings.set_clock(Arc::new(|| 1_020));
+    let busy = piece(&makings, provider.job("c"), 0, &job).unwrap_err();
+    assert!(matches!(busy, ApiError::Busy(_)), "{busy:?}");
+    assert_eq!(running(&makings), 1);
 }
 
 #[test]

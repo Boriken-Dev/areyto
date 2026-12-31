@@ -551,6 +551,11 @@ impl Lab {
     /// A node that also loads the made-up medium's library, its catalog a file so [`Lab::without_the_made_up`] can
     /// open it again.
     pub fn with_the_made_up(name: &str) -> Lab {
+        Lab::linking_the_made_up(name, |_| {})
+    }
+
+    /// As [`Lab::with_the_made_up`], its plugin host also holding what `link` registers.
+    pub fn linking_the_made_up(name: &str, link: fn(&mut PluginHost)) -> Lab {
         let catalog = Folder::new(&format!("{name}-catalog"));
         let open = || {
             DbStore::open(
@@ -565,7 +570,7 @@ impl Lab {
             Folder::new(&format!("{name}-state")),
             open(),
             Access::open(open(), None).expect("catalog rights"),
-            |_| {},
+            link,
         );
         lab.catalog = Some(catalog);
         lab

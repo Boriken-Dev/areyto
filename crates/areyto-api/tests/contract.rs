@@ -21,9 +21,7 @@ use areyto_api::kinds::content_type::{
     Recognition, SelectorDef,
 };
 use areyto_api::kinds::converter::{ConverterInfo, Cost, Edge};
-use areyto_api::kinds::enricher::{
-    Applies, EnricherInfo, Enrichment, FrameInfo, FrameList, FrameSpec, Job, ModelInfo,
-};
+use areyto_api::kinds::enricher::{Applies, EnricherInfo, Enrichment, Job, ModelInfo};
 use areyto_api::kinds::geocoder::{GeocoderInfo, PlaceHit};
 use areyto_api::kinds::metadata::{Candidate, MetadataInfo, Written};
 use areyto_api::kinds::output::{
@@ -114,7 +112,7 @@ const PINNED: [(&str, bool, u32); 18] = [
     ("areyto_byte_stream", true, 1424643115),
     ("areyto_byte_sink", true, 1250168288),
     ("areyto_source_access", true, 134104446),
-    ("areyto_enrich_input", true, 1225599749),
+    ("areyto_enrich_input", true, 2608713839),
     ("areyto_play_session", true, 1154007613),
     ("areyto_play_events", true, 3512574994),
     ("areyto_output", false, 3320105455),
@@ -237,9 +235,6 @@ fn every_model_requires_the_keys_built_extensions_send() {
         ModelInfo => ["name", "version"],
         Job => ["id", "item", "device"],
         Enrichment => [],
-        FrameSpec => ["edge"],
-        FrameList => ["frames"],
-        FrameInfo => ["index", "width", "height"],
         // converters
         ConverterInfo => ["id", "title", "edges"],
         Edge => ["id", "from", "to", "cost"],

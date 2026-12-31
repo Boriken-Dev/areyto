@@ -21,6 +21,7 @@ pub mod art;
 pub mod collections;
 pub mod entities;
 pub mod facets;
+pub mod forms;
 pub mod geocode;
 pub mod hash;
 pub mod icon;

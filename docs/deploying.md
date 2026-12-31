@@ -262,7 +262,8 @@ leader, busy}` while the catalog reads and 503 otherwise. Neither needs a key. P
 ## Workers on other hosts
 
 `areyto worker` is a node with no catalog connection: it claims jobs through a server's API with a key holding
-`node.work`, reads bytes from a mount it shares with the server or through the stream API, and sends results back.
+`node.work`, reads bytes from a mount it shares with the server or through the stream API, and sends results back. An
+enricher that reads a format (a JPEG of a photo) is given it by the server, made as for a person and behind them.
 Use it for a host that should not reach the database (a GPU box beside a NAS); use `roles = ["worker"]` for one that
 may. Either kind works with either catalog.
 

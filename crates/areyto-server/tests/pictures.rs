@@ -187,18 +187,20 @@ fn a_picture_only_a_converter_decodes_is_shown_and_has_a_card() {
     let lab = Lab::converting("pictures-tiles", Convert::default(), one::link);
     lab.library(&[("a.heic", &file)]);
     lab.scan();
+    // What the scan's enrichers had made of it.
+    let scanned = one::decoded();
     shows(
         &asked(&lab, BROWSER, Some(100), &[]),
         "image/jpeg",
         (100, 100),
     );
-    assert_eq!(one::decoded(), 4);
+    assert_eq!(one::decoded() - scanned, 4);
     shows(
         &asked(&lab, BROWSER, Some(100), &[]),
         "image/jpeg",
         (100, 100),
     );
-    assert_eq!(one::decoded(), 4, "made once");
+    assert_eq!(one::decoded() - scanned, 4, "made once");
 
     let item = only(&lab, "kind:photo");
     let detail = lab.get(&format!("/api/v1/items/{item}")).json();
@@ -206,7 +208,7 @@ fn a_picture_only_a_converter_decodes_is_shown_and_has_a_card() {
     let card = format!("/api/v1/items/{item}/artwork/thumb?edge=64");
     shows(&lab.get(&card), "image/jpeg", (64, 64));
     shows(&lab.get(&card), "image/jpeg", (64, 64));
-    assert_eq!(one::decoded(), 8, "made once");
+    assert_eq!(one::decoded() - scanned, 8, "made once");
 }
 
 #[test]
@@ -221,11 +223,12 @@ fn a_card_is_made_of_the_small_picture_inside_however_large_it_is_asked() {
     lab.library(&[("a.heic", &file.bytes())]);
     lab.scan();
     let item = only(&lab, "kind:photo");
+    let scanned = small::decoded();
     for (edge, side, decoded) in [(256, 256, 1), (512, 512, 2), (2048, 512, 2)] {
         let card = lab.get(&format!("/api/v1/items/{item}/artwork/thumb?edge={edge}"));
         shows(&card, "image/jpeg", (side, side));
         assert_eq!(
-            small::decoded(),
+            small::decoded() - scanned,
             decoded,
             "{edge}: one decoded for each, and one kept"
         );
@@ -262,6 +265,7 @@ fn many_cards_asked_at_once_wait_their_turn_at_the_converter() {
     lab.scan();
     let items = lab.ids("kind:photo");
     assert_eq!(items.len(), usize::from(CARDS));
+    let scanned = many::decoded();
     std::thread::scope(|threads| {
         for item in &items {
             let card = format!(
@@ -272,7 +276,7 @@ fn many_cards_asked_at_once_wait_their_turn_at_the_converter() {
             threads.spawn(move || shows(&lab.get(&card), "image/jpeg", (64, 64)));
         }
     });
-    assert_eq!(many::decoded(), usize::from(CARDS));
+    assert_eq!(many::decoded() - scanned, usize::from(CARDS));
     let most = many::TILES.most.load(Ordering::SeqCst);
     assert!(most <= TURNS, "{most} at once");
 }

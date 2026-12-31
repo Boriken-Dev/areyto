@@ -821,7 +821,7 @@
     },
     {
       "name": "areyto_enrich_input",
-      "floor_hash": 1225599749,
+      "floor_hash": 2608713839,
       "object": true,
       "doc": "What an enricher reads, lent by the core for one job.",
       "slots": [
@@ -870,42 +870,7 @@
             "type": "object",
             "kind": "areyto_byte_stream"
           },
-          "doc": "The item converted to `format` by a chain the core plans."
-        },
-        {
-          "name": "frames",
-          "required": true,
-          "fallible": true,
-          "args": [
-            {
-              "name": "spec",
-              "type": "value",
-              "pass": "borrowed"
-            }
-          ],
-          "answer": {
-            "type": "value"
-          },
-          "doc": "Which frames or pages `spec` selects, and their sizes."
-        },
-        {
-          "name": "frame",
-          "required": true,
-          "fallible": true,
-          "args": [
-            {
-              "name": "index",
-              "type": "u32"
-            },
-            {
-              "name": "dst",
-              "type": "bytes_mut"
-            }
-          ],
-          "answer": {
-            "type": "i64"
-          },
-          "doc": "The frame `index` of the last list, as BGRX rows, top down; answers the bytes written."
+          "doc": "The item as `format` under `options`, named as an output's ask names them in `/content` (`limit.max_edge`,\n`track.sound`, an output's own). Lent to an enricher whose [`EnricherInfo::input`] is a format. `not_found`\nwhen nothing gives that form of the item and `busy` when it cannot be made now; an enricher passes both on."
         },
         {
           "name": "progress",

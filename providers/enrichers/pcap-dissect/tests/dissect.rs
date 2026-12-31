@@ -9,7 +9,7 @@ use std::io::Cursor;
 
 use areyto_api::guatiao::library::{Object, ProviderError};
 use areyto_api::guatiao::{FromValue, List, Map};
-use areyto_api::kinds::enricher::{Enrichment, FrameList, FrameSpec, Job};
+use areyto_api::kinds::enricher::{Enrichment, Job};
 use areyto_api::testing::mocks::{MemoryInput, MemorySource};
 use areyto_api::testing::suites;
 use areyto_api::{ByteStream, ContentType, EnrichInput, Enricher};
@@ -399,12 +399,6 @@ impl EnrichInput for Watched {
         options: Map,
     ) -> Result<Object<dyn ByteStream>, ProviderError> {
         self.inner.convert(format, options)
-    }
-    fn frames(&mut self, spec: FrameSpec) -> Result<FrameList, ProviderError> {
-        self.inner.frames(spec)
-    }
-    fn frame(&mut self, index: u32, dst: &mut [u8]) -> Result<i64, ProviderError> {
-        self.inner.frame(index, dst)
     }
     fn progress(&mut self, done: f64) -> Result<bool, ProviderError> {
         self.reports.push(done);

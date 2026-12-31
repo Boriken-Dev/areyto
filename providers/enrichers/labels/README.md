@@ -21,8 +21,8 @@ CPU by default, or on the NPU or GPU a job's compute profile names. Nothing leav
   newer): the build links nothing and downloads nothing.
 - **Devices**: `cpu`; `npu:N` through Qualcomm's QNN; `gpu:N` through CUDA, or DirectML on Windows. A device the
   runtime cannot serve fails the job with the reason, rather than running elsewhere.
-- **Frames from areyto**: the picture is asked at the size whose shorter side is 224 pixels, then its centre square is
-  read.
+- **A JPEG from areyto**: the node makes the picture, as it does for its thumbnails; it is scaled so its shorter side
+  is 224 pixels and its centre square is read.
 - **Labels with confidences**: at most five, each 1 to 100 percent, highest first.
 
 ## Installation
@@ -45,7 +45,7 @@ AREYTO_MODELS=$HOME/areyto-models cargo run -p areyto-enricher-labels --example 
 ```rust
 use areyto_enricher_labels::{edge, ranked, SIDE};
 
-// A 3:2 picture is asked at 336 pixels on its longer side, so its shorter side is the model's 224.
+// A 3:2 picture is scaled to 336 pixels on its longer side, so its shorter side is the model's 224.
 assert_eq!(edge(300, 200), 336);
 assert_eq!(SIDE, 224);
 
@@ -68,7 +68,7 @@ the test.
 | `LabelScore`, `SCORE_RECORD`, `labelled` | the enricher's own table, a score per label, and the answer it builds |
 | `model` | the pinned model: name, version, licence, addresses, digests, sizes |
 | `paths` | where the model and ONNX Runtime are looked for |
-| `edge`, `tensor`, `class_names`, `ranked`, `verify_model` | the steps around the model, each usable alone |
+| `picture`, `edge`, `tensor`, `class_names`, `ranked`, `verify_model` | the steps around the model, each usable alone |
 | `ID`, `SIDE`, `TOP` | the enricher's id; the model's square; the most labels |
 
 The full surface is in `AGENTS.md` beside this file.

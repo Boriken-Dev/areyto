@@ -16,9 +16,11 @@ use std::sync::mpsc;
 use std::time::Instant;
 
 use areyto_api::guatiao::FromValue as _;
+use areyto_api::guatiao::Map;
 use areyto_api::guatiao::library::{Object, ProviderError};
 use areyto_api::kinds::source::{EntryPage, SourceInfo};
 use areyto_api::{ByteStream, Source, error};
+use areyto_core::forms::{Forms, NoForms, Subject};
 use areyto_core::jobs::{Outcome, Scheduler, Work};
 use areyto_core::nodes::Node as NodeRecord;
 use areyto_core::profile::ComputeProfile;
@@ -213,8 +215,16 @@ impl Worker {
                 .ok_or_else(|| {
                     WorkerError::Unreachable("a claimed job it cannot read".to_string())
                 })?;
+            let forms: Arc<dyn Forms> = match entry["form"].as_str() {
+                Some(path) => Arc::new(Asking {
+                    agent: self.agent.clone(),
+                    url: format!("{}{path}", self.server),
+                    tries: work.job.attempts,
+                }),
+                None => Arc::new(NoForms),
+            };
             match self.reader(&work, entry["path"].as_str()) {
-                Ok(source) => runnable.push((work, source)),
+                Ok(source) => runnable.push((work, source, forms)),
                 Err(why) => {
                     self.send(work.job.id, Outcome::Failed(why))?;
                 }
@@ -269,16 +279,21 @@ impl Worker {
             ),
             Outcome::Hashed(hash) => ("result", json!({ "node": node, "hash": hash })),
             Outcome::Failed(reason) => ("fail", json!({ "node": node, "reason": reason })),
+            Outcome::Blocked(why) => ("result", json!({ "node": node, "blocked": why })),
+            Outcome::Later(why, wait) => (
+                "result",
+                json!({ "node": node, "later": why, "wait_s": wait.as_secs() }),
+            ),
         };
         self.post_held(&format!("/api/v1/jobs/{id}/{route}"), &body)
     }
 
     /// Runs `jobs`, each device's on as many threads as its concurrency, renewing their claims every third of the
     /// lease while they run and sending each answer as it comes.
-    fn run(&self, jobs: Vec<(Work, Arc<dyn Source>)>) -> Result<(), WorkerError> {
+    fn run(&self, jobs: Vec<Runnable>) -> Result<(), WorkerError> {
         let mut queues: Vec<(String, u32, Mutex<VecDeque<Runnable>>)> = Vec::new();
         let mut held: Vec<i64> = Vec::new();
-        for (work, source) in jobs {
+        for (work, source, forms) in jobs {
             let device = match self.scheduler.device_for_work(&self.providers, &work) {
                 Ok(device) => device,
                 Err(why) => {
@@ -288,7 +303,7 @@ impl Worker {
             };
             held.push(work.job.id);
             match queues.iter_mut().find(|(d, _, _)| *d == device) {
-                Some((_, _, queue)) => unpoisoned(queue).push_back((work, source)),
+                Some((_, _, queue)) => unpoisoned(queue).push_back((work, source, forms)),
                 None => {
                     let concurrency = self
                         .node
@@ -299,7 +314,7 @@ impl Worker {
                     queues.push((
                         device,
                         concurrency,
-                        Mutex::new(VecDeque::from([(work, source)])),
+                        Mutex::new(VecDeque::from([(work, source, forms)])),
                     ));
                 }
             }
@@ -316,9 +331,12 @@ impl Worker {
                     scope.spawn(move || {
                         loop {
                             let next = unpoisoned(queue).pop_front();
-                            let Some((work, source)) = next else { break };
-                            let outcome =
-                                self.scheduler.execute_work(&self.providers, &work, source);
+                            let Some((work, source, forms)) = next else {
+                                break;
+                            };
+                            let mut scheduler = self.scheduler.clone();
+                            scheduler.forms = forms;
+                            let outcome = scheduler.execute_work(&self.providers, &work, source);
                             if answer.send((work.job.id, outcome)).is_err() {
                                 break;
                             }
@@ -358,8 +376,99 @@ impl Worker {
     }
 }
 
-/// A job with what reads its bytes.
-type Runnable = (Work, Arc<dyn Source>);
+/// A job with what reads its bytes and what makes its form.
+type Runnable = (Work, Arc<dyn Source>, Arc<dyn Forms>);
+
+/// The most times a job is left for later because its form broke off, before it fails.
+const BROKEN_MOST: u32 = 5;
+
+/// A job's form, asked of the node at the address its claim gave.
+#[derive(Debug)]
+struct Asking {
+    agent: ureq::Agent,
+    url: String,
+    /// How many times the job has been claimed.
+    tries: u32,
+}
+
+impl Forms for Asking {
+    fn form(
+        &self,
+        _of: &Subject,
+        format: &str,
+        options: &Map,
+    ) -> Result<Object<dyn ByteStream>, ProviderError> {
+        let mut url = format!("{}&format={}", self.url, crate::api::escape(format));
+        for option in options {
+            let text = String::from_value(option.value())
+                .unwrap_or_else(|_| crate::api::to_json(option.value()).to_string());
+            url.push_str(&format!(
+                "&{}={}",
+                crate::api::escape(option.key()),
+                crate::api::escape(&text)
+            ));
+        }
+        let response = self
+            .agent
+            .get(&url)
+            .call()
+            .map_err(|e| error::busy_for(60, &format!("the node could not be asked: {e}")))?;
+        let status = response.status().as_u16();
+        if status == 200 {
+            return Ok(Form {
+                reader: Box::new(response.into_body().into_reader()),
+                tries: self.tries,
+            }
+            .into_object());
+        }
+        let wait = response
+            .headers()
+            .get("retry-after")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(60);
+        let mut text = String::new();
+        let _ = response
+            .into_body()
+            .into_reader()
+            .take(64 * 1024)
+            .read_to_string(&mut text);
+        let why = serde_json::from_str::<Json_>(&text)
+            .ok()
+            .and_then(|answer| answer["error"].as_str().map(str::to_string))
+            .unwrap_or_else(|| format!("the node answered {status}"));
+        Err(match status {
+            404 => error::not_found(&why),
+            503 => error::busy_for(wait, &why),
+            400 => error::bad_value(&why),
+            _ => error::refused(&why),
+        })
+    }
+}
+
+/// A form as the node sends it. One that breaks off says no reason: the job is tried again, a few times.
+struct Form {
+    reader: Box<dyn Read + Send>,
+    tries: u32,
+}
+
+impl ByteStream for Form {
+    fn read(&mut self, dst: &mut [u8]) -> Result<i64, ProviderError> {
+        let n = self.reader.read(dst).map_err(|e| {
+            let why = format!("the node's form broke off: {e}");
+            if self.tries < BROKEN_MOST {
+                error::busy_for(60, &why)
+            } else {
+                error::internal(&why)
+            }
+        })?;
+        i64::try_from(n).map_err(|_| error::internal("a read longer than i64"))
+    }
+
+    fn size(&mut self) -> Result<i64, ProviderError> {
+        Ok(-1)
+    }
+}
 
 fn refused(status: u16, answer: &Json_) -> WorkerError {
     WorkerError::Refused {

@@ -28,7 +28,8 @@ the graph. Documentation:
 - **Pairing**: metadata candidates linked at a confidence the profile sets, records merged in the profile's order
   with where each field came from, a person's edits on top and written back only when the library allows.
 - **Jobs**: enrichers and the content hash run on the devices a compute profile allows, at each device's concurrency,
-  in `requires` order; a new model version queues reruns for idle time; exact duplicates by hash.
+  in `requires` order; an enricher that reads a format is given it by whoever runs the jobs; a new model version queues
+  reruns for idle time; exact duplicates by hash.
 - **Collections and playlists**: smart (a saved query) or manual collections, ordered playlists, each person's state
   of an item.
 - **One store, any database**: the catalog is in the database a coqui-db location names (a file, memory, a server);

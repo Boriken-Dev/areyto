@@ -203,7 +203,8 @@ pub struct BuiltEngine { pub id: String, pub settings: Option<Value>, pub step: 
 - `engines` are the `cibucan_converter` providers, built and not yet asked what they do (that may take seconds).
 - `outputs` and `outlets` are built with the rest; each is asked to describe itself once, then. Outputs are lent the
   engines' steps (`cibucan_step`) and the outlets' descriptions. The node logs each output that needs an outlet
-  when none is loaded. Engines are probed only when the making service is enabled on a web node.
+  when none is loaded. Engines are probed when the making service is enabled, whatever the roles: a person plays through
+  the web role, a job asks its forms through the worker's.
 
 ## Bytes for provider outputs
 
@@ -438,7 +439,8 @@ impl Access {
   process works. `refresh() -> Result<bool, ApiError>` rebuilds the providers only when the provider and source
   records differ from those last built from (another process changed them); `rebuild()` always.
 - `set_identity(node, lease)` / `identity()`: this node as the catalog records it (from `[node]`, default the host's name, 60 s);
-  `scheduler()` a `Scheduler` with the compute profile, that identity and lease, as every scan's jobs run.
+  `scheduler()` a `Scheduler` with the compute profile, that identity and lease, as every scan's jobs run, its forms
+  made by this node (below). Each time the providers are built, blocked jobs are queued again (`jobs::reconsider`).
   `set_leader(until)`/`is_leader()`: whether it holds the `leader` lease, true only until two thirds of the lease
   after the try that won it; `serve` keeps it on a connection of its own, tried every third of the lease, and while it
   holds it forgets or hides the `temporary` items whose end passed (`areyto_core::visibility::sweep`). `try_store()` the catalog unless someone holds it now. `serve` records the node
@@ -465,7 +467,7 @@ impl Access {
   says each source's values again as it ends when the providers were rebuilt meanwhile. `scan_running(library)`: a
   scan of it started here and not ended, waiting included.
 - `Tickets` (`node.tickets`): coqui-access-kit's signed tickets (`ticket::Tickets`, domain `areyto/ticket`), whose scope
-  is the item and whose holder is `Holder::Session(id)` (`s:<id>`) or, for one asked with a key, `Holder::Person(id)`
+  is the item (a job's form: `form:<digest of the item and the format>`, which opens that alone) and whose holder is `Holder::Session(id)` (`s:<id>`) or, for one asked with a key, `Holder::Person(id)`
   (`p:<id>`), readable by whoever has the ticket. The key is 64 random hex digits, the text itself the key, in the setting
   `tickets::SECRET`/`tickets::KEY` (`secret`/`tickets`), made by the first `issue` on the catalog (`Store::add_setting`:
   the first writer wins, everyone rereads) and never answered by a route or logged. `issue(&mut dyn Store, item, &Holder,
@@ -503,7 +505,7 @@ impl Access {
 - `set_output_dir(state: &Path, &config::Convert) -> io::Result<()>`: where what outputs make and remember is kept,
   and how many makings run at once; the first call wins, and builds the providers again so that the
   engines are asked. A node without it offers nothing in pieces and keeps nothing an output
-  remembers. `serve` calls it with the `web` role.
+  remembers. `serve` calls it with the `web` or the `worker` role.
 - `set_artwork_dir(&Path)`/`artwork_dir() -> Option<PathBuf>`: where items' pictures are kept (the first set wins;
   `serve` sets `<state>/artwork`).
 - `set_gate(Gate) -> Result<(), String>`/`gate()`: how requests are judged; `set_gate` keys the gate (`Gate::over`). `set_served(url)`: a TLS listener's URL. `public_origin()`:
@@ -608,6 +610,7 @@ is a `Refusal` `{"error", "code"}` in the negotiated format; every answer has `X
 | `GET /api/v1/items/{ref}/artwork/{role}?edge=&chapter=` [view, or ticket scoped to that role] | the picture of `role` (`names::art`), or with `role` `thumb` that of the item's chapter `chapter`, from 0, `image/jpeg`, or `image/png` when it has transparency, no larger than the edge on its longer side; `ETag`, `Cache-Control: private, max-age=86400`; `If-None-Match` naming it → 304; 404 when the item has none in that role or it cannot be made. Below |
 | `POST /api/v1/items/{ref}/ticket` [play.stream] | `{ticket, seconds, url, path}`; `url` starts with the public URL |
 | `GET /api/v1/items/{ref}/stream` [ticket, or play.stream] | the bytes; a part's are its slice; `Range` → 206, past the end → 416; `Accept-Ranges` only with a known size |
+| `GET /api/v1/items/{ref}/form?format=&ticket=` [a form's ticket] | the item in `format`, for a job's worker; the other parameters are its options, named as `/content`'s (`limit.max_edge`, `output`, `unit`). Sent as it is made, `Content-Length` only with a known size; 400 for what an output does not take, 404 when nothing gives the form, 503 `busy` with `Retry-After` |
 | `GET /api/v1/items/{ref}/units/{n}?edge=&format=&ticket=` [ticket, or play.stream] | unit `n` of a sequence in its own `Content-Type`: a page as it is, or fitted to `edge` pixels (`format`, else `Accept`'s picture types, says which it may be); a reflowable book's section is 303 to its member's path (the ticket in the path when given). `ETag` and `Cache-Control: private, max-age=3600`, `If-None-Match` → 304; 400 for an edge of 0 or past the most; 404 past the last |
 | `GET /api/v1/items/{ref}/files/{path}`, `GET /api/v1/items/{ref}/tickets/{ticket}/files/{path}` [play.stream, or that ticket] | a member of a reflowable book, its manifest's alone, in its own type, under `api::units::POLICY` (a sandbox: no script runs); a path with `..`, an empty or absolute part or past `api::units::MAX_PATH` is 400; a script's type is refused. Relative links from a section keep the path's ticket |
 | `GET /api/v1/items/{ref}/outputs` [play.stream] | `{original: {format, path, judgements: [{provider, played, differs, measures}]}, offers: [{provider, ...the Offer, outlet, path}], outputs: [OutputInfo], why}`. `original` is null for an item with no bytes; `outlet` is the description of the outlet that hands out an offer in pieces; an output that fails is named in `why` and the rest answer. An output that `accompanies` is listed like any other (each offer's `path` is asked with the caller's own sign-in) and judges nothing of the original |
@@ -670,6 +673,15 @@ more than 256 MiB at once or gives pieces out of order ends that making with a 5
 failure leaves one line in the log (item, way, piece, reason; no ticket). `[convert] enabled = false` offers nothing
 in pieces.
 
+**A job's forms.** An enricher whose input is a format asks its item in it (`EnrichInput::convert`), and the node
+chooses as `/content` does, judging each offer by the format it makes: the item as it is where that is the format and
+no option is given, else the best output's, given whole, as one unit, or in pieces read as they are made. Options are
+`/content`'s. A format nothing gives of the item leaves its job `blocked` with the reason, looked at again when the
+providers are built; one that cannot be made now leaves it `queued` for later, not failed. A job comes after people: it
+takes a making's place, an engine's place or a turn at a unit only when no person's request wants it, waits 20 s, and
+a person who finds every making's place taken ends one that only jobs watch. Nothing is kept for jobs beyond what the
+outputs keep.
+
 **Units read by an engine.** An output given by unit takes a place each time it runs an engine (`Lent::run`) and
 gives it back when the run ends, fails, is cancelled or is dropped. There are as many places as makings
 (`[convert] at_once`), counted apart, so neither takes the other's. With none free the request waits up to 20 s, then
@@ -703,9 +715,9 @@ the next holder's answer stands.
 | Route | Answer |
 | --- | --- |
 | `POST /api/v1/nodes/{id}/checkin` | 204; body a node record (`areyto_core::nodes::Node`) whose `id` is the path's |
-| `POST /api/v1/nodes/{id}/claim` | `{jobs: [{work, path}]}`; body `{limit, lease_s, idle}`; `work` a `jobs::Work`; `path` a ticketed stream of `work.bytes` when the node did not name `work.source`, else null; 404 before it checks in. The node is taken to reach every source the server has, through that stream |
+| `POST /api/v1/nodes/{id}/claim` | `{jobs: [{work, path, form}]}`; body `{limit, lease_s, idle}`; `work` a `jobs::Work`; `path` a ticketed stream of `work.bytes` when the node did not name `work.source`, else null; `form`, for an enricher that reads a format, the ticketed path its item is asked at (`&format=` and the options added), else null; 404 before it checks in. The node is taken to reach every source the server has, through that stream |
 | `POST /api/v1/jobs/{id}/renew` | 204, 409; body `{node, lease_s}` |
-| `POST /api/v1/jobs/{id}/result` | 204, 409; body `{node, enrichment, model_version}` or `{node, hash}`; new parts get their jobs |
+| `POST /api/v1/jobs/{id}/result` | 204, 409; body `{node, enrichment, model_version}`, `{node, hash}`, `{node, blocked}` (why nothing can do it) or `{node, later, wait_s}` (why not now; queued again after `wait_s`, 60 when absent); new parts get their jobs |
 | `POST /api/v1/jobs/{id}/fail` | 204, 409; body `{node, reason}` |
 
 A `node.work` key may act as any node id.
@@ -731,6 +743,9 @@ pub enum WorkerError { Unprepared(String), Unreachable(String), Refused { status
   claims are renewed every third of the lease while they run; a job whose claim lapsed is not answered.
 - Bytes come from a source in `[[node.sources]]`, built from its own settings, else through the stream `path` with
   its ticket (ranges; a seek asks again). A job it cannot run (enricher not loaded, no device) is sent back failed.
+- A worker makes no form itself: it asks the node at the claim's `form` path. One the node has not is sent back
+  `blocked`, a busy one or an unreachable node `later`. A form that breaks off says no reason: the job is left for later
+  until it has been claimed five times, then fails.
 
 ## Gotchas
 

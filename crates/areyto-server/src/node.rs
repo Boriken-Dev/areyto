@@ -385,9 +385,9 @@ pub struct Node {
     feed: OnceLock<Feed>,
     gate: RwLock<Arc<Gate>>,
     artwork: OnceLock<PathBuf>,
-    pub(crate) outputs: OnceLock<crate::output::State>,
+    pub(crate) outputs: OnceLock<Arc<crate::output::State>>,
     pub(crate) named_outputs: Mutex<crate::api::outputs::NamedCache>,
-    drawing: Drawing,
+    drawing: Arc<Drawing>,
     slices: Drawing,
 }
 
@@ -424,7 +424,7 @@ impl Node {
             sessions: Mutex::new(BTreeMap::new()),
             tasks: Mutex::new(VecDeque::new()),
             scanning: Mutex::new(None),
-            drawing: Drawing::of_this_machine(),
+            drawing: Arc::new(Drawing::of_this_machine()),
             slices: Drawing::new(1),
             rebuilding: Mutex::new(()),
             base: OnceLock::new(),
@@ -475,7 +475,7 @@ impl Node {
         if self.outputs.get().is_none() {
             let output = crate::output::State::new(state, settings)?;
             output.makings.set_clock(self.sign_ins.clock());
-            if self.outputs.set(output).is_ok() {
+            if self.outputs.set(Arc::new(output)).is_ok() {
                 // Again, now that the engines' answers have a use; records that cannot be read keep the providers last
                 // built, and every route says why.
                 let _ = self.build(false, false);
@@ -579,9 +579,8 @@ impl Node {
             areyto_core::records::register(&mut *self.store(), &built.assembled.providers)?;
         built.notices.extend(declared.into_iter().map(|n| n.text));
         let before = self.built();
-        if self.outputs.get().is_some_and(|state| state.enabled)
-            && crate::roles::has(&self.roles(), crate::roles::WEB)
-        {
+        // A person plays through the web role; a job asks its forms through the worker's.
+        if self.outputs.get().is_some_and(|state| state.enabled) {
             built
                 .output_engines
                 .ask(&built.assembled.engines, &before.output_engines);
@@ -600,8 +599,10 @@ impl Node {
                 }
             }
         }
-        *unpoisoned(self.built.write()) = Arc::new(built);
+        let built = Arc::new(built);
+        *unpoisoned(self.built.write()) = Arc::clone(&built);
         unpoisoned(self.named_outputs.lock()).invalidate(None);
+        areyto_core::jobs::reconsider(&mut *self.store(), built.providers())?;
         Ok(true)
     }
 
@@ -1031,7 +1032,17 @@ impl Node {
         let mut scheduler = areyto_core::jobs::Scheduler::new(self.compute());
         scheduler.node = node;
         scheduler.lease = lease;
+        scheduler.forms = Arc::new(self.forms());
         scheduler
+    }
+
+    /// Who makes the forms jobs ask, with the providers as last built.
+    pub(crate) fn forms(&self) -> crate::api::NodeForms {
+        crate::api::NodeForms::new(
+            self.built(),
+            self.outputs.get().cloned(),
+            Arc::clone(&self.drawing),
+        )
     }
 
     /// The lookups this node runs: as its node id, with its lease.
