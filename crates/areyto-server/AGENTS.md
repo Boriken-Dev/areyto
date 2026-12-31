@@ -610,6 +610,8 @@ is a `Refusal` `{"error", "code"}` in the negotiated format; every answer has `X
 | `POST /api/v1/items/{ref}/parts` [edit_metadata] | a person's part, an entry of the catalog: body `{title, first, last}` (chapter positions from 0, both included; the part's selector spans them) or `{title, selector: {kind, value}}`, and optionally `item_kind` (default the whole's); unknown keys, an empty title, positions out of range or only one, both ways at once or neither, a selector its kind is not cut by, a kind its type lacks: 400. 201, the new item as `GET /api/v1/items/{ref}` answers it |
 | `PATCH`/`DELETE /api/v1/items/{ref}` [edit_metadata] | on a part the asking person made: `PATCH` body `{title?, first?, last?, selector?}` (as above; what is not said stays), 200 the item; `DELETE` 204. A part another person or a provider made: 409; an item that is not a part: 400 |
 | `GET /api/v1/items/{ref}/artwork/{role}?edge=&chapter=` [view, or ticket scoped to that role] | the picture of `role` (`names::art`), or with `role` `thumb` that of the item's chapter `chapter`, from 0, `image/jpeg`, or `image/png` when it has transparency, no larger than the edge on its longer side; `ETag`, `Cache-Control: private, max-age=86400`; `If-None-Match` naming it → 304; 404 when the item has none in that role or it cannot be made. Below |
+| `PUT /api/v1/items/{ref}/artwork/thumb?chapter=N` [edit_metadata] | `{position_ms}`: the chapter's picture is drawn from that time of the item, for everyone, in place of any set before; 204. 400 for another role, no `chapter`, a chapter that is not a time, or a time past the item's end; 404 for a chapter it lacks |
+| `DELETE /api/v1/items/{ref}/artwork/thumb?chapter=N` [edit_metadata] | takes the set picture back; 204 |
 | `POST /api/v1/items/{ref}/ticket` [play.stream] | `{ticket, seconds, url, path}`; `url` starts with the public URL |
 | `GET /api/v1/items/{ref}/stream` [ticket, or play.stream] | the bytes; a part's are its slice; `Range` → 206, past the end → 416; `Accept-Ranges` only with a known size |
 | `GET /api/v1/items/{ref}/form?format=&ticket=` [a form's ticket] | the item in `format`, for a job's worker; the other parameters are its options, named as `/content`'s (`limit.max_edge`, `output`, `unit`). Sent as it is made, `Content-Length` only with a known size; 400 for what an output does not take, 404 when nothing gives the form, 503 `busy` with `Retry-After` |
@@ -701,8 +703,12 @@ role is the most preferred metadata layer's naming one, fetched by its provider'
 the type's `thumbnail` of the item's bytes, a container's being that of the first member able (at most four
 are tried, JPEG and PNG first). A type that answers `unsupported` leaves it to the item's outputs, asked for a JPEG or
 PNG given as one unit, with the node's converters lent; `max_edge` is then the edge or 512, whichever is less, so that
-no card needs a large picture decoded. A chapter's picture is asked of the item's outputs alone, those that say they give
-a slice of its selector's kind (`OutputInfo::selectors`), at 512 at most too. `edge` (default `api::DEFAULT_EDGE`, 512) is rounded up to one of `api::EDGES`
+no card needs a large picture decoded. A chapter's picture is the first of: one a person set (drawn by the outputs from
+their time of the item), one the item's metadata names of the chapter's selector (`ArtRef::slice`), and one the outputs
+draw of the chapter itself; outputs are those that say they give a slice of its selector's kind
+(`OutputInfo::selectors`), at 512 at most too. A set one is kept in the person's own layer, so a changed file makes it
+anew from the same time; it stays with the chapter whose selector it was set on. A set or taken-back picture sends
+`item_changed`; a client may keep the one it has for a day. `edge` (default `api::DEFAULT_EDGE`, 512) is rounded up to one of `api::EDGES`
 (64, 128, 256, 512, 1024, 2048; past the last is the last), and a picture is never enlarged; a JPEG that already fits is
 answered as it was fetched. At most four are made at once, those of a converter among them. Each picture made is kept under `<state>/artwork/<k>/<key>.jpg` (or `.png`),
 `<k>` the key's first two characters, the key a digest of the item's id, the role, the edge, its source stamp and what

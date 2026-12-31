@@ -2,6 +2,7 @@
 
 use guatiao::{Bytes, FromValue, Map, Schema, ToValue, Value};
 
+use crate::facets::Selector;
 use crate::place::PlaceValue;
 use crate::shape::{Position, Shape};
 use crate::time::TimeValue;
@@ -153,6 +154,10 @@ pub struct ArtRef {
     /// The longest edge wanted, in pixels, when the core asks for it at a size: a provider that can ask its service
     /// for a smaller picture does; `None` is the size it has.
     pub edge: Option<u32>,
+    /// The slice of the item it is a picture of, as a chapter's selector says it; `None` for a picture of the item.
+    pub slice: Option<Selector>,
+    /// For a picture a person set: the time of the item it is drawn from, in milliseconds.
+    pub from_ms: Option<u64>,
 }
 
 /// Something worth telling a person about an item, a scan or a provider, kept as data.

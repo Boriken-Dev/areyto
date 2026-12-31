@@ -159,6 +159,8 @@ fn full_icon() -> IconRef {
             url: Some("https://example.com/c.jpg?a=1&b=2".to_string()),
             provider: Some("sidecar".to_string()),
             edge: None,
+            slice: None,
+            from_ms: None,
         }),
         svg: Some("<svg xmlns=\"http://www.w3.org/2000/svg\"/>".to_string()),
     }
@@ -317,6 +319,8 @@ fn full_record() -> Record {
                 url: Some("https://example.com/p.jpg".to_string()),
                 provider: Some("online".to_string()),
                 edge: None,
+                slice: Some(Selector::time(1_000, Some(2_000))),
+                from_ms: Some(1_500),
             },
             ArtRef::default(),
         ],

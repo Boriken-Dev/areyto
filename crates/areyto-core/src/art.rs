@@ -3,6 +3,7 @@
 //! A role's picture comes from the most preferred metadata layer naming one ([`pair::ordered`]), fetched through the
 //! provider that named it with the item's source lent; a thumbnail comes from the item's bytes, through its type.
 
+use areyto_api::facets::Selector;
 use areyto_api::guatiao::library::ProviderError;
 use areyto_api::models::{ArtRef, Image, Record};
 use areyto_api::{error, names};
@@ -23,7 +24,8 @@ pub struct Named {
     pub art: ArtRef,
 }
 
-/// Each picture of `layers` with the provider that fetches it, the most preferred layer's first.
+/// Each picture of `layers` with the provider that fetches it, the most preferred layer's first: of the item and of
+/// its slices alike.
 fn pictures(layers: Vec<(String, Record)>) -> impl Iterator<Item = Named> {
     layers.into_iter().rev().flat_map(|(layer, record)| {
         let own = match layer.split_once(':') {
@@ -51,7 +53,7 @@ pub fn roles(
 ) -> Result<Vec<String>> {
     let mut roles: Vec<String> = Vec::new();
     for named in pictures(pair::ordered(store, providers, library, item)?) {
-        if !roles.contains(&named.art.kind) {
+        if named.art.slice.is_none() && !roles.contains(&named.art.kind) {
             roles.push(named.art.kind);
         }
     }
@@ -70,7 +72,93 @@ pub fn named(
     item: &str,
     role: &str,
 ) -> Result<Option<Named>> {
-    Ok(pictures(pair::ordered(store, providers, library, item)?).find(|n| n.art.kind == role))
+    Ok(pictures(pair::ordered(store, providers, library, item)?)
+        .find(|n| n.art.kind == role && n.art.slice.is_none()))
+}
+
+/// The thumbnails `item`'s metadata names of its slices, the most preferred layer's first.
+///
+/// # Errors
+///
+/// When the store fails.
+pub fn sliced(
+    store: &dyn Store,
+    providers: &Providers,
+    library: &Library,
+    item: &str,
+) -> Result<Vec<Named>> {
+    Ok(pictures(pair::ordered(store, providers, library, item)?)
+        .filter(|n| n.art.kind == names::art::THUMB && n.art.slice.is_some())
+        .collect())
+}
+
+/// Whether `art` is the picture a person set of `slice`.
+fn set_of(art: &ArtRef, slice: &Selector) -> bool {
+    art.from_ms.is_some() && art.slice.as_ref() == Some(slice)
+}
+
+/// Whether `layer` is a person's.
+fn a_persons(layer: &str) -> bool {
+    layer
+        .split_once(':')
+        .is_some_and(|(kind, _)| kind == names::source::PERSON)
+}
+
+/// The time a person set `slice` of `item`'s picture to be drawn from, if one did.
+///
+/// # Errors
+///
+/// When the store fails.
+pub fn set_from(store: &dyn Store, item: &str, slice: &Selector) -> Result<Option<u64>> {
+    Ok(store
+        .records(item)?
+        .into_iter()
+        .filter(|(layer, _)| a_persons(layer))
+        .flat_map(|(_, record)| record.artwork)
+        .find(|art| set_of(art, slice))
+        .and_then(|art| art.from_ms))
+}
+
+/// `person` (`person:<id>`) sets the picture of `slice` of `item` to be drawn from `from_ms`, in place of whichever
+/// anybody set; with `None`, takes it back. Kept in the person's own layer, which outlives rescans.
+///
+/// # Errors
+///
+/// When the store fails.
+pub fn set_slice_picture(
+    store: &mut dyn Store,
+    providers: &Providers,
+    item: &str,
+    slice: &Selector,
+    from_ms: Option<u64>,
+    person: &str,
+) -> Result<()> {
+    let mut layers: Vec<(String, Record)> = store
+        .records(item)?
+        .into_iter()
+        .filter(|(layer, _)| a_persons(layer))
+        .collect();
+    if from_ms.is_some() && !layers.iter().any(|(layer, _)| layer == person) {
+        layers.push((person.to_string(), Record::default()));
+    }
+    for (layer, mut record) in layers {
+        let before = record.artwork.clone();
+        record.artwork.retain(|art| !set_of(art, slice));
+        if layer == person && from_ms.is_some() {
+            record.artwork.push(ArtRef {
+                kind: names::art::THUMB.to_string(),
+                slice: Some(slice.clone()),
+                from_ms,
+                ..ArtRef::default()
+            });
+        }
+        if record.artwork != before {
+            // A person's parts are their own items, made and changed one by one ([`crate::parts::create`]).
+            record.parts.clear();
+            pair::write(store, providers, item, &layer, record, false)?;
+        }
+    }
+    Ok(())
 }
 
 /// Sets the stored `item`'s [`Item::art`] from its metadata, writing it only when it changed.

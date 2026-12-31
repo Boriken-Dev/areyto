@@ -1,5 +1,7 @@
 //! Items' pictures: `GET /api/v1/items/{ref}/artwork/{role}?edge=N`, and the roles an answered item lists in `art`.
-//! `&chapter=N` asks `thumb` of the item's chapter `N` alone, counted from 0, which an output draws.
+//! `&chapter=N` asks `thumb` of the item's chapter `N` alone, counted from 0: the one a person set, drawn by an output
+//! from their time; else one its metadata names of that slice; else one an output draws of the chapter. `PUT`
+//! `{position_ms}` and `DELETE` on the same path set and take back a person's, with `edit_metadata`.
 //!
 //! A role's picture is its metadata's (the most preferred layer naming one), else, for `thumb`, its content type's
 //! thumbnail, a container's being one of its members'; what the type does not draw itself (`unsupported`) is asked of
@@ -20,10 +22,11 @@ use std::path::{Path, PathBuf};
 use areyto_api::error;
 use areyto_api::facets::Selector;
 use areyto_api::formats;
-use areyto_api::guatiao::Status;
 use areyto_api::guatiao::library::ProviderError;
+use areyto_api::guatiao::{FromValue, Status};
 use areyto_api::models::Image;
 use areyto_api::names::art::{BACKDROP, THUMB};
+use areyto_api::names::selector;
 use areyto_api::shape::structure::CONTAINER;
 use areyto_core::art::{self, Named};
 use areyto_core::registry::Providers;
@@ -32,12 +35,15 @@ use axum::body::Body;
 use axum::extract::rejection::{PathRejection, QueryRejection};
 use axum::extract::{Path as Segments, Query as Params, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
-use axum::response::Response;
+use axum::response::{IntoResponse as _, Response};
 use sha2::{Digest as _, Sha256};
 
-use super::{Answer, Asked as Auth, Shared, blocking, item_id, known, may_read};
+use super::personal::person_key;
+use super::{
+    Answer, Asked as Auth, Model, Person, Shared, blocking, item_id, item_ref, known, may_read,
+};
 use crate::error::ApiError;
-use crate::node::{Built, Node};
+use crate::node::{Audience, Built, Happening, Node};
 use crate::output::{Asker, Waiting};
 
 /// The edges a picture is made at, in pixels on its longer side: an edge asked is rounded up to the next, and one past
@@ -94,7 +100,13 @@ impl Origin {
     /// What tells it apart among an item's pictures.
     fn parts<'a>(&'a self, item: &'a Item) -> Vec<&'a str> {
         match self {
-            Origin::Metadata(named) => vec!["metadata", &named.provider, &named.art.key],
+            Origin::Metadata(named) => {
+                let mut parts = vec!["metadata", &named.provider, &named.art.key];
+                if let Some(slice) = &named.art.slice {
+                    parts.extend([slice.kind.as_str(), slice.value.as_str()]);
+                }
+                parts
+            }
             Origin::Type => vec!["type", &item.content_type],
             Origin::Slice(slice) => vec!["slice", &item.content_type, &slice.kind, &slice.value],
         }
@@ -372,48 +384,38 @@ pub(super) async fn artwork(
         let built = node.built();
         let providers = built.providers();
         let dir = node.artwork_dir();
-        let slice = match param.chapter {
+        let lacks = || ApiError::NotFound(format!("a {role} of item {id}"));
+        let tries: Vec<(Item, Origin)> = match param.chapter {
             Some(_) if role != THUMB => {
                 return Err(ApiError::BadRequest(format!("a chapter has no {role}")));
             }
-            Some(number) => Some(
-                item.shape
-                    .chapters()
-                    .into_iter()
-                    .nth(number)
-                    .map(|chapter| Origin::Slice(chapter.selector))
-                    .filter(|slice| !has_failed(dir.as_deref(), &item, slice))
-                    .ok_or_else(|| {
-                        ApiError::NotFound(format!("a {role} of chapter {number} of item {id}"))
-                    })?,
-            ),
-            None => None,
-        };
-        let named = match &item.library {
-            Some(library) if slice.is_none() => {
-                let library = node.library(library)?;
-                art::named(&*node.store(), providers, &library, &id, &role)?
+            Some(number) => of_chapter(&node, providers, dir.as_deref(), item, number)?,
+            None => {
+                let named = match &item.library {
+                    Some(library) => {
+                        let library = node.library(library)?;
+                        art::named(&*node.store(), providers, &library, &id, &role)?
+                    }
+                    None => None,
+                };
+                match named.map(Origin::Metadata) {
+                    Some(from) => vec![(item, from)],
+                    None if role != THUMB => inherited(&node, providers, &item, &role)?
+                        .map(|(up, named)| (up, Origin::Metadata(named)))
+                        .into_iter()
+                        .collect(),
+                    None if thumbnail_kept(providers, dir.as_deref(), &item) => {
+                        vec![(item, Origin::Type)]
+                    }
+                    None if stands_in(providers, &item) => {
+                        standing_in(providers, dir.as_deref(), node.store().members(&id)?)
+                            .into_iter()
+                            .map(|member| (member, Origin::Type))
+                            .collect()
+                    }
+                    None => Vec::new(),
+                }
             }
-            _ => None,
-        };
-        let lacks = || ApiError::NotFound(format!("a {role} of item {id}"));
-        let from = slice.or(named.map(Origin::Metadata));
-        let tries: Vec<(Item, Origin)> = match from {
-            Some(from) => vec![(item, from)],
-            None if role != THUMB => inherited(&node, providers, &item, &role)?
-                .map(|(up, named)| (up, Origin::Metadata(named)))
-                .into_iter()
-                .collect(),
-            None if thumbnail_kept(providers, dir.as_deref(), &item) => {
-                vec![(item, Origin::Type)]
-            }
-            None if stands_in(providers, &item) => {
-                standing_in(providers, dir.as_deref(), node.store().members(&id)?)
-                    .into_iter()
-                    .map(|member| (member, Origin::Type))
-                    .collect()
-            }
-            None => Vec::new(),
         };
         let mut why = lacks();
         let making = Making {
@@ -435,6 +437,136 @@ pub(super) async fn artwork(
         waiting.answered();
     }
     answered
+}
+
+/// Chapter `number` of `item`, counted from 0.
+fn chapter(item: &Item, number: usize) -> Result<Selector, ApiError> {
+    item.shape
+        .chapters()
+        .into_iter()
+        .nth(number)
+        .map(|chapter| chapter.selector)
+        .ok_or_else(|| ApiError::NotFound(format!("chapter {number} of item {}", item.id)))
+}
+
+/// What chapter `number`'s picture is made from, the first that gives one: the time a person set, the picture its
+/// metadata names, the chapter itself.
+fn of_chapter(
+    node: &Node,
+    providers: &Providers,
+    dir: Option<&Path>,
+    item: Item,
+    number: usize,
+) -> Result<Vec<(Item, Origin)>, ApiError> {
+    let slice = chapter(&item, number)?;
+    let set = art::set_from(&*node.store(), &item.id, &slice)?;
+    let named = match &item.library {
+        Some(library) => {
+            let library = node.library(library)?;
+            art::sliced(&*node.store(), providers, &library, &item.id)?
+                .into_iter()
+                .find(|n| n.art.slice.as_ref() == Some(&slice))
+        }
+        None => None,
+    };
+    Ok([
+        set.map(|ms| Origin::Slice(Selector::time(ms, None))),
+        named.map(Origin::Metadata),
+        Some(Origin::Slice(slice)),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|origin| !has_failed(dir, &item, origin))
+    .map(|origin| (item.clone(), origin))
+    .collect())
+}
+
+/// The time of the item a chapter's picture is to be drawn from.
+#[derive(Debug, FromValue)]
+#[map(crate = ::areyto_api::guatiao, deny_unknown_fields)]
+pub(super) struct DrawnFrom {
+    position_ms: u64,
+}
+
+/// `PUT /api/v1/items/{ref}/artwork/thumb?chapter=N`: the chapter's picture is drawn from `position_ms` of the item.
+pub(super) async fn set_chapter(
+    State(node): State<Shared>,
+    person: Person,
+    path: Result<Segments<(String, String)>, PathRejection>,
+    param: Result<Params<Asked>, QueryRejection>,
+    body: Result<Model<DrawnFrom>, ApiError>,
+) -> Answer {
+    person.needs(super::rights::EDIT_METADATA)?;
+    let Segments((reference, role)) = path?;
+    let Params(param) = param?;
+    let Model(body) = body?;
+    change_chapter(node, person, reference, role, param, Some(body.position_ms)).await
+}
+
+/// `DELETE /api/v1/items/{ref}/artwork/thumb?chapter=N`: the picture a person set of the chapter is taken back.
+pub(super) async fn take_chapter(
+    State(node): State<Shared>,
+    person: Person,
+    path: Result<Segments<(String, String)>, PathRejection>,
+    param: Result<Params<Asked>, QueryRejection>,
+) -> Answer {
+    person.needs(super::rights::EDIT_METADATA)?;
+    let Segments((reference, role)) = path?;
+    let Params(param) = param?;
+    change_chapter(node, person, reference, role, param, None).await
+}
+
+async fn change_chapter(
+    node: Shared,
+    person: Person,
+    reference: String,
+    role: String,
+    param: Asked,
+    from_ms: Option<u64>,
+) -> Answer {
+    let id = item_id(&reference)?;
+    let Some(number) = param.chapter.filter(|_| role == THUMB) else {
+        return Err(ApiError::BadRequest(format!(
+            "only a chapter's {THUMB} is set: {THUMB}?chapter=N"
+        )));
+    };
+    blocking(move || {
+        let item = known(&node, &id)?;
+        let slice = chapter(&item, number)?;
+        if let Some(ms) = from_ms {
+            if slice.kind != selector::TIME {
+                return Err(ApiError::BadRequest(format!(
+                    "chapter {number} is not a time of the item"
+                )));
+            }
+            let length = item.shape.stream.as_ref().and_then(|s| s.duration_ms);
+            if length.is_some_and(|length| ms >= length) || i64::try_from(ms).is_err() {
+                return Err(ApiError::BadRequest(format!(
+                    "{ms} ms is past the item's end"
+                )));
+            }
+        }
+        {
+            let built = node.built();
+            let mut store = node.store();
+            art::set_slice_picture(
+                &mut *store,
+                built.providers(),
+                &id,
+                &slice,
+                from_ms,
+                &person_key(&person),
+            )?;
+        }
+        node.send(
+            Audience::Everyone,
+            &Happening::ItemChanged {
+                item: item_ref(&id),
+            },
+        );
+        Ok(StatusCode::NO_CONTENT.into_response())
+    })
+    .await
 }
 
 /// What a picture is made with, for whom, and where the made ones are kept.

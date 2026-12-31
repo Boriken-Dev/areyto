@@ -583,6 +583,10 @@ pub fn roles(store: &dyn Store, providers: &Providers, library: &Library, item: 
 pub fn named(store: &dyn Store, providers: &Providers, library: &Library, item: &str, role: &str)
     -> Result<Option<Named>>;
 pub fn refresh(store: &mut dyn Store, providers: &Providers, library: &Library, item: &str) -> Result<()>;
+pub fn sliced(store: &dyn Store, providers: &Providers, library: &Library, item: &str) -> Result<Vec<Named>>;
+pub fn set_from(store: &dyn Store, item: &str, slice: &Selector) -> Result<Option<u64>>;
+pub fn set_slice_picture(store: &mut dyn Store, providers: &Providers, item: &str, slice: &Selector,
+                         from_ms: Option<u64>, person: &str) -> Result<()>;
 pub fn picture(providers: &Providers, item: &Item, named: &Named) -> Result<Image, ProviderError>;
 pub fn thumbnails(providers: &Providers, item: &Item) -> bool;
 pub fn thumbnail(providers: &Providers, item: &Item, edge: u32) -> Result<Image, ProviderError>;
@@ -592,6 +596,9 @@ pub fn thumbnail(providers: &Providers, item: &Item, edge: u32) -> Result<Image,
   first, each once; an art with an empty kind, or in a layer that is not a metadata provider's and names no
   `provider`, is left out. `named`: the first such art of `role`, with the provider that fetches it (its own
   `provider`, else the layer's). `refresh` writes the stored item's `art` when it changed.
+- An `ArtRef` with a `slice` is a picture of that slice alone: `roles` and `named` leave it out, `sliced` answers the
+  thumbnails metadata names of slices. `set_slice_picture` keeps a person's picture of a slice, a time of the item to
+  draw it from, in their layer's `artwork` (one per slice whoever set it; `None` takes it back); `set_from` reads it.
 - `picture`: the provider's `artwork` with the item's source lent read-only; for an item with no source (a
   container) and a `deferred` provider, a `lookup::Nowhere` that refuses every read; `not_found` when the provider is
   not loaded or the item has no source otherwise. `named.art.edge` is passed as given.

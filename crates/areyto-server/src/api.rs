@@ -175,7 +175,10 @@ pub fn router_with_site(node: Shared, site: Option<std::path::PathBuf>) -> Route
                 .merge(outputs::byte_routes())
                 .route(
                     "/api/v1/items/{id}/artwork/{role}",
-                    get(artwork::artwork).options(cors::preflight),
+                    get(artwork::artwork)
+                        .put(artwork::set_chapter)
+                        .delete(artwork::take_chapter)
+                        .options(cors::preflight),
                 )
                 .route_layer(axum::middleware::from_fn_with_state(
                     Arc::clone(&node),
@@ -1306,9 +1309,16 @@ fn detail(node: &Node, id: &str, person: &Person) -> Result<ItemAnswer, ApiError
             size: media.file.as_ref().and_then(|file| file.size),
         },
     );
-    let chapter_art = chapters
-        .iter()
-        .any(|chapter| outputs::draws(node, &built, &item, &chapter.selector));
+    let named = match &library {
+        Some(library) => areyto_core::art::sliced(&*node.store(), providers, library, id)?,
+        None => Vec::new(),
+    };
+    let chapter_art = chapters.iter().any(|chapter| {
+        outputs::draws(node, &built, &item, &chapter.selector)
+            || named
+                .iter()
+                .any(|n| n.art.slice.as_ref() == Some(&chapter.selector))
+    });
     let mut item = artwork::answered(node, providers, item);
     artwork::inherits(node, providers, &mut item)?;
     Ok(ItemAnswer {

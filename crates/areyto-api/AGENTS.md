@@ -412,7 +412,9 @@ pub trait PlayEvents: Send {
   a season's series; its container is made first and holds this one's), `Image { mime, bytes: Bytes }`,
   `IconRef { symbol, art: Option<ArtRef>, svg }`
   (one set; none: the generic icon; `IconRef::symbol(name)`), `ArtRef { kind (names::art), key, url, provider, edge:
-  Option<u32> }` (`edge`: the longer side the picture is asked at, set by the core when it fetches one),
+  Option<u32>, slice: Option<Selector>, from_ms: Option<u64> }` (`edge`: the longer side the picture is asked at, set by
+  the core when it fetches one; `slice`: the slice of the item it is a picture of, as a chapter's selector says it;
+  `from_ms`: of a picture a person set, the time of the item it is drawn from),
   `Notice { level (names::level), subject, text }` (`Notice::warning(subject, text)`).
 
 ## Shape (`areyto_api::shape`)

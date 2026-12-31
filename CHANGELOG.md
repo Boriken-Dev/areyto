@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- A chapter's picture can be set from a time of the item and taken back (`PUT`, `DELETE
+  /api/v1/items/{ref}/artwork/thumb?chapter=N`, `edit_metadata`), and a metadata provider can name chapter pictures
+  (`ArtRef::slice`).
 - A log of plays: each sitting of a person with an item, on their own player or a device. Its person reads and removes
   it (`GET`, `DELETE /api/v1/plays`), `played-within:30d` asks by it, and `[server] plays_days` says how long it is
   kept (a year by default, 0 keeps none).

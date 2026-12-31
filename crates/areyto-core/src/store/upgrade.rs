@@ -28,6 +28,8 @@ pub(crate) fn steps(schema: RecordSchemaBuilder, ran: &Arc<AtomicBool>) -> Recor
     schema
         .step(15, Step::add_table("plays"))
         .step(15, Step::add_table("readers"))
+        .step(15, Step::add_column("artwork", "art_slice"))
+        .step(15, Step::add_column("artwork", "art_from_ms"))
         .step(
             15,
             Step::copy(&leases, "leases", move |row| {
