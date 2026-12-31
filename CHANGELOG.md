@@ -907,6 +907,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A film with surround sound played on a Chromecast-built-in television had no sound there: it is sent stereo AAC, which
+  every such device plays.
 - A card whose picture waited for the converter when its viewer left was taken for one that cannot be made, and was never
   tried again until its file changed.
 - A person's place in an item is written alone (`PUT /api/v1/items/{ref}/state/place`): opened by a link or after a
