@@ -14,8 +14,8 @@ use areyto_api::kinds::metadata::{Candidate, Metadata, MetadataInfo};
 use areyto_api::kinds::source::{Source, SourceAccess};
 use areyto_api::models::{IconRef, ItemRef, Notice, Record};
 use areyto_api::shape::{direction, structure};
-use areyto_api::testing::mocks::{MemorySource, MockContentType, MockMetadata, MockStream};
-use areyto_api::{ByteStream, names};
+use areyto_api::testing::mocks::{MemorySource, MockContentType, MockMetadata};
+use areyto_api::{ByteStream, Memory, names};
 use areyto_core::Store;
 use areyto_core::query::{Query, Term, field, op};
 use areyto_core::registry::Providers;
@@ -457,7 +457,7 @@ impl areyto_api::ContentType for Versioned {
         if !self.fixed && bytes.windows(7).any(|w| w == b"#broken") {
             return Err(areyto_api::error::bad_value("unreadable"));
         }
-        MockContentType.probe(&mut MockStream::new(bytes))
+        MockContentType.probe(&mut Memory::new(bytes))
     }
 }
 
@@ -776,7 +776,7 @@ impl areyto_api::ContentType for Noticing {
     fn probe(&self, stream: &mut dyn ByteStream) -> Result<Probed, ProviderError> {
         let bytes = areyto_core::access::read_up_to(stream, 1 << 20)?;
         let cut = bytes.windows(4).any(|w| w == b"#cut");
-        let mut probed = MockContentType.probe(&mut MockStream::new(bytes))?;
+        let mut probed = MockContentType.probe(&mut Memory::new(bytes))?;
         if cut {
             let warning = Notice {
                 level: names::level::WARNING.to_string(),

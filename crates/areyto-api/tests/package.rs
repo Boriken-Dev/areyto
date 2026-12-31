@@ -60,7 +60,10 @@ fn every_feature_is_documented_in_the_readme_and_the_header() {
 
 /// Process-wide state, by file and what it is for. A new entry needs a `///` doc saying why it cannot be a value
 /// passed in.
-const STATICS: &[(&str, &str)] = &[];
+const STATICS: &[(&str, &str)] = &[(
+    "src/testing/folder.rs",
+    "the number that keeps two test folders of one process apart",
+)];
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     for entry in fs::read_dir(dir).expect("a source directory") {

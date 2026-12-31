@@ -2,13 +2,12 @@
 
 use std::io::{self, Read, Seek, SeekFrom};
 
-use areyto_api::testing::mocks::MockStream;
-use areyto_api::{ByteStream, error};
+use areyto_api::{ByteStream, Memory, error};
 use areyto_kit::{Reader, from_io};
 
 #[test]
 fn reads_forward_and_seeks_from_each_end() {
-    let mut stream = MockStream::new(b"0123456789".to_vec());
+    let mut stream = Memory::new(b"0123456789".to_vec());
     let mut reader = Reader::new(&mut stream);
     let mut two = [0; 2];
     reader.read_exact(&mut two).unwrap();
@@ -27,14 +26,14 @@ fn reads_forward_and_seeks_from_each_end() {
 
 #[test]
 fn a_seek_before_the_start_is_refused() {
-    let mut stream = MockStream::new(b"abc".to_vec());
+    let mut stream = Memory::new(b"abc".to_vec());
     let mut reader = Reader::new(&mut stream);
     let e = reader.seek(SeekFrom::Current(-1)).unwrap_err();
     assert_eq!(e.kind(), io::ErrorKind::InvalidInput);
 }
 
 /// A stream that can only be read forward.
-struct Forward(MockStream);
+struct Forward(Memory);
 
 impl ByteStream for Forward {
     fn read(&mut self, dst: &mut [u8]) -> Result<i64, areyto_api::guatiao::library::ProviderError> {
@@ -50,7 +49,7 @@ impl ByteStream for Forward {
 
 #[test]
 fn a_stream_without_seek_reads_forward_and_says_seek_is_unsupported() {
-    let mut stream = Forward(MockStream::new(b"abc".to_vec()));
+    let mut stream = Forward(Memory::new(b"abc".to_vec()));
     let mut reader = Reader::new(&mut stream);
     let mut all = Vec::new();
     reader.read_to_end(&mut all).unwrap();

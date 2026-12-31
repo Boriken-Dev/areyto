@@ -347,7 +347,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - The scan tells a content type the names beside each entry (`Probe::siblings`).
 - `areyto-content-pcap` slices: a capture is cut by time, by flow, or by a `tcpdump` capture filter compiled to BPF
   and run in memory (`pktbaffle`, no libpcap), into a capture of the frames kept in the whole's own format.
-- `areyto-kit` `Memory`, bytes a slot built answered as a stream that seeks.
+- `areyto_api::Memory`, bytes in memory as a stream that seeks: what a slot that built its answer hands back.
 - The play broker (`areyto_core::play`): the targets that can take an item for a person, by the target's `accepts`,
   the person's right on the item and their play profile (which needs they allow, which privileged targets they named),
   and its `fit` (a target needing another format is offered with the notice "needs a converter"); opening one with the

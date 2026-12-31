@@ -164,7 +164,7 @@ fn a_drafts_page_says_its_sett() {
     let mut item = PageItem::default();
     item.item.content_type = "loom".to_string();
     item.item.facts = Loom
-        .probe(&mut mocks::MockStream::new(DRAFT.to_vec()))
+        .probe(&mut areyto_api::Memory::new(DRAFT.to_vec()))
         .expect("facts")
         .facts;
     suites::page(&Loom, core::slice::from_ref(&item)).assert_ok();

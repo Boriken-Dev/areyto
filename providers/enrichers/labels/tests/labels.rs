@@ -10,8 +10,8 @@ use areyto_api::guatiao::library::{Object, ProviderError};
 use areyto_api::guatiao::{FromValue, Map, Status};
 use areyto_api::kinds::enricher::{EnrichInput, Job};
 use areyto_api::shape::{self, Shape};
-use areyto_api::testing::mocks::{MemoryInput, MemorySource, MockStream};
-use areyto_api::{ByteStream, error};
+use areyto_api::testing::mocks::{MemoryInput, MemorySource};
+use areyto_api::{ByteStream, Memory, error};
 use areyto_core::registry::Providers;
 use areyto_core::{DbStore, Item, LayerWrite, Store};
 use areyto_enricher_labels::{
@@ -78,7 +78,7 @@ impl EnrichInput for Picture {
         let long = self.width.max(self.height);
         let to = edge.map_or(long, |edge| edge.min(long));
         let scale = |n: u32| (u64::from(n) * u64::from(to) / u64::from(long)) as u32;
-        Ok(MockStream::new(jpeg(scale(self.width), scale(self.height))).into_object())
+        Ok(Memory::new(jpeg(scale(self.width), scale(self.height))).into_object())
     }
     fn progress(&mut self, done: f64) -> Result<bool, ProviderError> {
         self.inner.progress(done)

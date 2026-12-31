@@ -6,9 +6,9 @@ use areyto_api::guatiao::Bytes;
 use areyto_api::kinds::content_type::Probe;
 use areyto_api::models::ItemRef;
 use areyto_api::names;
-use areyto_api::testing::mocks::{MemorySource, MockStream};
+use areyto_api::testing::mocks::MemorySource;
 use areyto_api::testing::suites;
-use areyto_api::{ContentType, Metadata};
+use areyto_api::{ContentType, Memory, Metadata};
 use areyto_content_pictures::{Exif, PHOTO_RECORD, Photo, Pictures, kind, sniff};
 use exif::experimental::Writer;
 use exif::{Field, In, Rational, Tag, Value};
@@ -149,7 +149,7 @@ fn a_jpeg_is_a_single_static_photo_taken_when_its_exif_says() {
         ("static", "single")
     );
 
-    let probed = Pictures.probe(&mut MockStream::new(jpeg())).unwrap();
+    let probed = Pictures.probe(&mut Memory::new(jpeg())).unwrap();
     let taken = &probed.times[0];
     assert_eq!(taken.reason, names::time_reason::TAKEN);
     // 2024-03-05 14:30:15 at UTC-4 is 18:30:15 UTC.
@@ -214,7 +214,7 @@ fn the_exif_places_the_photo_where_it_was_taken() {
 
 #[test]
 fn a_picture_without_exif_is_still_a_photo() {
-    let probed = Pictures.probe(&mut MockStream::new(png())).unwrap();
+    let probed = Pictures.probe(&mut Memory::new(png())).unwrap();
     assert!(probed.times.is_empty() && probed.own.is_empty());
     assert_eq!(
         probed.shape.map(|s| s.structure),
@@ -262,7 +262,7 @@ fn a_raw_and_its_jpeg_are_one_stack() {
 #[test]
 fn what_is_not_a_picture_is_said_so() {
     let e = Pictures
-        .probe(&mut MockStream::new(b"plain text, not a picture".to_vec()))
+        .probe(&mut Memory::new(b"plain text, not a picture".to_vec()))
         .unwrap_err();
     assert_eq!(e.status, areyto_api::error::bad_value("x").status);
 }
@@ -283,13 +283,13 @@ fn picture(width: u32, height: u32, format: image::ImageFormat) -> Vec<u8> {
 fn the_type_makes_thumbnails_no_larger_than_the_edge() {
     assert!(Pictures.describe().expect("described").thumbnails);
     for format in [image::ImageFormat::Png, image::ImageFormat::Jpeg] {
-        let mut stream = MockStream::new(picture(300, 120, format));
+        let mut stream = Memory::new(picture(300, 120, format));
         let thumb = Pictures.thumbnail(&mut stream, 100).expect("a thumbnail");
         assert_eq!(thumb.mime, "image/jpeg");
         let back = image::load_from_memory(thumb.bytes.as_ref()).expect("decoded");
         assert_eq!((back.width(), back.height()), (100, 40), "{format:?}");
     }
-    let mut small = MockStream::new(picture(20, 30, image::ImageFormat::Png));
+    let mut small = Memory::new(picture(20, 30, image::ImageFormat::Png));
     let thumb = Pictures.thumbnail(&mut small, 100).expect("a thumbnail");
     let back = image::load_from_memory(thumb.bytes.as_ref()).expect("decoded");
     assert_eq!((back.width(), back.height()), (20, 30), "not enlarged");
@@ -297,7 +297,7 @@ fn the_type_makes_thumbnails_no_larger_than_the_edge() {
 
 #[test]
 fn a_picture_that_does_not_decode_has_no_thumbnail() {
-    let mut stream = MockStream::new(jpeg());
+    let mut stream = Memory::new(jpeg());
     let refused = Pictures
         .thumbnail(&mut stream, 64)
         .expect_err("no image data");
@@ -305,6 +305,6 @@ fn a_picture_that_does_not_decode_has_no_thumbnail() {
         refused.status,
         areyto_api::guatiao::Status::GUATIAO_ERR_BAD_VALUE
     );
-    let mut tiff = MockStream::new(b"II*\0 not decoded here".to_vec());
+    let mut tiff = Memory::new(b"II*\0 not decoded here".to_vec());
     assert!(Pictures.thumbnail(&mut tiff, 64).is_err());
 }

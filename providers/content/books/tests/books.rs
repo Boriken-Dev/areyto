@@ -10,9 +10,9 @@ use areyto_api::kinds::content_type::{Probe, Probed, UnitAsk};
 use areyto_api::models::{ItemRef, Record};
 use areyto_api::names;
 use areyto_api::shape::Shape;
-use areyto_api::testing::mocks::{MemorySource, MockStream};
+use areyto_api::testing::mocks::MemorySource;
 use areyto_api::testing::suites;
-use areyto_api::{ContentType, Metadata};
+use areyto_api::{ContentType, Memory, Metadata};
 use areyto_content_books::{
     BookFile, BookInfo, Books, FILE_RECORD, Format, kind, reading_order, sniff,
 };
@@ -267,7 +267,7 @@ fn formats_are_told_by_their_first_bytes_and_name() {
 
 #[test]
 fn an_epub_is_a_reflowable_sequence_of_sections_with_a_table_of_contents() {
-    let probed = Books.probe(&mut MockStream::new(epub("en"))).unwrap();
+    let probed = Books.probe(&mut Memory::new(epub("en"))).unwrap();
     let shape = probed.shape.clone().expect("a shape");
     assert_eq!(
         (shape.temporality.as_str(), shape.structure.as_str()),
@@ -329,13 +329,13 @@ fn an_epub_is_a_reflowable_sequence_of_sections_with_a_table_of_contents() {
 #[test]
 fn an_arabic_epub_reads_right_to_left_and_an_epub2_uses_its_ncx() {
     let shape = Books
-        .probe(&mut MockStream::new(epub("ar")))
+        .probe(&mut Memory::new(epub("ar")))
         .unwrap()
         .shape
         .expect("a shape");
     assert_eq!(sequence(&shape).3, "rtl");
     let old = Books
-        .probe(&mut MockStream::new(epub2()))
+        .probe(&mut Memory::new(epub2()))
         .unwrap()
         .shape
         .expect("a shape");
@@ -360,7 +360,7 @@ fn an_arabic_epub_reads_right_to_left_and_an_epub2_uses_its_ncx() {
 
 #[test]
 fn a_cbz_is_a_comic_in_its_series_and_volume_with_double_pages_flagged() {
-    let probed = Books.probe(&mut MockStream::new(cbz("No"))).unwrap();
+    let probed = Books.probe(&mut Memory::new(cbz("No"))).unwrap();
     let shape = probed.shape.expect("a shape");
     assert_eq!(
         sequence(&shape),
@@ -442,7 +442,7 @@ fn pages_are_in_reading_order() {
         (found[0].title.as_str(), found[0].year),
         ("Chapter Six", Some(2012))
     );
-    let probed = Books.probe(&mut MockStream::new(cbz("No"))).unwrap();
+    let probed = Books.probe(&mut Memory::new(cbz("No"))).unwrap();
     assert_eq!(
         probed.shape.and_then(|s| s.sequence).and_then(|s| s.count),
         Some(10),
@@ -453,7 +453,7 @@ fn pages_are_in_reading_order() {
 #[test]
 fn manga_read_right_to_left_is_in_chapters() {
     let shape = Books
-        .probe(&mut MockStream::new(cbz("YesAndRightToLeft")))
+        .probe(&mut Memory::new(cbz("YesAndRightToLeft")))
         .unwrap()
         .shape
         .expect("a shape");
@@ -471,7 +471,7 @@ fn manga_read_right_to_left_is_in_chapters() {
 
 #[test]
 fn what_is_not_a_book_or_too_big_is_said_so() {
-    let status = |bytes: Vec<u8>| Books.probe(&mut MockStream::new(bytes)).unwrap_err().status;
+    let status = |bytes: Vec<u8>| Books.probe(&mut Memory::new(bytes)).unwrap_err().status;
     assert_eq!(
         status(b"plain text".to_vec()),
         Status::GUATIAO_ERR_BAD_VALUE
@@ -485,7 +485,7 @@ fn what_is_not_a_book_or_too_big_is_said_so() {
         Status::GUATIAO_ERR_REFUSED
     );
     let pdf = Books
-        .probe(&mut MockStream::new(b"%PDF-1.7\n".to_vec()))
+        .probe(&mut Memory::new(b"%PDF-1.7\n".to_vec()))
         .unwrap();
     assert_eq!(
         sequence(&pdf.shape.expect("a shape")),
@@ -501,7 +501,7 @@ fn a_rar_comic_is_probed_without_its_name() {
     let rar5 = b"Rar!\x1a\x07\x01\x00\x33\x92\xb5\xe5\x0a\x01\x05\x06\x00\x05\x01\x01\x80\x80\x00"
         .to_vec();
     for bytes in [rar4, rar5] {
-        let probed = Books.probe(&mut MockStream::new(bytes)).expect("a CBR");
+        let probed = Books.probe(&mut Memory::new(bytes)).expect("a CBR");
         assert_eq!(
             file_row(&probed),
             BookFile {
@@ -561,7 +561,7 @@ fn epub_with_contents(sections: usize, contents: &[(&str, &str)]) -> Vec<u8> {
 /// The chapters a probe puts on the shape (title, units); a probe reports no parts for them.
 fn chapter_parts(bytes: &[u8]) -> Vec<(String, String)> {
     let probed = Books
-        .probe(&mut MockStream::new(bytes.to_vec()))
+        .probe(&mut Memory::new(bytes.to_vec()))
         .expect("a probe");
     assert!(probed.parts.is_empty(), "a chapter is not an entry");
     probed
@@ -670,7 +670,7 @@ fn the_content_type_declares_the_file_table() {
 fn a_comic_s_row_holds_its_people_and_lists_and_a_pdf_s_its_format() {
     let file = file_row(
         &Books
-            .probe(&mut MockStream::new(cbz("YesAndRightToLeft")))
+            .probe(&mut Memory::new(cbz("YesAndRightToLeft")))
             .unwrap(),
     );
     assert_eq!(
@@ -689,7 +689,7 @@ fn a_comic_s_row_holds_its_people_and_lists_and_a_pdf_s_its_format() {
     );
     let pdf = file_row(
         &Books
-            .probe(&mut MockStream::new(b"%PDF-1.7\n".to_vec()))
+            .probe(&mut Memory::new(b"%PDF-1.7\n".to_vec()))
             .unwrap(),
     );
     assert_eq!(
@@ -749,7 +749,7 @@ fn a_scanned_comic_s_row_reads_back_from_its_table_each_value_kept_once() {
     assert_eq!(
         rows,
         [file_row(
-            &Books.probe(&mut MockStream::new(bytes.clone())).unwrap()
+            &Books.probe(&mut Memory::new(bytes.clone())).unwrap()
         )]
     );
     let mut values: Vec<(String, String)> = store
@@ -844,7 +844,7 @@ fn epub_with_cover(by_meta: bool, picture: &[u8]) -> Vec<u8> {
 /// The thumbnail's size, decoded.
 fn thumbnail_size(bytes: &[u8], edge: u32) -> (u32, u32) {
     let image = Books
-        .thumbnail(&mut MockStream::new(bytes.to_vec()), edge)
+        .thumbnail(&mut Memory::new(bytes.to_vec()), edge)
         .expect("a thumbnail");
     let back = image::load_from_memory(image.bytes.as_ref()).expect("decoded");
     (back.width(), back.height())
@@ -863,7 +863,7 @@ fn an_epub_s_thumbnail_is_its_cover_picture() {
         (300, 450)
     );
     let none = Books
-        .thumbnail(&mut MockStream::new(epub("en")), 150)
+        .thumbnail(&mut Memory::new(epub("en")), 150)
         .expect_err("no cover");
     assert_eq!(none.status, Status::GUATIAO_ERR_NOT_FOUND);
 }
@@ -880,7 +880,7 @@ fn a_cbz_s_thumbnail_is_its_first_page() {
     assert_eq!(thumbnail_size(&cbz, 60), (40, 60));
     let empty = zip_bytes(&[("ComicInfo.xml", comic_info("No").as_bytes())]);
     let none = Books
-        .thumbnail(&mut MockStream::new(empty), 60)
+        .thumbnail(&mut Memory::new(empty), 60)
         .expect_err("no pages");
     assert_eq!(none.status, Status::GUATIAO_ERR_NOT_FOUND);
 }
@@ -889,7 +889,7 @@ fn a_cbz_s_thumbnail_is_its_first_page() {
 fn a_pdf_and_a_rar_have_no_thumbnail() {
     for bytes in [&b"%PDF-1.7 ..."[..], b"Rar!\x1a\x07\x01\x00"] {
         let refused = Books
-            .thumbnail(&mut MockStream::new(bytes.to_vec()), 60)
+            .thumbnail(&mut Memory::new(bytes.to_vec()), 60)
             .expect_err("not drawn");
         assert_eq!(refused.status, Status::GUATIAO_ERR_UNSUPPORTED);
     }
@@ -924,7 +924,7 @@ fn a_comic_s_unit_is_its_page_in_reading_order_as_it_is_or_fitted() {
     let unit = |n: u32, edge: Option<u32>, takes: &[&str]| {
         Books.unit(
             kind::COMIC.to_string(),
-            &mut MockStream::new(bytes.clone()),
+            &mut Memory::new(bytes.clone()),
             ask(n, edge, takes),
         )
     };
@@ -984,13 +984,8 @@ fn linked_epub() -> Vec<u8> {
 #[test]
 fn an_epub_s_units_are_its_sections_and_members_its_manifest_s_alone() {
     let bytes = linked_epub();
-    let unit = |ask: UnitAsk| {
-        Books.unit(
-            kind::BOOK.to_string(),
-            &mut MockStream::new(bytes.clone()),
-            ask,
-        )
-    };
+    let unit =
+        |ask: UnitAsk| Books.unit(kind::BOOK.to_string(), &mut Memory::new(bytes.clone()), ask);
     let member = |path: &str| {
         unit(UnitAsk {
             path: Some(path.to_string()),
@@ -1040,7 +1035,7 @@ fn a_pdf_s_or_a_rar_s_units_are_unsupported_saying_so() {
         let refused = Books
             .unit(
                 kind::BOOK.to_string(),
-                &mut MockStream::new(bytes),
+                &mut Memory::new(bytes),
                 ask(0, None, &[]),
             )
             .expect_err("not drawn");

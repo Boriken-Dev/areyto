@@ -5,10 +5,12 @@ extern crate alloc;
 use alloc::sync::Arc;
 use std::io::{Cursor, Write};
 
+use areyto_api::Memory;
+
 use areyto_api::ContentType;
 use areyto_api::guatiao::{Bytes, FromValue, List, Map};
 use areyto_api::kinds::content_type::{Probe, Probed, Recognition};
-use areyto_api::testing::mocks::{MemorySource, MockStream};
+use areyto_api::testing::mocks::MemorySource;
 use areyto_api::testing::suites;
 use areyto_content_games::{
     FILE_RECORD, GameFile, Games, facet, kind, parse, read_header, zip_entries,
@@ -359,7 +361,7 @@ fn probing_reads_the_header_inside_a_zip() {
         ("info.txt", b"x"),
         ("Pokemon (U).gba", &advance("POKEMON FIRE", "BPRE")),
     ]);
-    let probed = Games.probe(&mut MockStream::new(archive)).expect("probed");
+    let probed = Games.probe(&mut Memory::new(archive)).expect("probed");
     assert!(
         probed.facts.is_empty() && probed.facets.is_empty(),
         "the archive and the header are the file row's"
@@ -380,18 +382,18 @@ fn probing_reads_the_header_inside_a_zip() {
     );
 
     let probed = Games
-        .probe(&mut MockStream::new(game_boy("TETRIS", false)))
+        .probe(&mut Memory::new(game_boy("TETRIS", false)))
         .expect("probed");
     let file = file_row(&probed);
     assert_eq!(file.internal_title.as_deref(), Some("TETRIS"));
     assert_eq!((file.archive, file.entry), (None, None));
     // An image with no header this knows is still probed, with no row.
     let bare = Games
-        .probe(&mut MockStream::new(b"homebrew".to_vec()))
+        .probe(&mut Memory::new(b"homebrew".to_vec()))
         .expect("probed");
     assert!(bare.facts.is_empty() && bare.facets.is_empty() && bare.own.is_empty());
     let zipped = zip(&[("Frogs (PD).gg", b"homebrew")]);
-    let file = file_row(&Games.probe(&mut MockStream::new(zipped)).expect("probed"));
+    let file = file_row(&Games.probe(&mut Memory::new(zipped)).expect("probed"));
     assert_eq!(file.entry.as_deref(), Some("Frogs (PD).gg"));
     assert_eq!((file.format, file.platform), (None, None));
 }
@@ -412,7 +414,7 @@ fn a_zip_after_the_split_archive_marker_is_read_inside() {
     assert_eq!(zip_entries(&archive), ["Wario Land 3 (J).gbc"]);
     let r = recognise("anything/Wario Land 3 (J).zip", Some(&archive), &[]);
     assert_eq!(r.confidence, 75);
-    let file = file_row(&Games.probe(&mut MockStream::new(archive)).expect("probed"));
+    let file = file_row(&Games.probe(&mut Memory::new(archive)).expect("probed"));
     assert_eq!(file.archive.as_deref(), Some("zip"));
     assert_eq!(file.entry.as_deref(), Some("Wario Land 3 (J).gbc"));
     assert_eq!(file.internal_title.as_deref(), Some("WARIO"));

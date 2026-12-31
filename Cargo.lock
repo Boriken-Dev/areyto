@@ -662,7 +662,6 @@ name = "areyto-testing-loom"
 version = "0.0.0"
 dependencies = [
  "areyto-api",
- "areyto-kit",
 ]
 
 [[package]]

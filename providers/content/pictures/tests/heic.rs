@@ -15,10 +15,10 @@ use areyto_api::guatiao::library::ProviderError;
 use areyto_api::guatiao::{Map, Status};
 use areyto_api::kinds::output::{Offers, OutputAsk, OutputItem, OutputTake, Wanted};
 use areyto_api::shape::{self, Shape};
-use areyto_api::testing::mocks::{MockLent, MockStream};
+use areyto_api::testing::mocks::MockLent;
 use areyto_api::testing::read_all;
 use areyto_api::testing::suites::{self, OutputProbe};
-use areyto_api::{ContentType as _, Output as _};
+use areyto_api::{ContentType as _, Memory, Output as _};
 use areyto_content_pictures::{ID, PictureOutput, Pictures, format, kind};
 use heif::{Heif, boxed, clap, icc, imir, irot, nclx, setup, tile};
 use image::RgbImage;
@@ -234,7 +234,7 @@ fn a_node_with_no_converter_says_so_and_one_who_draws_the_file_is_given_it() {
         "{:?}",
         answer.why
     );
-    let mut stream = MockStream::new(quarters().bytes());
+    let mut stream = Memory::new(quarters().bytes());
     let card = Pictures.thumbnail(&mut stream, 64).expect_err("none lent");
     assert_eq!(
         card.status,

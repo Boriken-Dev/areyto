@@ -15,8 +15,7 @@ use areyto_api::kinds::output::{
 };
 use areyto_api::playback::{how, seek};
 use areyto_api::shape::{self, Track, detail};
-use areyto_api::{ByteStream, codecs, error, formats};
-use areyto_kit::Memory;
+use areyto_api::{ByteStream, Memory, codecs, error, formats};
 use cibucan::model::{Described, Open};
 use cibucan::{BYTES, RunHandle};
 use cibucan_kit::slice;

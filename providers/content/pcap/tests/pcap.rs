@@ -5,10 +5,10 @@ extern crate alloc;
 use alloc::sync::Arc;
 use core::sync::atomic::{AtomicU64, Ordering};
 
+use areyto_api::Memory;
 use areyto_api::guatiao::Timestamp;
 use areyto_api::guatiao::library::ProviderError;
 use areyto_api::kinds::content_type::{Probe, Probed};
-use areyto_api::testing::mocks::MockStream;
 use areyto_api::testing::suites;
 use areyto_api::{ByteStream, ContentType, error, names, shape};
 use areyto_content_pcap::{CaptureFile, FILE_RECORD, Pcap, facet, kind, walk};
@@ -104,7 +104,7 @@ fn groups_ring_buffer_files_into_a_session_in_order() {
 
 #[test]
 fn probes_a_three_frame_ethernet_capture() {
-    let mut stream = MockStream::new(vector("ethernet-3.hex"));
+    let mut stream = Memory::new(vector("ethernet-3.hex"));
     let probed = Pcap.probe(&mut stream).unwrap();
     let shape = probed.shape.clone().expect("a shape");
     assert_eq!(shape.temporality, shape::temporality::RECORDED);
@@ -134,7 +134,7 @@ fn probes_a_three_frame_ethernet_capture() {
 
 #[test]
 fn a_pcapng_with_two_link_types_has_two_packet_tracks() {
-    let mut stream = MockStream::new(vector("two-interfaces.hex"));
+    let mut stream = Memory::new(vector("two-interfaces.hex"));
     let probed = Pcap.probe(&mut stream).unwrap();
     let tracks = probed
         .shape
@@ -209,7 +209,7 @@ fn a_record_claiming_a_gibibyte_is_refused_after_reading_under_a_mebibyte() {
 
 #[test]
 fn probing_what_is_not_a_capture_is_a_bad_value() {
-    let mut stream = MockStream::new(b"plain text, not a capture".to_vec());
+    let mut stream = Memory::new(b"plain text, not a capture".to_vec());
     let e = Pcap.probe(&mut stream).unwrap_err();
     assert!(e.to_string().contains("not a pcap"), "{e}");
 }

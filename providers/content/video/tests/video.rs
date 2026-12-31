@@ -1,10 +1,10 @@
 //! Videos recognised by name and probed by container, from files made here.
 
+use areyto_api::Memory;
 use areyto_api::facets::Selector;
 use areyto_api::guatiao::{Bytes, FromValue, Status};
 use areyto_api::kinds::content_type::{Probe, Recognition};
 use areyto_api::shape::Shape;
-use areyto_api::testing::mocks::MockStream;
 use areyto_api::testing::suites;
 use areyto_api::{ContentType, names};
 use areyto_content_video::{
@@ -622,7 +622,7 @@ fn an_episode_sits_in_its_season_and_series() {
 
 #[test]
 fn a_matroska_file_is_a_recorded_stream_of_its_tracks() {
-    let probed = Video.probe(&mut MockStream::new(mkv("matroska"))).unwrap();
+    let probed = Video.probe(&mut Memory::new(mkv("matroska"))).unwrap();
     let shape = probed.shape.clone().expect("a shape");
     assert_eq!(
         (shape.temporality.as_str(), shape.structure.as_str()),
@@ -668,7 +668,7 @@ fn a_matroska_file_is_a_recorded_stream_of_its_tracks() {
         probed.facts.get("width").is_none(),
         "the size is the file row's"
     );
-    let webm = Video.probe(&mut MockStream::new(mkv("webm"))).unwrap();
+    let webm = Video.probe(&mut Memory::new(mkv("webm"))).unwrap();
     assert_eq!(file(&webm).format, "webm");
 }
 
@@ -691,9 +691,7 @@ fn the_content_type_declares_the_file_table() {
 
 #[test]
 fn an_mp4_is_read_from_its_movie_box_past_its_media() {
-    let probed = Video
-        .probe(&mut MockStream::new(mp4(2 * 1024 * 1024)))
-        .unwrap();
+    let probed = Video.probe(&mut Memory::new(mp4(2 * 1024 * 1024))).unwrap();
     let shape = probed.shape.clone().expect("a shape");
     assert_eq!(shape.stream.as_ref().unwrap().duration_ms, Some(5_400_000));
     assert_eq!(
@@ -734,7 +732,7 @@ fn what_is_not_a_video_is_left_or_refused() {
         70,
         "by its name"
     );
-    let status = |bytes: Vec<u8>| Video.probe(&mut MockStream::new(bytes)).unwrap_err().status;
+    let status = |bytes: Vec<u8>| Video.probe(&mut Memory::new(bytes)).unwrap_err().status;
     assert_eq!(
         status(b"plain text".to_vec()),
         Status::GUATIAO_ERR_BAD_VALUE
@@ -752,7 +750,7 @@ fn what_is_not_a_video_is_left_or_refused() {
 /// The chapters a probe puts on the shape (title and slice); a probe reports no parts for them.
 fn chapters_of(bytes: &[u8]) -> Vec<(String, Selector)> {
     let probed = Video
-        .probe(&mut MockStream::new(bytes.to_vec()))
+        .probe(&mut Memory::new(bytes.to_vec()))
         .expect("a probe");
     assert!(probed.parts.is_empty(), "a chapter is not an entry");
     probed
@@ -1040,7 +1038,7 @@ fn a_matroska_probe_names_each_track_s_codec_and_an_interlaced_picture() {
         track(3, 1, "V_MS/VFW/FOURCC", &[el(&[0x63, 0xa2], &bitmap)]),
         track(4, 2, "A_MS/ACM", &[el(&[0x63, 0xa2], &wave)]),
     ]);
-    let probed = Video.probe(&mut MockStream::new(bytes)).unwrap();
+    let probed = Video.probe(&mut Memory::new(bytes)).unwrap();
     let shape = probed.shape.expect("a shape");
     let tracks = &shape.stream.as_ref().expect("a stream").tracks;
     let codecs: Vec<(Option<String>, Option<String>)> = tracks
@@ -1085,7 +1083,7 @@ fn a_matroska_probe_names_each_track_s_codec_and_an_interlaced_picture() {
 
 #[test]
 fn an_mp4_probe_names_its_aac_profile() {
-    let probed = Video.probe(&mut MockStream::new(mp4(0))).unwrap();
+    let probed = Video.probe(&mut Memory::new(mp4(0))).unwrap();
     let shape = probed.shape.expect("a shape");
     let tracks = &shape.stream.as_ref().expect("a stream").tracks;
     let codecs: Vec<Option<String>> = tracks
@@ -1130,7 +1128,7 @@ fn boxes(bytes: &[u8]) -> Vec<&[u8]> {
 }
 
 fn probed_mp4(bytes: Vec<u8>) -> areyto_api::kinds::content_type::Probed {
-    Video.probe(&mut MockStream::new(bytes)).expect("a probe")
+    Video.probe(&mut Memory::new(bytes)).expect("a probe")
 }
 
 fn said(probed: &areyto_api::kinds::content_type::Probed) -> Vec<&str> {
@@ -1213,7 +1211,7 @@ fn an_mp4_cut_before_or_in_its_movie_box_is_refused_in_words() {
     let bytes = mp4(4_096);
     let refused = |length: usize| {
         let why = Video
-            .probe(&mut MockStream::new(bytes[..length].to_vec()))
+            .probe(&mut Memory::new(bytes[..length].to_vec()))
             .expect_err("cut");
         assert_eq!(why.status, Status::GUATIAO_ERR_BAD_VALUE);
         why.to_string()

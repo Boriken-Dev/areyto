@@ -3,9 +3,9 @@
 mod support;
 
 use areyto_api::ContentType as _;
+use areyto_api::Memory;
 use areyto_api::guatiao::{Bytes, Status};
 use areyto_api::kinds::content_type::{Probe, UnitAsk};
-use areyto_api::testing::mocks::MockStream;
 use areyto_content_pictures::{Pictures, format, kind, sniff};
 use image::ImageFormat;
 use support::{Tag, corners, encoded, jpeg, quarters, raw, shown, tiff, turned};
@@ -22,7 +22,7 @@ fn recognised(name: &str, bytes: &[u8]) -> Option<String> {
 }
 
 fn unit(bytes: &[u8], ask: UnitAsk) -> areyto_api::kinds::content_type::Unit {
-    let mut stream = MockStream::new(bytes.to_vec());
+    let mut stream = Memory::new(bytes.to_vec());
     Pictures
         .unit(kind::PHOTO.to_string(), &mut stream, ask)
         .expect("a unit")
@@ -79,7 +79,7 @@ fn a_true_tiff_stays_one_and_is_drawn() {
         ((40, 20), "RGBY")
     );
     let thumb = Pictures
-        .thumbnail(&mut MockStream::new(tiff), 20)
+        .thumbnail(&mut Memory::new(tiff), 20)
         .expect("a thumbnail");
     assert_eq!(shown(thumb.bytes.as_ref()).dimensions(), (20, 10));
 }
@@ -99,7 +99,7 @@ fn a_raw_is_given_as_the_largest_jpeg_inside_in_both_byte_orders() {
             );
             assert_eq!((whole.width, whole.height), (Some(320), Some(200)));
             let thumb = Pictures
-                .thumbnail(&mut MockStream::new(bytes), 100)
+                .thumbnail(&mut Memory::new(bytes), 100)
                 .expect("a thumbnail");
             assert_eq!(shown(thumb.bytes.as_ref()).dimensions(), (100, 63));
         }
@@ -148,12 +148,12 @@ fn a_raw_with_no_jpeg_inside_says_so() {
     let bytes = raw(false, Some(1), b"no picture", b"nor this");
     for refused in [
         Pictures
-            .thumbnail(&mut MockStream::new(bytes.clone()), 64)
+            .thumbnail(&mut Memory::new(bytes.clone()), 64)
             .expect_err("nothing to draw"),
         Pictures
             .unit(
                 kind::PHOTO.to_string(),
-                &mut MockStream::new(bytes.clone()),
+                &mut Memory::new(bytes.clone()),
                 UnitAsk::default(),
             )
             .expect_err("nothing to give"),
@@ -188,7 +188,7 @@ fn hostile_directories_end_and_hold_nothing() {
     many[8..10].copy_from_slice(&u16::MAX.to_le_bytes());
     for (name, bytes) in [("looped", looped), ("past", past), ("many", many)] {
         assert!(
-            Pictures.thumbnail(&mut MockStream::new(bytes), 64).is_err(),
+            Pictures.thumbnail(&mut Memory::new(bytes), 64).is_err(),
             "{name}"
         );
     }
@@ -198,7 +198,7 @@ fn hostile_directories_end_and_hold_nothing() {
 fn a_raw_cut_short_anywhere_answers() {
     let bytes = raw(true, Some(6), &jpeg(64, 48), &jpeg(16, 12));
     for end in 0..bytes.len() {
-        let mut stream = MockStream::new(bytes[..end].to_vec());
+        let mut stream = Memory::new(bytes[..end].to_vec());
         // Its answer may be the smaller JPEG or an error; it is one of them.
         let _ = Pictures.thumbnail(&mut stream, 32);
     }
@@ -215,5 +215,5 @@ fn a_fujifilm_raw_gives_the_jpeg_it_points_to_and_what_that_says() {
     let given = unit(&bytes, UnitAsk::default());
     assert_eq!(given.bytes.as_ref(), inner.as_slice());
     assert_eq!((given.width, given.height), (Some(80), Some(160)));
-    assert!(Pictures.probe(&mut MockStream::new(bytes)).is_ok());
+    assert!(Pictures.probe(&mut Memory::new(bytes)).is_ok());
 }

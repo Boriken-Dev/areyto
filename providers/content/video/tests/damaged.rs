@@ -6,8 +6,7 @@ use areyto_api::guatiao::{FromValue, Status};
 use areyto_api::kinds::content_type::Probed;
 use areyto_api::kinds::source::ByteStream;
 use areyto_api::shape::Track;
-use areyto_api::testing::mocks::MockStream;
-use areyto_api::{ContentType, names};
+use areyto_api::{ContentType, Memory, names};
 use areyto_content_video::Video;
 
 const INFO: [u8; 4] = [0x15, 0x49, 0xa9, 0x66];
@@ -264,9 +263,7 @@ fn read_of(probed: Probed) -> Read {
 }
 
 fn probe(bytes: &[u8]) -> Result<Read, ProviderError> {
-    Video
-        .probe(&mut MockStream::new(bytes.to_vec()))
-        .map(read_of)
+    Video.probe(&mut Memory::new(bytes.to_vec())).map(read_of)
 }
 
 fn read(bytes: &[u8]) -> Read {
@@ -451,7 +448,7 @@ fn a_thousand_empty_or_nested_elements_are_passed_over() {
 
 /// A stream that counts the bytes read from it.
 struct Counted {
-    inner: MockStream,
+    inner: Memory,
     read: u64,
 }
 
@@ -482,7 +479,7 @@ fn a_probe_reads_no_cluster_and_no_cues() {
     .make();
     for length in [made.bytes.len(), made.bytes.len() - 80] {
         let mut stream = Counted {
-            inner: MockStream::new(made.bytes[..length].to_vec()),
+            inner: Memory::new(made.bytes[..length].to_vec()),
             read: 0,
         };
         Video.probe(&mut stream).expect("probed");

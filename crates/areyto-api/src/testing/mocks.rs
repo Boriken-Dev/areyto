@@ -35,48 +35,13 @@ use crate::models::{GroupKey, IconRef, Image, ItemRecord, ItemRef, Outer, Record
 use crate::place::{PlaceName, Point};
 use crate::shape::{self, Position, SequenceShape, SetRef, Shape, StreamShape, Track};
 use crate::{
-    ByteSink, ByteStream, ContentType, Converter, EnrichInput, Enricher, Geocoder, Metadata,
-    PlayEvents, PlaySession, PlayTarget, Source, SourceAccess, Tiles, Vocabulary, error, formats,
-    names, needs,
+    ByteSink, ByteStream, ContentType, Converter, EnrichInput, Enricher, Geocoder, Memory,
+    Metadata, PlayEvents, PlaySession, PlayTarget, Source, SourceAccess, Tiles, Vocabulary, error,
+    formats, names, needs,
 };
 
 /// The mock content type's id.
 pub const MOCK_TYPE: &str = "mock";
-
-/// Bytes in memory, as a stream that can seek.
-#[derive(Debug, Clone, Default)]
-pub struct MockStream {
-    bytes: Vec<u8>,
-    at: usize,
-}
-
-impl MockStream {
-    /// A stream over `bytes`, at its start.
-    pub fn new(bytes: Vec<u8>) -> MockStream {
-        MockStream { bytes, at: 0 }
-    }
-}
-
-impl ByteStream for MockStream {
-    fn read(&mut self, dst: &mut [u8]) -> Result<i64, ProviderError> {
-        let rest = self.bytes.get(self.at..).unwrap_or_default();
-        let n = rest.len().min(dst.len());
-        dst[..n].copy_from_slice(&rest[..n]);
-        self.at += n;
-        i64::try_from(n).map_err(|_| error::internal("a read longer than i64"))
-    }
-
-    fn size(&mut self) -> Result<i64, ProviderError> {
-        i64::try_from(self.bytes.len()).map_err(|_| error::internal("a size larger than i64"))
-    }
-
-    fn seek(&mut self, offset: u64) -> Result<u64, ProviderError> {
-        self.at = usize::try_from(offset)
-            .map_err(|_| error::bad_value("an offset past usize"))?
-            .min(self.bytes.len());
-        Ok(self.at as u64)
-    }
-}
 
 /// The mock content type.
 #[derive(Debug, Clone, Default)]
@@ -482,7 +447,7 @@ impl Source for MemorySource {
             .get(key)
             .map(|(b, _)| b.clone())
             .ok_or_else(|| error::not_found(key))?;
-        let mut stream = MockStream::new(bytes);
+        let mut stream = Memory::new(bytes);
         stream.seek(offset)?;
         Ok(stream.into_object())
     }
@@ -568,7 +533,7 @@ impl SourceAccess for MemoryAccess {
     fn read(&mut self, key: &str, offset: u64, dst: &mut [u8]) -> Result<i64, ProviderError> {
         let files = lock(&self.files)?;
         let (bytes, _) = files.get(key).ok_or_else(|| error::not_found(key))?;
-        let mut stream = MockStream::new(bytes.clone());
+        let mut stream = Memory::new(bytes.clone());
         stream.seek(offset)?;
         stream.read(dst)
     }
@@ -633,7 +598,7 @@ impl EnrichInput for MemoryInput {
             .get(&self.key)
             .map(|(b, _)| b.clone())
             .ok_or_else(|| error::not_found(&self.key))?;
-        let mut stream = MockStream::new(bytes);
+        let mut stream = Memory::new(bytes);
         stream.seek(offset)?;
         Ok(stream.into_object())
     }
@@ -936,7 +901,7 @@ impl Converter for MockConverter {
         let bytes = read_all(&mut *input)?;
         let text =
             String::from_utf8(bytes).map_err(|_| error::bad_value("the mock format is UTF-8"))?;
-        Ok(MockStream::new(convert(text).into_bytes()).into_object())
+        Ok(Memory::new(convert(text).into_bytes()).into_object())
     }
 }
 

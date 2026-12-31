@@ -11,7 +11,6 @@ use guatiao::{FromValue, Map, ToValue};
 mod output;
 pub use output::{OutputProbe, output};
 
-use super::mocks::MockStream;
 use super::read_all;
 use crate::kinds::content_type::PageItem;
 use crate::kinds::play_target::{Command, Input, PlayRequest, SessionState};
@@ -20,8 +19,8 @@ use crate::models::{ItemRecord, ItemRef};
 use crate::place::Point;
 use crate::shape::Shape;
 use crate::{
-    ByteStream, ContentType, Converter, EnrichInput, Enricher, Geocoder, Metadata, PlayEvents,
-    PlayTarget, Source, SourceAccess, Tiles, Vocabulary, error, formats, names, needs,
+    ByteStream, ContentType, Converter, EnrichInput, Enricher, Geocoder, Memory, Metadata,
+    PlayEvents, PlayTarget, Source, SourceAccess, Tiles, Vocabulary, error, formats, names, needs,
 };
 
 /// One rule a provider broke.
@@ -303,7 +302,7 @@ pub fn content_type(
             Err(e) => r.fail("an item record is a map", format!("{e:?}")),
         }
         if let Some(head) = &probe.head {
-            let mut stream = MockStream::new(head.as_ref().to_vec());
+            let mut stream = Memory::new(head.as_ref().to_vec());
             if let Some(probed) = r.optional("probe", provider.probe(&mut stream)) {
                 r.crosses("probe", &probed);
                 if let Some(shape) = &probed.shape {
@@ -692,20 +691,20 @@ pub fn converter(provider: &dyn Converter, format: &str, sample: &[u8]) -> Repor
             continue;
         }
         ran += 1;
-        let input = MockStream::new(sample.to_vec()).into_object();
+        let input = Memory::new(sample.to_vec()).into_object();
         let Some(mut output) = r.answer("open", provider.open(&edge.id, input, Map::new())) else {
             continue;
         };
         r.answer("read the output", read_all(&mut *output));
         r.optional(
             "predict",
-            provider.predict(&edge.id, &mut MockStream::new(sample.to_vec())),
+            provider.predict(&edge.id, &mut Memory::new(sample.to_vec())),
         );
     }
     r.check(ran > 0, "an edge takes the sample's format", || {
         format.to_string()
     });
-    let input = MockStream::new(sample.to_vec()).into_object();
+    let input = Memory::new(sample.to_vec()).into_object();
     r.check(
         provider
             .open("areyto-suite-no-such-edge", input, Map::new())

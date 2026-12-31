@@ -1,29 +1,20 @@
-//! Pinned files fetched from a server on this machine that answers once.
+//! Pinned files fetched from a server on this machine.
 #![cfg(feature = "fetch")]
 
-use std::io::{Read, Write};
 use std::net::TcpListener;
-use std::thread;
 
 use areyto_api::testing::Folder;
+use areyto_api::testing::http::{Route, Server};
 use areyto_kit::fetch::{Fetched, Pinned, fetch, sha256};
 
-/// Serves `body` once, at any path, and answers its URL.
-fn serve_once(body: Vec<u8>) -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}/data.bin", listener.local_addr().unwrap());
-    thread::spawn(move || {
-        let (mut stream, _) = listener.accept().unwrap();
-        let mut request = [0u8; 1024];
-        let _ = stream.read(&mut request);
-        let head = format!(
-            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-            body.len()
-        );
-        let _ = stream.write_all(head.as_bytes());
-        let _ = stream.write_all(&body);
-    });
-    url
+/// The path every test's file is served at.
+const FILE: &str = "/data.bin";
+
+/// A server answering `body` at [`FILE`], and the file's address.
+fn serve(body: impl Into<Vec<u8>>) -> (Server, String) {
+    let server = Server::start(vec![Route::new(FILE, body)]);
+    let url = format!("{}{FILE}", server.url());
+    (server, url)
 }
 
 const BODY: &[u8] = b"a model, say";
@@ -47,15 +38,16 @@ fn downloads_checks_and_then_keeps_without_asking_again() {
     let dir = Folder::new("kit-fetch-ok");
     let dest = dir.join("sub").join("model.onnx");
     let sha = digest();
+    let (server, url) = serve(BODY);
     let pin = Pinned {
-        url: &serve_once(BODY.to_vec()),
+        url: &url,
         sha256: &sha,
         size: BODY.len() as u64,
     };
     assert_eq!(fetch(&pin, &dest).unwrap(), Fetched::Downloaded);
     assert_eq!(std::fs::read(&dest).unwrap(), BODY);
-    // The server has gone: keeping the file must not ask it again.
     assert_eq!(fetch(&pin, &dest).unwrap(), Fetched::Kept);
+    assert_eq!(server.requests().len(), 1, "a kept file is not asked for");
 }
 
 #[test]
@@ -68,8 +60,9 @@ fn a_wrong_digest_or_size_leaves_nothing_behind() {
         ([BODY, b"!"].concat(), "longer"),
         (BODY[..4].to_vec(), "shorter"),
     ] {
+        let (_server, url) = serve(body);
         let pin = Pinned {
-            url: &serve_once(body),
+            url: &url,
             sha256: &sha,
             size: BODY.len() as u64,
         };
@@ -96,8 +89,9 @@ fn a_stale_file_is_replaced() {
     let dest = dir.join("model.onnx");
     std::fs::write(&dest, b"an older model").unwrap();
     let sha = digest();
+    let (_server, url) = serve(BODY);
     let pin = Pinned {
-        url: &serve_once(BODY.to_vec()),
+        url: &url,
         sha256: &sha,
         size: BODY.len() as u64,
     };
@@ -111,8 +105,9 @@ fn the_latest_version_is_downloaded_and_its_digest_answered() {
     let dir = Folder::new("kit-fetch-latest");
     let dest = dir.join("cities.txt");
     std::fs::write(&dest, b"yesterday's").unwrap();
+    let (_server, url) = serve(BODY);
     let file = Latest {
-        url: &serve_once(BODY.to_vec()),
+        url: &url,
         max_size: BODY.len() as u64,
     };
     assert_eq!(
@@ -121,8 +116,9 @@ fn the_latest_version_is_downloaded_and_its_digest_answered() {
     );
     assert_eq!(std::fs::read(&dest).unwrap(), BODY);
 
+    let (_server, url) = serve([BODY, b"!"].concat());
     let file = Latest {
-        url: &serve_once([BODY, b"!"].concat()),
+        url: &url,
         max_size: BODY.len() as u64,
     };
     let error = fetch_latest(&file, &dest).unwrap_err();

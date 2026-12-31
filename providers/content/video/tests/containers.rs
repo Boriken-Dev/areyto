@@ -13,8 +13,8 @@ use areyto_api::guatiao::{Bytes, FromValue, Map, Status};
 use areyto_api::kinds::content_type::{Probe, Probed};
 use areyto_api::kinds::output::{Engine, Lent, Offers, Output, OutputAsk, OutputItem, OutputTake};
 use areyto_api::shape::{Shape, Track, detail};
-use areyto_api::testing::mocks::{MockLent, MockStream};
-use areyto_api::{ByteStream, ContentType};
+use areyto_api::testing::mocks::MockLent;
+use areyto_api::{ByteStream, ContentType, Memory};
 use areyto_content_streams::testing::Films;
 use areyto_content_streams::{avi, program};
 use areyto_content_video::{Container, FILE_RECORD, StreamOutput, Video, VideoFile, kind, sniff};
@@ -288,7 +288,7 @@ fn disc(frames: u64, padding: usize, before: Before, split: bool) -> Vec<u8> {
 
 fn probed(bytes: &[u8]) -> Probed {
     Video
-        .probe(&mut MockStream::new(bytes.to_vec()))
+        .probe(&mut Memory::new(bytes.to_vec()))
         .expect("probed")
 }
 
@@ -1224,7 +1224,7 @@ fn an_avi_with_no_index_is_not_begun_in_the_middle() {
 
 fn refused(bytes: &[u8]) -> String {
     let why = Video
-        .probe(&mut MockStream::new(bytes.to_vec()))
+        .probe(&mut Memory::new(bytes.to_vec()))
         .expect_err("refused");
     assert_eq!(why.status, Status::GUATIAO_ERR_BAD_VALUE, "{why}");
     why.message().to_string()

@@ -3,7 +3,7 @@
 
 use std::io::Cursor;
 
-use areyto_api::testing::mocks::MockStream;
+use areyto_api::Memory;
 use areyto_kit::thumbnail::{fit, fit_stream, read_capped};
 use image::{DynamicImage, ImageFormat, Rgb, RgbImage, Rgba, RgbaImage};
 
@@ -91,7 +91,7 @@ fn what_is_not_a_picture_and_an_edge_of_zero_are_refused() {
 #[test]
 fn a_stream_is_read_whole_and_a_longer_one_refused() {
     let png = encoded(&opaque(64, 32), ImageFormat::Png);
-    let mut stream = MockStream::new(png.clone());
+    let mut stream = Memory::new(png.clone());
     let back = decoded(fit_stream(&mut stream, 16).expect("fitted").bytes.as_ref());
     assert_eq!((back.width(), back.height()), (16, 8));
 

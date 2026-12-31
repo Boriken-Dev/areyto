@@ -28,8 +28,8 @@ use areyto_api::kinds::content_type::{
 use areyto_api::models::{GroupKey, IconRef, OwnRows, RecordDecl};
 use areyto_api::shape::{self, Position, SetRef, Shape, StreamShape, Track};
 use areyto_api::time::TimeValue;
-use areyto_api::{ByteStream, ContentType, error, formats, names};
-use areyto_kit::{Memory, Reader};
+use areyto_api::{ByteStream, ContentType, Memory, error, formats, names};
+use areyto_kit::Reader;
 
 /// This content type's id.
 pub const ID: &str = walk::TYPE;

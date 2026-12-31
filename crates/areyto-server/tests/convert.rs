@@ -16,8 +16,8 @@ use std::time::Instant;
 use areyto_api::guatiao::Provider;
 use areyto_api::guatiao::library::{Object, ProviderError};
 use areyto_api::kinds::source::{Entry, EntryPage, SourceInfo};
-use areyto_api::testing::mocks::{MemorySource, MockStream};
-use areyto_api::{ByteStream, Source};
+use areyto_api::testing::mocks::MemorySource;
+use areyto_api::{ByteStream, Memory, Source};
 use areyto_content_streams::testing::{Film, Films, begun};
 use areyto_server::config::Convert;
 use areyto_server::plugins::PluginHost;
@@ -53,14 +53,14 @@ impl Source for Halting {
     }
     fn open(&self, key: &str, offset: u64) -> Result<Object<dyn ByteStream>, ProviderError> {
         let _ = key;
-        let mut inner = MockStream::new(HALTING.lock().expect("the film").clone());
+        let mut inner = Memory::new(HALTING.lock().expect("the film").clone());
         inner.seek(offset)?;
         Ok(HaltingStream { inner, at: offset }.into_object())
     }
 }
 
 struct HaltingStream {
-    inner: MockStream,
+    inner: Memory,
     at: u64,
 }
 
@@ -139,13 +139,13 @@ impl Source for Held {
     }
     fn open(&self, key: &str, offset: u64) -> Result<Object<dyn ByteStream>, ProviderError> {
         let _ = key;
-        let mut inner = MockStream::new(HELD.lock().expect("the film").clone());
+        let mut inner = Memory::new(HELD.lock().expect("the film").clone());
         inner.seek(offset)?;
         Ok(HeldStream(inner).into_object())
     }
 }
 
-struct HeldStream(MockStream);
+struct HeldStream(Memory);
 
 impl ByteStream for HeldStream {
     fn read(&mut self, dst: &mut [u8]) -> Result<i64, ProviderError> {

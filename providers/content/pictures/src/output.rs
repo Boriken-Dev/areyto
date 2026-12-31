@@ -10,9 +10,9 @@ use areyto_api::kinds::output::{
     given,
 };
 use areyto_api::playback::{how, limit, seek};
-use areyto_api::{ByteStream, error, formats, shape};
+use areyto_api::{ByteStream, Memory, error, formats, shape};
+use areyto_kit::Reader;
 use areyto_kit::picture::{MAX_EDGE, WEBP, fitted};
-use areyto_kit::{Memory, Reader};
 
 use crate::look::{self, Holds, Look};
 use crate::{ID, OUTPUT_ID, format, heic};

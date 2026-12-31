@@ -13,7 +13,7 @@ speaks: its engines' steps and runs, its outlets and their listings) and nothing
 
 Imports: the root re-exports `guatiao`, `cibucan` and every kind's trait (`ContentType`, `Metadata`, `Source`,
 `Vocabulary`, `Enricher`, `Converter`, `Output`, `Geocoder`, `Tiles`, `PlayTarget`, and the object kinds
-`ByteStream`, `ByteSink`, `SourceAccess`, `EnrichInput`, `PlaySession`, `PlayEvents`, `Lent`, `Making`) and `KINDS`. Public modules: `kinds` (one module per kind,
+`ByteStream`, `ByteSink`, `SourceAccess`, `EnrichInput`, `PlaySession`, `PlayEvents`, `Lent`, `Making`), `Memory` and `KINDS`. Public modules: `kinds` (one module per kind,
 with its models), `models`, `shape`, `facets`, `time`, `place`, `names`, `formats`, `needs`, `playback`, `error`,
 `codecs`, `selector`, `testing`. A provider names Guatiao only through this crate: `crate = ::areyto_api::guatiao` in `#[provider(..)]`.
 
@@ -161,6 +161,7 @@ pub trait ByteStream: Send {
     fn size(&mut self) -> Result<i64, ProviderError>;                  // -1 is unknown
     fn seek(&mut self, offset: u64) -> Result<u64, ProviderError>;     // optional
 }
+impl Memory { pub fn new(bytes: Vec<u8>) -> Memory; } // a ByteStream over bytes in memory, seeking (past the end: the end)
 pub trait ByteSink: Send {
     fn write(&mut self, src: &[u8]) -> Result<(), ProviderError>;
     fn finish(&mut self) -> Result<Entry, ProviderError>; // the stored entry
@@ -528,7 +529,7 @@ How a client and a node agree on how an item is played, for every kind of item; 
 - `http::Server::start(Vec<Route>)`: an HTTP/1.1 server on loopback for a test, on a thread of its own: `200` with a
   route's body, `401` when its key is missing or wrong, `404` for any other path; `url()` (no trailing slash),
   `requests()` (the request lines). `Route::new(path_with_query, body)`, `.with_key(key)` (a bearer key).
-- `mocks`: `MockStream::new(bytes)` (seeks); `MockContentType` (type `mock`, `*.mock`; item kinds `mockstill` single,
+- `mocks`: `MockContentType` (type `mock`, `*.mock`; item kinds `mockstill` single,
   `mockbook` sequence read `rtl`, cut by `units`, `mockclip` recorded stream, cut by `time`, `mockscene` a clip's part,
   `mockset` container; `check_selector` normalises a declared core kind; `unit` answers a one-pixel PNG for each line
   of a mock book and for a mock still, `unit_formats` the mock format; `probes()`, `item(kind) -> Map`);

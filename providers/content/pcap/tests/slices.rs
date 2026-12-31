@@ -3,8 +3,7 @@
 
 use areyto_api::facets::Selector;
 use areyto_api::guatiao::Status;
-use areyto_api::testing::mocks::MockStream;
-use areyto_api::{ByteStream, ContentType, names};
+use areyto_api::{ByteStream, ContentType, Memory, names};
 use areyto_content_pcap::slice::{Filter, Slice};
 use areyto_content_pcap::{Pcap, kind, walk};
 
@@ -69,7 +68,7 @@ fn check(value: Selector) -> Result<Selector, areyto_api::guatiao::library::Prov
 /// The frames of the slice `value` cuts, with the slice's link types; the slice is in the
 /// capture's own format, `format`.
 fn cut_as(bytes: &[u8], value: Selector, format: &str) -> (Vec<Vec<u8>>, Vec<i32>) {
-    let input = MockStream::new(bytes.to_vec()).into_object();
+    let input = Memory::new(bytes.to_vec()).into_object();
     let mut out = Pcap
         .select(kind::CAPTURE.to_string(), input, value)
         .expect("a slice");

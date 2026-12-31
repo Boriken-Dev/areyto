@@ -13,7 +13,7 @@ What areyto's providers share, so each format crate reads a source's bytes the w
 
 - **A stream as a reader**: `Reader` lends a `ByteStream` as `std::io::Read` and `Seek`; a stream that cannot seek
   still reads forward, and a seek on it says `Unsupported`. `KeyReader` does the same for a key of the source the
-  core lends a metadata provider. `Memory` answers bytes a slot built as a stream that seeks.
+  core lends a metadata provider.
 - **Errors that keep their meaning**: `from_io` turns an `std::io::Error` into the provider error of the same meaning
   (not found, refused, unsupported, bad value, busy).
 - **Captures** (feature `capture`): `capture::frames` walks a pcap or pcapng capture frame by frame through a buffer
@@ -52,10 +52,10 @@ module, with `image` (JPEG, PNG, WebP, GIF, BMP and TIFF).
 ```rust
 use std::io::{Read, Seek, SeekFrom};
 
-use areyto_api::testing::mocks::MockStream;
+use areyto_api::Memory;
 use areyto_kit::Reader;
 
-let mut stream = MockStream::new(b"0123456789".to_vec());
+let mut stream = Memory::new(b"0123456789".to_vec());
 let mut reader = Reader::new(&mut stream);
 reader.seek(SeekFrom::End(-3))?;
 let mut tail = String::new();

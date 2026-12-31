@@ -13,9 +13,8 @@ use areyto_api::kinds::output::{Offer, Offers, OutputAsk, OutputInfo, OutputItem
 use areyto_api::models::{ArtRef, Record};
 use areyto_api::playback::limit;
 use areyto_api::shape::TocEntry;
-use areyto_api::{ByteStream, Lent, Output, error, names, selector};
+use areyto_api::{ByteStream, Lent, Memory, Output, error, names, selector};
 use areyto_core::{LayerWrite, Store as _};
-use areyto_kit::Memory;
 use areyto_server::config::Convert;
 use areyto_server::plugins::PluginHost;
 use serde_json::json;

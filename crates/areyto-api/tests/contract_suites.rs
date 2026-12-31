@@ -454,7 +454,7 @@ impl Output for PlantedOutput {
         lent: Object<dyn Lent>,
     ) -> Result<Object<dyn ByteStream>, ProviderError> {
         if self.0 == OutputFault::OpensWithNothingLent && wanted.key == "capitals" {
-            return Ok(mocks::MockStream::new(b"ONE".to_vec()).into_object());
+            return Ok(areyto_api::Memory::new(b"ONE".to_vec()).into_object());
         }
         mocks::MockOutput.open(item, wanted, lent)
     }

@@ -9,7 +9,8 @@ use cibucan::{Open, Run, Signal, Step};
 use guatiao::library::{Object, ProviderError};
 use guatiao::{Bytes, Map};
 
-use super::{MOCK_TYPE, MockStream};
+use super::MOCK_TYPE;
+use crate::Memory;
 use crate::kinds::output::{
     Engine, Lent, Making, Measure, Next, Offer, Offers, Original, Output, OutputAsk, OutputInfo,
     OutputItem, Wanted, given,
@@ -118,7 +119,7 @@ impl MockLent {
 
 impl Lent for MockLent {
     fn open(&mut self, offset: u64) -> Result<Object<dyn ByteStream>, ProviderError> {
-        let mut stream = MockStream::new(self.served()?.bytes.clone());
+        let mut stream = Memory::new(self.served()?.bytes.clone());
         stream.seek(offset)?;
         Ok(stream.into_object())
     }
@@ -126,7 +127,7 @@ impl Lent for MockLent {
     fn beside(&mut self, name: &str) -> Result<Object<dyn ByteStream>, ProviderError> {
         let bytes = self.served()?.beside.get(name).cloned();
         let bytes = bytes.ok_or_else(|| error::not_found("no such file beside the item"))?;
-        Ok(MockStream::new(bytes).into_object())
+        Ok(Memory::new(bytes).into_object())
     }
 
     fn engines(&mut self) -> Result<Vec<Engine>, ProviderError> {
@@ -360,13 +361,13 @@ impl Output for MockOutput {
         match (wanted.key.as_str(), wanted.unit) {
             ("capitals", None) => {
                 let bytes = lines(&mut lent)?.concat().to_ascii_uppercase();
-                Ok(MockStream::new(bytes).into_object())
+                Ok(Memory::new(bytes).into_object())
             }
             ("lines", Some(unit)) => {
                 let mut all = lines(&mut lent)?;
                 let at = usize::try_from(unit).ok().filter(|at| *at < all.len());
                 let at = at.ok_or_else(|| error::not_found("no such line"))?;
-                Ok(MockStream::new(all.swap_remove(at)).into_object())
+                Ok(Memory::new(all.swap_remove(at)).into_object())
             }
             ("pairs", None) => Err(error::unsupported("pairs are given in pieces")),
             (key, None) => {

@@ -12,6 +12,7 @@ pub mod error;
 pub mod facets;
 pub mod formats;
 pub mod kinds;
+mod memory;
 pub mod models;
 pub mod names;
 pub mod needs;
@@ -35,6 +36,7 @@ pub use kinds::play_target::{PlayEvents, PlaySession, PlayTarget};
 pub use kinds::source::{ByteSink, ByteStream, Source, SourceAccess};
 pub use kinds::tiles::Tiles;
 pub use kinds::vocabulary::Vocabulary;
+pub use memory::Memory;
 
 /// Every kind, for `guatiao::library::kind::kind_document`: the description other languages' kinds are generated
 /// from (`include/areyto_api.kinds.json`).

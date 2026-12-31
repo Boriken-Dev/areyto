@@ -87,13 +87,13 @@ pub fn fingerprint(stream: &mut dyn ByteStream) -> Result<String, ProviderError>
 
 #[cfg(test)]
 mod tests {
-    use areyto_api::testing::mocks::MockStream;
+    use areyto_api::Memory;
 
     use super::*;
 
     #[test]
     fn the_standard_vector() {
-        let mut stream = MockStream::new(b"abc".to_vec());
+        let mut stream = Memory::new(b"abc".to_vec());
         assert_eq!(
             of_stream(&mut stream).expect("a hash"),
             "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
@@ -101,7 +101,7 @@ mod tests {
     }
 
     /// A stream that counts what it reads and cannot seek.
-    struct Forward(MockStream, u64);
+    struct Forward(Memory, u64);
 
     impl ByteStream for Forward {
         fn read(&mut self, dst: &mut [u8]) -> Result<i64, ProviderError> {
@@ -122,43 +122,43 @@ mod tests {
 
     #[test]
     fn a_small_stream_is_fingerprinted_whole() {
-        let one = fingerprint(&mut MockStream::new(b"abc".to_vec())).expect("one");
+        let one = fingerprint(&mut Memory::new(b"abc".to_vec())).expect("one");
         assert!(one.starts_with(SAMPLED), "{one}");
         assert_ne!(
             one,
-            fingerprint(&mut MockStream::new(b"abd".to_vec())).expect("two")
+            fingerprint(&mut Memory::new(b"abd".to_vec())).expect("two")
         );
     }
 
     #[test]
     fn a_large_stream_is_read_only_at_its_samples() {
         let bytes = big(7);
-        let sampled = fingerprint(&mut MockStream::new(bytes.clone())).expect("sampled");
+        let sampled = fingerprint(&mut Memory::new(bytes.clone())).expect("sampled");
         // A change outside the samples is not seen; one inside is, and so is the size.
         let mut outside = bytes.clone();
         outside[usize::try_from(2 * SAMPLE).expect("fits")] = 9;
         assert_eq!(
             sampled,
-            fingerprint(&mut MockStream::new(outside)).expect("outside")
+            fingerprint(&mut Memory::new(outside)).expect("outside")
         );
         let mut inside = bytes.clone();
         inside[usize::try_from(4 * SAMPLE).expect("fits")] = 9;
         assert_ne!(
             sampled,
-            fingerprint(&mut MockStream::new(inside)).expect("inside")
+            fingerprint(&mut Memory::new(inside)).expect("inside")
         );
         let mut longer = bytes.clone();
         longer.push(7);
         assert_ne!(
             sampled,
-            fingerprint(&mut MockStream::new(longer)).expect("longer")
+            fingerprint(&mut Memory::new(longer)).expect("longer")
         );
     }
 
     #[test]
     fn a_stream_that_cannot_seek_is_read_whole() {
         let bytes = big(3);
-        let mut forward = Forward(MockStream::new(bytes.clone()), 0);
+        let mut forward = Forward(Memory::new(bytes.clone()), 0);
         let whole = fingerprint(&mut forward).expect("whole");
         assert_eq!(forward.1, bytes.len() as u64);
         assert!(whole.starts_with(SAMPLED));

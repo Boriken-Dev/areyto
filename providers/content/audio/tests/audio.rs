@@ -8,9 +8,9 @@ use alloc::sync::Arc;
 use areyto_api::facets::{Part, Selector, id};
 use areyto_api::guatiao::{Bytes, FromValue, Status};
 use areyto_api::kinds::content_type::{Probe, Probed, Recognition};
-use areyto_api::testing::mocks::{MemorySource, MockStream};
+use areyto_api::testing::mocks::MemorySource;
 use areyto_api::testing::suites;
-use areyto_api::{ByteStream, ContentType, names};
+use areyto_api::{ByteStream, ContentType, Memory, names};
 use areyto_content_audio::{Audio, AudioFile, Container, FILE_RECORD, kind, sniff};
 use areyto_core::library::Library;
 use areyto_core::registry::Providers;
@@ -193,7 +193,7 @@ fn recognise(name: &str, bytes: &[u8], siblings: &[&str]) -> Recognition {
 
 fn probed(bytes: &[u8]) -> Probed {
     Audio
-        .probe(&mut MockStream::new(bytes.to_vec()))
+        .probe(&mut Memory::new(bytes.to_vec()))
         .expect("a probe")
 }
 
@@ -584,7 +584,7 @@ fn an_audiobook_s_chapters_are_its_table_of_contents_not_parts() {
         ]
     );
     let version_0 = Audio
-        .probe(&mut MockStream::new(chpl_version_0(&bytes)))
+        .probe(&mut Memory::new(chpl_version_0(&bytes)))
         .expect("a probe");
     assert_eq!(chapters(&version_0), chapters(&probed));
 }
@@ -615,7 +615,7 @@ fn a_part_is_cut_by_time_only() {
         Audio
             .select(
                 kind::ALBUM.to_string(),
-                MockStream::new(Vec::new()).into_object(),
+                Memory::new(Vec::new()).into_object(),
                 Selector::time(0, None)
             )
             .is_err(),
@@ -785,7 +785,7 @@ fn flac_with_picture(kind: u32, picture: &[u8]) -> Vec<u8> {
 /// The thumbnail's size, decoded.
 fn thumbnail_size(bytes: &[u8], edge: u32) -> (u32, u32) {
     let image = Audio
-        .thumbnail(&mut MockStream::new(bytes.to_vec()), edge)
+        .thumbnail(&mut Memory::new(bytes.to_vec()), edge)
         .expect("a thumbnail");
     let back = image::load_from_memory(image.bytes.as_ref()).expect("decoded");
     (back.width(), back.height())
@@ -828,14 +828,14 @@ fn an_m4a_s_cover_is_its_thumbnail() {
 #[test]
 fn a_file_without_a_picture_has_no_thumbnail() {
     let none = Audio
-        .thumbnail(&mut MockStream::new(mp3_after(&[])), 64)
+        .thumbnail(&mut Memory::new(mp3_after(&[])), 64)
         .expect_err("no picture");
     assert_eq!(none.status, Status::GUATIAO_ERR_NOT_FOUND);
     let flac = flac(&["TITLE=Song"], None);
-    assert!(Audio.thumbnail(&mut MockStream::new(flac), 64).is_err());
+    assert!(Audio.thumbnail(&mut Memory::new(flac), 64).is_err());
     assert!(
         Audio
-            .thumbnail(&mut MockStream::new(b"not audio".to_vec()), 64)
+            .thumbnail(&mut Memory::new(b"not audio".to_vec()), 64)
             .is_err()
     );
 }

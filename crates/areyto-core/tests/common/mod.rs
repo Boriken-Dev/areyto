@@ -304,7 +304,7 @@ pub mod index {
             };
             let end = range.end_ms.map_or(all.len(), at);
             let start = at(range.start_ms).min(end);
-            Ok(areyto_api::testing::mocks::MockStream::new(all[start..end].to_vec()).into_object())
+            Ok(areyto_api::Memory::new(all[start..end].to_vec()).into_object())
         }
     }
 

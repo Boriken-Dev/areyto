@@ -34,8 +34,7 @@ use areyto_api::kinds::output::{
 use areyto_api::models::IconRef;
 use areyto_api::playback::{how, seek};
 use areyto_api::shape::{self, SequenceShape, Shape};
-use areyto_api::{ByteStream, ContentType, Converter, Lent, Output, error, formats, names};
-use areyto_kit::Memory;
+use areyto_api::{ByteStream, ContentType, Converter, Lent, Memory, Output, error, formats, names};
 
 /// The content type's id.
 pub const ID: &str = "loom";
