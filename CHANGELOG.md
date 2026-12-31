@@ -65,6 +65,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Cancelling a capture's replay stops it also when the helper already holds every frame: a short capture went on being
   sent to its end. A cancelled replay is no longer reported as failed.
 - The map refuses a zoom past 30 whatever `max_zoom` is set to; one past 31 overflowed.
+- The app's sizes, rates, sign-out questions and search box are caney's: a rate reads `5.6 Mbit/s`, a question's button
+  takes no press for its first half second, and Escape clears the search.
 - What the export, Wireshark and replay targets did each in its own way is in `areyto-kit`: `feeding`, and
   `capture::pace` with `Timing` and `Pacer`, which leave `areyto-target-replay`.
 - A capture's flow keys, its item kinds and the services file's names are `areyto-kit`'s `capture::flow`, `capture::kind`

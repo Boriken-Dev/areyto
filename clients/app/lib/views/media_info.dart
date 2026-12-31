@@ -1,3 +1,5 @@
+import 'package:caney/appearance.dart' show AppWords;
+import 'package:caney/measures.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api/models.dart';
@@ -40,22 +42,6 @@ class MediaBadges extends StatelessWidget {
   }
 }
 
-/// A byte count as people read it: `1.4 GB`.
-String bytesShown(int bytes) {
-  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-  var size = bytes.toDouble();
-  var unit = 0;
-  while (size >= 1000 && unit < units.length - 1) {
-    size /= 1000;
-    unit++;
-  }
-  return unit == 0 ? '$bytes B' : '${size.toStringAsFixed(size < 10 ? 2 : 1)} ${units[unit]}';
-}
-
-/// Bits a second as people read them: `12.3 Mb/s`, `320 kb/s`.
-String bitRateShown(int bits) =>
-    bits >= 1000000 ? '${(bits / 1000000).toStringAsFixed(1)} Mb/s' : '${(bits / 1000).round()} kb/s';
-
 String _hertz(int rate) {
   final k = rate / 1000;
   return '${k == k.roundToDouble() ? k.round() : k} kHz';
@@ -71,8 +57,8 @@ String instantShown(BuildContext context, String text) {
   return '${words.formatShortDate(at)} ${words.formatTimeOfDay(TimeOfDay.fromDateTime(at))}';
 }
 
-/// What one track line says, in order, every part the node knows.
-List<String> trackParts(MediaTrack t) {
+/// What one track line says, in order, every part the node knows; its rate in [words].
+List<String> trackParts(MediaTrack t, AppWords words) {
   final codec = t.codecName ?? t.codec;
   return switch (t.kind) {
     MediaTrack.picture => [
@@ -84,7 +70,7 @@ List<String> trackParts(MediaTrack t) {
       if (t.bitDepth != null) '${t.bitDepth}-bit',
       if (t.interlaced == true) strings.mediaInterlaced,
       ?t.hdr,
-      if (t.bitRate != null) bitRateShown(t.bitRate!),
+      if (t.bitRate != null) words.bitRate(t.bitRate!),
       ?languageName(t.language),
       ?t.name,
       if (t.isDefault) strings.mediaDefault,
@@ -95,7 +81,7 @@ List<String> trackParts(MediaTrack t) {
       ?t.layout,
       if (t.sampleRate != null) _hertz(t.sampleRate!),
       if (t.bitDepth != null) '${t.bitDepth}-bit',
-      if (t.bitRate != null) bitRateShown(t.bitRate!),
+      if (t.bitRate != null) words.bitRate(t.bitRate!),
       ?t.name,
       if (t.isDefault) strings.mediaDefault,
     ],
@@ -121,6 +107,7 @@ class MediaInfoPart extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final file = media.file;
+    final words = AppWords.of(context);
     final groups = <Widget>[
       if (file != null || media.pages != null || media.width != null)
         _Group(
@@ -132,9 +119,9 @@ class MediaInfoPart extends StatelessWidget {
             if (file?.folder != null) (strings.mediaFolder, file!.folder!),
             if (file?.formatName != null || file?.format != null)
               (strings.mediaContainer, file!.formatName ?? file.format!),
-            if (file?.size != null) (strings.mediaSize, bytesShown(file!.size!)),
+            if (file?.size != null) (strings.mediaSize, words.byteSize(file!.size!, thousands: true)),
             if (file?.modified != null) (strings.mediaModified, instantShown(context, file!.modified!)),
-            if (file?.bitRate != null) (strings.mediaBitRate, bitRateShown(file!.bitRate!)),
+            if (file?.bitRate != null) (strings.mediaBitRate, words.bitRate(file!.bitRate!)),
             if (media.pages != null) (strings.mediaPages, '${media.pages}'),
             if (media.width != null && media.height != null)
               (strings.mediaDimensions, '${media.width} × ${media.height}'),
@@ -151,7 +138,7 @@ class MediaInfoPart extends StatelessWidget {
             title: title,
             rows: [
               for (var i = 0; i < tracks.length; i++)
-                (tracks.length > 1 ? '${i + 1}' : '', trackParts(tracks[i]).join(' · ')),
+                (tracks.length > 1 ? '${i + 1}' : '', trackParts(tracks[i], words).join(' · ')),
             ],
           ),
     ];

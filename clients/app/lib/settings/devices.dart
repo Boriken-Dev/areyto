@@ -1,4 +1,4 @@
-import 'package:caney/shell.dart' show SelectableTextArea;
+import 'package:caney/shell.dart' show confirmAction;
 import 'package:material_ui/material_ui.dart';
 
 import '../api/api.dart';
@@ -62,22 +62,13 @@ class _DevicesSettingsState extends State<DevicesSettings> {
   }
 
   Future<void> _endOthers(List<AccountSignIn> others) async {
-    final sure = await showDialog<bool>(
-      context: context,
-      builder: (dialog) => AlertDialog(
-        title: Text(strings.signOutOthers),
-        content: SelectableTextArea(child: Text(strings.signOutOthersAsk(others.length))),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(dialog).pop(false), child: Text(strings.cancel)),
-          FilledButton(
-            key: const ValueKey('sign-out-others-sure'),
-            onPressed: () => Navigator.of(dialog).pop(true),
-            child: Text(strings.signOutOthers),
-          ),
-        ],
-      ),
+    final sure = await confirmAction(
+      context,
+      title: strings.signOutOthers,
+      body: strings.signOutOthersAsk(others.length),
+      action: strings.signOutOthers,
     );
-    if (sure != true || !mounted) return;
+    if (!sure || !mounted) return;
     await _changing([for (final o in others) o.id], widget.api.signOutOthers);
   }
 

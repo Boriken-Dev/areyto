@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:caney/shell.dart' show SearchField;
 import 'package:material_ui/material_ui.dart';
 
 import '../api/api.dart';
@@ -71,6 +72,10 @@ class _SearchPageState extends State<SearchPage> {
   void _changed(String text) {
     widget.onText?.call(text);
     _typing?.cancel();
+    if (text.isEmpty) {
+      unawaited(_search(text));
+      return;
+    }
     _typing = Timer(const Duration(milliseconds: 300), () => _search(text));
   }
 
@@ -121,27 +126,11 @@ class _SearchPageState extends State<SearchPage> {
     return Scaffold(
       appBar: AppBar(
         titleSpacing: 0,
-        title: TextField(
+        title: SearchField(
           key: const ValueKey('search-field'),
           controller: _text,
           autofocus: true,
-          textInputAction: TextInputAction.search,
-          decoration: InputDecoration(
-            hintText: strings.searchHint,
-            prefixIcon: const Icon(Icons.search),
-            isDense: true,
-            suffixIcon: _text.text.isEmpty
-                ? null
-                : IconButton(
-                    tooltip: strings.clearFilters,
-                    icon: const Icon(Icons.close),
-                    onPressed: () {
-                      _text.clear();
-                      widget.onText?.call('');
-                      _search('');
-                    },
-                  ),
-          ),
+          hint: strings.searchHint,
           onChanged: _changed,
           onSubmitted: _search,
         ),

@@ -1,6 +1,7 @@
 import 'dart:async';
 
-import 'package:caney/shell.dart' show DeferredPart, PageStack, SelectableTextArea, ShellWordsScope, StackPage;
+import 'package:caney/shell.dart'
+    show DeferredPart, PageStack, confirmAction, SelectableTextArea, ShellWordsScope, StackPage;
 import 'package:caney/sign_in.dart' show SignInStrings, SignOutFlow;
 import 'package:caney/timers.dart' show LongTimer;
 import 'package:caney/window_files.dart' show openLink;
@@ -652,22 +653,13 @@ class _CatalogHomeState extends State<CatalogHome> {
   }
 
   Future<void> _askEverywhere() async {
-    final sure = await showDialog<bool>(
-      context: context,
-      builder: (dialog) => AlertDialog(
-        title: Text(strings.signOutEverywhere),
-        content: SelectableTextArea(child: Text(strings.signOutEverywhereAsk)),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(dialog).pop(false), child: Text(strings.cancel)),
-          FilledButton(
-            key: const ValueKey('sign-out-everywhere-sure'),
-            onPressed: () => Navigator.of(dialog).pop(true),
-            child: Text(strings.signOutEverywhere),
-          ),
-        ],
-      ),
+    final sure = await confirmAction(
+      context,
+      title: strings.signOutEverywhere,
+      body: strings.signOutEverywhereAsk,
+      action: strings.signOutEverywhere,
     );
-    if (sure == true) widget.onSignOutEverywhere?.call();
+    if (sure) widget.onSignOutEverywhere?.call();
   }
 
   void _listChanged(String section, ListState list) {

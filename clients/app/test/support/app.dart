@@ -3,9 +3,11 @@ import 'package:areyto_app/app.dart';
 import 'package:areyto_app/layout_store.dart';
 import 'package:areyto_app/sign_in.dart';
 import 'package:areyto_app/targets/registry.dart';
+import 'package:caney/shell.dart' show ShellDialog;
 import 'package:caney/testing.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart' show FilledButton;
 
 export 'package:caney/testing.dart' show TestPageAddress;
 
@@ -37,4 +39,10 @@ Future<void> fromAccountMenu(WidgetTester tester, String entry) async {
   await tester.pumpAndSettle();
   await tester.tap(find.byKey(ValueKey(entry)));
   await tester.pumpAndSettle();
+}
+
+/// Presses [action] in the question on screen, whose button takes no press for its first half second.
+Future<void> confirm(WidgetTester tester, String action) async {
+  await tester.pump(const Duration(milliseconds: 600));
+  await tester.tap(find.descendant(of: find.byType(ShellDialog), matching: find.widgetWithText(FilledButton, action)));
 }

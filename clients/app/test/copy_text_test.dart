@@ -1,6 +1,7 @@
 import 'package:areyto_app/api/models.dart';
 import 'package:areyto_app/player/player_page.dart';
 import 'package:areyto_app/sections/item.dart';
+import 'package:caney/shell.dart' show SearchField;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -96,7 +97,7 @@ void main() {
     await tester.enterText(field, 'north star');
     await tester.pump(const Duration(milliseconds: 350));
     await tester.pumpAndSettle();
-    final controller = tester.widget<TextField>(field).controller!;
+    final controller = tester.widget<SearchField>(field).controller!;
     controller.selection = const TextSelection.collapsed(offset: 5);
     await tester.pump();
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);

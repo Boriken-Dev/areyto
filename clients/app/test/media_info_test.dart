@@ -114,8 +114,8 @@ final Map<String, (Shape, Map<String, Object?>)> answers = {
 final Map<String, List<String>> lines = {
   'film': [
     'films/Big Film (2001)',
-    '4.20 GB',
-    '5.6 Mb/s',
+    '4.2 GB',
+    '5.6 Mbit/s',
     'H.264 · 1920 × 1080 (1080p) · High@4.1 · 23.976 fps · 8-bit · Default',
     'English · DTS · 7.1 · 48 kHz · Default',
     'Spanish · AAC · Stereo',
@@ -250,14 +250,6 @@ void main() {
       }
     }
     expect(reached, {'media-source', 'media-video', 'media-audio', 'media-subtitles'});
-  });
-
-  test('sizes and rates read as people say them', () {
-    expect(bytesShown(512), '512 B');
-    expect(bytesShown(4200000000), '4.20 GB');
-    expect(bytesShown(48000000), '48.0 MB');
-    expect(bitRateShown(320000), '320 kb/s');
-    expect(bitRateShown(5600000), '5.6 Mb/s');
   });
 
   test('a page with no media answer shows no part', () {

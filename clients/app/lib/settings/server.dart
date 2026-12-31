@@ -1,12 +1,13 @@
 // The server itself: its version and uptime, the nodes, the catalog, the jobs and why some failed, the room on its
 // disks, and what areyto.cfg says, which is changed in that file and not here.
 
+import 'package:caney/appearance.dart' show AppWords;
+import 'package:caney/measures.dart';
 import 'package:caney/shell.dart' show EmptyState, SettingsGroup, SettingsRow;
 import 'package:material_ui/material_ui.dart';
 
 import '../api/api.dart';
 import '../strings.dart';
-import '../views/media_info.dart' show bytesShown;
 import 'node.dart';
 
 /// What a file says, one line for each value, its path first: `server.listen = 127.0.0.1:8650`.
@@ -115,6 +116,7 @@ class _ServerSettingsState extends State<ServerSettings> {
 
   @override
   Widget build(BuildContext context) {
+    final words = AppWords.of(context);
     if (_failed case final why?) {
       return EmptyState(
         title: strings.couldNotRead,
@@ -144,7 +146,7 @@ class _ServerSettingsState extends State<ServerSettings> {
             SettingsRow(
               title: strings.catalogSize,
               description: switch (catalog.size) {
-                final size? => bytesShown(size),
+                final size? => words.byteSize(size, thousands: true),
                 null => strings.sizeUnknown,
               },
             ),
@@ -159,7 +161,10 @@ class _ServerSettingsState extends State<ServerSettings> {
               SettingsRow(
                 title: disk.path,
                 description: switch ((disk.free, disk.total)) {
-                  (final free?, final total?) => strings.freeOf(bytesShown(free), bytesShown(total)),
+                  (final free?, final total?) => strings.freeOf(
+                    words.byteSize(free, thousands: true),
+                    words.byteSize(total, thousands: true),
+                  ),
                   _ => strings.sizeUnknown,
                 },
               ),

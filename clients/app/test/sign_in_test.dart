@@ -919,7 +919,7 @@ void main() {
   testWidgets('signing out everywhere is asked again as it was', (tester) async {
     final door = LeavingDoor([const ApiRefusal(503, 'unavailable', code: 'unavailable'), null]);
     await leave(tester, door, entry: 'sign-out-everywhere');
-    await tester.tap(find.byKey(const ValueKey('sign-out-everywhere-sure')));
+    await confirm(tester, strings.signOutEverywhere);
     await tester.pumpAndSettle();
     expect(find.text(strings.signOutNotDone), findsOneWidget);
     await tester.tap(tryAgain);
@@ -1148,7 +1148,7 @@ void main() {
 
     await fromAccountMenu(tester, 'sign-out-everywhere');
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('sign-out-everywhere-sure')));
+    await confirm(tester, strings.signOutEverywhere);
     await tester.pumpAndSettle();
     expect(api.asked, contains('sign-out everywhere'));
     expect(api.asked, isNot(contains('sign-out')));

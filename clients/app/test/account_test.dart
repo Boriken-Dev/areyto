@@ -141,7 +141,7 @@ void main() {
     await tester.pumpWidget(catalogApp(api: api, session: signedIn(api)));
     await tester.pumpAndSettle();
     await fromAccountMenu(tester, 'sign-out-everywhere');
-    expect(find.byKey(const ValueKey('sign-out-everywhere-sure')), findsOneWidget, reason: 'asked once more');
+    expect(find.widgetWithText(FilledButton, strings.signOutEverywhere), findsOneWidget, reason: 'asked once more');
     await tester.tap(find.text(strings.cancel));
     await tester.pumpAndSettle();
     await fromAccountMenu(tester, 'sign-out');
@@ -191,7 +191,7 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('sign-out-others')));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('sign-out-others-sure')));
+    await confirm(tester, strings.signOutOthers);
     await tester.pumpAndSettle();
     expect(api.asked.where((a) => a == 'sign-out others'), hasLength(1));
     expect(find.byKey(const ValueKey('sign-in:here')), findsOneWidget);
