@@ -298,6 +298,29 @@ void main() {
     expect(address.route, '/item/b');
   });
 
+  testWidgets('two backs before the browser answered the first leave both pages, and none opens again', (tester) async {
+    final address = TestPageAddress();
+    await tester.pumpWidget(catalogApp(api: many(), address: address));
+    await tester.pumpAndSettle();
+    for (final page in const ['/item/i0', '/item/i0/play']) {
+      address.type(page);
+      await tester.pumpAndSettle();
+    }
+    expect(find.byType(PlayerPage), findsOneWidget);
+    address.holds = true;
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    while (address.waiting > 0) {
+      address.answer();
+      await tester.pumpAndSettle();
+    }
+    expect(find.byType(PlayerPage), findsNothing);
+    expect(find.byType(ItemPage), findsNothing);
+    expect(address.route, '/');
+  });
+
   testWidgets('a reload in the player begins at the person\'s place, and not before it is known', (tester) async {
     const kept = UserState(positionMs: 90000, played: 2, favourite: true);
     final api = FakeApi()..states['b'] = kept;

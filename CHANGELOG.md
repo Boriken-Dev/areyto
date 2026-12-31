@@ -912,6 +912,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A window made larger than the items loaded so far showed no more of them until it was scrolled; the next page is asked
+  for at once.
 - Archives and `.bin` files in folders of homebrew, settings and art under a console's folder are no longer games.
 - A change of quality or a player opened again was answered busy while what it had just left was still ending; it waits up
   to a second for that.

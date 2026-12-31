@@ -195,6 +195,23 @@ void main() {
     expect(tester.getRect(find.byKey(const ValueKey('card:i0'))).top - areaOf(tester, CardView).top, closeTo(16, 1));
   });
 
+  testWidgets('a window grown past the end of what is loaded asks for the next page', (tester) async {
+    final api = await showAll(tester, 'list', size: const Size(390, 500));
+    final list = find.descendant(of: find.byType(ItemListView), matching: find.byType(Scrollable)).first;
+    final position = tester.state<ScrollableState>(list).position;
+    for (var i = 0; i < 5; i++) {
+      position.jumpTo(position.maxScrollExtent - 1800);
+      await tester.pumpAndSettle();
+    }
+    expect(position.extentAfter, greaterThan(800));
+    expect(api.pages.where((p) => p.$2 == 100), isEmpty);
+    // The window now reaches past what is loaded, with nothing scrolled.
+    resize(tester, const Size(390, 2400));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(api.pages.where((p) => p.$2 == 100), hasLength(1));
+  });
+
   testWidgets('near the end, a wider window shows the last items at its foot, with no blank under them', (
     tester,
   ) async {

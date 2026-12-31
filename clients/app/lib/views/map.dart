@@ -12,6 +12,7 @@ import '../shell/scaffold_shell.dart';
 import '../strings.dart';
 import 'card.dart';
 import 'failed.dart';
+import 'near_end.dart';
 
 /// Where the set's items are: the node's clusters for the box in view and its zoom, and the traffic between placed
 /// hosts as lines weighted by bytes. Tiles come from the node's first tile set, dimmed to sit in the dark theme, its
@@ -477,11 +478,10 @@ class _PlaceItemsState extends State<_PlaceItems> {
     }
   }
 
-  /// Asks for the next page near the end. What scrolls here is not the page's own list: nothing above hears of it.
-  bool _scrolled(ScrollNotification n) {
+  /// Asks for the next page near the end.
+  void _nearEnd() {
     final total = _total;
-    if (n.metrics.extentAfter < 800 && total != null && _items.length < total && !_failed) _more();
-    return true;
+    if (total != null && _items.length < total && !_failed) _more();
   }
 
   @override
@@ -531,8 +531,9 @@ class _PlaceItemsState extends State<_PlaceItems> {
           Expanded(
             child: _items.isEmpty && after != null
                 ? Center(child: after)
-                : NotificationListener<ScrollNotification>(
-                    onNotification: _scrolled,
+                : NearEnd(
+                    apart: true,
+                    onNear: _nearEnd,
                     child: CardView(
                       items: _items,
                       catalog: widget.catalog,

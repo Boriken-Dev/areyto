@@ -1,9 +1,9 @@
 import 'dart:async';
 
 import 'package:caney/shell.dart' show DeferredPart, DeferredView, SelectableTextArea;
-import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../after_layout.dart';
 import '../api/api.dart';
 import '../api/models.dart';
 import '../layout_store.dart';
@@ -18,6 +18,7 @@ import '../views/failed.dart';
 import '../views/graph.dart';
 import '../views/hiding.dart';
 import '../views/list.dart';
+import '../views/near_end.dart';
 import '../views/map.dart' deferred as map;
 import '../views/timeline.dart';
 
@@ -137,13 +138,7 @@ class _LibrarySectionState extends State<LibrarySection> with ShownAgain {
   void setState(VoidCallback change) {
     super.setState(change);
     // While a frame is built the sheet cannot be marked to build again; it is told after.
-    if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _drawn.value++;
-      });
-    } else {
-      _drawn.value++;
-    }
+    afterLayout(context, () => _drawn.value++);
   }
 
   @override
@@ -225,15 +220,8 @@ class _LibrarySectionState extends State<LibrarySection> with ShownAgain {
   void _togglePanel() => setState(() => widget.layout.write(_panelKey, _panelShown ? 'hidden' : 'shown'));
 
   /// Asks for the next page when the end of what is loaded comes near.
-  bool _scrolled(ScrollNotification n) {
-    if (n.metrics.axis == Axis.vertical &&
-        n.metrics.extentAfter < 800 &&
-        _answered == _query &&
-        _items.length < _total &&
-        _moreError == null) {
-      _more();
-    }
-    return false;
+  void _nearEnd() {
+    if (_answered == _query && _items.length < _total && _moreError == null) _more();
   }
 
   @override
@@ -575,10 +563,7 @@ class _LibrarySectionState extends State<LibrarySection> with ShownAgain {
         ? LoadFailed(error: error, onRetry: _load)
         : page == null || catalog == null || (_asking && _unanswered)
         ? const CardGridSkeleton()
-        : NotificationListener<ScrollNotification>(
-            onNotification: _scrolled,
-            child: _viewOf(view, _sort.apply(_items), catalog, more),
-          );
+        : NearEnd(onNear: _nearEnd, child: _viewOf(view, _sort.apply(_items), catalog, more));
     final body = Column(
       children: [
         header,
