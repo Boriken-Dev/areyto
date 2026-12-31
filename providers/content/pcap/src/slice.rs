@@ -14,7 +14,7 @@ use areyto_api::guatiao::library::ProviderError;
 use areyto_api::{error, names, selector};
 use pktbaffle::{LinkType, Program, Target};
 
-use crate::flow::{self, FlowKey};
+use crate::walk::flow::{self, FlowKey};
 use crate::walk::{self, Stop, write};
 
 /// The largest slice made, in bytes: it is built in memory.

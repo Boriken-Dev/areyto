@@ -4,8 +4,8 @@ Header-file-style reference for the `areyto-enricher-geoip` crate: every public 
 gotchas, so the crate can be used without reading its source. It ships inside the package and is self-contained.
 Development documentation lives with the source at <https://github.com/Boriken-Dev/areyto>.
 
-No Cargo features. MSRV: Rust 1.100. Depends on `areyto-api`, `areyto-kit`, `areyto-content-pcap` (the capture walk
-and flow keys), `csv` and `flate2`. No `unsafe`. `plugin/` beside it is the `cdylib` areyto loads:
+No Cargo features. MSRV: Rust 1.100. Depends on `areyto-api`, `areyto-kit` (its `capture`: the walk and the flow
+keys), `csv` and `flate2`. No `unsafe`. `plugin/` beside it is the `cdylib` areyto loads:
 `areyto_api::guatiao::providers!(areyto_enricher_geoip::GeoIp)`.
 
 ## Items
@@ -73,7 +73,7 @@ impl GeoIp {
 - `describe`: id `geoip`; applies to `areyto-content-pcap` captures; produces no facets; input bytes; CPU; runs at
   ingest; sends nothing. No table of its own: everything it answers is a place.
 - `enrich`: walks the capture once. Every IP frame adds its length on the wire to both addresses; every TCP or UDP
-  frame to its flow, whose client and server come from its first frame (`areyto_content_pcap::flow::orient`). Then:
+  frame to its flow, whose client and server come from its first frame (`areyto_kit::capture::flow::orient`). Then:
   - each public address is looked up once (counted by `lookups`); one the database lacks is told in an `info` notice
     (`N public addresses are not in geoip:dbip-lite@2026-12`);
   - each located address gets a `host` place;

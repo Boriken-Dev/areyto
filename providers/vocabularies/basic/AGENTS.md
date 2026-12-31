@@ -4,7 +4,8 @@ Header-file-style reference for the `areyto-vocabulary-basic` crate: every publi
 contract and gotchas, so the crate can be used without reading its source. It ships inside the package and is
 self-contained. Development documentation lives with the source at <https://github.com/Boriken-Dev/areyto>.
 
-No Cargo features. MSRV: Rust 1.100. Depends on `areyto-api` only. No `unsafe`. `plugin/` beside it is the `cdylib`
+No Cargo features. MSRV: Rust 1.100. Depends on `areyto-api` and `areyto-kit` (its `network` reads the
+services file). No `unsafe`. `plugin/` beside it is the `cdylib`
 areyto loads: `areyto_api::guatiao::providers!(areyto_vocabulary_basic::Basic)`.
 
 ## Items
@@ -26,15 +27,11 @@ impl TryFrom<BasicConfig> for Basic { type Error = ProviderError; }   // a named
 impl Basic {
     pub fn with_services(path: impl Into<PathBuf>) -> Basic;
 }
-
-pub fn parse_services(text: &str) -> Vec<Term>;
 ```
 
 - `Basic::default()` reads the system's services file: `/etc/services`, on Windows
   `%SystemRoot%\System32\drivers\etc\services`. Each path is read once a process and kept; a file that cannot be
   read gives no services (the vocabulary is open, so a capture's `443/tcp` is still kept).
-- `parse_services`: lines `name port/transport [alias...] [# comment]`; a line without a numeric `port/transport`
-  is skipped.
 
 ## `Basic` as a `Vocabulary`
 

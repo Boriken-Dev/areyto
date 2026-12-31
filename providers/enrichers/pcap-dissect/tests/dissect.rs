@@ -14,7 +14,6 @@ use areyto_api::testing::mocks::{MemoryInput, MemorySource};
 use areyto_api::testing::suites;
 use areyto_api::{ByteStream, ContentType, EnrichInput, Enricher};
 use areyto_content_pcap::Pcap;
-use areyto_content_pcap::flow::{self, FlowKey};
 use areyto_core::jobs::Scheduler;
 use areyto_core::library::Library;
 use areyto_core::profile::ComputeProfile;
@@ -23,6 +22,7 @@ use areyto_core::{DbStore, Store};
 use areyto_enricher_pcap_dissect::{
     Dissect, FLOW_RECORD, FlowRow, PROTOCOL_RECORD, ProtocolRow, inspect,
 };
+use areyto_kit::capture::flow::{self, FlowKey};
 use etherparse::PacketBuilder;
 use simple_dns::rdata::{A, RData};
 use simple_dns::{CLASS, Name, Packet, Question, ResourceRecord, TYPE};

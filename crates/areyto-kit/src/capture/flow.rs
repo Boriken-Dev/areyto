@@ -1,6 +1,6 @@
 //! Flows: the conversations of a capture, keyed by transport and the two endpoints, and the
-//! frames a flow's key selects. The dissector names flows by these keys and this reader applies
-//! them, so a flow's selector selects exactly the frames it was made from.
+//! frames a flow's key selects. Whoever names a flow by its key and whoever selects by it share this,
+//! so a flow's selector selects exactly the frames it was made from.
 
 use core::fmt;
 use core::net::{IpAddr, SocketAddr};
@@ -9,7 +9,7 @@ use std::io::Read;
 
 use etherparse::{EtherType, LaxNetSlice, LaxSlicedPacket, TransportSlice};
 
-use crate::walk::{Stop, frames};
+use super::{Stop, frames};
 
 /// A frame's layers as far as they parse, by its link type; `None` for a link type this does not
 /// slice (802.11 among them) or a frame too short for its link header.

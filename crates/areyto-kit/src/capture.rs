@@ -5,12 +5,26 @@
 
 use std::io::Read;
 
+pub mod flow;
 pub mod pace;
 pub mod write;
 
 use pcap_parser::pcapng::Block;
 use pcap_parser::traits::PcapNGPacketBlock;
 use pcap_parser::{PcapBlockOwned, PcapError, create_reader};
+
+/// The content type captures are items of.
+pub const TYPE: &str = "pcap";
+
+/// The item kinds of that type.
+pub mod kind {
+    /// One capture file.
+    pub const CAPTURE: &str = "capture";
+    /// The files of one ring buffer, in order.
+    pub const CAPTURE_SESSION: &str = "capture_session";
+    /// A flow derived from a capture.
+    pub const FLOW: &str = "flow";
+}
 
 /// The reader's buffer, which bounds the largest block a capture may hold.
 pub const BUFFER: usize = 256 * 1024;

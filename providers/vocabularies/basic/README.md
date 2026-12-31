@@ -50,7 +50,6 @@ assert!(tls.iter().any(|t| t.id == "eth/ipv4/tcp/tls" && t.parent.as_deref() == 
 | --- | --- |
 | `Basic` | the vocabulary provider (a Guatiao provider) with all three vocabularies; `Basic::with_services(path)` |
 | `BasicConfig` | its settings: `services`, the services file to read (empty: the system's) |
-| `parse_services` | the terms of a services file's text |
 | `GENRE_FILM`, `IANA_SERVICES`, `PROTOCOL` | the vocabulary ids |
 | `PAGE` | terms in one page |
 

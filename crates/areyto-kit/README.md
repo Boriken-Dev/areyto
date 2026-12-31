@@ -44,7 +44,7 @@ areyto-kit = { git = "https://github.com/Boriken-Dev/areyto" }
 
 Feature `http` (off by default) adds the `http` module, with `ureq`, `rustls` and `coqui-syshttp`. Features `fetch` and
 `web` (off by default) turn it on and add the `fetch` module, with `sha2`, and the `web` module, with `sha2` and
-`httpdate`. Feature `capture` (off by default) adds the `capture` module, with `pcap-parser`. Feature `thumbnail` (off by default) adds the `thumbnail`
+`httpdate`. Feature `capture` (off by default) adds the `capture` module, with `pcap-parser` and `etherparse`. Feature `thumbnail` (off by default) adds the `thumbnail`
 module, with `image` (JPEG, PNG, WebP, GIF, BMP and TIFF).
 
 ## Quick start
@@ -76,6 +76,8 @@ assert_eq!(tail, "789");
 | `cue::parse`, `cue::tracks_of`, `cue::parts` | a cue sheet's tracks, those of one file, and each as a timed part |
 | `dates::parse`, `dates::date`, `dates::Span`, `dates::day` | a written date as the span it names: start, end, precision; a time as its day |
 | `feeding::Feeding`, `feeding::copy` | a play target's session fed by a thread: its state, its `cancel`, what its events are told |
+| `capture::flow` | (feature `capture`) a capture's flows: `FlowKey`, `key`, `select`, `orient` for which end opened one |
+| `network::service`, `services`, `find` | a port's service name, from the services file |
 | `fetch::fetch`, `Pinned`, `Fetched`, `fetch_latest`, `Latest`, `sha256`, `verify`, `open` | (feature `fetch`) a file from a pinned address, checked before it is kept; a URL's body |
 | `http::agent`, `agent_with` | (feature `http`) a `ureq` agent with the system's trust and proxy, or others given |
 | `thumbnail::fit`, `fit_stream`, `read_capped` | (feature `thumbnail`) a picture no larger than an edge; bytes read up to a limit |

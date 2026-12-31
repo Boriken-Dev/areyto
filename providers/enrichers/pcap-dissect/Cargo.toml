@@ -11,9 +11,7 @@ exclude = [".*", "*.local.*"]
 
 [dependencies]
 areyto-api = { workspace = true }
-areyto-kit = { workspace = true }
-areyto-content-pcap = { workspace = true }
-areyto-vocabulary-basic = { workspace = true }
+areyto-kit = { workspace = true, features = ["capture"] }
 etherparse = { workspace = true }
 tls-parser = { workspace = true }
 httparse = { workspace = true }
@@ -21,6 +19,7 @@ simple-dns = { workspace = true }
 
 [dev-dependencies]
 areyto-api = { workspace = true, features = ["testing"] }
+areyto-content-pcap = { workspace = true }
 areyto-core = { workspace = true }
 
 [lints]

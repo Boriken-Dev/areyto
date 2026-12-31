@@ -24,11 +24,10 @@ use areyto_api::guatiao::library::ProviderError;
 use areyto_api::guatiao::{FromValue, List, Map, Provider, Schema, ToValue, Value};
 use areyto_api::kinds::enricher::{Applies, EnrichInput, Enricher, EnricherInfo, Enrichment, Job};
 use areyto_api::models::{Notice, OwnRows, RecordDecl};
-use areyto_api::{ByteStream, Vocabulary, error, names};
-use areyto_content_pcap::flow::{self, FlowKey};
-use areyto_content_pcap::walk::{self, Stop};
-use areyto_kit::Reader;
-use areyto_vocabulary_basic::{Basic, IANA_SERVICES, PROTOCOL};
+use areyto_api::{ByteStream, error, names};
+use areyto_kit::capture::flow::{self, FlowKey};
+use areyto_kit::capture::{self as walk, Stop, kind};
+use areyto_kit::{Reader, network};
 use etherparse::{LaxLinkExtSlice, LaxNetSlice, TransportSlice};
 
 pub use apps::{Seen, inspect};
@@ -351,23 +350,10 @@ fn def(
         multi: true,
         vocabulary: vocabulary.map(String::from),
         hierarchical,
-        applies_to: vec![
-            areyto_content_pcap::kind::CAPTURE.to_string(),
-            areyto_content_pcap::kind::FLOW.to_string(),
-        ],
+        applies_to: vec![kind::CAPTURE.to_string(), kind::FLOW.to_string()],
         sensitive,
         ..FacetDef::default()
     }
-}
-
-/// The IANA service of a port, through the vocabulary.
-fn service(port: u16, transport: &str) -> Option<String> {
-    Basic::default()
-        .lookup(IANA_SERVICES, &format!("{port}/{transport}"))
-        .ok()?
-        .into_iter()
-        .next()
-        .map(|t| t.id)
 }
 
 /// The capture dissector, as an enricher.
@@ -382,8 +368,8 @@ impl Enricher for Dissect {
             id: ID.to_string(),
             title: "Packet dissector".to_string(),
             applies_to: vec![Applies {
-                content_types: vec![areyto_content_pcap::ID.to_string()],
-                item_kinds: vec![areyto_content_pcap::kind::CAPTURE.to_string()],
+                content_types: vec![walk::TYPE.to_string()],
+                item_kinds: vec![kind::CAPTURE.to_string()],
                 ..Applies::default()
             }],
             produces: vec![
@@ -391,7 +377,7 @@ impl Enricher for Dissect {
                     facet::PROTOCOL,
                     "Protocol",
                     names::value::TERM,
-                    Some(PROTOCOL),
+                    Some(network::PROTOCOLS),
                     true,
                     false,
                 ),
@@ -407,7 +393,7 @@ impl Enricher for Dissect {
                     facet::SERVICE,
                     "Service",
                     names::value::TERM,
-                    Some(IANA_SERVICES),
+                    Some(network::SERVICES),
                     false,
                     false,
                 ),
@@ -532,7 +518,7 @@ fn enrichment(
             packets: flow.packets,
             bytes: flow.bytes,
         });
-        let service = service(flow.server.port(), key.transport);
+        let service = network::service(flow.server.port(), key.transport).map(str::to_string);
         applications.extend(flow.app);
         services.extend(service.clone());
         server_names.extend(flow.server_names.iter().cloned());
@@ -565,7 +551,7 @@ fn enrichment(
         parts.push(Part {
             key: key.to_string(),
             title: format!("{} → {} {what}", flow.client, flow.server),
-            item_kind: areyto_content_pcap::kind::FLOW.to_string(),
+            item_kind: kind::FLOW.to_string(),
             selector: Selector {
                 kind: names::selector::FLOW.to_string(),
                 value: key.to_string(),

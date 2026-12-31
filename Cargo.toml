@@ -24,7 +24,6 @@ areyto-content-pcap = { path = "providers/content/pcap" }
 areyto-metadata-cue = { path = "providers/metadata/cue" }
 areyto-target-replay = { path = "providers/targets/replay" }
 areyto-target-wireshark = { path = "providers/targets/wireshark" }
-areyto-vocabulary-basic = { path = "providers/vocabularies/basic" }
 # The catalog on the database its location names (a SQLite file or memory, a PostgreSQL server), its models kept as
 # typed columns through `records`; pinned by commit.
 # This revision uses rusqlite 0.41 and the Guatiao below.

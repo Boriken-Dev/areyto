@@ -12,7 +12,7 @@ exclude = [".*", "*.local.*"]
 [features]
 receiver = ["dep:cibucan-media"]
 # `capture`: a walk over pcap and pcapng captures, frame by frame.
-capture = ["dep:pcap-parser"]
+capture = ["dep:etherparse", "dep:pcap-parser"]
 # `http`: an HTTP client that trusts the system's authorities and goes through its proxy.
 http = ["dep:ureq", "dep:coqui-syshttp", "dep:rustls"]
 # `fetch`: pinned data files downloaded and checked (an HTTP client and SHA-256).
@@ -32,12 +32,14 @@ ureq = { workspace = true, optional = true }
 coqui-syshttp = { workspace = true, optional = true }
 rustls = { workspace = true, optional = true }
 httpdate = { workspace = true, optional = true }
+etherparse = { workspace = true, optional = true }
 pcap-parser = { workspace = true, optional = true }
 sha2 = { workspace = true, optional = true }
 image = { workspace = true, optional = true }
 
 [dev-dependencies]
 areyto-api = { workspace = true, features = ["testing"] }
+etherparse = { workspace = true }
 # Certificates for the clients' tests, made when they run.
 coqui-peer-tls = { workspace = true, features = ["generate"] }
 

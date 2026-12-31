@@ -299,7 +299,6 @@ name = "areyto-enricher-geoip"
 version = "0.0.0"
 dependencies = [
  "areyto-api",
- "areyto-content-pcap",
  "areyto-kit",
  "csv",
  "etherparse",
@@ -345,7 +344,6 @@ dependencies = [
  "areyto-content-pcap",
  "areyto-core",
  "areyto-kit",
- "areyto-vocabulary-basic",
  "etherparse",
  "httparse",
  "simple-dns",
@@ -396,6 +394,7 @@ dependencies = [
  "cibucan-media",
  "coqui-peer-tls",
  "coqui-syshttp",
+ "etherparse",
  "httpdate",
  "image",
  "pcap-parser",
@@ -712,6 +711,7 @@ name = "areyto-vocabulary-basic"
 version = "0.0.0"
 dependencies = [
  "areyto-api",
+ "areyto-kit",
 ]
 
 [[package]]

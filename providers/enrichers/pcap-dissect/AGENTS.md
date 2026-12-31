@@ -4,8 +4,8 @@ Header-file-style reference for the `areyto-enricher-pcap-dissect` crate: every 
 contract and gotchas, so the crate can be used without reading its source. It ships inside the package and is
 self-contained. Development documentation lives with the source at <https://github.com/Boriken-Dev/areyto>.
 
-No Cargo features. MSRV: Rust 1.100. Depends on `areyto-api`, `areyto-kit`, `areyto-content-pcap`,
-`areyto-vocabulary-basic`, `etherparse` 0.21, `tls-parser` 0.12, `httparse` 1.10 and `simple-dns` 0.13. No `unsafe`.
+No Cargo features. MSRV: Rust 1.100. Depends on `areyto-api`, `areyto-kit` (its `capture` and `network`),
+`etherparse` 0.21, `tls-parser` 0.12, `httparse` 1.10 and `simple-dns` 0.13. No `unsafe`.
 `plugin/` beside it is the `cdylib` areyto loads: `areyto_api::guatiao::providers!(areyto_enricher_pcap_dissect::Dissect)`.
 
 ## Items
@@ -45,7 +45,7 @@ pub fn declarations() -> Result<Vec<RecordDecl>, ProviderError>;   // `protocol`
   `credentials` (term, `sensitive`). `records`: `declarations()`: the `protocol` table, one row a path the capture
   carries, keyed by the path (also its `protocol` value); the `flow` table, one row a flow followed, keyed by its
   key (also its part's key).
-- `enrich`: reads the capture once through `areyto_content_pcap::walk::frames`. Answers:
+- `enrich`: reads the capture once through `areyto_kit::capture::frames`. Answers:
   - facets on the capture: every protocol path seen, each application, service, server name and credentials kind;
   - `parts`: one per TCP or UDP flow, kind `flow`, key and selector `{flow, <FlowKey text>}`, title
     `<client> → <server> <application>`, facets its own paths, application, service and server names;

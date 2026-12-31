@@ -10,9 +10,9 @@
 
 #![forbid(unsafe_code)]
 
-pub mod flow;
 pub mod slice;
 pub use areyto_kit::capture as walk;
+pub use areyto_kit::capture::kind;
 
 extern crate alloc;
 
@@ -32,17 +32,7 @@ use areyto_api::{ByteStream, ContentType, error, formats, names};
 use areyto_kit::{Memory, Reader};
 
 /// This content type's id.
-pub const ID: &str = "pcap";
-
-/// The item kinds.
-pub mod kind {
-    /// One capture file.
-    pub const CAPTURE: &str = "capture";
-    /// The files of one ring buffer, in order.
-    pub const CAPTURE_SESSION: &str = "capture_session";
-    /// A flow derived from a capture.
-    pub const FLOW: &str = "flow";
-}
+pub const ID: &str = walk::TYPE;
 
 /// The facets a probe fills.
 pub mod facet {

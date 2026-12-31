@@ -25,9 +25,9 @@ use areyto_api::kinds::enricher::{Applies, EnrichInput, Enricher, EnricherInfo, 
 use areyto_api::models::Notice;
 use areyto_api::place::{Geometry, PlaceName, PlaceValue, Point};
 use areyto_api::{ByteStream, error, names};
-use areyto_content_pcap::flow::{self, FlowKey};
-use areyto_content_pcap::walk::{self, Stop};
 use areyto_kit::Reader;
+use areyto_kit::capture::flow::{self, FlowKey};
+use areyto_kit::capture::{self as walk, Stop};
 
 /// The enricher's id.
 pub const ID: &str = "geoip";
@@ -521,8 +521,8 @@ impl Enricher for GeoIp {
             id: ID.to_string(),
             title: "GeoIP".to_string(),
             applies_to: vec![Applies {
-                content_types: vec![areyto_content_pcap::ID.to_string()],
-                item_kinds: vec![areyto_content_pcap::kind::CAPTURE.to_string()],
+                content_types: vec![walk::TYPE.to_string()],
+                item_kinds: vec![walk::kind::CAPTURE.to_string()],
                 ..Applies::default()
             }],
             produces: Vec::new(),

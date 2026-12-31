@@ -6,10 +6,10 @@ documentation lives with the source at <https://github.com/Boriken-Dev/areyto>.
 
 Feature `http` (off by default): the `http` module, adding `ureq` 3.6 (no TLS feature), `rustls` 0.23 (ring) and
 `coqui-syshttp` (pinned by commit). Feature `fetch` (off by default): the `fetch` module, adding `http` and `sha2` 0.10. Feature `capture`
-(off by default): the `capture` module, adding `pcap-parser` 0.17. Features `pictures` and `thumbnail` (which turns on
+(off by default): the `capture` module, adding `pcap-parser` 0.17 and `etherparse` 0.21. Features `pictures` and `thumbnail` (which turns on
 `pictures`; both off by default): the `picture` and `thumbnail` modules, adding `image` 0.25 (JPEG, PNG, WebP, GIF and BMP; pure
 Rust). Feature `web` (off by default): the `web` module, adding `http`, `httpdate` 1 and `sha2` 0.10. MSRV: Rust 1.100. Without them, depends on `areyto-api` only. Modules: `capture`, `chapters`, `cue`,
-`dates`, `feeding`, `fetch`, `http`, `picture`, `score`, `thumbnail`, `web`; the root holds the readers. No `unsafe`: `#![forbid(unsafe_code)]`.
+`dates`, `feeding`, `fetch`, `http`, `network`, `picture`, `score`, `thumbnail`, `web`; the root holds the readers. No `unsafe`: `#![forbid(unsafe_code)]`.
 
 ## `Reader`
 
@@ -139,6 +139,8 @@ A capture is untrusted input: the walk reads through a buffer of `BUFFER` bytes 
 before reading more.
 
 ```rust
+pub const TYPE: &str = "pcap";                              // the content type captures are items of
+pub mod kind { CAPTURE = "capture", CAPTURE_SESSION = "capture_session", FLOW = "flow" }
 pub const BUFFER: usize = 256 * 1024;
 pub fn walk(reader: impl Read + Send) -> Result<Walk, Stop>;    // frames(reader, |_| true)
 pub fn frames(reader: impl Read + Send, visit: impl FnMut(Frame<'_>) -> bool) -> Result<Walk, Stop>;
@@ -158,6 +160,37 @@ pub enum Stop { NotCapture, TooLarge, Malformed(String), Read }
   trimmed, at most the original length), `original` the length on the wire. The visitor answering `false` ends the walk
   there, `Ok` with what was counted so far, that frame included.
 - `Malformed` names what was malformed, never the bytes.
+
+### `capture::flow`
+
+```rust
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct FlowKey { transport: &'static str, low: SocketAddr, high: SocketAddr }   // "tcp" or "udp"
+impl FlowKey { pub fn new(transport: &'static str, a: SocketAddr, b: SocketAddr) -> FlowKey; }
+impl Display for FlowKey;      // "tcp 10.0.0.1:80 10.0.0.2:49152", IPv6 as "[2001:db8::1]:443"
+impl FromStr for FlowKey { type Err = NotAKey; }
+pub struct NotAKey;            // std::error::Error
+pub fn slice(link: i32, data: &[u8]) -> Option<etherparse::LaxSlicedPacket<'_>>;
+pub fn addresses(packet: &LaxSlicedPacket<'_>) -> Option<(IpAddr, IpAddr)>;              // source, destination
+pub fn endpoints(packet: &LaxSlicedPacket<'_>) -> Option<(&'static str, SocketAddr, SocketAddr)>;
+pub fn syn(packet: &LaxSlicedPacket<'_>) -> Option<(bool, bool)>;                       // TCP SYN, ACK
+pub fn orient(source: SocketAddr, destination: SocketAddr, syn: Option<(bool, bool)>)
+    -> (SocketAddr, SocketAddr);                                                         // client, server
+pub fn key(link: i32, data: &[u8]) -> Option<FlowKey>;
+pub fn select(reader: impl Read + Send, flow: &FlowKey) -> Result<Vec<u64>, Stop>;   // frame indexes
+```
+
+- A flow is TCP or UDP over IPv4 or IPv6; its key puts the lower endpoint first, so both directions share it.
+  `FlowKey::new` orders its endpoints; parsing accepts either order and gives the same key. A key's text is the value
+  of a `flow` selector.
+- `slice` reads Ethernet (1), Linux cooked capture (113, by its protocol type after a 16-byte header), BSD loopback
+  (0 and 108, a four-byte family 2, 24, 28 or 30 in either byte order) and raw IP (101, 228, 229); any other link, or
+  a frame too short for its link header, is `None`. Layers past one that does not parse are absent: etherparse's
+  `stop_err` says where it stopped.
+- `orient` takes a flow's first frame: the end that sent a SYN is the client, else the end a SYN-ACK went to, else
+  the end facing a port below 1024 from a higher one, else the frame's source.
+- `select` walks the whole capture and answers the indexes, as `Frame::index` counts them, of the frames whose `key`
+  is the flow's.
 
 ### `capture::pace`
 
@@ -245,6 +278,23 @@ pub fn copy(input: impl Read, out: &mut impl Write, stopped: impl Fn() -> bool) 
   told nothing more: `playing` and `finish` do nothing then.
 - `command`: another command than `cancel` is `unsupported`, its message beginning with `what` (`an export`).
 - `copy` asks `stopped` before each read and ends with `Interrupted` once it answers true. It does not flush.
+
+## `network`
+
+```rust
+pub const SERVICES: &str = "iana.services";   // vocabulary ids
+pub const PROTOCOLS: &str = "protocol";       // a term's id is a path: eth/ipv4/tcp/tls
+pub fn service(port: u16, transport: &str) -> Option<&'static str>;   // (443, "tcp") → "https"
+pub fn system_services() -> PathBuf;
+pub fn services(path: &Path) -> &'static [Term];
+pub fn parse_services(text: &str) -> Vec<Term>;
+pub fn find<'t>(terms: &'t [Term], text: &str) -> impl Iterator<Item = &'t Term>;   // by id, label or alias, any case
+```
+
+- `system_services`: `/etc/services`, on Windows `%SystemRoot%\System32\drivers\etc\services`. `services` reads a path
+  once a process and keeps it; a file that cannot be read gives none.
+- `parse_services`: lines `name port/transport [alias...] [# comment]`; a line without a numeric `port/transport` is
+  skipped. One term a name, ordered by lowest port then name.
 
 ## `score`
 
