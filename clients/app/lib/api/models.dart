@@ -978,10 +978,17 @@ class TargetState {
     this.muted = false,
     this.can = const [],
     this.tracks = const [],
+    this.away = false,
+    this.live = false,
+    this.liveMoves,
+    this.behindMs,
+    this.seekable,
   });
 
   factory TargetState.of(Object? value) {
     final f = Fields.of(value);
+    final seekable = Fields.of(f.map['seekable']);
+    final from = seekable.maybeInteger('start'), to = seekable.maybeInteger('end');
     return TargetState(
       state: f.text('state'),
       positionMs: f.maybeInteger('position_ms'),
@@ -992,6 +999,11 @@ class TargetState {
       muted: f.flag('muted'),
       can: f.texts('can'),
       tracks: f.list('tracks', TargetTrack.of),
+      away: f.flag('away'),
+      live: f.flag('live'),
+      liveMoves: f.map['live_moves'] as bool?,
+      behindMs: f.maybeInteger('behind_ms'),
+      seekable: from == null || to == null ? null : (fromMs: from, toMs: to),
     );
   }
 
@@ -1009,6 +1021,17 @@ class TargetState {
   /// The commands it takes now.
   final List<String> can;
   final List<TargetTrack> tracks;
+
+  /// Whether the device stopped answering: the rest is what it said last.
+  final bool away;
+
+  /// Whether the item is live; [seekable] is then the part of it that can be gone back to.
+  final bool live;
+
+  /// Whether the beginning of a live item's [seekable] moves on with its end; null where not known.
+  final bool? liveMoves;
+  final int? behindMs;
+  final ({int fromMs, int toMs})? seekable;
 }
 
 /// One track of what a session plays.

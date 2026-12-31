@@ -2,10 +2,11 @@ import 'dart:async';
 
 import 'package:areyto_app/api/models.dart';
 import 'package:areyto_app/layout_store.dart';
+import 'package:areyto_app/players/node_device.dart';
 import 'package:areyto_app/strings.dart';
 import 'package:areyto_app/targets/registry.dart';
 import 'package:areyto_app/targets/system.dart';
-import 'package:caney_player/caney_player.dart' show PlayerPhase, PlayerState;
+import 'package:caney_player/caney_player.dart' show PlayerPhase, PlayerState, PlayerStretch;
 import 'package:caney_player/elsewhere_widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -235,6 +236,56 @@ void main() {
     await pass(tester);
 
     expect(find.text('Living room is no longer connected'), findsOneWidget);
+  });
+
+  testWidgets('a device the node cannot reach is said to be away, and is back when it answers', (tester) async {
+    final api = node();
+    final players = await playing(tester, api);
+    await send(tester, players, 'Living room');
+
+    api.held['s1']!.away = true;
+    await pass(tester);
+    expect(find.text('Living room is not answering. Trying again…'), findsOneWidget);
+    api.held['s1']!.away = false;
+    await pass(tester);
+
+    expect(find.text('Playing on Living room'), findsOneWidget);
+  });
+
+  test('a live item on a device keeps its stretch and how far behind it is', () async {
+    final device = NodeDevice(
+      api: node(),
+      target: 'cast',
+      destination: 'living',
+      ask: () {},
+      released: (_) {},
+      held: const TargetSession(session: 's1', item: 'v', target: 'cast', destination: living, yours: true),
+    );
+    addTearDown(device.player.dispose);
+    device.read(
+      TargetSession(
+        session: 's1',
+        item: 'v',
+        target: 'cast',
+        destination: living,
+        yours: true,
+        state: TargetState.of(const {
+          'state': 'playing',
+          'position_ms': 7190000,
+          'live': true,
+          'live_moves': false,
+          'behind_ms': 10000,
+          'seekable': {'axis': 'time', 'start': 3600000, 'end': 7200000},
+        }),
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    final shown = device.player.reported.value;
+    expect(shown.isLive, isTrue);
+    expect(shown.liveRange, const PlayerStretch(Duration(hours: 1), Duration(hours: 2)));
+    expect(shown.liveMoves, isFalse);
+    expect(shown.behind, const Duration(seconds: 10));
   });
 
   testWidgets('signing in takes up what the person still has on a device, and signing out stops it', (tester) async {

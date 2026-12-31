@@ -502,6 +502,7 @@ fn an_export_writes_the_slice_into_a_source_and_audits_it() {
 /// A target answering one fixed fit at its one implicit destination; privileged when asked.
 struct Fixed {
     id: &'static str,
+    mode: &'static str,
     privileged: bool,
     fit: Fit,
 }
@@ -511,7 +512,7 @@ impl PlayTarget for Fixed {
         Ok(TargetInfo {
             id: self.id.to_string(),
             title: self.id.to_string(),
-            mode: names::mode::EXPORT.to_string(),
+            mode: self.mode.to_string(),
             runs_in: names::runs_in::SERVER.to_string(),
             right: names::right::EXPORT.to_string(),
             privileged: self.privileged,
@@ -543,16 +544,19 @@ fn a_privileged_target_waits_to_be_named_and_one_that_cannot_play_is_never_offer
     for target in [
         Fixed {
             id: "guarded",
+            mode: names::mode::EXPORT,
             privileged: true,
             fit: direct.clone(),
         },
         Fixed {
             id: "never",
+            mode: names::mode::EXPORT,
             privileged: false,
             fit: Fit::default(),
         },
         Fixed {
             id: "open",
+            mode: names::mode::EXPORT,
             privileged: false,
             fit: direct,
         },
@@ -573,6 +577,35 @@ fn a_privileged_target_waits_to_be_named_and_one_that_cannot_play_is_never_offer
     let mut naming = PlayProfile::default();
     naming.privileged.push("guarded".to_string());
     assert!(offered(&w, &w.clip, &held, &naming).contains(&"guarded".to_string()));
+}
+
+#[test]
+fn a_device_that_cannot_take_an_item_is_offered_with_why() {
+    let mut w = world();
+    let target = Fixed {
+        id: "receivers",
+        mode: names::mode::CAST,
+        privileged: false,
+        fit: Fit {
+            reason: Some("it plays sound only".to_string()),
+            ..Fit::default()
+        },
+    };
+    w.providers.add_target(Arc::new(target)).expect("a target");
+    let offers = play::offers(
+        &w.store,
+        &w.providers,
+        &w.clip,
+        &rights(&[names::right::EXPORT]),
+        &PlayProfile::default(),
+    )
+    .expect("the offers");
+    let device = offers
+        .iter()
+        .find(|offer| offer.target == "receivers")
+        .expect("the device");
+    assert!(device.fit.ask.is_none());
+    assert_eq!(device.fit.reason.as_deref(), Some("it plays sound only"));
 }
 
 #[test]

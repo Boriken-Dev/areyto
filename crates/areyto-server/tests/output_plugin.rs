@@ -16,6 +16,8 @@ use cibucan::receivers::{
     RemoteEvents, RemoteState, Takes,
 };
 use cibucan::testing::receivers::MockReceivers;
+use core::time::Duration;
+use std::time::Instant;
 use support::Lab;
 
 const PIECES: u64 = 3;
@@ -562,6 +564,25 @@ fn a_cast_chooses_and_retries_ticketed_inputs_and_keeps_the_owners_place() {
     assert!(unavailable.text().contains("cannot do that now"));
     let personal = format!("{item}/state");
     assert_eq!(lab.get(&personal).json()["position_ms"], 1000);
+    assert_eq!(state["away"], false);
+    assert_eq!(state["live"], false);
+    let stands = |away: bool| {
+        let until = Instant::now() + Duration::from_secs(20);
+        loop {
+            let state = lab.get("/api/v1/sessions").json()["sessions"][0]["state"].clone();
+            if state["away"] == json!(away) {
+                return state;
+            }
+            assert!(Instant::now() < until, "{state}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    mock.away();
+    let state = stands(true);
+    assert_eq!(state["state"], "paused", "what it said last");
+    assert_eq!(state["position_ms"], 1000);
+    mock.back();
+    stands(false);
     assert_eq!(lab.post(&commands, &json!({"name":"play"})).status, 204);
     mock.advance(5000);
     let ended = lab.get("/api/v1/sessions").json();

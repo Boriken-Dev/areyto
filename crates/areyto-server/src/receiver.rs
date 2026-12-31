@@ -272,6 +272,7 @@ impl Driver {
         if !self.terminal {
             let mut shown = self.shown.clone();
             shown.can.clear();
+            shown.away = true;
             shown.reason = Some("the receiver stopped answering".to_string());
             self.show(shown);
         }
@@ -427,6 +428,9 @@ fn session_state(remote: &RemoteState) -> SessionState {
             .map(str::to_string)
             .collect(),
         tracks: remote.tracks.clone(),
+        live: remote.media.as_ref().is_some_and(|media| media.live),
+        live_moves: remote.live_moves,
+        behind_ms: remote.behind_ms,
         ..SessionState::default()
     }
 }

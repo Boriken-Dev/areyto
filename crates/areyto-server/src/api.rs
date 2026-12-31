@@ -1673,7 +1673,8 @@ fn stream_answer(
     Ok(response)
 }
 
-/// `GET /api/v1/items/{id}/targets`: the play targets that would take the item.
+/// `GET /api/v1/items/{id}/targets`: the play targets that would take the item, and the devices that
+/// would not, with why.
 #[derive(Debug, ToValue)]
 #[map(crate = ::areyto_api::guatiao)]
 struct Targets {
@@ -1695,11 +1696,9 @@ async fn targets(State(node): State<Shared>, person: Person, Path(id): Path<Stri
             &profile,
         )?;
         for offer in &mut targets {
-            let ask = offer
-                .fit
-                .ask
-                .as_ref()
-                .expect("the broker offered a fitting destination");
+            let Some(ask) = offer.fit.ask.as_ref() else {
+                continue;
+            };
             offer.notice = match playback::choose(&node, &built, &item, ask, None) {
                 Ok(plan) => match plan.choices.iter().find(|choice| choice.takes) {
                     Some(choice) if choice.how == areyto_api::playback::how::ORIGINAL => None,

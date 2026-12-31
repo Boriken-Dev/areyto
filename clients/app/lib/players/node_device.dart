@@ -125,7 +125,10 @@ class NodeDevice {
     final said = s.state;
     final order = ++_order;
     if (said == null) return ElsewhereState(phase: PlayerPhase.opening, item: s.item, order: order);
+    if (said.away) return const ElsewhereState.away(null);
     final position = said.positionMs, length = said.durationMs, rate = said.rate;
+    final back = said.live ? said.seekable : null;
+    final behind = said.live ? said.behindMs : null;
     return ElsewhereState(
       phase: switch (said.state) {
         'idle' => PlayerPhase.idle,
@@ -141,6 +144,12 @@ class NodeDevice {
       position: position == null ? null : Duration(milliseconds: position),
       age: s.age,
       length: length == null ? null : Duration(milliseconds: length),
+      isLive: said.live,
+      liveRange: back == null
+          ? null
+          : PlayerStretch(Duration(milliseconds: back.fromMs), Duration(milliseconds: back.toMs)),
+      liveMoves: said.liveMoves ?? true,
+      behind: behind == null ? null : Duration(milliseconds: behind),
       speed: rate != null && rate > 0 && rate.isFinite ? rate : 1,
       volume: ((said.volume ?? 1000) / 1000).clamp(0, 1).toDouble(),
       muted: said.muted,

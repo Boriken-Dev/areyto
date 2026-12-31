@@ -379,9 +379,10 @@ pub trait PlayEvents: Send {
   Option<Resume { ms, unit }>, remote: Option<RemotePlayback>, options: Map }`. The node selects the input and
   format before calling `open`. `RemotePlayback { id, artwork: Option<Input>, piece_format, paused, alternatives: Vec<Alternative>,
   live, duration_ms }`. Each `Alternative { input, format, piece_format }` is another playable choice.
-- `SessionState { state (names::state), position_ms, position_unix_ms, duration_ms, unit, rate, reason, seekable,
-  volume, muted, can, tracks }`, `SessionState::new(state)`. The observation time is Unix milliseconds. `seekable`
-  is a cibucan range on the item's clock. Volume is in thousandths. `can` names the available commands.
+- `SessionState { state (names::state), position_ms, position_unix_ms, duration_ms, unit, rate, reason, away, live,
+  live_moves, behind_ms, seekable, volume, muted, can, tracks }`, `SessionState::new(state)`. The observation time is
+  Unix milliseconds. `away`: the device stopped answering, the rest is what it said last. `seekable` is a cibucan range
+  on the item's clock; of a `live` item, the part that can be gone back to. Volume is in thousandths. `can` names the available commands.
 - `Command { name (names::command), value: Option<Value> }`, `Command::new(name)`. A remote `track` command takes
   `{kind, id?}`, where an absent id turns that kind off. `volume` takes 0 through 1000 and `mute` takes a boolean.
 

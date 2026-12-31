@@ -241,6 +241,16 @@ pub struct SessionState {
     pub position_ms: Option<u64>,
     /// Unix milliseconds when the position was reported.
     pub position_unix_ms: Option<u64>,
+    /// Whether the device stopped answering: the rest is what it said last.
+    #[map(default)]
+    pub away: bool,
+    /// Whether the item is live; `seekable` is then the part of it that can be gone back to.
+    #[map(default)]
+    pub live: bool,
+    /// Whether the beginning of a live item's `seekable` moves on with its end. None where not known.
+    pub live_moves: Option<bool>,
+    /// Milliseconds between what is shown and the newest of a live item.
+    pub behind_ms: Option<u64>,
     /// The bounds currently available to seek on the item's clock.
     pub seekable: Option<cibucan::model::Range>,
     /// The device's volume, in thousandths.

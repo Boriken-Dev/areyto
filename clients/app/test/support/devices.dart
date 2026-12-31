@@ -20,6 +20,7 @@ class Held {
   final bool yours;
   String state;
   int positionMs;
+  bool away = false;
 }
 
 /// A made-up node with devices to play on: what is sent to one stands paused at its place, takes commands and is
@@ -82,7 +83,8 @@ class DeviceApi extends FakeApi {
             state: h.state,
             positionMs: h.positionMs,
             durationMs: 6000000,
-            can: const ['play', 'pause', 'seek', 'stop'],
+            can: h.away ? const [] : const ['play', 'pause', 'seek', 'stop'],
+            away: h.away,
           ),
         ),
     ];

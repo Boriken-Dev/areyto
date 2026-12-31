@@ -151,7 +151,8 @@ fn seen(store: &dyn Store, providers: &Providers, item: &Item) -> Result<areyto_
 }
 
 /// The targets that can take `item` for a person holding `rights` on it, under `profile`, one offer
-/// per destination it fits. Each target's `fit` sees the item with its type's facts and merged record
+/// per destination it fits, and one per device a `cast` target knows that cannot take it, its `fit`
+/// saying why. Each target's `fit` sees the item with its type's facts and merged record
 /// ([`crate::records::item_record`], the default library's order). A target that fails to answer is
 /// left out.
 ///
@@ -182,7 +183,7 @@ pub fn offers(
             let Ok(fit) = target.provider.fit(&record, &destination.id) else {
                 continue;
             };
-            if fit.ask.is_none() {
+            if fit.ask.is_none() && target.info.mode != names::mode::CAST {
                 continue;
             }
             offers.push(Offer {
