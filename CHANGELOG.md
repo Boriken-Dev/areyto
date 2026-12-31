@@ -9,7 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- The app sets the server up: an account with `manage` has Settings in its menu (`/settings`). Libraries are listed
+- Everybody signed in has Settings in the app's account menu (`/settings`): their own sections first, then the server's
+  for an account with `manage`. Signed-in devices is one of them, at `/settings/devices`.
+- The app sets the server up, under Settings. Libraries are listed
   with their item counts and last scan, added by a name and where their files are, their folders added, changed and
   removed, scanned, set up and removed. Extensions are listed, each on or off and why, and set up by their own
   forms. Forms are drawn from the node's schemas, secrets never shown. The web build
@@ -667,7 +669,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   id when the catalog opens, and a pin that names none opens nothing.
 - coqui-access at 2bbb57b and coqui-db at 0f084be, together, on guatiao db837c5.
 - The app: one account menu (the name signed in, Signed-in devices, Sign out, Sign out everywhere) in place of the two
-  sign-out buttons; a page of the devices signed in (`/account/devices`), this one first, each ended on its own or all
+  sign-out buttons; a page of the devices signed in, this one first, each ended on its own or all
   the others at once; and when its own count of the sign-in runs out it asks the node before saying it has ended,
   since another tab may have kept it going.
 - The tile route's `Cache-Control` follows how long the tile set says a tile stays good (a PMTiles archive's a day),

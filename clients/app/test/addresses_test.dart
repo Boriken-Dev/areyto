@@ -279,10 +279,10 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('account')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('devices')), findsOneWidget);
+    expect(find.byKey(const ValueKey('settings')), findsOneWidget);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('devices')), findsNothing);
+    expect(find.byKey(const ValueKey('settings')), findsNothing);
   });
 
   testWidgets('a reload stays in the player, and back from it is the item\'s page', (tester) async {

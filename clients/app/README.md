@@ -53,8 +53,9 @@ Every page has an address, a path under that base (`usePathUrlStrategy()`; the n
 lacks, so a reload or a link loads the app): `/` the home, `/all` everything, `/library/<id>` a library, with what its
 list shows in the query (`view`, an `f` per term picked, `sort` as `title` or `facet.<id>` with `-` for the reverse,
 `hidden=1`, `q`), `/item/<ref>` an item (its ref is the id as base64url, so any character of the id passes),
-`/item/<ref>/play` playing it, `/search?q=`, `/account/devices` the devices the account is signed in on, `/settings`
-and below it `libraries`, `libraries/<id>`, `extensions`, `extensions/<id>`, `people`, `people/<name>` and `server` the server's settings, for an account that may `manage`.
+`/item/<ref>/play` playing it, `/search?q=`, `/settings` and below it the person's own `devices` (the devices the
+account is signed in on), then, for an account that may `manage`, the server's `libraries`, `libraries/<id>`,
+`extensions`, `extensions/<id>`, `people`, `people/<name>` and `server`.
 `lib/routes.dart` reads and writes them, and caney's `PageStack` keeps the pages over the browser's history: a page
 opened adds an entry, a list's filters or the search's text replace it, back in the app is back in the browser, to a
 section too where the history already shows it. A dialog, a sheet or a menu closes at Back before the page does. After
@@ -77,8 +78,8 @@ whose detail did not come says why, and a refused action says so in the app's wo
 | Path | What |
 | --- | --- |
 | `lib/api/` | the typed client: `AreytoApi`, `HttpAreytoApi` over the wire encoding, the models it reads |
-| `lib/sections/` | the home (a hero and rows), a section of the catalog (its views, sort and filters), search, an item's page (chapters, parts, facets, an entry made from chapters), and the devices signed in |
-| `lib/settings/` | the server's settings, a deferred part: the sections and the one chosen, the node's routes they ask, and caney_forms over the schemas the node answers, secrets kept and refusals said at their fields |
+| `lib/sections/` | the home (a hero and rows), a section of the catalog (its views, sort and filters), search, and an item's page (chapters, parts, facets, an entry made from chapters) |
+| `lib/settings/` | Settings, a deferred part: the person's own sections and the server's, the one chosen, the node's routes they ask, and caney_forms over the schemas the node answers, secrets kept and refusals said at their fields |
 | `lib/views/` | cards and their pictures, rows and the hero, the list, map, timeline and graph views, the facet filters, the item icon, the rows that keep their place and what a page that did not load shows |
 | `lib/player/` | the full-screen player, the bars' and keys' hold on the shared player; the chrome by shape: the reader, the transport and live bars, the still view, the parts browser, the keeper of the person's place |
 | `lib/players/` | what only some media have, which the rest of the app does not name: a link's sizes, the sound and quality picks, a picture's enhancement, subtitles; a device of the node's made caney's `DeviceLink` |
@@ -94,15 +95,15 @@ whose detail did not come says why, and a refused action says so in the app's wo
 
 | Route | What it drives |
 | --- | --- |
-| `GET /api/v1/account` | asked first when the page opens: whether the browser's cookie still signs it in, whose it is and the seconds it has left; asked again when the app's count of them runs out. Its `rights` say whether the menu has Settings |
+| `GET /api/v1/account` | asked first when the page opens: whether the browser's cookie still signs it in, whose it is and the seconds it has left; asked again when the app's count of them runs out. Its `rights` say whether Settings has the server's sections |
 | `GET /api/v1/libraries`, `PUT`/`DELETE /api/v1/libraries/{id}`, `GET`/`POST /api/v1/libraries/{id}/scans` | the libraries' settings: the list and each library's page, its scans (asked every 2 s while one runs) and what the last one reported |
 | `GET`/`POST /api/v1/accounts`, `PATCH`/`DELETE /api/v1/accounts/{name}`, `DELETE /api/v1/accounts/{name}/sign-ins`, `POST /api/v1/keys/{name}/rotate`, `GET /api/v1/grants`, `PUT`/`DELETE /api/v1/grants/{subject}` | the people: each account, its groups, password or key and sign-ins, and who may do what |
 | `GET /api/v1/server`, `POST /api/v1/jobs/retry` | the server page: version, uptime, nodes, catalog, tasks and why some failed, free space and what areyto.cfg says; a failed task tried again |
 | `GET /api/v1/sources`, `PUT`/`DELETE /api/v1/sources/{id}` | a library's folders, added, changed and removed on its page |
 | `GET /api/v1/plugins`, `GET /api/v1/providers/{id}/form`, `PUT /api/v1/providers/{id}/settings`, `GET /api/v1/forms/library` | the extensions, on or off and why, and each one's form, saved on its page; which of them read files; a library's own settings |
 | `GET /api/v1/sign-in`, `POST /api/v1/sign-in?cookie=true`, `POST /api/v1/sign-in/certificate?cookie=true`, `DELETE /api/v1/sign-in` | in coqui-access's `SignInReply`: what methods the node offers from where the caller is, or that the cookie still signs somebody in (a kind the app does not know is said to be a newer node's, and anything else no sign-in), signing in with a password or the browser's or system's client certificate for the browser's cookie on the web (`?cookie` left out elsewhere, or where the node sets no cookie: a token sent as the bearer and kept in memory); sign-out, which takes the cookie back (its request is ended after ten seconds with no answer) |
-| `GET /api/v1/account/sessions`, `DELETE /api/v1/account/sessions/{id}` | the devices page: each sign-in of the account, this one first and marked, the rest latest used first, each signed out by its button (this one's is signing out here) |
-| `POST /api/v1/sign-out?others=true`, `POST /api/v1/sign-out?everywhere=true` | the devices page's Sign out all others, and the menu's Sign out everywhere, each once the person says so again |
+| `GET /api/v1/account/sessions`, `DELETE /api/v1/account/sessions/{id}` | Settings' signed-in devices: each sign-in of the account, this one first and marked, the rest latest used first, each signed out by its button (this one's is signing out here) |
+| `POST /api/v1/sign-out?others=true`, `POST /api/v1/sign-out?everywhere=true` | that section's Sign out all others, and the menu's Sign out everywhere, each once the person says so again |
 | `GET /api/v1/libraries` | the sections, and the check that a key typed in the password field is accepted |
 | `GET /api/v1/types` | card shapes, list columns and facet titles, asked once a session; again every 15 s while the node cannot be reached or cannot answer just then |
 | `GET /api/v1/items` | a section's page, 100 at a time (`library:<id> -parent:exists` until a search or filter): its items with their list values, the person's `state` (cards' progress, the home's row of what was begun) and `art`, the views that apply, and with the first page the facet values to filter by (`counts=true`); `visibility:any` added by "Show hidden" |
@@ -127,7 +128,7 @@ whose detail did not come says why, and a refused action says so in the app's wo
 | `GET /api/v1/timeline`, `/api/v1/graph` | the timeline's histogram, the graph's entities and relations |
 
 The frame's account button (on the top bar on a phone, at the foot of the rail) opens a menu under the name signed in:
-Signed-in devices, Sign out, and Sign out everywhere. A screen reader names it "Account:" and the name; Enter or Space
+Settings, Sign out, and Sign out everywhere. A screen reader names it "Account:" and the name; Enter or Space
 opens it, arrows move through it and Escape closes it.
 
 A sign-in lasts the answer's `seconds` (the account route's, when the page opens again), and each use of it pushes its

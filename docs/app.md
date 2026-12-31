@@ -27,13 +27,13 @@ going, and only a refusal asks for sign-in again; a node that cannot be reached 
 nobody is signed out. Where the address was typed in, Change node goes back to it, there and on the sign-in; a page its
 node served offers no other.
 
-One account button (its name read out as "Account: ana") opens a menu: the name signed in, Signed-in devices, Sign out
+One account button (its name read out as "Account: ana") opens a menu: the name signed in, Settings, Sign out
 and Sign out everywhere. Signing out ends the sign-in on the node and takes the cookie back, and every other tab asks
 for sign-in at its next request. Where the browser holds the sign-in, the sign-in screen comes only once the node has
 ended it: a node that refuses, does not answer in ten seconds or cannot be reached leaves a page that says that this
 browser is still signed in, with Try again. Sign out everywhere, asked once more, ends every sign-in of the account, wherever it
-was made (`POST /api/v1/sign-out?everywhere=true`). Signed-in devices (`/account/devices`) lists where the account is
-signed in (`GET /api/v1/account/sessions`): this device first and marked, the others latest used first, each with how
+was made (`POST /api/v1/sign-out?everywhere=true`). Signed-in devices, in Settings (`/settings/devices`), lists where
+the account is signed in (`GET /api/v1/account/sessions`): this device first and marked, the others latest used first, each with how
 it signed in, when and from where it was last used and when it ends unused, as people say times ("5 minutes ago", "in
 29 days"). Sign out beside one ends it alone; Sign out all others, asked once more, ends every one but this.
 A key made with `areyto key` (it starts `ck_`) can be typed in the password field instead, with any name; it is always
@@ -60,9 +60,12 @@ to the tab bar. No address holds a credential.
 
 ## Settings
 
-Someone with the `manage` right has Settings in the account's menu, at `/settings`; nobody else sees the entry, and the
-address tells them why. A wide window shows the sections beside the one chosen, a narrow one the list and then the
-page.
+Everybody signed in has Settings in the account's menu, at `/settings`: their own sections first, then, for someone
+with the `manage` right, the server's under a heading of their own. Without that right the server's sections are not
+listed, and their addresses say why. A wide window shows the sections beside the one chosen, a narrow one the list and
+then the page.
+
+### The server's
 
 **Libraries** (`/settings/libraries`) lists each library with how many items it has and how its last scan went. Add
 library asks its name and where its files are, then scans it. A library's page (`/settings/libraries/<id>`) has its

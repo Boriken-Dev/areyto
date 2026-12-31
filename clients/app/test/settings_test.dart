@@ -55,6 +55,7 @@ void main() {
   test('every settings address reads back as that page', () {
     const routes = [
       SettingsRoute(),
+      SettingsRoute(SettingsRoute.devices),
       SettingsRoute(SettingsRoute.libraries),
       SettingsRoute(SettingsRoute.libraries, 'a b/c'),
       SettingsRoute(SettingsRoute.extensions, 'areyto_tiles'),
@@ -66,6 +67,7 @@ void main() {
     }
     expect(const SettingsRoute(SettingsRoute.libraries).address.toString(), '/settings/libraries');
     expect(AppRoute.parse(Uri.parse('/settings/nothing')), isA<UnknownRoute>());
+    expect(AppRoute.parse(Uri.parse('/account/devices')), isA<UnknownRoute>());
   });
 
   testWidgets('a library is added, a folder added to it, scanned and removed', (tester) async {
@@ -243,19 +245,50 @@ void main() {
     expect(find.textContaining('the file could not be read'), findsNothing);
   });
 
-  testWidgets('without the right to manage there is no settings entry, and the address says why', (tester) async {
+  testWidgets('a person without manage has Settings with their own sections and no server section', (tester) async {
+    size(tester, const Size(1400, 900));
+    final node = SettingsNodeFake(rights: const ['list', 'view']);
+    final address = TestPageAddress();
+    await tester.pumpWidget(catalogApp(api: node.api, address: address));
+    await settle(tester);
+    await fromAccountMenu(tester, 'settings');
+    await settle(tester);
+    expect(address.route, '/settings');
+    for (final id in SettingsRoute.own) {
+      expect(find.byKey(ValueKey('settings-$id')), findsOneWidget);
+    }
+    expect(find.text(strings.thisServer), findsNothing);
+    for (final id in SettingsRoute.ofServer) {
+      expect(find.byKey(ValueKey('settings-$id')), findsNothing);
+    }
+    await press(tester, 'settings-devices');
+    expect(address.route, '/settings/devices');
+    expect(node.api.asked, contains('sign-ins'));
+  });
+
+  testWidgets('a server address says why to a person without manage', (tester) async {
     final node = SettingsNodeFake(rights: const ['list', 'view']);
     await tester.pumpWidget(catalogApp(api: node.api, address: TestPageAddress('/settings/libraries')));
     await settle(tester);
     expect(find.text(strings.onlyManagers), findsOneWidget);
     expect(node.api.asked.where((a) => a.contains('/api/v1/')), isEmpty);
+  });
 
-    await tester.tap(find.byType(BackButton));
+  testWidgets('with manage the server\'s sections come after the person\'s own, under their own heading', (
+    tester,
+  ) async {
+    size(tester, const Size(1400, 900));
+    final node = SettingsNodeFake();
+    await tester.pumpWidget(catalogApp(api: node.api, address: TestPageAddress('/settings')));
     await settle(tester);
-    await tester.tap(find.byKey(const ValueKey('account')));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('devices')), findsOneWidget);
-    expect(find.byKey(const ValueKey('settings')), findsNothing);
+    double top(Finder found) => tester.getTopLeft(found).dy;
+    final heading = find.text(strings.thisServer);
+    for (final id in SettingsRoute.own) {
+      expect(top(find.byKey(ValueKey('settings-$id'))), lessThan(top(heading)));
+    }
+    for (final id in SettingsRoute.ofServer) {
+      expect(top(find.byKey(ValueKey('settings-$id'))), greaterThan(top(heading)));
+    }
   });
 
   testWidgets('a narrow window shows the list, then the page chosen', (tester) async {

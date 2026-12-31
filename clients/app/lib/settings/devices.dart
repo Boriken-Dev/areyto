@@ -7,8 +7,8 @@ import '../strings.dart';
 
 /// The sign-ins of the person's account, this device's first and marked, the rest latest used first; each can be ended
 /// here, and all but this one at once. Ending this device's own is signing out here, which [onSignOut] does.
-class DevicesPage extends StatefulWidget {
-  const DevicesPage({super.key, required this.api, this.onSignOut, this.now = DateTime.now});
+class DevicesSettings extends StatefulWidget {
+  const DevicesSettings({super.key, required this.api, this.onSignOut, this.now = DateTime.now});
 
   final AreytoApi api;
 
@@ -19,7 +19,7 @@ class DevicesPage extends StatefulWidget {
   final DateTime Function() now;
 
   @override
-  State<DevicesPage> createState() => _DevicesPageState();
+  State<DevicesSettings> createState() => _DevicesSettingsState();
 }
 
 /// [signIns] in the page's order: the current one first, then the latest used.
@@ -29,7 +29,7 @@ List<AccountSignIn> devicesInOrder(List<AccountSignIn> signIns) => [...signIns]
     return b.used.compareTo(a.used);
   });
 
-class _DevicesPageState extends State<DevicesPage> {
+class _DevicesSettingsState extends State<DevicesSettings> {
   List<AccountSignIn>? _signIns;
   Object? _failed;
 
@@ -97,31 +97,28 @@ class _DevicesPageState extends State<DevicesPage> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(strings.devices)),
-    body: switch ((_signIns, _failed)) {
-      (_, final Object _) => Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Semantics(liveRegion: true, child: Text(strings.nodeUnreachable, textAlign: TextAlign.center)),
-              const SizedBox(height: 16),
-              FilledButton(key: const ValueKey('try-again'), onPressed: _read, child: Text(strings.tryAgain)),
-            ],
-          ),
+  Widget build(BuildContext context) => switch ((_signIns, _failed)) {
+    (_, final Object _) => Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Semantics(liveRegion: true, child: Text(strings.nodeUnreachable, textAlign: TextAlign.center)),
+            const SizedBox(height: 16),
+            FilledButton(key: const ValueKey('try-again'), onPressed: _read, child: Text(strings.tryAgain)),
+          ],
         ),
       ),
-      (null, _) => Center(
-        child: Semantics(
-          label: strings.loading,
-          child: const SizedBox.square(dimension: 28, child: CircularProgressIndicator(strokeWidth: 3)),
-        ),
+    ),
+    (null, _) => Center(
+      child: Semantics(
+        label: strings.loading,
+        child: const SizedBox.square(dimension: 28, child: CircularProgressIndicator(strokeWidth: 3)),
       ),
-      (final List<AccountSignIn> signIns, _) => _list(context, signIns),
-    },
-  );
+    ),
+    (final List<AccountSignIn> signIns, _) => _list(context, signIns),
+  };
 
   Widget _list(BuildContext context, List<AccountSignIn> signIns) {
     final now = widget.now();

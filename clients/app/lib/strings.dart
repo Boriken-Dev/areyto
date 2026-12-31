@@ -74,7 +74,7 @@ class AppStrings {
   String get nodeUnreachable => 'The node cannot be reached just now.';
   String get tryAgain => 'Try again';
 
-  // The account's menu and its signed-in devices.
+  // The account's menu and the devices it is signed in on.
   String account(String? name) => name == null ? 'Account' : 'Account: $name';
   String signedInAs(String? name) => name == null ? 'Signed in' : 'Signed in as $name';
   String get devices => 'Signed-in devices';
@@ -97,8 +97,9 @@ class AppStrings {
   String get noDevices => 'No device is signed in to this account.';
   String get signOutFailed => 'That device could not be signed out just now.';
 
-  // The server's settings.
+  // Settings, the person's own and the server's.
   String get settings => 'Settings';
+  String get thisServer => 'This server';
   String get onlyManagers => 'Only someone who may manage this server can open its settings.';
   String get goHome => 'Go home';
   String get chooseSection => 'Choose what to set up.';

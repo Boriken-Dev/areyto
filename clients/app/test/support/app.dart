@@ -31,7 +31,7 @@ Widget catalogApp({
   registry: registry ?? TargetRegistry.standard(),
 );
 
-/// Opens the account's menu and picks the entry keyed [entry] (`devices`, `sign-out`, `sign-out-everywhere`).
+/// Opens the account's menu and picks the entry keyed [entry] (`settings`, `sign-out`, `sign-out-everywhere`).
 Future<void> fromAccountMenu(WidgetTester tester, String entry) async {
   await tester.tap(find.byKey(const ValueKey('account')));
   await tester.pumpAndSettle();

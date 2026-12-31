@@ -1,6 +1,6 @@
 import 'package:areyto_app/api/api.dart';
 import 'package:areyto_app/api/models.dart';
-import 'package:areyto_app/sections/devices.dart';
+import 'package:areyto_app/settings/devices.dart';
 import 'package:areyto_app/sign_in.dart';
 import 'package:areyto_app/strings.dart';
 import 'package:caney/sign_in.dart' show SignInScreen;
@@ -44,7 +44,7 @@ FakeApi withDevices() => FakeApi()
 
 Future<TestPageAddress> onDevices(WidgetTester tester, FakeApi api) async {
   await sized(tester, const Size(1024, 900));
-  final address = TestPageAddress('/account/devices');
+  final address = TestPageAddress('/settings/devices');
   await tester.pumpWidget(catalogApp(api: api, address: address, session: signedIn(api)));
   await tester.pumpAndSettle();
   return address;
@@ -72,14 +72,14 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('account')));
       await tester.pumpAndSettle();
       expect(find.text(strings.signedInAs('ana')), findsOneWidget);
-      expect(find.text(strings.devices), findsOneWidget);
+      expect(find.text(strings.settings), findsOneWidget);
       expect(find.text(strings.signOut), findsOneWidget);
       expect(find.text(strings.signOutEverywhere), findsOneWidget);
 
       // The name is no entry: tapping it does nothing and leaves the menu open.
       await tester.tap(find.text(strings.signedInAs('ana')), warnIfMissed: false);
       await tester.pumpAndSettle();
-      expect(find.text(strings.devices), findsOneWidget);
+      expect(find.text(strings.settings), findsOneWidget);
       expect(api.asked.where((a) => a.startsWith('sign-out')), isEmpty);
       semantics.dispose();
     });
@@ -98,34 +98,40 @@ void main() {
 
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pumpAndSettle();
-    expect(find.text(strings.devices), findsOneWidget);
+    expect(find.text(strings.settings), findsOneWidget);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
-    expect(find.text(strings.devices), findsNothing);
+    expect(find.text(strings.settings), findsNothing);
 
     await tester.sendKeyEvent(LogicalKeyboardKey.space);
     await tester.pumpAndSettle();
-    expect(find.text(strings.devices), findsOneWidget);
+    expect(find.text(strings.settings), findsOneWidget);
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
     await tester.pump();
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pumpAndSettle();
-    expect(find.byType(DevicesPage), findsOneWidget);
-    expect(address.route, '/account/devices');
+    expect(address.route, '/settings');
   });
 
-  testWidgets('Signed-in devices opens at its address, and back is back home', (tester) async {
+  testWidgets('Signed-in devices is under Settings at its own address, and back is back home', (tester) async {
     await sized(tester, const Size(390, 844));
     final api = withDevices();
     final address = TestPageAddress();
     await tester.pumpWidget(catalogApp(api: api, address: address, session: signedIn(api)));
     await tester.pumpAndSettle();
-    await fromAccountMenu(tester, 'devices');
-    expect(find.byType(DevicesPage), findsOneWidget);
-    expect(address.route, '/account/devices');
+    await fromAccountMenu(tester, 'settings');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('settings-devices')));
+    await tester.pumpAndSettle();
+    expect(find.byType(DevicesSettings), findsOneWidget);
+    expect(address.route, '/settings/devices');
+    // On a phone the section is over the list of sections: back goes to it, then home.
     address.personBack();
     await tester.pumpAndSettle();
-    expect(find.byType(DevicesPage), findsNothing);
+    expect(find.byType(DevicesSettings), findsNothing);
+    expect(address.route, '/settings');
+    address.personBack();
+    await tester.pumpAndSettle();
     expect(address.route, '/');
   });
 

@@ -15,7 +15,6 @@ import 'layout_store.dart';
 import 'node_address.dart';
 import 'player/player_page.dart' deferred as player;
 import 'routes.dart';
-import 'sections/devices.dart';
 import 'sections/home.dart';
 import 'sections/item.dart';
 import 'sections/library.dart';
@@ -722,18 +721,11 @@ class _CatalogHomeState extends State<CatalogHome> {
           header: strings.signedInAs(widget.account),
           menu: [
             ShellMenuEntry(
-              key: const ValueKey('devices'),
-              title: strings.devices,
-              icon: Icons.devices,
-              onSelected: () => _pages.push(const DevicesRoute()),
+              key: const ValueKey('settings'),
+              title: strings.settings,
+              icon: Icons.settings_outlined,
+              onSelected: () => _pages.push(const SettingsRoute()),
             ),
-            if (_manages)
-              ShellMenuEntry(
-                key: const ValueKey('settings'),
-                title: strings.settings,
-                icon: Icons.settings_outlined,
-                onSelected: () => _pages.push(const SettingsRoute()),
-              ),
             if (widget.onSignOut != null)
               ShellMenuEntry(
                 key: const ValueKey('sign-out'),
@@ -855,15 +847,6 @@ class _CatalogHomeState extends State<CatalogHome> {
         ),
       ),
     ),
-    DevicesRoute() => MaterialPage(
-      key: entry.key,
-      child: CastingDock(
-        casting: widget.casting,
-        child: SelectableTextArea(
-          child: DevicesPage(api: widget.api, onSignOut: widget.onSignOut),
-        ),
-      ),
-    ),
     final SettingsRoute s => MaterialPage(
       key: entry.key,
       child: CastingDock(
@@ -877,16 +860,19 @@ class _CatalogHomeState extends State<CatalogHome> {
     ),
   };
 
-  /// The settings at [route], for whoever may manage; anyone else is told why not.
+  /// The settings at [route]: the person's own, and the server's for whoever may manage; anyone else is told why not
+  /// at those.
   Widget _settingsAt(SettingsRoute route, StackPage<AppRoute> entry) {
-    if (_manages) {
+    if (!route.forManagers || _manages) {
       return DeferredPage(
         part: _settingsPart,
         builder: (_) => settings.SettingsPage(
           api: widget.api,
           route: route,
+          manages: _manages,
           onRoute: (next) => _pages.replace(next, of: entry),
           onLibraries: _readLibraries,
+          onSignOut: widget.onSignOut,
         ),
       );
     }
@@ -922,7 +908,6 @@ class _CatalogHomeState extends State<CatalogHome> {
       null => strings.appName,
     },
     SearchRoute(:final text) => strings.titled(strings.searchTitled(text)),
-    DevicesRoute() => strings.titled(strings.devices),
     SettingsRoute() => strings.titled(strings.settings),
     UnknownRoute() => strings.titled(strings.notHere),
   };

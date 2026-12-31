@@ -1,5 +1,5 @@
-// The server's settings, a part loaded when first opened: the sections beside the one chosen where both have room, else
-// one over the other.
+// Settings, a part loaded when first opened: the sections beside the one chosen where both have room, else one over the
+// other. The person's own sections come first, then the server's under a heading of their own.
 
 import 'package:caney/shell.dart' show EmptyState, ListDetail, SplitPart;
 import 'package:material_ui/material_ui.dart';
@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../api/api.dart';
 import '../routes.dart';
 import '../strings.dart';
+import 'devices.dart';
 import 'extensions.dart';
 import 'forms.dart';
 import 'libraries.dart';
@@ -20,7 +21,9 @@ class SettingsPage extends StatefulWidget {
     required this.api,
     required this.route,
     required this.onRoute,
+    this.manages = false,
     this.onLibraries,
+    this.onSignOut,
     this.now = DateTime.now,
   });
 
@@ -29,6 +32,12 @@ class SettingsPage extends StatefulWidget {
   /// What of the settings is shown.
   final SettingsRoute route;
   final ValueChanged<SettingsRoute> onRoute;
+
+  /// Whether the account may set the server up, and so is offered its sections.
+  final bool manages;
+
+  /// Signs this device out, as the account's menu does.
+  final VoidCallback? onSignOut;
 
   /// Told when a library was added, renamed or removed, or a scan of one ended.
   final VoidCallback? onLibraries;
@@ -43,6 +52,7 @@ class _SettingsPageState extends State<SettingsPage> {
   late Future<void> _forms = formsReady();
 
   static const Map<String, IconData> _icons = {
+    SettingsRoute.devices: Icons.devices,
     SettingsRoute.libraries: Icons.inventory_2_outlined,
     SettingsRoute.extensions: Icons.extension_outlined,
     SettingsRoute.people: Icons.people_outline,
@@ -50,13 +60,41 @@ class _SettingsPageState extends State<SettingsPage> {
   };
 
   String _title(String section) => switch (section) {
+    SettingsRoute.devices => strings.devices,
     SettingsRoute.extensions => strings.extensions,
     SettingsRoute.people => strings.people,
     SettingsRoute.server => strings.server,
     _ => strings.libraries,
   };
 
+  /// The sections that draw a form, which wait for the module forms are checked by.
+  static const Set<String> _formed = {SettingsRoute.libraries, SettingsRoute.extensions};
+
+  Widget _whenFormed(Widget Function() child) => FutureBuilder<void>(
+    future: _forms,
+    builder: (context, ready) {
+      if (ready.connectionState != ConnectionState.done) {
+        return Center(child: CircularProgressIndicator(semanticsLabel: strings.loading));
+      }
+      if (ready.hasError) {
+        return EmptyState(
+          title: strings.formsNotLoaded,
+          problem: true,
+          actions: [
+            FilledButton(
+              key: const ValueKey('try-again'),
+              onPressed: () => setState(() => _forms = formsReady()),
+              child: Text(strings.tryAgain),
+            ),
+          ],
+        );
+      }
+      return child();
+    },
+  );
+
   Widget _section(String section) => switch (section) {
+    SettingsRoute.devices => DevicesSettings(api: widget.api, onSignOut: widget.onSignOut, now: widget.now),
     SettingsRoute.server => ServerSettings(node: _node, now: widget.now),
     SettingsRoute.people => PeopleSettings(
       node: _node,
@@ -77,52 +115,48 @@ class _SettingsPageState extends State<SettingsPage> {
     ),
   };
 
+  Widget _row(String id) => ListTile(
+    key: ValueKey('settings-$id'),
+    leading: Icon(_icons[id]),
+    title: Text(_title(id)),
+    selected: id == widget.route.section,
+    onTap: () => widget.onRoute(SettingsRoute(id)),
+  );
+
   @override
   Widget build(BuildContext context) {
     final section = widget.route.section;
     return Scaffold(
       appBar: AppBar(title: Text(strings.settings)),
-      body: FutureBuilder<void>(
-        future: _forms,
-        builder: (context, ready) {
-          if (ready.connectionState != ConnectionState.done) {
-            return Center(child: CircularProgressIndicator(semanticsLabel: strings.loading));
-          }
-          if (ready.hasError) {
-            return EmptyState(
-              title: strings.formsNotLoaded,
-              problem: true,
-              actions: [
-                FilledButton(
-                  key: const ValueKey('try-again'),
-                  onPressed: () => setState(() => _forms = formsReady()),
-                  child: Text(strings.tryAgain),
+      body: ListDetail(
+        list: ListView(
+          children: [
+            for (final id in SettingsRoute.own) _row(id),
+            if (widget.manages) ...[
+              const Divider(),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+                child: Semantics(
+                  header: true,
+                  child: Text(strings.thisServer, style: Theme.of(context).textTheme.titleSmall),
                 ),
-              ],
-            );
-          }
-          return ListDetail(
-            list: ListView(
-              children: [
-                for (final MapEntry(key: id, value: icon) in _icons.entries)
-                  ListTile(
-                    key: ValueKey('settings-$id'),
-                    leading: Icon(icon),
-                    title: Text(_title(id)),
-                    selected: id == section,
-                    onTap: () => widget.onRoute(SettingsRoute(id)),
-                  ),
-              ],
-            ),
-            detail: section == null ? null : KeyedSubtree(key: ValueKey(section), child: _section(section)),
-            onClose: () => widget.onRoute(const SettingsRoute()),
-            empty: Center(child: Text(strings.chooseSection)),
-            sized: SplitPart.first,
-            size: 220,
-            listMin: 180,
-            detailMin: 420,
-          );
-        },
+              ),
+              for (final id in SettingsRoute.ofServer) _row(id),
+            ],
+          ],
+        ),
+        detail: section == null
+            ? null
+            : KeyedSubtree(
+                key: ValueKey(section),
+                child: _formed.contains(section) ? _whenFormed(() => _section(section)) : _section(section),
+              ),
+        onClose: () => widget.onRoute(const SettingsRoute()),
+        empty: Center(child: Text(strings.chooseSection)),
+        sized: SplitPart.first,
+        size: 220,
+        listMin: 180,
+        detailMin: 420,
       ),
     );
   }

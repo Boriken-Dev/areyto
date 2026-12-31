@@ -108,7 +108,6 @@ sealed class AppRoute {
       ['item', final ref] => ItemRoute(ref),
       ['item', final ref, 'play'] => ItemRoute(ref, play: true),
       ['search'] => SearchRoute(query['q']?.firstOrNull ?? ''),
-      ['account', 'devices'] => const DevicesRoute(),
       ['settings'] => const SettingsRoute(),
       ['settings', final section] when SettingsRoute.sections.contains(section) => SettingsRoute(section),
       ['settings', final section, final id] when SettingsRoute.listed.contains(section) => SettingsRoute(section, id),
@@ -200,35 +199,29 @@ final class SearchRoute extends AppRoute {
   int get hashCode => text.hashCode;
 }
 
-/// The devices the person's account is signed in on.
-final class DevicesRoute extends AppRoute {
-  const DevicesRoute();
-
-  @override
-  Uri get address => Uri(pathSegments: ['', 'account', 'devices']);
-
-  @override
-  bool operator ==(Object other) => other is DevicesRoute;
-
-  @override
-  int get hashCode => (DevicesRoute).hashCode;
-}
-
-/// The server's settings: the sections, one of them, or one of what a section lists. The same page draws them all.
+/// Settings: the sections, one of them, or one of what a section lists. The same page draws them all.
 final class SettingsRoute extends AppRoute {
   const SettingsRoute([this.section, this.id]);
 
+  static const String devices = 'devices';
   static const String libraries = 'libraries';
   static const String extensions = 'extensions';
   static const String people = 'people';
   static const String server = 'server';
 
-  /// The sections, and those of them that list what can be opened on its own.
-  static const List<String> sections = [libraries, extensions, people, server];
+  /// The person's own sections, then the server's, for whoever may manage it.
+  static const List<String> own = [devices];
+  static const List<String> ofServer = [libraries, extensions, people, server];
+  static const List<String> sections = [...own, ...ofServer];
+
+  /// The sections that list what can be opened on its own.
   static const List<String> listed = [libraries, extensions, people];
 
   final String? section;
   final String? id;
+
+  /// Whether it shows something of the server's, which takes the right to manage it.
+  bool get forManagers => ofServer.contains(section);
 
   @override
   Uri get address => Uri(pathSegments: ['', 'settings', ?section, ?id]);
