@@ -1,5 +1,5 @@
 {
-  "cargoLockSha256": "b851907870606e95b94c62f1d208f78d85f1d807167c22f11a91986aba478189",
+  "cargoLockSha256": "062fa5eb8ceeea36f2c6005ad30a2d5b06f44f6d1dd44b08a0a783355b8c5786",
   "crates": 460,
   "format": 1,
   "gitSources": 12,
@@ -14,7 +14,7 @@
         "docs": 9,
         "elf executable": 220,
         "example": 2517,
-        "test": 6157,
+        "test": 6159,
         "unrecognised binary": 100,
         "zip": 2
       },
@@ -1329,49 +1329,49 @@
         "mode": "checkout",
         "package": "cabuya",
         "path": "bindings/dart/cabuya",
-        "ref": "958a0b4f9a3c65eb849e90abfbd1a59344fa03fa",
+        "ref": "3a14c251fb7bb125a6e805ab30acce9545238caf",
         "url": "https://github.com/Boriken-Dev/cabuya.git"
       },
       {
         "mode": "checkout",
         "package": "caney",
         "path": ".",
-        "ref": "d5d641cff15360467f6a6e7d70e3bc77a3758a21",
+        "ref": "6287f21dad14b54fbc913a91d9e632575b04a07b",
         "url": "https://github.com/Boriken-Dev/caney.git"
       },
       {
         "mode": "checkout",
         "package": "caney_access",
         "path": "packages/caney_access",
-        "ref": "d5d641cff15360467f6a6e7d70e3bc77a3758a21",
+        "ref": "6287f21dad14b54fbc913a91d9e632575b04a07b",
         "url": "https://github.com/Boriken-Dev/caney.git"
       },
       {
         "mode": "checkout",
         "package": "caney_core",
         "path": "packages/caney_core",
-        "ref": "d5d641cff15360467f6a6e7d70e3bc77a3758a21",
+        "ref": "6287f21dad14b54fbc913a91d9e632575b04a07b",
         "url": "https://github.com/Boriken-Dev/caney.git"
       },
       {
         "mode": "checkout",
         "package": "caney_player",
         "path": "packages/caney_player",
-        "ref": "d5d641cff15360467f6a6e7d70e3bc77a3758a21",
+        "ref": "6287f21dad14b54fbc913a91d9e632575b04a07b",
         "url": "https://github.com/Boriken-Dev/caney.git"
       },
       {
         "mode": "checkout",
         "package": "coqui_access",
         "path": "bindings/dart/coqui_access",
-        "ref": "0b5a8d1f158f5b12e287941f40c72b8e8a90eb39",
+        "ref": "9fde5fa8de7cf2fe4d221813007737faa60d1bb4",
         "url": "https://github.com/Boriken-Dev/coqui-access.git"
       },
       {
         "mode": "checkout",
         "package": "guatiao",
         "path": "bindings/dart/guatiao",
-        "ref": "79c9a64b01e60d3d44edd3fdc5939d329a4fec40",
+        "ref": "59714ff29dde2e8a1213852ddb50d562cb200518",
         "url": "https://github.com/Boriken-Dev/guatiao.git"
       }
     ],
@@ -1554,5 +1554,5 @@
     "require": [],
     "systemPackages": []
   },
-  "sourceCommit": "3b83e3b8b3575927d48d695f0565dcd11c44043f"
+  "sourceCommit": "70c87f7d5cd0c836ba8226bbd22ab91943dc437a"
 }
