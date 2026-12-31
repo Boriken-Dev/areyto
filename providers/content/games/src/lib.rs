@@ -401,7 +401,7 @@ impl ContentType for Games {
             name_hints: hints,
             records: vec![GameFile::declaration()?],
             // Raised whenever recognising or probing reads a file differently, so the next scan reads its files again.
-            reader_version: Some(2),
+            reader_version: Some(3),
             ..ContentTypeInfo::default()
         })
     }
@@ -429,7 +429,10 @@ impl ContentType for Games {
             if matches!(ext.as_str(), "bin" | "img") && claimed_by_sheet(stem, &probe.siblings) {
                 None
             } else {
-                by_path(path).map(|p| (p, 65))
+                let told = || read_header(probe.head.as_ref()?.as_ref());
+                by_path(path)
+                    .or_else(|| by_id(told()?.platform))
+                    .map(|p| (p, 65))
             }
         } else {
             None

@@ -26,6 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   and `network`, and an enricher's walk over a capture is its `capture::job`. `flow` leaves `areyto-content-pcap`,
   `parse_services` leaves `areyto-vocabulary-basic`, and `MAX_FLOWS` leaves the two capture enrichers. No provider
   depends on another.
+- Games read the header of Wii and GameCube discs, WBFS files too: their title, code and maker. A disc image in no
+  console's folder is known by it. The next scan reads such files again.
 - `areyto_api::testing::Folder`: a folder of a test's own, gone when the test ends or fails. The providers' tests use it;
   the tile tests left theirs behind.
 - **Breaking:** a play target's `fit` answers what its destination takes, an `OutputAsk`, in place of `direct` and

@@ -22,8 +22,8 @@ Documentation: <https://boriken-dev.github.io/areyto/>.
   flags (`[!]` verified, `[b]` bad, `[h]` hack, `(Beta)`, `(Proto)`, `(Unl)`).
 - **Discs**: a cue sheet claims its tracks, and a first disc its later discs, as parts.
 - **Headers**: the probe reads the header a console checks at boot, inside a ZIP archive too. It reads iNES, Game
-  Boy and Game Boy Color, Game Boy Advance, Nintendo DS, Nintendo 64 in any byte order, Mega Drive, and Master System
-  or Game Gear. It gives the internal title, the product code and a confirmed platform.
+  Boy and Game Boy Color, Game Boy Advance, Nintendo DS, Nintendo 64 in any byte order, GameCube and Wii discs (WBFS
+  too), Mega Drive, and Master System or Game Gear. It gives the internal title, the product code and a confirmed platform.
 
 ## Installation
 

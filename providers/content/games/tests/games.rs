@@ -256,6 +256,24 @@ fn saves_collections_and_other_files_are_not_games() {
     }
 }
 
+/// The first bytes of a disc image, `magic` at `offset`.
+fn disc(magic: [u8; 4], offset: usize) -> Vec<u8> {
+    let mut out = vec![0u8; 0x100];
+    out[..6].copy_from_slice(b"RABE01");
+    out[offset..offset + 4].copy_from_slice(&magic);
+    out[0x20..0x30].copy_from_slice(b"A Disc: Its Game");
+    out
+}
+
+#[test]
+fn a_disc_image_outside_its_console_s_folder_is_told_by_its_header() {
+    let wii = disc([0x5D, 0x1C, 0x9E, 0xA3], 0x18);
+    let found = recognise("backup/game.iso", Some(&wii), &[]);
+    assert_eq!(found.group.expect("a platform").key, "wii");
+    let other = recognise("backup/linux.iso", Some(&[0; 0x100]), &[]);
+    assert_eq!(other.confidence, 0);
+}
+
 #[test]
 fn headers_say_platform_title_and_code() {
     let gb = read_header(&game_boy("TETRIS", false)).expect("a Game Boy header");
@@ -291,6 +309,30 @@ fn headers_say_platform_title_and_code() {
             (h.title.as_deref(), h.code.as_deref()),
             (Some("BANJO KAZOOIE"), Some("NBKE"))
         );
+    }
+
+    // A Wii disc as it is, a GameCube one, and a Wii disc in a WBFS file of 512-byte sectors.
+    let wii = disc([0x5D, 0x1C, 0x9E, 0xA3], 0x18);
+    let gamecube = disc([0xC2, 0x33, 0x9F, 0x3D], 0x1C);
+    let mut wbfs = b"WBFS\0\0\x10\0\x09".to_vec();
+    wbfs.resize(0x200, 0);
+    wbfs.extend_from_slice(&wii);
+    for (image, format, platform) in [
+        (&wii, "wii", "wii"),
+        (&gamecube, "gc", "gc"),
+        (&wbfs, "wbfs", "wii"),
+    ] {
+        let h = read_header(image).expect(format);
+        assert_eq!((h.format, h.platform), (format, platform));
+        assert_eq!(
+            (h.title.as_deref(), h.code.as_deref(), h.maker.as_deref()),
+            (Some("A Disc: Its Game"), Some("RABE"), Some("01"))
+        );
+    }
+    // A sector past what is read, or past any size there is, says nothing.
+    for power in [15, 64, 255] {
+        wbfs[8] = power;
+        assert!(read_header(&wbfs).is_none(), "{power}");
     }
 
     let mut gg = vec![0u8; 0x8000];

@@ -12,7 +12,7 @@ No Cargo features. MSRV: Rust 1.100. Depends on `areyto-api`, `areyto-kit` and `
 ```rust
 pub const ID: &str = "games";
 pub const HEAD: usize = 0x8000;                  // the first bytes a header is looked for in
-pub const SHARED_EXTENSIONS: &[&str];            // iso cue chd bin img pbp ccd mds rom: platform from the folder
+pub const SHARED_EXTENSIONS: &[&str];            // iso cue chd bin img pbp ccd mds rom: platform from the folder, else the header
 pub const ARCHIVE_EXTENSIONS: &[&str];           // zip 7z rar
 pub mod kind { GAME = "game", PLATFORM = "platform" }
 pub mod facet { PLATFORM = "platform", GENERATION = "generation", LAUNCHED = "launched", REGION = "region",
@@ -95,7 +95,9 @@ pub fn zip_entries(head: &[u8]) -> Vec<String>;
 
 - `read_header` checks, in order: `NES\x1a`; Nintendo's logo at `0x104` (Game Boy; colour when `0x143` is `0x80` or
   `0xC0`, then an 11-byte title and a 4-character code); the ARM logo at `0x04` (Advance) or `0xC0` (DS); the
-  Nintendo 64 magic in big-endian, byte-swapped or word-swapped order; `SEGA` at `0x100` (Mega Drive, overseas
+  Nintendo 64 magic in big-endian, byte-swapped or word-swapped order; the magic word of a Wii disc (`0x18`) or a
+  GameCube one (`0x1C`), at the start or, in a file that starts `WBFS`, at its second sector (a 4-character code, then
+  the maker's two); `SEGA` at `0x100` (Mega Drive, overseas
   title first); `TMR SEGA` at `0x7FF0`, `0x3FF0` or `0x1FF0` (Game Gear when the region nibble is 5 to 7, else
   Master System). Text is printable ASCII with runs of space collapsed.
 - `zip_entries` walks local file headers from the start, past a split archive's `PK\x07\x08` marker: at most 64
@@ -114,14 +116,14 @@ pub struct Games;
   terms), `release`, `disc` (numbers), `revision`, `internal_title`, `code` (text). Name hints `*.<ext>` for every
   platform extension, shared extension and archive. `records`: the `file` table (`GameFile::declaration`); the
   catalog keeps its `x-facet` fields as those facets' values of the game and the rest as columns.
-  `reader_version` 1: a ZIP opening with the split marker is read.
+  `reader_version` 3: the header of a Wii or GameCube disc is read.
 - `recognise`: not mine with no extension, or a stem naming a collection (`romset`, `rom set`, `complete set`,
   `full set`). Otherwise the platform comes from:
   - a platform's own extension (confidence 80);
   - a `.zip` whose head lists an entry with one (75);
   - a `.zip`, `.7z` or `.rar` under a platform's folder (60);
-  - a shared extension under a platform's folder (65), except a `.bin`/`.img` beside a `.cue`, `.ccd` or `.mds`
-    that its name starts with.
+  - a shared extension under a platform's folder, else by the header in its head (65), except a `.bin`/`.img` beside a
+    `.cue`, `.ccd` or `.mds` that its name starts with.
 
   No platform is not mine. Disc 2 or later has confidence 50. The game is grouped in `{platform, <id>, <title>}`.
   Parts: a `.cue`'s `.bin`/`.img`/`.wav` siblings, a `.ccd`'s `.img`/`.sub`, an `.mds`'s `.mdf` (names starting with

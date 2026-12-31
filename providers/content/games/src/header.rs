@@ -1,10 +1,11 @@
-//! What a cartridge image's own header says: its platform, internal title and product code. Each format is
-//! known by bytes its console checks at boot (Nintendo's logo, Sega's `TMR SEGA`), never by the file's name.
+//! What a cartridge or disc image's own header says: its platform, internal title and product code. Each format is
+//! known by bytes its console checks at boot (Nintendo's logo, a disc's magic word, Sega's `TMR SEGA`), never by the
+//! file's name.
 
 /// What a header says.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Header {
-    /// The header's format: `ines`, `gb`, `gba`, `nds`, `n64`, `sms`, `md`.
+    /// The header's format: `ines`, `gb`, `gba`, `nds`, `n64`, `wii`, `gc`, `wbfs`, `sms`, `md`.
     pub format: &'static str,
     /// The platform's id in [`PLATFORMS`](crate::PLATFORMS).
     pub platform: &'static str,
@@ -161,13 +162,41 @@ fn mega_drive(head: &[u8]) -> Option<Header> {
     })
 }
 
-/// The header at the start of `head`, a cartridge image's first bytes (at most [`HEAD`] are looked at).
+/// A Wii or GameCube disc, as it is or as the first disc of a WBFS file.
+fn disc(head: &[u8]) -> Option<Header> {
+    let packed = at(head, 0, 4)? == b"WBFS";
+    // A WBFS file's first sector is its own; the disc's header begins the second. Byte 8 is the sector's power of two.
+    let base = if packed {
+        1usize.checked_shl(u32::from(*head.get(8)?))?
+    } else {
+        0
+    };
+    let disc = head.get(base..)?;
+    let platform = if at(disc, 0x18, 4)? == [0x5D, 0x1C, 0x9E, 0xA3] {
+        "wii"
+    } else if at(disc, 0x1C, 4)? == [0xC2, 0x33, 0x9F, 0x3D] {
+        "gc"
+    } else {
+        return None;
+    };
+    Some(Header {
+        format: if packed { "wbfs" } else { platform },
+        platform,
+        title: text(at(disc, 0x20, 64)?),
+        code: text(at(disc, 0, 4)?),
+        maker: text(at(disc, 4, 2)?),
+        ..Header::default()
+    })
+}
+
+/// The header at the start of `head`, a cartridge or disc image's first bytes (at most [`HEAD`] are looked at).
 pub fn read(head: &[u8]) -> Option<Header> {
     ines(head)
         .or_else(|| game_boy(head))
         .or_else(|| advance(head))
         .or_else(|| ds(head))
         .or_else(|| n64(head))
+        .or_else(|| disc(head))
         .or_else(|| mega_drive(head))
         .or_else(|| sega_8bit(head))
 }
