@@ -11,7 +11,7 @@ use areyto_api::kinds::play_target::{PlayRequest, SessionState};
 use areyto_api::models::ItemRecord;
 use areyto_api::{PlayEvents, PlayTarget, error, formats, names, needs};
 use areyto_kit::capture::pace::{Pacer, Timing, nanos};
-use areyto_target_replay::{Options, Replay, ReplayConfig, profile, wire};
+use areyto_target_replay::{Options, Profile, Replay, ReplayConfig, wire};
 
 /// A file laid out as `/proc/net/dev`, listing `lo`, `eth0` and `v0`.
 struct Interfaces(PathBuf);
@@ -72,6 +72,10 @@ fn capture(format: &str) -> Map {
 
 fn request(destination: &str, options: &Options) -> PlayRequest {
     let options = Map::try_from(options.to_value().expect("options")).expect("options are a map");
+    asked(destination, options)
+}
+
+fn asked(destination: &str, options: Map) -> PlayRequest {
     PlayRequest {
         destination: destination.to_string(),
         format: formats::PCAP.to_string(),
@@ -221,36 +225,26 @@ fn an_interface_not_marked_isolated_is_refused_under_the_isolated_profile() {
         &replay,
         "eth0",
         Options {
-            profile: Some(profile::ISOLATED.to_string()),
+            profile: Profile::Isolated,
             ..Options::default()
         },
     );
     assert!(e.status == Status::GUATIAO_ERR_REFUSED, "{e:?}");
     let e = refused(&replay, "wlan9", Options::default());
     assert!(e.status == Status::GUATIAO_ERR_NOT_FOUND, "{e:?}");
-    let e = refused(
-        &replay,
-        "v0",
-        Options {
-            timing: Some("warp".to_string()),
-            ..Options::default()
-        },
-    );
-    assert!(e.status == Status::GUATIAO_ERR_BAD_VALUE, "{e:?}");
-    let e = refused(
-        &replay,
-        "v0",
-        Options {
-            profile: Some("everything".to_string()),
-            ..Options::default()
-        },
-    );
-    assert!(e.status == Status::GUATIAO_ERR_BAD_VALUE, "{e:?}");
+    for (option, unknown) in [("timing", "warp"), ("profile", "everything")] {
+        let mut options = Map::new();
+        options.set(option, unknown);
+        let Err(e) = replay.open(asked("v0", options), Quiet.into_object()) else {
+            panic!("the {option} '{unknown}' was opened");
+        };
+        assert!(e.status == Status::GUATIAO_ERR_BAD_VALUE, "{e:?}");
+    }
     let e = refused(
         &replay,
         "eth0",
         Options {
-            profile: Some(profile::ANY.to_string()),
+            profile: Profile::Any,
             ..Options::default()
         },
     );

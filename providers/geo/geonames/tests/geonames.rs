@@ -74,7 +74,7 @@ fn files(name: &str) -> Folder {
 
 fn geocoder(dir: &std::path::Path) -> GeoNames {
     GeoNames::try_from(GeoNamesConfig {
-        cities: dir.join("cities15000.txt").display().to_string(),
+        cities: dir.join("cities15000.txt"),
         max_km: MAX_KM,
         ..GeoNamesConfig::default()
     })

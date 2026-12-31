@@ -23,11 +23,11 @@ pub const ID: &str = "replay";
 pub const HELPER: &str = "areyto-replay";
 pub const HELPER_ENV: &str = "AREYTO_REPLAY_HELPER";
 pub const ISOLATED_ENV: &str = "AREYTO_REPLAY_ISOLATED";   // comma-separated interface names
-pub mod profile { pub const ISOLATED: &str = "isolated"; pub const ANY: &str = "any"; }
+pub enum Profile { Isolated, Any }   // Copy, Default (Isolated); a choice, "isolated" | "any"
 pub struct ReplayConfig { pub isolated: Option<Vec<String>> }   // absent, ISOLATED_ENV's; the helper is no setting
 
 #[derive(Debug, Clone, Default, PartialEq, ToValue, FromValue, Schema)]
-pub struct Options { pub timing: Option<String>, pub profile: Option<String> }
+pub struct Options { pub timing: Timing /* as its text */, pub profile: Profile }   // both by default when absent
 ```
 
 - `describe`: mode `replay`, runs in `helper`, accepts the formats pcap and pcapng, needs `net.raw` and
@@ -37,9 +37,9 @@ pub struct Options { pub timing: Option<String>, pub profile: Option<String> }
   be read is `unsupported`, so the core offers nothing.
 - `fit`: direct for pcap and pcapng at an interface that exists; another format needs pcap; an unknown interface does
   not fit, with the reason.
-- `open`: reads `Options` (`bad_value` when they do not read), parses the timing (`areyto_kit::capture::pace::Timing`, default `original`); an unknown
-  interface is `not_found`; under the profile `isolated` (the default) an interface not marked isolated is
-  `refused`; another profile than `isolated` or `any` is `bad_value`. Then starts the helper
+- `open`: reads `Options` (`bad_value` when they do not read, an unknown timing or profile included); the timing is
+  `areyto_kit::capture::pace::Timing`, `original` by default. An unknown interface is `not_found`; under the profile `isolated` (the default) an interface not marked isolated is
+  `refused`. Then starts the helper
   (`--interface NAME --timing T`; `internal` when it cannot start), reads the input URL and writes each frame to the
   helper on a thread. The session goes `starting` → `playing` → `ended`, or `failed` with the reason (the input,
   the capture, or the helper's own message); events: `progress(sent, sent)` then `ended` or `failed`.

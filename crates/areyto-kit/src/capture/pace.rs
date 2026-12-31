@@ -1,6 +1,7 @@
 //! When a capture's frames are sent again: with its own gaps, a multiple of them, at a fixed rate, or at once.
 
 use core::fmt;
+use core::str::FromStr;
 use core::time::Duration;
 use std::time::Instant;
 
@@ -8,9 +9,10 @@ use areyto_api::error;
 use areyto_api::guatiao::library::ProviderError;
 
 /// A replay's timing.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub enum Timing {
     /// The gaps the capture recorded.
+    #[default]
     Original,
     /// The recorded gaps divided by this, between 0.001 and 1000: 10 sends ten times faster.
     Multiplier(f64),
@@ -49,6 +51,14 @@ impl Timing {
                 "'{text}' is not a timing: original, top, multiplier=N or pps=N"
             ))),
         }
+    }
+}
+
+impl FromStr for Timing {
+    type Err = ProviderError;
+
+    fn from_str(text: &str) -> Result<Timing, ProviderError> {
+        Timing::parse(text)
     }
 }
 

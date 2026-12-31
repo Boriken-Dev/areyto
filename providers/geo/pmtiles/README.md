@@ -37,7 +37,7 @@ No Cargo features.
 use areyto_api::Tiles;
 use areyto_tiles_pmtiles::PmTiles;
 
-let tiles = PmTiles::open("world.pmtiles", "", "")?;
+let tiles = PmTiles::open("world.pmtiles", None, None)?;
 let info = tiles.describe()?;
 println!("{}: zooms {} to {}, {}", info.title, info.min_zoom, info.max_zoom, info.attribution);
 let world = tiles.tile(0, 0, 0)?;

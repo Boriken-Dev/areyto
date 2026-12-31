@@ -11,7 +11,7 @@ extern crate alloc;
 use alloc::sync::Arc;
 use core::fmt;
 use std::fs::File;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use areyto_api::error;
 use areyto_api::guatiao::library::ProviderError;
@@ -32,13 +32,11 @@ pub const FRESH_S: u64 = 24 * 60 * 60;
 #[map(crate = ::areyto_api::guatiao)]
 pub struct PmTilesConfig {
     /// The archive's path.
-    pub path: String,
-    /// What to show; empty takes the archive's `name`, else its file name.
-    #[map(default)]
-    pub title: String,
-    /// The attribution the map shows; empty takes the archive's `attribution`.
-    #[map(default)]
-    pub attribution: String,
+    pub path: PathBuf,
+    /// What to show; absent, takes the archive's `name`, else its file name.
+    pub title: Option<String>,
+    /// The attribution the map shows; absent, takes the archive's `attribution`.
+    pub attribution: Option<String>,
 }
 
 /// One PMTiles archive, as a tile set.
@@ -61,7 +59,11 @@ impl TryFrom<PmTilesConfig> for PmTiles {
     type Error = ProviderError;
 
     fn try_from(config: PmTilesConfig) -> Result<PmTiles, ProviderError> {
-        PmTiles::open(&config.path, &config.title, &config.attribution)
+        PmTiles::open(
+            &config.path,
+            config.title.as_deref(),
+            config.attribution.as_deref(),
+        )
     }
 }
 
@@ -80,24 +82,22 @@ fn pm_error(e: pmtiles::PmtError) -> ProviderError {
 }
 
 impl PmTiles {
-    /// The archive at `path`; an empty `title` or `attribution` is taken from its metadata.
+    /// The archive at `path`; a `title` or `attribution` not given is taken from its metadata.
     pub fn open(
         path: impl AsRef<Path>,
-        title: &str,
-        attribution: &str,
+        title: Option<&str>,
+        attribution: Option<&str>,
     ) -> Result<PmTiles, ProviderError> {
         let path = path.as_ref();
         let file = File::open(path).map_err(|e| areyto_kit::from_io(&e))?;
         let reader = PmTilesReader::try_from_source(file).map_err(pm_error)?;
         let header = reader.get_header();
         let metadata = reader.get_metadata().unwrap_or_default();
-        let pick = |given: &str, key: &str| {
-            let given = given.trim();
-            if given.is_empty() {
-                metadata_text(&metadata, key)
-            } else {
-                Some(given.to_string())
-            }
+        let pick = |given: Option<&str>, key: &str| {
+            given.map_or_else(
+                || metadata_text(&metadata, key),
+                |g| Some(g.trim().to_string()),
+            )
         };
         let stem = path
             .file_stem()

@@ -323,8 +323,8 @@ fn a_gzip_file_is_read_and_its_month_taken_from_its_name() {
     encoder.write_all(CSV.as_bytes()).unwrap();
     encoder.finish().unwrap();
     let geoip = GeoIp::try_from(GeoIpConfig {
-        database: gz.display().to_string(),
-        date: String::new(),
+        database: gz,
+        date: None,
     })
     .unwrap();
     assert_eq!(geoip.database().via(), "geoip:dbip-lite@2026-11");
@@ -332,26 +332,26 @@ fn a_gzip_file_is_read_and_its_month_taken_from_its_name() {
 
     let plain = dir.join("cities.csv");
     std::fs::write(&plain, CSV).unwrap();
-    let config = |date: &str| GeoIpConfig {
-        database: plain.display().to_string(),
-        date: date.to_string(),
+    let config = |date: Option<&str>| GeoIpConfig {
+        database: plain.clone(),
+        date: date.map(String::from),
     };
-    let error = GeoIp::try_from(config("")).unwrap_err();
+    let error = GeoIp::try_from(config(None)).unwrap_err();
     assert_eq!(
         error.status,
         Status::GUATIAO_ERR_BAD_VALUE,
         "no month in the name"
     );
     assert_eq!(
-        GeoIp::try_from(config("2026-10"))
+        GeoIp::try_from(config(Some("2026-10")))
             .unwrap()
             .database()
             .date(),
         "2026-10"
     );
     let error = GeoIp::try_from(GeoIpConfig {
-        database: dir.join("missing.csv").display().to_string(),
-        date: DATE.to_string(),
+        database: dir.join("missing.csv"),
+        date: Some(DATE.to_string()),
     })
     .unwrap_err();
     assert_eq!(error.status, Status::GUATIAO_ERR_NOT_FOUND);

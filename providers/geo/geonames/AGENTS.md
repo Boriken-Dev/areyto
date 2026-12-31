@@ -18,9 +18,9 @@ pub const COUNTRIES_FILE: &str = "countryInfo.txt";
 
 #[derive(Debug, Clone, Default, PartialEq, ToValue, FromValue, Schema)]
 pub struct GeoNamesConfig {
-    pub cities: String,
-    #[map(default)] pub admin1: String,      // empty: ADMIN1_FILE beside `cities`, if it exists
-    #[map(default)] pub countries: String,   // empty: COUNTRIES_FILE beside `cities`, if it exists
+    pub cities: PathBuf,
+    pub admin1: Option<PathBuf>,      // absent: ADMIN1_FILE beside `cities`, if it exists
+    pub countries: Option<PathBuf>,   // absent: COUNTRIES_FILE beside `cities`, if it exists
     #[map(default = MAX_KM)] pub max_km: f64,
 }
 

@@ -4,7 +4,7 @@
 //! the person chose, reads the capture from its ticketed input, and writes each frame with its time
 //! to the helper's standard input ([`wire`]); the helper paces them ([`Timing`]) and alone holds
 //! `CAP_NET_RAW`. An interface the operator did not mark isolated is refused unless the person's
-//! options name the profile `any`.
+//! options name [`Profile::Any`].
 
 #![forbid(unsafe_code)]
 
@@ -41,12 +41,17 @@ pub const HELPER_ENV: &str = "AREYTO_REPLAY_HELPER";
 /// The interfaces the operator marked isolated, comma-separated: a veth, a tap, a lab namespace's dummy.
 pub const ISOLATED_ENV: &str = "AREYTO_REPLAY_ISOLATED";
 
-/// The replay profiles: which interfaces a person lets a replay send on.
-pub mod profile {
+/// Which interfaces a person lets a replay send on.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(crate = ::areyto_api::guatiao, rename_all = "kebab-case")]
+pub enum Profile {
     /// Only interfaces the operator marked isolated: the default.
-    pub const ISOLATED: &str = "isolated";
+    #[default]
+    #[schema(label = "Isolated interfaces only")]
+    Isolated,
     /// Any interface this node has, a physical one included.
-    pub const ANY: &str = "any";
+    #[schema(label = "Any interface")]
+    Any,
 }
 
 /// A replay's options, as the person chose them.
@@ -54,9 +59,11 @@ pub mod profile {
 #[map(crate = ::areyto_api::guatiao)]
 pub struct Options {
     /// `original` (the capture's gaps), `multiplier=N` (N times faster), `pps=N`, or `top` (as fast as it can).
-    pub timing: Option<String>,
-    /// [`profile`]: which interfaces it may send on; `isolated` when absent.
-    pub profile: Option<String>,
+    #[map(default, as_text)]
+    pub timing: Timing,
+    /// Which interfaces it may send on.
+    #[map(default)]
+    pub profile: Profile,
 }
 
 /// How the replay target is set up. The helper is a program this node runs, so it is no setting: [`HELPER_ENV`] alone
@@ -221,26 +228,24 @@ impl PlayTarget for Replay {
     ) -> Result<Object<dyn PlaySession>, ProviderError> {
         let options = Options::from_value(&Value::from(request.options.clone()))
             .map_err(|e| error::bad_value(&format!("the replay's options: {e:?}")))?;
-        let timing = Timing::parse(options.timing.as_deref().unwrap_or("original"))?;
         let interface = request.destination;
         if !self.interface_names()?.contains(&interface) {
             return Err(error::not_found(&format!(
                 "no interface '{interface}' on this node"
             )));
         }
-        match options.profile.as_deref().unwrap_or(profile::ISOLATED) {
-            profile::ANY => {}
-            profile::ISOLATED if self.isolated.contains(&interface) => {}
-            profile::ISOLATED => {
-                return Err(error::refused(&format!(
-                    "'{interface}' is not marked isolated, and the profile '{}' sends only on isolated interfaces",
-                    profile::ISOLATED
-                )));
-            }
-            other => return Err(error::bad_value(&format!("no replay profile '{other}'"))),
+        if options.profile == Profile::Isolated && !self.isolated.contains(&interface) {
+            return Err(error::refused(&format!(
+                "'{interface}' is not marked isolated, and the profile 'isolated' sends only on isolated interfaces"
+            )));
         }
         let mut child = Command::new(&self.helper)
-            .args(["--interface", &interface, "--timing", &timing.to_string()])
+            .args([
+                "--interface",
+                &interface,
+                "--timing",
+                &options.timing.to_string(),
+            ])
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())

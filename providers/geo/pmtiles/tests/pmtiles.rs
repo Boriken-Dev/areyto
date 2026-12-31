@@ -35,7 +35,7 @@ const METADATA: &str = r#"{"name": "Test world", "attribution": "© the test"}"#
 
 fn open(path: &Path) -> PmTiles {
     PmTiles::try_from(PmTilesConfig {
-        path: path.display().to_string(),
+        path: path.to_path_buf(),
         ..PmTilesConfig::default()
     })
     .unwrap()
@@ -114,7 +114,7 @@ fn describes_itself_from_its_header_and_metadata_unless_told() {
         ("pmtiles", "image/png")
     );
 
-    let told = PmTiles::open(&path, "My map", "© someone")
+    let told = PmTiles::open(&path, Some("My map"), Some("© someone"))
         .unwrap()
         .describe()
         .unwrap();
@@ -139,9 +139,9 @@ fn what_is_not_an_archive_is_said_so() {
     let path = dir.join("not.pmtiles");
     std::fs::write(&path, vec![b'x'; 200]).unwrap();
     assert_eq!(
-        PmTiles::open(&path, "", "").unwrap_err().status,
+        PmTiles::open(&path, None, None).unwrap_err().status,
         Status::GUATIAO_ERR_BAD_VALUE
     );
-    let missing = PmTiles::open(dir.join("missing.pmtiles"), "", "").unwrap_err();
+    let missing = PmTiles::open(dir.join("missing.pmtiles"), None, None).unwrap_err();
     assert_eq!(missing.status, Status::GUATIAO_ERR_NOT_FOUND);
 }

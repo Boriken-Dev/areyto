@@ -27,7 +27,7 @@ impl Location { pub fn name(&self) -> PlaceName; }
 pub struct Database;
 impl Database {
     pub fn read(csv: impl Read, date: &str) -> Result<Database, ProviderError>;
-    pub fn open(path: &Path, date: &str) -> Result<Database, ProviderError>;
+    pub fn open(path: &Path, date: Option<&str>) -> Result<Database, ProviderError>;
     pub fn find(&self, ip: IpAddr) -> Option<Location>;
     pub fn ranges(&self) -> usize;
     pub fn skipped(&self) -> usize;
@@ -37,8 +37,8 @@ impl Database {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
 pub struct GeoIpConfig {
-    pub database: String,                // the CSV, or the same gzipped (name ends `.gz`)
-    #[map(default)] pub date: String,    // the month, `2026-12`; empty: date_of(database)
+    pub database: PathBuf,         // the CSV, or the same gzipped (name ends `.gz`)
+    pub date: Option<String>,      // the month, `2026-12`; absent: date_of(database)
 }
 
 #[derive(Debug, Clone, Provider)]   // Guatiao provider id `areyto_enricher_geoip`, kind Enricher, config GeoIpConfig

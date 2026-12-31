@@ -35,11 +35,15 @@ pub const ID: &str = "wireshark";
 pub const PIPES_ENV: &str = "AREYTO_WIRESHARK_PIPES";
 
 /// How a stream is timed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(crate = ::areyto_api::guatiao, rename_all = "kebab-case")]
 pub enum Pace {
     /// As fast as the reader takes it, the capture's bytes as they are.
+    #[schema(label = "As fast as it is read")]
     None,
     /// Each frame when the capture recorded it, relative to the first: a pcapng written again.
+    #[default]
+    #[schema(label = "As recorded")]
     Original,
 }
 
@@ -133,8 +137,9 @@ pub fn stream(
 #[derive(Debug, Clone, Default, PartialEq, ToValue, FromValue, Schema)]
 #[map(crate = ::areyto_api::guatiao)]
 pub struct Options {
-    /// [`Pace`]: `original` when absent, as a live capture would arrive; `none` as fast as Wireshark reads.
-    pub pace: Option<String>,
+    /// How fast the capture arrives.
+    #[map(default)]
+    pub pace: Pace,
 }
 
 /// How the Wireshark target is set up.
@@ -143,7 +148,7 @@ pub struct Options {
 pub struct WiresharkConfig {
     /// The folder of named pipes a capture may be written into, each made there beforehand; absent, the one
     /// [`PIPES_ENV`] names.
-    pub pipes: Option<String>,
+    pub pipes: Option<PathBuf>,
 }
 
 /// The Wireshark target.
@@ -172,7 +177,7 @@ impl TryFrom<WiresharkConfig> for Wireshark {
     /// Its `pipes`, else [`PIPES_ENV`]'s.
     fn try_from(config: WiresharkConfig) -> Result<Wireshark, ProviderError> {
         Ok(match config.pipes {
-            Some(pipes) => Wireshark::new(Some(PathBuf::from(pipes))),
+            Some(pipes) => Wireshark::new(Some(pipes)),
             None => Wireshark::default(),
         })
     }
@@ -302,7 +307,7 @@ impl PlayTarget for Wireshark {
     ) -> Result<Object<dyn PlaySession>, ProviderError> {
         let options = Options::from_value(&Value::from(request.options.clone()))
             .map_err(|e| error::bad_value(&format!("the stream's options: {e:?}")))?;
-        let pace = Pace::parse(options.pace.as_deref().unwrap_or("original"))?;
+        let pace = options.pace;
         let pipe = self.pipe(&request.destination)?;
         let shared = Arc::new(Shared {
             fed: Feeding::new(),

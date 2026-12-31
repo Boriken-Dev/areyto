@@ -33,7 +33,7 @@ fn run() -> Result<(), String> {
     };
     println!("{} ({how})", path.display());
     let started = Instant::now();
-    let db = Database::open(&path, "").map_err(|e| e.message().to_string())?;
+    let db = Database::open(&path, None).map_err(|e| e.message().to_string())?;
     println!(
         "{}: {} ranges, {} rows skipped, read in {:.1} s",
         db.via(),

@@ -42,7 +42,7 @@ pub struct FsConfig {
         title = "Folder",
         description = "As the server sees it, such as /media/films."
     )]
-    pub root: String,
+    pub root: PathBuf,
     /// Entries in one page of a listing.
     #[map(default = PAGE)]
     #[schema(title = "Files read at a time")]

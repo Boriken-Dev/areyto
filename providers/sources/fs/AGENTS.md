@@ -13,7 +13,7 @@ No Cargo features. MSRV: Rust 1.100. Depends on `areyto-api`, `areyto-kit`, and 
 pub const SCHEME: &str = "file";
 pub const PAGE: u32 = 500;
 #[derive(Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema)]
-pub struct FsConfig { pub root: String, pub page: u32 /* default PAGE */ }
+pub struct FsConfig { pub root: PathBuf, pub page: u32 /* default PAGE */ }
 #[derive(Debug, Clone, Provider)]   // Guatiao provider id `areyto_source_fs`, kind Source, config FsConfig
 pub struct Fs;
 impl TryFrom<FsConfig> for Fs { type Error = ProviderError; }   // page 0 is taken as 1; a root refused names `root`

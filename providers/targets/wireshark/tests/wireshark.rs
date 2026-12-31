@@ -290,7 +290,7 @@ fn the_target_writes_the_capture_into_the_pipe_wireshark_reads() {
 #[test]
 fn the_folder_of_pipes_is_a_setting() {
     let target = Wireshark::try_from(WiresharkConfig {
-        pipes: Some("the/pipes".to_string()),
+        pipes: Some("the/pipes".into()),
     })
     .expect("set up");
     assert!(format!("{target:?}").contains("the/pipes"));

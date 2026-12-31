@@ -46,7 +46,7 @@ pub struct Options {
 #[map(crate = ::areyto_api::guatiao)]
 pub struct ExportConfig {
     /// The folder exports are written into; absent, the one [`FOLDER_ENV`] names.
-    pub folder: Option<String>,
+    pub folder: Option<PathBuf>,
 }
 
 /// The export target.
@@ -75,7 +75,7 @@ impl TryFrom<ExportConfig> for Export {
     /// Its `folder`, else [`FOLDER_ENV`]'s.
     fn try_from(config: ExportConfig) -> Result<Export, ProviderError> {
         Ok(match config.folder {
-            Some(folder) => Export::new(Some(PathBuf::from(folder))),
+            Some(folder) => Export::new(Some(folder)),
             None => Export::default(),
         })
     }

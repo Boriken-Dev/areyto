@@ -197,7 +197,7 @@ before it breaks is the walk's error.
 
 ```rust
 pub fn nanos((seconds, nanos): (i64, u32)) -> u64;   // since the epoch; before it: 0
-pub enum Timing { Original, Multiplier(f64), Pps(f64), Top }   // Copy, PartialEq, Display as parse reads it
+pub enum Timing { Original, Multiplier(f64), Pps(f64), Top }   // Copy, PartialEq, Default (Original), FromStr, Display as parse reads it
 impl Timing { pub fn parse(text: &str) -> Result<Timing, ProviderError>; }   // original | top | multiplier=N | pps=N
 pub struct Pacer;   // Clone
 impl Pacer {

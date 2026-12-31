@@ -26,7 +26,7 @@ impl Scratch {
 
 fn paged(root: &Path, page: u32) -> Fs {
     Fs::try_from(FsConfig {
-        root: root.to_string_lossy().into_owned(),
+        root: root.to_path_buf(),
         page,
     })
     .expect("a source")

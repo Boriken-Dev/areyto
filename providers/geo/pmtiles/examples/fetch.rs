@@ -34,7 +34,7 @@ fn run() -> Result<(), String> {
         "downloaded and checked"
     };
     println!("{} ({how})", path.display());
-    let tiles = PmTiles::open(&path, "", "").map_err(|e| e.message().to_string())?;
+    let tiles = PmTiles::open(&path, None, None).map_err(|e| e.message().to_string())?;
     let mut info = tiles.describe().map_err(|e| e.message().to_string())?;
     if info.attribution.is_empty() {
         info.attribution = ATTRIBUTION.to_string();

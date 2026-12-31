@@ -16,22 +16,22 @@ pub const FRESH_S: u64 = 86_400;   // a day: what fresh_tile tells a browser
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
 pub struct PmTilesConfig {
-    pub path: String,
-    #[map(default)] pub title: String,        // empty: the archive's metadata `name`, else the file's stem
-    #[map(default)] pub attribution: String,  // empty: the archive's metadata `attribution`, else empty
+    pub path: PathBuf,
+    pub title: Option<String>,        // absent: the archive's metadata `name`, else the file's stem
+    pub attribution: Option<String>,  // absent: the archive's metadata `attribution`, else empty
 }
 
 #[derive(Debug, Clone, Provider)]   // Guatiao provider id `areyto_tiles_pmtiles`, kind Tiles, config PmTilesConfig
 pub struct PmTiles;                 // the open archive, shared by clones
 impl TryFrom<PmTilesConfig> for PmTiles { type Error = ProviderError; }   // PmTiles::open
 impl PmTiles {
-    pub fn open(path: impl AsRef<Path>, title: &str, attribution: &str) -> Result<PmTiles, ProviderError>;
+    pub fn open(path: impl AsRef<Path>, title: Option<&str>, attribution: Option<&str>) -> Result<PmTiles, ProviderError>;
 }
 ```
 
 - `open`: reads the header, root directory and metadata. A missing or unreadable file is the `from_io` error
   (`not_found`, `refused`, …); a file that is not a PMTiles v3 archive is `bad_value`. `title` and `attribution` are
-  trimmed; empty takes the metadata's (a JSON object) `name` and `attribution`, trimmed and not empty.
+  trimmed; `None` takes the metadata's (a JSON object) `name` and `attribution`, trimmed and not empty.
 
 ## `PmTiles` as `Tiles`
 

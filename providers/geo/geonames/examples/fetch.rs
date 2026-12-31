@@ -57,7 +57,7 @@ fn run() -> Result<(), String> {
     let cities = dir.join("cities15000.txt");
     unzip_cities(&dir.join("cities15000.zip"), &cities).map_err(|e| e.to_string())?;
     let geonames = GeoNames::try_from(GeoNamesConfig {
-        cities: cities.display().to_string(),
+        cities: cities.clone(),
         max_km: MAX_KM,
         ..GeoNamesConfig::default()
     })

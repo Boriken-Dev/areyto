@@ -11,7 +11,7 @@ No Cargo features. MSRV: Rust 1.100. Depends on `areyto-api` and `areyto-kit` (f
 ## The stream
 
 ```rust
-pub enum Pace { None, Original }   // Copy, Eq
+pub enum Pace { None, Original }   // Copy, Eq, Default (Original)
 impl Pace { pub fn parse(text: &str) -> Result<Pace, ProviderError>; }   // "none" | "original"; else bad_value
 pub fn stream(input: impl Read + Send, pace: Pace, out: &mut impl Write, stopped: impl Fn() -> bool) -> io::Result<u64>;
 ```
@@ -32,10 +32,10 @@ impl Default for Wireshark;         // the folder AREYTO_WIRESHARK_PIPES names
 impl Wireshark { pub fn new(pipes: Option<PathBuf>) -> Wireshark; }
 pub const ID: &str = "wireshark";
 pub const PIPES_ENV: &str = "AREYTO_WIRESHARK_PIPES";
-pub struct WiresharkConfig { pub pipes: Option<String> }   // absent, PIPES_ENV's
+pub struct WiresharkConfig { pub pipes: Option<PathBuf> }   // absent, PIPES_ENV's
 
 #[derive(Debug, Clone, Default, PartialEq, ToValue, FromValue, Schema)]
-pub struct Options { pub pace: Option<String> }   // default "original"
+pub struct Options { #[map(default)] pub pace: Pace }   // a choice; default "original"
 ```
 
 - `describe`: mode `stream`, runs in `server`, accepts pcap and pcapng, needs `fs.write`, right `play.stream`,

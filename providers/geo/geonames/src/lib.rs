@@ -45,13 +45,11 @@ const EARTH_KM: f64 = 6371.0088;
 #[map(crate = ::areyto_api::guatiao)]
 pub struct GeoNamesConfig {
     /// The cities file (`cities15000.txt` or another of GeoNames' cities files).
-    pub cities: String,
-    /// The admin file; empty looks for `admin1CodesASCII.txt` beside the cities file.
-    #[map(default)]
-    pub admin1: String,
-    /// The country file; empty looks for `countryInfo.txt` beside the cities file.
-    #[map(default)]
-    pub countries: String,
+    pub cities: PathBuf,
+    /// The admin file; absent, looks for `admin1CodesASCII.txt` beside the cities file.
+    pub admin1: Option<PathBuf>,
+    /// The country file; absent, looks for `countryInfo.txt` beside the cities file.
+    pub countries: Option<PathBuf>,
     /// How far, in kilometres, a point may be from a city and be named by it.
     #[map(default = MAX_KM)]
     pub max_km: f64,
@@ -138,12 +136,11 @@ fn read(path: &Path) -> Result<String, ProviderError> {
 }
 
 /// The file named, or the one called `file` beside `beside` when none is named and it exists.
-fn beside(named: &str, beside: &Path, file: &str) -> Option<PathBuf> {
-    if !named.trim().is_empty() {
-        return Some(PathBuf::from(named.trim()));
-    }
-    let found = beside.parent()?.join(file);
-    found.is_file().then_some(found)
+fn beside(named: Option<PathBuf>, beside: &Path, file: &str) -> Option<PathBuf> {
+    named.or_else(|| {
+        let found = beside.parent()?.join(file);
+        found.is_file().then_some(found)
+    })
 }
 
 struct Index {
@@ -175,9 +172,9 @@ impl TryFrom<GeoNamesConfig> for GeoNames {
     type Error = ProviderError;
 
     fn try_from(config: GeoNamesConfig) -> Result<GeoNames, ProviderError> {
-        let cities = PathBuf::from(&config.cities);
-        let admin1 = beside(&config.admin1, &cities, ADMIN1_FILE);
-        let countries = beside(&config.countries, &cities, COUNTRIES_FILE);
+        let cities = config.cities;
+        let admin1 = beside(config.admin1, &cities, ADMIN1_FILE);
+        let countries = beside(config.countries, &cities, COUNTRIES_FILE);
         GeoNames::open(
             &cities,
             admin1.as_deref(),

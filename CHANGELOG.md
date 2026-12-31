@@ -45,6 +45,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **Breaking:** options and settings that take a few values or a path say so in their schema, so a form offers the
+  choices and an unknown one is refused by name: replay's `timing` and `profile`, Wireshark's `pace`, and the paths of
+  the files source, the export, Wireshark's pipes, GeoIP, GeoNames and PMTiles. GeoIP's `date` and PMTiles' `title` and
+  `attribution` are absent, not empty, when not set (`Database::open`, `PmTiles::open` take an `Option`).
 - **Breaking:** the catalog is at records version 15. One of version 14 is brought up as it opens, every row but its
   leases kept, and the server says how long that took. An older build no longer opens it. What a scan read each
   source with is a table of its own (`Store::readers`), no longer the `scan_readers` setting (`scan::READERS`).

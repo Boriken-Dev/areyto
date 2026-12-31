@@ -17,7 +17,7 @@ use core::sync::atomic::{AtomicU64, Ordering};
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufReader, Read};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use areyto_api::guatiao::library::ProviderError;
 use areyto_api::guatiao::{FromValue, Provider, Schema, ToValue};
@@ -250,16 +250,16 @@ impl Database {
     }
 
     /// Opens a database file, compressed with gzip when its name ends `.gz`, of the month `date`;
-    /// empty takes the month from the file's name ([`date_of`]).
-    pub fn open(path: &Path, date: &str) -> Result<Database, ProviderError> {
-        let date = match date.trim() {
-            "" => date_of(path).ok_or_else(|| {
+    /// `None` takes the month from the file's name ([`date_of`]).
+    pub fn open(path: &Path, date: Option<&str>) -> Result<Database, ProviderError> {
+        let date = match date {
+            None => date_of(path).ok_or_else(|| {
                 error::bad_value(&format!(
                     "{}: the file's name has no month; name it in `date` (2026-12)",
                     path.display()
                 ))
             })?,
-            given => given.to_string(),
+            Some(given) => given.trim().to_string(),
         };
         let file = BufReader::new(File::open(path).map_err(|e| areyto_kit::from_io(&e))?);
         if path
@@ -323,10 +323,9 @@ impl Database {
 #[map(crate = ::areyto_api::guatiao)]
 pub struct GeoIpConfig {
     /// The database file: DB-IP's IP to City Lite CSV, or the same compressed with gzip (`.gz`).
-    pub database: String,
-    /// The database's month (`2026-12`); empty takes it from the file's name.
-    #[map(default)]
-    pub date: String,
+    pub database: PathBuf,
+    /// The database's month (`2026-12`); absent, the one in the file's name.
+    pub date: Option<String>,
 }
 
 /// The GeoIP enricher.
@@ -342,8 +341,8 @@ impl TryFrom<GeoIpConfig> for GeoIp {
 
     fn try_from(config: GeoIpConfig) -> Result<GeoIp, ProviderError> {
         Ok(GeoIp::new(Database::open(
-            Path::new(config.database.trim()),
-            &config.date,
+            &config.database,
+            config.date.as_deref(),
         )?))
     }
 }
