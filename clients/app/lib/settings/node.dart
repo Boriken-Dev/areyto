@@ -162,6 +162,82 @@ class NodeGrants {
   final List<({String name, String about})> rights;
 }
 
+/// The server as it says it is.
+class NodeServer {
+  const NodeServer({
+    required this.version,
+    required this.uptime,
+    this.nodes = const [],
+    this.catalog,
+    this.jobs = const {},
+    this.failed = const [],
+    this.disks = const [],
+    this.configFile,
+    this.configSays,
+  });
+
+  factory NodeServer.of(Object? value) {
+    final f = Fields.of(value);
+    final catalog = f.maybe('catalog');
+    final jobs = f.maybe('jobs');
+    return NodeServer(
+      version: f.text('version'),
+      uptime: Duration(seconds: f.integer('uptime_s')),
+      nodes: f.list('nodes', (n) {
+        final node = Fields.of(n);
+        final seen = node.integer('seen');
+        return (
+          id: node.text('id'),
+          leader: node.flag('leader'),
+          own: node.flag('this'),
+          seen: seen == 0 ? null : DateTime.fromMillisecondsSinceEpoch(seen * 1000),
+        );
+      }),
+      catalog: catalog == null
+          ? null
+          : (
+              kind: catalog.text('kind'),
+              location: catalog.text('location'),
+              version: catalog.integer('version'),
+              size: catalog.map['size'] == null ? null : catalog.integer('size'),
+            ),
+      jobs: {for (final key in jobs?.map.keys ?? const <String>[]) key: jobs!.integer(key)},
+      failed: f.list('failed', (j) {
+        final job = Fields.of(j);
+        return (
+          id: job.integer('id'),
+          item: job.text('item'),
+          title: job.maybeText('title'),
+          task: job.text('task'),
+          reason: job.maybeText('reason'),
+        );
+      }),
+      disks: f.list('disks', (d) {
+        final disk = Fields.of(d);
+        return (
+          path: disk.text('path'),
+          free: disk.map['free'] == null ? null : disk.integer('free'),
+          total: disk.map['total'] == null ? null : disk.integer('total'),
+        );
+      }),
+      configFile: f.maybe('config')?.maybeText('file'),
+      configSays: f.maybe('config')?.map['says'],
+    );
+  }
+
+  final String version;
+  final Duration uptime;
+  final List<({String id, bool leader, bool own, DateTime? seen})> nodes;
+  final ({String kind, String location, int version, int? size})? catalog;
+
+  /// How many jobs are in each state.
+  final Map<String, int> jobs;
+  final List<({int id, String item, String? title, String task, String? reason})> failed;
+  final List<({String path, int? free, int? total})> disks;
+  final String? configFile;
+  final Object? configSays;
+}
+
 class SettingsNode {
   const SettingsNode(this.api);
 
@@ -256,6 +332,11 @@ class SettingsNode {
       api.send('PUT', '/api/v1/grants/${_segment(subject)}', body: {'rights': rights});
 
   Future<void> removeGrant(String subject) => api.send('DELETE', '/api/v1/grants/${_segment(subject)}');
+
+  Future<NodeServer> server() async => NodeServer.of(await api.send('GET', '/api/v1/server'));
+
+  /// Queues the failed job [id] again, or every failed one.
+  Future<void> retryJobs([int? id]) => api.send('POST', '/api/v1/jobs/retry', body: {'id': ?id});
 
   Future<FormAnswer> familyForm(String family) async => FormAnswer.of(await api.send('GET', '/api/v1/forms/$family'));
 

@@ -78,6 +78,10 @@ key, or in the directory. Add a person with a password or a key (the key is show
 removes them. Under the list, who may do what: the rights of each group and person, or as `areyto.cfg` sets them, read
 only. Nobody can take away their own last way to `manage`.
 
+**Server** (`/settings/server`) says the version and how long it has run, the nodes and which runs the scheduled work,
+the catalog's kind, version and size, how many tasks are in each state and why those that failed did, with Try again,
+the free space where it writes, and what `areyto.cfg` says, secrets hidden, to be changed in that file.
+
 The forms are drawn from the schemas the node answers, so what an extension asks for needs nothing in the app. A secret
 is shown as set, never its value, and stays as it was unless typed again. What the node refuses is said at its field.
 

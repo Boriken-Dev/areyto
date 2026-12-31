@@ -110,7 +110,8 @@ TLS, a proxy in front and signing in from elsewhere have [a page of their own](p
 
 ## The app in a browser
 
-Build the app for the web from `clients/app` (`flutter build web --release --no-web-resources-cdn`, which keeps
+Build the app for the web from `clients/app` (`dart run guatiao_intake:web`, which makes the module the settings'
+forms need, as `clients/app/README.md` says, then `flutter build web --release --no-web-resources-cdn`, which keeps
 every file on the node rather than fetching CanvasKit from a CDN), copy `build/web` beside the configuration, and
 name it:
 

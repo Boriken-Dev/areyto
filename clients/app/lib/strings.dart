@@ -176,6 +176,45 @@ class AppStrings {
     ['any'] => everyone,
     _ => subject,
   };
+  String get server => 'Server';
+  String get version => 'Version';
+  String get running => 'Running for';
+  String upFor(Duration d) => d.inDays > 0
+      ? '${d.inDays} d ${d.inHours % 24} h'
+      : d.inHours > 0
+      ? '${d.inHours} h ${d.inMinutes % 60} min'
+      : '${d.inMinutes} min';
+  String get nodes => 'Nodes';
+  String get answering => 'Answering now';
+  String get leads => 'Runs the scheduled work';
+  String seen(String when) => 'Last checked in $when';
+  String get catalog => 'Catalog';
+  String catalogKind(String kind) => switch (kind) {
+    'sqlite' => 'SQLite',
+    'postgres' => 'PostgreSQL',
+    _ => kind,
+  };
+  String get catalogSize => 'Size';
+  String get sizeUnknown => 'The server cannot tell.';
+  String get jobs => 'Tasks';
+  String get noJobs => 'No tasks.';
+  String jobState(String state) => switch (state) {
+    'queued' => 'Waiting to run',
+    'waiting' => 'Waiting for another task',
+    'running' => 'Running',
+    'done' => 'Done',
+    'failed' => 'Failed',
+    'stale' => 'To be done again',
+    'blocked' => 'Cannot run here',
+    _ => state,
+  };
+  String get tryAllAgain => 'Try all again';
+  String get disks => 'Free space';
+  String freeOf(String free, String total) => '$free free of $total';
+  String get readAgain => 'Refresh';
+  String get configured => 'areyto.cfg';
+  String changeInFile(String file) => 'Read from $file. Change it in that file, then restart the server.';
+  String get noConfigFile => 'The server was started without a file: every setting is its default.';
   String get libraries => 'Libraries';
   String get addLibrary => 'Add library';
   String get noLibraries => 'No library yet. Add one to see its files here.';

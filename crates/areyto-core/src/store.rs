@@ -7,6 +7,9 @@ mod own;
 pub(crate) use own::facets_given;
 mod queue;
 mod tables;
+
+/// The version of the catalog's records this build writes, which opening brings an older catalog up to.
+pub const CATALOG_VERSION: i64 = tables::VERSION;
 mod upgrade;
 mod visible;
 
@@ -365,6 +368,9 @@ pub trait Store: Send {
 
     /// The job `id`, when there is one.
     fn job(&self, id: i64) -> Result<Option<Job>>;
+
+    /// How many jobs are in `state`, none of them read.
+    fn job_count(&self, state: &str) -> Result<u64>;
 
     /// What the jobs in `state` need, each once, in no promised order; idle-priority jobs only when `idle`. Read by the
     /// queue's index, one step per distinct need, not per job.

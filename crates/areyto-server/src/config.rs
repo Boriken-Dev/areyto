@@ -640,6 +640,24 @@ pub fn load(explicit: Option<&Path>) -> Result<Loaded, ConfigError> {
 /// error, or the first key [`Config`] refuses (an unknown key, a value of the wrong kind).
 pub fn parse(path: &Path, text: &str) -> Result<Config, ConfigError> {
     let at = |message: String| ConfigError(format!("{}: {message}", path.display()));
+    let config = Config::from_value(&document(path, text)?).map_err(|e| at(e.to_string()))?;
+    config.check().map_err(at)?;
+    Ok(config)
+}
+
+/// The document of the file at `path`, as it is written, before it is a [`Config`].
+///
+/// # Errors
+///
+/// As [`load`], for a file that cannot be read or is not a document.
+pub fn said(path: &Path) -> Result<Value, ConfigError> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| ConfigError(format!("{}: {e}", path.display())))?;
+    document(path, &text)
+}
+
+fn document(path: &Path, text: &str) -> Result<Value, ConfigError> {
+    let at = |message: String| ConfigError(format!("{}: {message}", path.display()));
     let extension = path
         .extension()
         .and_then(|e| e.to_str())
@@ -656,9 +674,7 @@ pub fn parse(path: &Path, text: &str) -> Result<Config, ConfigError> {
         .map_err(|e| at(e.clone()))?
         .from_str(text, Options::new().name(&name))
         .map_err(|e| at(e.to_string()))?;
-    let config = Config::from_value(&value).map_err(|e| at(e.to_string()))?;
-    config.check().map_err(at)?;
-    Ok(config)
+    Ok(value)
 }
 
 impl Config {

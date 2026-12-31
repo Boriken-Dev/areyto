@@ -14,6 +14,7 @@ use areyto_server::access::Access;
 use areyto_server::api::Running;
 use areyto_server::config::{self, Loaded};
 use areyto_server::gate::Gate;
+use areyto_server::launch::Launch;
 use areyto_server::node::Node;
 use areyto_server::plugins::PluginHost;
 use areyto_server::worker::{self, Worker};
@@ -251,6 +252,7 @@ fn serve(loaded: &Loaded) -> Result<(), String> {
         summary.failed.len()
     );
     let node = Node::new(store, host, access(loaded, &opener)?);
+    node.set_launch(Launch::of(loaded, node.host())?);
     node.set_identity(identity.clone(), ttl);
     let served = &loaded.config.server.roles;
     node.set_roles(served);

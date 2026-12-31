@@ -59,6 +59,7 @@ void main() {
       SettingsRoute(SettingsRoute.libraries, 'a b/c'),
       SettingsRoute(SettingsRoute.extensions, 'areyto_tiles'),
       SettingsRoute(SettingsRoute.people, 'ana'),
+      SettingsRoute(SettingsRoute.server),
     ];
     for (final route in routes) {
       expect(AppRoute.parse(Uri.parse(route.address.toString())), route, reason: '${route.address}');
@@ -224,6 +225,22 @@ void main() {
     expect(find.byKey(const ValueKey('add-grant')), findsNothing);
     expect(find.byKey(const ValueKey('change-grant-group:admin')), findsNothing);
     expect(find.byKey(const ValueKey('remove-grant-group:admin')), findsNothing);
+  });
+
+  testWidgets('the server page says how it stands and tries a failed task again', (tester) async {
+    size(tester, const Size(1400, 2400));
+    final node = SettingsNodeFake();
+    await tester.pumpWidget(catalogApp(api: node.api, address: TestPageAddress('/settings/server')));
+    await settle(tester);
+    expect(find.text('1.2.3'), findsOneWidget);
+    expect(find.textContaining('the file could not be read'), findsOneWidget);
+    expect(find.text(strings.changeInFile('/etc/areyto/areyto.cfg')), findsOneWidget);
+    final says = tester.widget<SelectableText>(find.byKey(const ValueKey('config-says'))).data;
+    expect(says, 'server.listen = 0.0.0.0:8650\ndatabase.location = $redacted');
+
+    await press(tester, 'retry-7');
+    expect(node.failed, isEmpty);
+    expect(find.textContaining('the file could not be read'), findsNothing);
   });
 
   testWidgets('without the right to manage there is no settings entry, and the address says why', (tester) async {

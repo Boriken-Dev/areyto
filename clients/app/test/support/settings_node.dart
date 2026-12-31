@@ -91,6 +91,9 @@ class SettingsNodeFake {
   bool signsIn(String name, String password) =>
       accounts[name] != null && accounts[name]!['password'] == password && accounts[name]!['disabled'] != true;
 
+  /// The jobs that failed, by id.
+  final Map<int, String> failed = {7: 'the file could not be read'};
+
   /// The bodies of the sources put, in order.
   final List<Map<String, Object?>> put = [];
 
@@ -213,6 +216,34 @@ class SettingsNodeFake {
       case ('DELETE', ['grants', final subject]):
         grants.remove(subject);
         return null;
+      case ('GET', ['server']):
+        return {
+          'version': '1.2.3',
+          'uptime_s': 3 * 86400 + 7200,
+          'nodes': [
+            {'id': 'attic', 'leader': true, 'this': true, 'seen': null},
+          ],
+          'catalog': {'kind': 'sqlite', 'location': '/data/catalog.db', 'version': 15, 'size': 2 * 1024 * 1024},
+          'jobs': {'queued': 3 - failed.length, 'failed': failed.length},
+          'failed': [
+            for (final MapEntry(:key, :value) in failed.entries)
+              {'id': key, 'item': 'i$key', 'title': 'A holiday', 'task': 'hash', 'reason': value},
+          ],
+          'disks': [
+            {'path': '/data', 'free': 1024 * 1024, 'total': 4 * 1024 * 1024},
+          ],
+          'config': {
+            'file': '/etc/areyto/areyto.cfg',
+            'says': {
+              'server': {'listen': '0.0.0.0:8650'},
+              'database': {'location': redacted},
+            },
+          },
+        };
+      case ('POST', ['jobs', 'retry']):
+        final id = _copy(body)['id'];
+        id == null ? failed.clear() : failed.remove(id);
+        return {'queued': 1};
       case ('GET', ['forms', 'library']):
         return {'schema': libraryForm};
       default:

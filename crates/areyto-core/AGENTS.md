@@ -70,6 +70,7 @@ pub trait Store: Send {
     fn put_job(&mut self, job: &Job) -> Result<i64>;
     fn jobs(&self, state: Option<&str>) -> Result<Vec<Job>>;
     fn job(&self, id: i64) -> Result<Option<Job>>;
+    fn job_count(&self, state: &str) -> Result<u64>;                             // none read
     fn job_needs(&self, state: &str, idle: bool) -> Result<Vec<Needs>>;          // each once, by the queue's index
     fn jobs_needing(&self, state: &str, needs: &Needs, idle: bool) -> Result<Vec<Job>>;   // that lane, queue order
     fn duplicates(&self, within: &Query) -> Result<Vec<Vec<String>>>;
@@ -195,7 +196,7 @@ pub trait Store: Send {
   its claim ended: an ended job keeps its `node`, one given back as `queued` is let go (no `node`) and releases
   nothing; the jobs of its item that wait for nothing more are queued in the same write.
 - Waits on a lock are coqui-db's defaults (30 s for a busy file, 15 s for a lock), opening included. The records are
-  version 15 under `areyto-catalog`. A catalog of version 14 is brought up as it opens, in one transaction that keeps
+  version 15 (`store::CATALOG_VERSION`) under `areyto-catalog`. A catalog of version 14 is brought up as it opens, in one transaction that keeps
   every row but its leases, which are let go (the `scan_readers` settings become the `readers` table's rows in a second
   write, which the next opening finishes if one was cut off); `DbStore::upgraded() -> Option<Duration>` says how long that opening took
   (`None` when nothing was brought up). Version 14 is the oldest this build opens: an older catalog, or one holding the

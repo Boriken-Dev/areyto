@@ -34,6 +34,7 @@ coqui-access-password = { workspace = true }
 coqui-access-signin = { workspace = true }
 coqui-peer-tls = { workspace = true }
 base64 = { workspace = true }
+fs4 = { workspace = true }
 getrandom = { workspace = true }
 # The loader: the plugin host maps provider libraries.
 guatiao = { workspace = true, features = ["load"] }

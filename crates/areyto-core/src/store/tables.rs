@@ -37,7 +37,7 @@ const NAME: &str = "areyto-catalog";
 
 /// The record tables' version: raised by any change to a table or to what a row means, so that an older build refuses
 /// the catalog.
-const VERSION: i64 = 15;
+pub(super) const VERSION: i64 = 15;
 
 /// The oldest version this build opens: the records of a catalog older than it have no step here.
 const OLDEST: i64 = 14;

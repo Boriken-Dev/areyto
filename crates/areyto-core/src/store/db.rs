@@ -2172,6 +2172,12 @@ impl Store for DbStore {
         })
     }
 
+    fn job_count(&self, state: &str) -> Result<u64> {
+        let t = &self.tables;
+        let filter = Filter::eq("state", state);
+        self.records.read(|tx| Ok(tx.count(&t.jobs, &filter)?))
+    }
+
     fn job_needs(&self, state: &str, idle: bool) -> Result<Vec<Needs>> {
         let t = &self.tables;
         self.records.read(|tx| queue::needs_in(tx, t, state, idle))

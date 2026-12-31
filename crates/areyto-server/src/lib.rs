@@ -25,6 +25,7 @@ pub mod events;
 pub mod forms;
 pub mod gate;
 pub mod health;
+pub mod launch;
 pub mod negotiate;
 pub mod node;
 mod output;

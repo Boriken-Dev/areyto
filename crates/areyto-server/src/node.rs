@@ -363,6 +363,8 @@ const DEVICES_KEY: &str = "areyto/devices";
 pub struct Node {
     store: Mutex<DbStore>,
     host: PluginHost,
+    started: std::time::Instant,
+    launch: OnceLock<crate::launch::Launch>,
     built: RwLock<Arc<Built>>,
     built_from: Mutex<Option<Settings>>,
     /// Who may do what.
@@ -417,6 +419,8 @@ impl Node {
             sign_ins: SignIns::new(Arc::clone(&access)),
             store: Mutex::new(store),
             host,
+            started: std::time::Instant::now(),
+            launch: OnceLock::new(),
             built: RwLock::new(Arc::new(Built::default())),
             built_from: Mutex::new(None),
             access,
@@ -1021,6 +1025,21 @@ impl Node {
     /// This node as the catalog knows it, and how long its claims last.
     pub fn identity(&self) -> (areyto_core::nodes::Node, Duration) {
         unpoisoned(self.identity.lock()).clone()
+    }
+
+    /// How long ago this process started serving the catalog.
+    pub fn uptime(&self) -> Duration {
+        self.started.elapsed()
+    }
+
+    /// Keeps what this process was started with; the first given stays.
+    pub fn set_launch(&self, launch: crate::launch::Launch) {
+        let _ = self.launch.set(launch);
+    }
+
+    /// What this process was started with, when it said.
+    pub fn launch(&self) -> Option<&crate::launch::Launch> {
+        self.launch.get()
     }
 
     /// Sets this node's identity and lease, from `areyto.cfg`'s `[node]`.

@@ -70,6 +70,7 @@ mod people;
 mod personal;
 mod playback;
 mod records;
+mod server;
 mod sessions;
 mod sign_in;
 mod site;
@@ -156,6 +157,7 @@ pub fn router_with_site(node: Shared, site: Option<std::path::PathBuf>) -> Route
         .merge(people::routes())
         .merge(personal::routes())
         .merge(records::routes())
+        .merge(server::routes())
         .merge(matches::routes())
         .merge(sessions::routes())
         .merge(sign_in::routes())
