@@ -7,6 +7,10 @@ use areyto_api::guatiao::{FromValue, Schema, ToValue};
 
 use crate::profile::DeviceLimit;
 
+/// The lease ([`crate::DbStore::leases`]) of the node that runs once-only work (scheduled scans, change feeds, model
+/// refresh, purging).
+pub const LEADER: &str = "leader";
+
 /// A network interface a node can send on.
 #[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
 #[map(crate = ::areyto_api::guatiao)]

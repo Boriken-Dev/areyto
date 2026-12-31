@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Instant;
 
-use areyto_core::{DbStore, Settings, Store as _, lease};
+use areyto_core::{DbStore, Settings, Store as _, nodes};
 use coqui_db::testing::TestSchema;
 use tungstenite::Message;
 use tungstenite::client::IntoClientRequest;
@@ -388,7 +388,12 @@ fn frontends_on_one_postgresql_catalog_share_events_tickets_jobs_and_the_leader(
     // process that holds it says so on `/readyz`.
     let processes = [a, b, w];
     let names = ["ha-a", "ha-b", "ha-w"];
-    let holder = || lease::holder(&catalog, lease::LEADER).expect("the lease");
+    let holder = || {
+        catalog
+            .leases(|leases, tx| leases.current(tx, nodes::LEADER))
+            .expect("the lease")
+            .map(|lease| lease.holder().to_string())
+    };
     let mut leading = None;
     eventually(Duration::from_secs(10), "someone leads", || {
         leading = holder();

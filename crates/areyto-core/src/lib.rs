@@ -26,7 +26,6 @@ pub mod geocode;
 pub mod hash;
 pub mod icon;
 pub mod jobs;
-pub mod lease;
 pub mod library;
 pub mod lookup;
 pub mod merge;

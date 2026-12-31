@@ -4,6 +4,9 @@
 //! The query reads some of these tables by name: [`column`] names each column read whose
 //! name records make, and a test checks every name against the tables' descriptions.
 
+use alloc::sync::Arc;
+use core::sync::atomic::AtomicBool;
+
 use areyto_api::facets::{Entity, FacetDef, FacetValue, Relation};
 use areyto_api::guatiao::{FromValue, Map, Schema, Timestamp, ToValue, Value};
 use areyto_api::models::{ArtRef, Person};
@@ -14,7 +17,7 @@ use unicode_normalization::UnicodeNormalization;
 use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
 
 use coqui_db::records::{
-    Bounds, ColumnKind, Filter, Query, RecordSchema, Table, TextSearch, Words,
+    Bounds, ColumnKind, Filter, Leases, Query, RecordSchema, Table, TextSearch, Words,
 };
 
 use crate::Result;
@@ -26,7 +29,7 @@ use crate::pair::MetaLink;
 use crate::play::AuditLine;
 use crate::playlists::Playlist;
 use crate::state::UserState;
-use crate::store::{EntryRow, EventRow, RecordTable};
+use crate::store::{EntryRow, EventRow, RecordTable, upgrade};
 use coqui_access_kit::db::{AccessTables, TableNames};
 
 /// The name the record tables' version is kept under.
@@ -34,7 +37,7 @@ const NAME: &str = "areyto-catalog";
 
 /// The record tables' version: raised by any change to a table or to what a row means, so that an older build refuses
 /// the catalog.
-const VERSION: i64 = 14;
+const VERSION: i64 = 15;
 
 /// The oldest version this build opens: the records of a catalog older than it have no step here.
 const OLDEST: i64 = 14;
@@ -282,18 +285,6 @@ pub(crate) struct Member {
     pub item: String,
 }
 
-/// Who holds a named lease, and until when.
-#[derive(Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema)]
-#[map(crate = ::areyto_api::guatiao)]
-pub(crate) struct LeaseRow {
-    /// The lease.
-    pub name: String,
-    /// Its holder; empty while none holds it.
-    pub holder: String,
-    /// When it lapses, in milliseconds since the Unix epoch by the database's clock.
-    pub until: i64,
-}
-
 /// A job as the jobs table keeps it: [`Job`] with its claim's end and its wait as instants on the database's clock,
 /// and what it needs as its lane ([`crate::nodes::Needs::lane`]), which a claim names.
 #[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
@@ -440,7 +431,7 @@ pub(crate) struct Tables {
     pub veils: Table<Veil>,
     pub stale: Table<StaleRow>,
     pub members: Table<Member>,
-    pub leases: Table<LeaseRow>,
+    pub leases: Leases,
     pub facet_values: Table<ValueRow>,
     pub times: Table<TimeRow>,
     pub record_layers: Table<RecordLayer>,
@@ -522,7 +513,7 @@ impl Tables {
                 .index(&["item"]),
             stale: Table::new::<StaleRow>("stale").key(&["item", "source"]),
             members: Table::new::<Member>("members").key(&["collection", "position"]),
-            leases: Table::new::<LeaseRow>("leases").key(&["name"]),
+            leases: Leases::new("leases").expect("a table's name"),
             facet_values: Table::new::<ValueRow>("facet_values")
                 .assigned_key(ROW_ID)
                 .flatten("value")
@@ -593,17 +584,19 @@ impl Tables {
         )
     }
 
-    /// The record tables' schema. A catalog is made at its version; one whose records are older than [`OLDEST`] is
-    /// refused, as this build has no step from one. Every instant column is coqui-db's default `TimeSpec`, exact to the
-    /// nanosecond.
-    pub(crate) fn schema(&self) -> Result<RecordSchema> {
-        let schema = RecordSchema::builder(NAME, VERSION)
-            .oldest(OLDEST)
-            .table(&self.events)
-            .table(&self.nodes)
-            .table(&self.playlists)
-            .table(&self.settings)
-            .table(&self.facet_defs);
+    /// The record tables' schema. A catalog is made at its version; one of version [`OLDEST`] is brought up
+    /// ([`upgrade::steps`], which sets `upgraded`), and one older is refused. Every instant column is coqui-db's
+    /// default `TimeSpec`, exact to the nanosecond.
+    pub(crate) fn schema(&self, upgraded: &Arc<AtomicBool>) -> Result<RecordSchema> {
+        let schema = upgrade::steps(
+            RecordSchema::builder(NAME, VERSION).oldest(OLDEST),
+            upgraded,
+        )
+        .table(&self.events)
+        .table(&self.nodes)
+        .table(&self.playlists)
+        .table(&self.settings)
+        .table(&self.facet_defs);
         // The people's records are the kit's two tables, in the catalog's own schema so they are made with it.
         let schema = AccessTables::declare(schema, &TableNames::default())
             .table(&self.entries)
@@ -618,7 +611,7 @@ impl Tables {
             .table(&self.veils)
             .table(&self.stale)
             .table(&self.members)
-            .table(&self.leases)
+            .table(self.leases.table())
             .table(&self.facet_values)
             .table(&self.times)
             .table(&self.jobs)
@@ -690,7 +683,7 @@ mod tests {
             instants(&t.veils),
             instants(&t.stale),
             instants(&t.members),
-            instants(&t.leases),
+            instants(t.leases.table()),
             instants(&t.facet_values),
             instants(&t.times),
             instants(&t.jobs),
@@ -702,6 +695,7 @@ mod tests {
                 "items.visibility_at",
                 "items.visibility_until",
                 "user_state.last_played",
+                "leases.expires",
                 "facet_values.value_at",
                 "times.time_start",
                 "times.time_end",

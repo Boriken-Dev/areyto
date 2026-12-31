@@ -13,6 +13,7 @@ use areyto_api::names;
 use areyto_api::place::{Geometry, PlaceValue};
 use areyto_api::shape::{Shape, structure, temporality};
 use areyto_api::time::TimeValue;
+use areyto_core::nodes::LEADER;
 use areyto_core::{DbStore, Item, Settings, Store};
 
 pub const ENRICHER: &str = "enricher:mock";
@@ -53,6 +54,29 @@ pub fn item(id: &str) -> Item {
         "mockstill",
         Shape::new(temporality::STATIC, structure::SINGLE),
     )
+}
+
+/// Whether `holder` holds the `leader` lease after asking for it for `ttl`.
+pub fn acquire(store: &DbStore, holder: &str, ttl: core::time::Duration) -> bool {
+    store
+        .leases(|leases, tx| leases.acquire(tx, LEADER, holder, ttl))
+        .expect("a try")
+        .is_some()
+}
+
+/// Who holds the `leader` lease.
+pub fn leader(store: &DbStore) -> Option<String> {
+    store
+        .leases(|leases, tx| leases.current(tx, LEADER))
+        .expect("a read")
+        .map(|lease| lease.holder().to_string())
+}
+
+/// `holder` lets the `leader` lease go.
+pub fn release(store: &DbStore, holder: &str) {
+    store
+        .leases(|leases, tx| leases.release(tx, LEADER, holder))
+        .expect("a release");
 }
 
 pub fn add(store: &mut DbStore, ids: &[&str]) {

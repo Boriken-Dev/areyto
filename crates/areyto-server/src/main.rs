@@ -9,7 +9,7 @@ use std::process::ExitCode;
 
 use areyto_core::profile::ComputeProfile;
 use areyto_core::store::Location;
-use areyto_core::{DbStore, Settings, Store as _, lease};
+use areyto_core::{DbStore, Settings, Store as _, nodes};
 use areyto_server::access::Access;
 use areyto_server::api::Running;
 use areyto_server::config::{self, Loaded};
@@ -170,12 +170,19 @@ struct Opener {
 
 impl Opener {
     fn open(&self) -> Result<DbStore, String> {
-        DbStore::open_with_password(
+        let store = DbStore::open_with_password(
             self.catalog.clone(),
             self.password.as_deref(),
             Settings::default(),
         )
-        .map_err(|e| format!("{}: {e}", self.catalog.redacted()))
+        .map_err(|e| format!("{}: {e}", self.catalog.redacted()))?;
+        if let Some(took) = store.upgraded() {
+            eprintln!(
+                "areyto: the catalog was brought up to this build's version in {} ms",
+                took.as_millis()
+            );
+        }
+        Ok(store)
     }
 }
 
@@ -311,8 +318,10 @@ fn hold_leader(
             loop {
                 // Counted from before asking: the lease runs from when the catalog granted it, at the latest.
                 let asked = std::time::Instant::now();
-                let held =
-                    lease::acquire(&mut store, lease::LEADER, &id, ttl).unwrap_or_else(|e| {
+                let held = store
+                    .leases(|leases, tx| leases.acquire(tx, nodes::LEADER, &id, ttl))
+                    .map(|lease| lease.is_some())
+                    .unwrap_or_else(|e| {
                         eprintln!("areyto: the leader lease: {e}");
                         false
                     });

@@ -12,6 +12,7 @@
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::sync::Arc;
 use core::any::Any;
+use core::sync::atomic::{AtomicBool, Ordering};
 use core::time::Duration;
 
 use areyto_api::facets::{FacetDef, FacetValue, Relation, Selector};
@@ -43,13 +44,13 @@ use crate::store::layers::{self, Owns, Placed};
 use crate::store::own::{self, Change, OwnTable};
 use crate::store::queue;
 use crate::store::tables::{
-    self, AUDIT_ID, EVENT_ID, LeaseRow, Member, PlaceRow, ROW_ID, RelationRow, Setting, StaleRow,
-    Tables, TimeRow, ValueRow, column, words_of,
+    self, AUDIT_ID, EVENT_ID, Member, PlaceRow, ROW_ID, RelationRow, Setting, StaleRow, Tables,
+    TimeRow, ValueRow, column, words_of,
 };
 use crate::store::visible;
 use crate::store::{
-    Declared, EVENTS_CHANNEL, EntryRow, EventRow, FacetCount, LayerWrite, Listener, QueryResult,
-    RecordTable, Store,
+    Declared, EVENTS_CHANNEL, EntryRow, EventRow, FacetCount, LayerWrite, Leases, Listener,
+    QueryResult, RecordTable, Store,
 };
 use crate::times::{Bucket, histogram, span};
 use crate::{Error, Result, Settings, views, wire};
@@ -72,6 +73,8 @@ pub struct DbStore {
     /// The providers' own tables attached, by record schema name.
     owns: Owns,
     settings: Settings,
+    /// How long opening took, when it brought the catalog up from an older version.
+    upgraded: Option<Duration>,
     held: Vec<Box<dyn Any + Send>>,
 }
 
@@ -233,7 +236,9 @@ impl DbStore {
 
     fn at(location: Location, password: Option<&str>, settings: Settings) -> Result<DbStore> {
         let tables = Tables::new();
-        let schema = tables.schema()?;
+        let ran = Arc::new(AtomicBool::new(false));
+        let schema = tables.schema(&ran)?;
+        let began = std::time::Instant::now();
         let mut builder = Database::builder(location);
         if let Some(password) = password {
             builder = builder.password(password);
@@ -245,10 +250,31 @@ impl DbStore {
             tables,
             owns: Owns::new(),
             settings,
+            upgraded: None,
             held: Vec::new(),
         };
+        store.upgraded = ran.load(Ordering::Relaxed).then(|| began.elapsed());
         store.open_owns()?;
         Ok(store)
+    }
+
+    /// How long opening took, when this opening brought the catalog up from an older version.
+    pub fn upgraded(&self) -> Option<Duration> {
+        self.upgraded
+    }
+
+    /// One write of the catalog with its leases ([`crate::nodes::LEADER`] names the node that runs once-only work).
+    /// `work` may run again when another writer got in first.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Database`] for what `work` or the write answers.
+    pub fn leases<T>(
+        &self,
+        mut work: impl FnMut(&Leases, &mut RecordTx<'_>) -> coqui_db::Result<T>,
+    ) -> Result<T> {
+        let leases = &self.tables.leases;
+        Ok(self.records.write(|tx| work(leases, tx))?)
     }
 
     /// Attaches every provider's table the registry keeps, so its rows are read and cleared with their items whether
@@ -2274,68 +2300,6 @@ impl Store for DbStore {
         let t = &self.tables;
         self.records.write(|tx| queue::finish_in(tx, t, job, node))
     }
-
-    fn hold_lease(&mut self, name: &str, holder: &str, ttl: Duration, take: bool) -> Result<bool> {
-        let t = &self.tables;
-        let key = [DbValue::from(name)];
-        self.records.write(|tx| {
-            let now = now_ms_in(tx)?;
-            if take {
-                // A row to meet on even for a lease never held, so of two takers one writes first; it lapsed long
-                // ago. Already there, it is left as it is.
-                let free = LeaseRow {
-                    name: name.to_string(),
-                    holder: String::new(),
-                    until: 0,
-                };
-                match tx.insert(&t.leases, &free) {
-                    Err(e) if !is_conflict(&e) => return Err(Error::from(e)),
-                    _ => {}
-                }
-            }
-            let Some(current) = tx.get(&t.leases, &key)? else {
-                return Ok(false);
-            };
-            let holds = current.row.holder == holder || (take && current.row.until < now);
-            if !holds {
-                return Ok(false);
-            }
-            let held = LeaseRow {
-                name: name.to_string(),
-                holder: holder.to_string(),
-                until: now.saturating_add(millis(ttl)),
-            };
-            // Written only over the row as read: another connection that took or renewed the lease since holds it.
-            match tx.update_if(&t.leases, &key, current.revision, &held) {
-                Ok(_) => Ok(true),
-                Err(e) if is_conflict(&e) => Ok(false),
-                Err(e) => Err(Error::from(e)),
-            }
-        })
-    }
-
-    fn release_lease(&mut self, name: &str, holder: &str) -> Result<()> {
-        let t = &self.tables;
-        self.records.write(|tx| {
-            tx.delete_where(
-                &t.leases,
-                &Filter::eq("name", name).and(Filter::eq("holder", holder)),
-            )?;
-            Ok(())
-        })
-    }
-
-    fn lease_holder(&self, name: &str) -> Result<Option<String>> {
-        let t = &self.tables;
-        self.records.read(|tx| {
-            let now = now_ms_in(tx)?;
-            Ok(tx
-                .get(&t.leases, &[DbValue::from(name)])?
-                .map(|stored| stored.row)
-                .filter(|lease| lease.until >= now)
-                .map(|lease| lease.holder))
-        })
-    }
 }
 
 #[cfg(test)]
@@ -2386,10 +2350,10 @@ mod tests {
         .collect()
     }
 
-    /// The live form of the catalog: this build opens it changing no row, reads each as its model, and finds by the
-    /// indexes what the other build put in them.
+    /// This build brings it up keeping every row but the leases, which are let go, reads each as its model, and finds
+    /// by the indexes what the other build put in them.
     #[test]
-    fn a_catalog_of_version_14_opens_with_every_row() {
+    fn a_catalog_of_version_14_is_brought_up_with_every_row() {
         // A file whatever server the run names: the catalog is written in SQLite's words.
         let scratch = Scratch::new("AREYTO_TEST_ALWAYS_A_FILE", Alone::File("catalog.db"))
             .expect("a database of the test's own");
@@ -2406,14 +2370,43 @@ mod tests {
         assert!(empty.is_empty(), "no rows to lose in {empty:?}");
 
         let store = DbStore::open(scratch.location(), Settings::default()).expect("opened");
-        assert_eq!(raw_rows(&raw), before);
+        assert!(store.upgraded().is_some());
+        let after = raw_rows(&raw);
+        // The counters move with the tables the step rewrote, and the leases are all free.
+        let rewritten = ["coqui_db_revisions", "leases"];
+        for (table, rows) in &before {
+            if !rewritten.contains(&table.as_str()) {
+                assert_eq!(&after[table], rows, "{table}");
+            }
+        }
+        let leases = store
+            .records
+            .read(|tx| {
+                Ok::<_, Error>(tx.find(
+                    store.tables.leases.table(),
+                    &Filter::all(),
+                    &Order::by_key(),
+                    usize::MAX,
+                )?)
+            })
+            .expect("the leases");
+        assert_eq!(leases.len(), before["leases"].len());
+        assert!(
+            leases
+                .iter()
+                .all(|l| l.row.holder.is_empty() && l.row.term == 0),
+            "{:?}",
+            rows(leases)
+        );
+        let again = DbStore::open(scratch.location(), Settings::default()).expect("opened again");
+        assert_eq!(again.upgraded(), None);
 
         let t = &store.tables;
         macro_rules! read_as_models {
-            ($tx:ident, $($table:ident),*) => {
+            ($tx:ident, $($table:expr),*) => {
                 [$((
-                    t.$table.name().to_string(),
-                    $tx.find(&t.$table, &Filter::all(), &Order::by_key(), usize::MAX)?.len(),
+                    $table.name().to_string(),
+                    $tx.find($table, &Filter::all(), &Order::by_key(), usize::MAX)?.len(),
                 )),*]
             };
         }
@@ -2422,43 +2415,43 @@ mod tests {
             .read(|tx| {
                 Ok::<_, Error>(read_as_models!(
                     tx,
-                    nodes,
-                    playlists,
-                    settings,
-                    facet_defs,
-                    entries,
-                    audit,
-                    collections,
-                    items,
-                    entities,
-                    relations,
-                    places,
-                    links,
-                    user_state,
-                    veils,
-                    stale,
-                    members,
-                    leases,
-                    facet_values,
-                    times,
-                    record_layers,
-                    layer_fields,
-                    external_ids,
-                    people,
-                    layer_positions,
-                    artwork,
-                    layer_children,
-                    record_tables,
-                    events,
-                    jobs
+                    &t.nodes,
+                    &t.playlists,
+                    &t.settings,
+                    &t.facet_defs,
+                    &t.entries,
+                    &t.audit,
+                    &t.collections,
+                    &t.items,
+                    &t.entities,
+                    &t.relations,
+                    &t.places,
+                    &t.links,
+                    &t.user_state,
+                    &t.veils,
+                    &t.stale,
+                    &t.members,
+                    t.leases.table(),
+                    &t.facet_values,
+                    &t.times,
+                    &t.record_layers,
+                    &t.layer_fields,
+                    &t.external_ids,
+                    &t.people,
+                    &t.layer_positions,
+                    &t.artwork,
+                    &t.layer_children,
+                    &t.record_tables,
+                    &t.events,
+                    &t.jobs
                 ))
             })
             .expect("every row reads as its model");
         for (table, rows) in &read {
-            assert_eq!(*rows, before[table].len(), "{table}");
+            assert_eq!(*rows, after[table].len(), "{table}");
         }
         let read: BTreeSet<&str> = read.iter().map(|(table, _)| table.as_str()).collect();
-        let others: Vec<&str> = before
+        let others: Vec<&str> = after
             .keys()
             .map(String::as_str)
             .filter(|table| !read.contains(table))

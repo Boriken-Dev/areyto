@@ -945,30 +945,6 @@ fn nodes_keep_every_field_with_seen_set_by_the_store() {
 }
 
 #[test]
-fn a_lease_is_held_taken_only_when_free_and_let_go() {
-    let mut s = store();
-    let ttl = Duration::from_secs(60);
-    assert_eq!(s.lease_holder("leader").expect("read"), None);
-    assert!(
-        !s.hold_lease("leader", AWKWARD, ttl, false)
-            .expect("a renewal")
-    );
-    assert!(s.hold_lease("leader", AWKWARD, ttl, true).expect("taken"));
-    assert_eq!(
-        s.lease_holder("leader").expect("read").as_deref(),
-        Some(AWKWARD)
-    );
-    assert!(!s.hold_lease("leader", "other", ttl, true).expect("held"));
-    s.release_lease("leader", "other").expect("not theirs");
-    assert_eq!(
-        s.lease_holder("leader").expect("read").as_deref(),
-        Some(AWKWARD)
-    );
-    s.release_lease("leader", AWKWARD).expect("released");
-    assert_eq!(s.lease_holder("leader").expect("read"), None);
-}
-
-#[test]
 fn playlists_keep_every_field() {
     let mut s = store();
     let full = Playlist {

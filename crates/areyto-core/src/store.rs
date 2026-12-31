@@ -7,10 +7,14 @@ mod own;
 pub(crate) use own::facets_given;
 mod queue;
 mod tables;
+mod upgrade;
 mod visible;
 
+/// What [`db::DbStore::leases`] works with: coqui-db's leases, the lease each gives and a write of records.
+pub use coqui_db::Lease;
 /// Where a catalog is: coqui-db's location, made by `Location::file` or `Location::memory` or read from text.
 pub use coqui_db::Location;
+pub use coqui_db::records::{Leases, RecordTx};
 /// What a listener hears ([`db::DbStore::listen`]): coqui-db's `Event`, `Listener` and `Notification`.
 pub use coqui_db::{Event as Heard, Listener, Notification};
 
@@ -440,14 +444,4 @@ pub trait Store: Send {
     /// waited for it and wait for nothing more are queued in the same write. `false`, and nothing written, when another
     /// node claimed it since or it is no longer running.
     fn finish(&mut self, job: &Job, node: &str) -> Result<bool>;
-
-    /// Holds lease `name` for `holder` until now plus `ttl`: renewed when `holder` holds it, taken
-    /// when it is free or lapsed and `take`. Whether `holder` holds it now.
-    fn hold_lease(&mut self, name: &str, holder: &str, ttl: Duration, take: bool) -> Result<bool>;
-
-    /// Lets lease `name` go when `holder` holds it.
-    fn release_lease(&mut self, name: &str, holder: &str) -> Result<()>;
-
-    /// Who holds lease `name`, until it lapses.
-    fn lease_holder(&self, name: &str) -> Result<Option<String>>;
 }

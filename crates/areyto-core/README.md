@@ -46,8 +46,9 @@ areyto-core = { git = "https://github.com/Boriken-Dev/areyto" }
 There are no features: `DbStore::open(Location::file(path), settings)` or `DbStore::open(location, settings)` for any
 other location, and the database is the location's to choose.
 
-The oldest catalog this opens has its records at version 14. An older one is refused, naming its version, and left
-as it was: open one of version 4 to 13 once with an areyto build of main at commit 103d36ae, then with this one.
+This build keeps records at version 15 and brings a catalog of version 14 up to it as it opens. An older one is
+refused, naming its version, and left as it was: open one of version 4 to 13 once with an areyto build of main at
+commit 103d36ae, then with this one.
 
 ## Quick start
 

@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **Breaking:** the catalog is at records version 15. One of version 14 is brought up as it opens, every row but its
+  leases kept, and the server says how long that took. An older build no longer opens it.
+- **Breaking:** leases are coqui-db's (`DbStore::leases`, `nodes::LEADER`): `Store::hold_lease`, `release_lease`,
+  `lease_holder` and the `lease` module are gone.
 - **Breaking:** an enricher asks its item in a format (`EnrichInput::convert`), and the node makes it as it makes what
   people are given. `frames`, `frame` and their types are gone, and `EnricherInfo::input` says `record`, `bytes` or the
   format read. Rebuild enricher plugins with this version. `labels`, whose every job failed for want of a picture, asks

@@ -16,7 +16,7 @@ use areyto_core::jobs::{Job, priority, state};
 use areyto_core::nodes::{Node, now_ms};
 use areyto_core::query::Query;
 use areyto_core::state::Place;
-use areyto_core::{DbStore, Settings, Store, lease};
+use areyto_core::{DbStore, Settings, Store};
 use common::*;
 use coqui_db::testing::TestSchema;
 use coqui_db::{Database, Location};
@@ -236,8 +236,7 @@ fn postgres_connections_taking_the_leader_lease_at_once_leave_one_holder() {
                     let ready = &ready;
                     scope.spawn(move || {
                         ready.wait();
-                        lease::acquire(store, lease::LEADER, &format!("holder-{n}"), LEASE)
-                            .expect("a try")
+                        acquire(store, &format!("holder-{n}"), LEASE)
                     })
                 })
                 .collect();
@@ -253,11 +252,8 @@ fn postgres_connections_taking_the_leader_lease_at_once_leave_one_holder() {
         );
         let winner = held.iter().position(|h| *h).expect("a winner");
         let holder = format!("holder-{winner}");
-        assert_eq!(
-            lease::holder(&stores[0], lease::LEADER).expect("a read"),
-            Some(holder.clone())
-        );
-        lease::release(&mut stores[winner], lease::LEADER, &holder).expect("a release");
+        assert_eq!(leader(&stores[0]), Some(holder.clone()));
+        release(&stores[winner], &holder);
     }
 }
 

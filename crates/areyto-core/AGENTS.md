@@ -11,7 +11,7 @@ the people's tables), `sha2` 0.10, and `unicode-normalization` and `unicode-prop
 Imports: the root re-exports `Item`, `PartOf`, `DbStore`, `People`, `Store`, `EntryRow`, `EventRow`, `QueryResult`, `FacetCount`,
 `LayerWrite`, `RecordTable`, `Declared`, and defines
 `Error`, `Result` and `Settings`. Public modules: `access`, `collections`, `entities`, `facets`, `forms`, `geocode`, `hash`, `icon`, `jobs`,
-`lease`, `library`, `lookup`, `merge`, `model`, `nodes`, `pair`, `parts`, `places`, `playlists`, `profile`, `query` (with `query::text`), `records`, `registry`,
+`library`, `lookup`, `merge`, `model`, `nodes`, `pair`, `parts`, `places`, `playlists`, `profile`, `query` (with `query::text`), `records`, `registry`,
 `scan`, `state`, `store` (with `store::db`, `store::EVENTS_CHANNEL` (`"areyto_events"`), and coqui-db's
 `Location`, `Listener`, `Notification` and `Event` as `Heard`), `times`, `views`. The core names no content type, nor a facet only a type
 declares: a test fails if its source quotes one. It takes providers as the kinds' traits, never through a loader, and never opens a path.
@@ -92,9 +92,6 @@ pub trait Store: Send {
     fn claim(&mut self, node: &Node, lease: Duration, limit: usize, idle: bool) -> Result<Vec<Job>>;
     fn renew(&mut self, id: i64, node: &str, lease: Duration) -> Result<bool>;   // false: another holds it, or not running
     fn finish(&mut self, job: &Job, node: &str) -> Result<bool>;                 // false: nothing written
-    fn hold_lease(&mut self, name: &str, holder: &str, ttl: Duration, take: bool) -> Result<bool>;
-    fn release_lease(&mut self, name: &str, holder: &str) -> Result<()>;
-    fn lease_holder(&self, name: &str) -> Result<Option<String>>;       // none once lapsed
 }
 ```
 
@@ -181,18 +178,19 @@ pub trait Store: Send {
   claimed. A lapsed claim stays `running` until a node that may take it claims it. The claim reads the lanes present
   (each distinct `Needs::lane`, by the queue's index), keeps those `node` meets, and takes rows of those lanes by
   the index `(state, lane, priority desc, id)`, stopping at `limit`: its cost follows the rows it takes and the lanes,
-  not the queue. Each claim, renewal, finish and lease change is one write transaction (coqui-db's write), and
+  not the queue. Each claim, renewal and finish is one write transaction (coqui-db's write), and
   every writer of the jobs table (a claim, `put_job`, `renew`, `finish`) takes the table's counter before it reads,
   so connections to one catalog never claim a job twice, and a job queued as waiting while the one it requires ends
-  is seen by whichever of the two writes second. Times (`lease_until`, `not_before`, a lease's end, a node's `seen`)
+  is seen by whichever of the two writes second. Times (`lease_until`, `not_before`, a node's `seen`)
   are the database's clock, kept to the millisecond. `renew` extends `node`'s claim, a lapsed one that nobody took
   included; `false` once another node holds it or it is no longer `running`. `finish` writes the job as given while
   `node` holds it running (a lapsed claim nobody took included: renewed, then written under it in one transaction),
   its claim ended: an ended job keeps its `node`, one given back as `queued` is let go (no `node`) and releases
   nothing; the jobs of its item that wait for nothing more are queued in the same write.
-  `hold_lease` renews for its holder and, with `take`, takes a free or lapsed lease.
 - Waits on a lock are coqui-db's defaults (30 s for a busy file, 15 s for a lock), opening included. The records are
-  version 14 under `areyto-catalog`, and version 14 is the oldest this build opens: an older catalog, or one holding the
+  version 15 under `areyto-catalog`. A catalog of version 14 is brought up as it opens, in one transaction that keeps
+  every row but its leases, which are let go; `DbStore::upgraded() -> Option<Duration>` says how long that opening took
+  (`None` when nothing was brought up). Version 14 is the oldest this build opens: an older catalog, or one holding the
   catalog's tables with no version recorded, is refused as it opens (`Error::Invalid`, naming the catalog's version and
   saying to open one of version 4 to 13 once with an areyto build of main at commit 103d36ae, then with this one) and
   left as it was. A newer build's catalog is `Error::Database` (`SchemaNewer`).
@@ -687,7 +685,7 @@ pub fn item_record(store: &dyn Store, providers: &Providers, library: &Library, 
 - `item_record` is an item as a slot sees it: `Item::record()`, `facts` the fields of its type's layer, `record` its
   metadata merged in `library`'s order (`pair::ordered`) with each id from the most preferred layer having it.
 
-## Nodes and leases (`nodes`, `lease`)
+## Nodes and leases (`nodes`)
 
 ```rust
 pub struct Node { pub id: String, pub devices: Vec<DeviceLimit>, pub sources: Vec<String>,
@@ -705,11 +703,10 @@ impl Needs {
 impl Node { pub fn meets(&self, needs: &Needs) -> bool; }
 pub fn nodes::device_is(device: &str, wanted: &str) -> bool;   // `gpu:1` is `gpu` and `gpu:1`
 pub fn nodes::now_ms() -> i64;
-pub const lease::LEADER: &str = "leader";
-pub fn lease::acquire(store: &mut dyn Store, name: &str, holder: &str, ttl: Duration) -> Result<bool>;
-pub fn lease::renew(store: &mut dyn Store, name: &str, holder: &str, ttl: Duration) -> Result<bool>;
-pub fn lease::release(store: &mut dyn Store, name: &str, holder: &str) -> Result<()>;
-pub fn lease::holder(store: &dyn Store, name: &str) -> Result<Option<String>>;
+pub const nodes::LEADER: &str = "leader";
+impl DbStore {
+    pub fn leases<T>(&self, work: impl FnMut(&Leases, &mut RecordTx<'_>) -> coqui_db::Result<T>) -> Result<T>;
+}
 ```
 
 `meets`: any one of `needs.devices` (by `device_is`), the named source, interface and converter among the node's,
@@ -718,8 +715,11 @@ meets only needs naming one of them, so an enricher worker (none) never claims a
 claims anything else. `lane` writes each part asked as `name=value`, in the order of their names (`converter`,
 `devices`, `interface`, `network`, `service`, `source`), joined by `;`, the devices sorted and each once, joined by
 `,`, and `%`, `;`, `,` and `=` in a value as `%25`, `%3B`, `%2C` and `%3D`: jobs asking the same are one lane however
-their lists were ordered, and `from_lane` reads it back (the devices sorted). `acquire` takes a free or lapsed lease or renews its own;
-`renew` only renews. The `leader` lease names the node that runs once-only work.
+their lists were ordered, and `from_lane` reads it back (the devices sorted).
+
+Leases are coqui-db's records leases (`store::{Leases, RecordTx, Lease}`, its `acquire`, `renew`, `current`,
+`release` and `fence`), run in one write by `DbStore::leases`, on the database's clock: a name, its holder, its end
+and a term that rises with each new holder. The `leader` lease names the node that runs once-only work.
 
 ## Access (`access`)
 
