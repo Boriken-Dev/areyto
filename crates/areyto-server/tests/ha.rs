@@ -263,7 +263,11 @@ fn frontends_on_one_postgresql_catalog_share_events_tickets_jobs_and_the_leader(
     assert_eq!(status, 401, "A refuses the key B's configuration replaced");
     let (status, body) = rotated.call("GET", &format!("{}/api/v1/plugins", web(&a)), None);
     assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
-    let (status, body) = client.call("DELETE", &format!("{}/api/v1/accounts/later", web(&a)), None);
+    let (status, body) = client.call(
+        "DELETE",
+        &format!("{}/api/v1/accounts/later", web(&a)),
+        None,
+    );
     assert_eq!(status, 204, "{}", String::from_utf8_lossy(&body));
     let (status, _) = rotated.call("GET", &format!("{}/api/v1/plugins", web(&b)), None);
     assert_eq!(status, 401, "B refuses the key A's route removed");

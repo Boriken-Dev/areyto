@@ -259,13 +259,17 @@ fn a_library_says_what_its_last_scan_reported_and_forgets_it_when_removed() {
     assert_eq!(after["scanning"], false, "{after}");
     assert_eq!(after["last"]["new"], 3, "{after}");
     assert!(after["last"]["error"].is_null(), "{after}");
-    assert!(after["last"]["at"].as_i64().is_some_and(|at| at > 0), "{after}");
+    assert!(
+        after["last"]["at"].as_i64().is_some_and(|at| at > 0),
+        "{after}"
+    );
     // Nothing scanned it yet.
     let other = lab.get("/api/v1/libraries/other/scans").json();
     assert!(other["last"].is_null(), "{other}");
 
     assert_eq!(
-        lab.delete_as("/api/v1/libraries/lab", Some(&lab.admin)).status,
+        lab.delete_as("/api/v1/libraries/lab", Some(&lab.admin))
+            .status,
         204
     );
     assert_eq!(lab.get("/api/v1/libraries/lab/scans").status, 404);

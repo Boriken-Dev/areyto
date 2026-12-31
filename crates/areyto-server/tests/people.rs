@@ -45,7 +45,8 @@ fn account(lab: &Lab, name: &str) -> Json {
 #[test]
 fn an_account_is_added_signed_in_with_turned_off_and_refused() {
     let lab = Lab::empty("people");
-    let new = json!({ "name": "ana", "kind": "password", "password": PASSWORD, "groups": ["family"] });
+    let new =
+        json!({ "name": "ana", "kind": "password", "password": PASSWORD, "groups": ["family"] });
     let added = lab.post("/api/v1/accounts", &new);
     assert_eq!(added.status, 201, "{}", added.text());
     assert_eq!(added.json()["key"], Json::Null);
@@ -162,7 +163,10 @@ fn grants_set_in_the_configuration_are_only_read() {
     assert_eq!(listed["configured"], true);
     assert_eq!(listed["grants"][0]["subject"], "group:admin");
     for answer in [
-        lab.put("/api/v1/grants/group:family", &json!({ "rights": ["view"] })),
+        lab.put(
+            "/api/v1/grants/group:family",
+            &json!({ "rights": ["view"] }),
+        ),
         remove(&lab, "/api/v1/grants/group:admin"),
     ] {
         assert_eq!(answer.status, 409, "{}", answer.text());

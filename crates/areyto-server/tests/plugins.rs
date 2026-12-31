@@ -109,11 +109,7 @@ fn providers_assemble_and_one_without_its_settings_is_a_notice() {
     )]));
     assert!(off.tiles.is_empty());
     assert!(!assembled.off.contains_key("areyto_tiles_xyz"));
-    assert!(
-        off.off.contains_key("areyto_tiles_xyz"),
-        "{:?}",
-        off.off
-    );
+    assert!(off.off.contains_key("areyto_tiles_xyz"), "{:?}", off.off);
     assert!(
         !off.notices
             .iter()
