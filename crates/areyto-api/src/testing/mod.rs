@@ -4,6 +4,7 @@
 //! (`suites::content_type(&MyType::default(), &probes).assert_ok()`). The mocks are a provider of each kind, for the
 //! suites' own tests and for the core's tests that need a kind without an extension.
 
+mod folder;
 pub mod http;
 pub mod mocks;
 pub mod suites;
@@ -11,6 +12,8 @@ pub mod suites;
 use guatiao::library::ProviderError;
 
 use crate::ByteStream;
+
+pub use folder::Folder;
 
 /// How much a helper reads from a stream at once.
 const CHUNK: usize = 64 * 1024;

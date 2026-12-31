@@ -2,7 +2,6 @@
 
 use core::net::IpAddr;
 use std::io::Write;
-use std::path::PathBuf;
 
 use areyto_api::Enricher;
 use areyto_api::guatiao::Status;
@@ -10,7 +9,7 @@ use areyto_api::kinds::enricher::{Enrichment, Job};
 use areyto_api::names::place_reason;
 use areyto_api::place::PlaceValue;
 use areyto_api::testing::mocks::MemorySource;
-use areyto_api::testing::suites;
+use areyto_api::testing::{Folder, suites};
 use areyto_enricher_geoip::{Database, GeoIp, GeoIpConfig, TOP, date_of, is_public};
 use etherparse::PacketBuilder;
 
@@ -313,16 +312,9 @@ fn rows_out_of_order_or_unreadable_are_sorted_or_skipped() {
     );
 }
 
-fn folder(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("areyto-geoip-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
 #[test]
 fn a_gzip_file_is_read_and_its_month_taken_from_its_name() {
-    let dir = folder("open");
+    let dir = Folder::new("geoip-open");
     let gz = dir.join("dbip-city-lite-2026-11.csv.gz");
     let mut encoder = flate2::write::GzEncoder::new(
         std::fs::File::create(&gz).unwrap(),
@@ -363,7 +355,6 @@ fn a_gzip_file_is_read_and_its_month_taken_from_its_name() {
     })
     .unwrap_err();
     assert_eq!(error.status, Status::GUATIAO_ERR_NOT_FOUND);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

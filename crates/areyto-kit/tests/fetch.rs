@@ -3,9 +3,9 @@
 
 use std::io::{Read, Write};
 use std::net::TcpListener;
-use std::path::PathBuf;
 use std::thread;
 
+use areyto_api::testing::Folder;
 use areyto_kit::fetch::{Fetched, Pinned, fetch, sha256};
 
 /// Serves `body` once, at any path, and answers its URL.
@@ -26,12 +26,6 @@ fn serve_once(body: Vec<u8>) -> String {
     url
 }
 
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("areyto-kit-fetch-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    dir
-}
-
 const BODY: &[u8] = b"a model, say";
 
 fn digest() -> String {
@@ -50,7 +44,7 @@ fn sha256_is_lowercase_hex_with_the_size() {
 
 #[test]
 fn downloads_checks_and_then_keeps_without_asking_again() {
-    let dir = scratch("ok");
+    let dir = Folder::new("kit-fetch-ok");
     let dest = dir.join("sub").join("model.onnx");
     let sha = digest();
     let pin = Pinned {
@@ -62,12 +56,11 @@ fn downloads_checks_and_then_keeps_without_asking_again() {
     assert_eq!(std::fs::read(&dest).unwrap(), BODY);
     // The server has gone: keeping the file must not ask it again.
     assert_eq!(fetch(&pin, &dest).unwrap(), Fetched::Kept);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn a_wrong_digest_or_size_leaves_nothing_behind() {
-    let dir = scratch("bad");
+    let dir = Folder::new("kit-fetch-bad");
     let dest = dir.join("model.onnx");
     let sha = digest();
     for (body, why) in [
@@ -95,14 +88,12 @@ fn a_wrong_digest_or_size_leaves_nothing_behind() {
             "{why}: nothing left"
         );
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn a_stale_file_is_replaced() {
-    let dir = scratch("stale");
+    let dir = Folder::new("kit-fetch-stale");
     let dest = dir.join("model.onnx");
-    std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(&dest, b"an older model").unwrap();
     let sha = digest();
     let pin = Pinned {
@@ -112,15 +103,13 @@ fn a_stale_file_is_replaced() {
     };
     assert_eq!(fetch(&pin, &dest).unwrap(), Fetched::Downloaded);
     assert_eq!(std::fs::read(&dest).unwrap(), BODY);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn the_latest_version_is_downloaded_and_its_digest_answered() {
     use areyto_kit::fetch::{Latest, fetch_latest};
-    let dir = scratch("latest");
+    let dir = Folder::new("kit-fetch-latest");
     let dest = dir.join("cities.txt");
-    std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(&dest, b"yesterday's").unwrap();
     let file = Latest {
         url: &serve_once(BODY.to_vec()),
@@ -148,7 +137,6 @@ fn the_latest_version_is_downloaded_and_its_digest_answered() {
         1,
         "no partial file left"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

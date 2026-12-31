@@ -1,21 +1,13 @@
 //! The PMTiles tile set over archives written here by the `pmtiles` crate's writer.
 
 use std::fs::File;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use areyto_api::Tiles;
 use areyto_api::guatiao::Status;
-use areyto_api::testing::suites;
+use areyto_api::testing::{Folder, suites};
 use areyto_tiles_pmtiles::{PmTiles, PmTilesConfig};
 use pmtiles::{Compression, PmTilesWriter, TileCoord, TileType};
-
-/// A folder of this test's own, empty.
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("areyto-pmtiles-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
 
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\nthe world at zoom 0";
 
@@ -51,16 +43,15 @@ fn open(path: &Path) -> PmTiles {
 
 #[test]
 fn passes_the_tiles_suite() {
-    let dir = scratch("suite");
+    let dir = Folder::new("pmtiles-suite");
     let path = dir.join("world.pmtiles");
     archive(&path, METADATA);
     suites::tiles(&open(&path)).assert_ok();
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn tile_zero_is_the_bytes_written_and_an_absent_tile_is_not_found() {
-    let dir = scratch("tiles");
+    let dir = Folder::new("pmtiles-tiles");
     let path = dir.join("world.pmtiles");
     archive(&path, METADATA);
     let tiles = open(&path);
@@ -87,12 +78,11 @@ fn tile_zero_is_the_bytes_written_and_an_absent_tile_is_not_found() {
         Status::GUATIAO_ERR_BAD_VALUE,
         "past the edge"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn a_compressed_tile_is_answered_decompressed() {
-    let dir = scratch("gzip");
+    let dir = Folder::new("pmtiles-gzip");
     let path = dir.join("roads.pmtiles");
     let mut writer = PmTilesWriter::new(TileType::Mvt)
         .tile_compression(Compression::Gzip)
@@ -106,12 +96,11 @@ fn a_compressed_tile_is_answered_decompressed() {
     let tile = open(&path).tile(0, 0, 0).unwrap();
     assert_eq!(tile.mime, "application/vnd.mapbox-vector-tile");
     assert_eq!(tile.bytes.as_ref(), b"a vector tile");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn describes_itself_from_its_header_and_metadata_unless_told() {
-    let dir = scratch("describe");
+    let dir = Folder::new("pmtiles-describe");
     let path = dir.join("world.pmtiles");
     archive(&path, METADATA);
     let info = open(&path).describe().unwrap();
@@ -142,12 +131,11 @@ fn describes_itself_from_its_header_and_metadata_unless_told() {
         ("bare", ""),
         "the file's name; no attribution"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn what_is_not_an_archive_is_said_so() {
-    let dir = scratch("bad");
+    let dir = Folder::new("pmtiles-bad");
     let path = dir.join("not.pmtiles");
     std::fs::write(&path, vec![b'x'; 200]).unwrap();
     assert_eq!(
@@ -156,5 +144,4 @@ fn what_is_not_an_archive_is_said_so() {
     );
     let missing = PmTiles::open(dir.join("missing.pmtiles"), "", "").unwrap_err();
     assert_eq!(missing.status, Status::GUATIAO_ERR_NOT_FOUND);
-    let _ = std::fs::remove_dir_all(&dir);
 }

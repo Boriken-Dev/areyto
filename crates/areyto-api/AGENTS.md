@@ -6,7 +6,7 @@ documentation lives with the source at <https://github.com/Boriken-Dev/areyto>.
 
 | Flag | Adds | Default |
 | --- | --- | --- |
-| `testing` | `areyto_api::testing`: a contract suite and a mock for each kind a provider implements, what a node lends an output, a test HTTP server, `read_all` | off |
+| `testing` | `areyto_api::testing`: a contract suite and a mock for each kind a provider implements, what a node lends an output, a test HTTP server, a test's own `Folder`, `read_all` | off |
 
 MSRV: Rust 1.100. A default build depends on `guatiao` (feature `provider`) and `cibucan` (the flow kinds an output
 speaks: its engines' steps and runs, its outlets and their listings) and nothing else.
@@ -537,6 +537,7 @@ How a client and a node agree on how an item is played, for every kind of item; 
   beside files; limit `max_lines`); `MockVocabulary`; `MockEnricher` (labels from words; `secret` makes it secret); `MockConverter` (edges
   `upper` to `text/x-mock-upper`, `redact` removing `secret`); `MockGeocoder`; `MockTiles`; `MockTarget::new(mode)`.
 - `read_all(&mut dyn ByteStream) -> Result<Vec<u8>, ProviderError>`.
+- `Folder::new(name)`: an empty folder of the test's own under the temporary folder, read as its `Path`, gone when dropped.
 
 ## Errors
 

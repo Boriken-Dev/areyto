@@ -16,7 +16,7 @@ use std::thread;
 
 use areyto_api::Tiles;
 use areyto_api::guatiao::Status;
-use areyto_api::testing::suites;
+use areyto_api::testing::{Folder, suites};
 use areyto_tiles_xyz::{
     FRESH_UNSAID_S, MAX_TILE, OSM_ADDRESS, OSM_ATTRIBUTION, OSM_COPYRIGHT, USER_AGENT, Xyz,
     XyzConfig,
@@ -133,14 +133,6 @@ fn tile(cache: &str) -> Answer {
     )
 }
 
-/// A folder of this test's own, empty.
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("areyto-xyz-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("a folder");
-    dir
-}
-
 fn config(address: &str, kept_in: &Path) -> XyzConfig {
     XyzConfig {
         address: address.to_string(),
@@ -182,7 +174,7 @@ fn with_no_settings_it_is_openstreetmaps_standard_map() {
 #[test]
 fn off_it_is_not_built_and_asks_nothing() {
     let service = Service::start(|_| tile("max-age=60"));
-    let dir = scratch("off");
+    let dir = Folder::new("xyz-off");
     let refused = Xyz::try_from(XyzConfig {
         enabled: false,
         ..config(&service.address, &dir)
@@ -194,7 +186,7 @@ fn off_it_is_not_built_and_asks_nothing() {
 
 #[test]
 fn an_address_is_https_unless_on_this_machine_and_names_z_x_and_y() {
-    let dir = scratch("address");
+    let dir = Folder::new("xyz-address");
     for refused in [
         "http://tiles.example/{z}/{x}/{y}.png",
         "ftp://tiles.example/{z}/{x}/{y}.png",
@@ -219,14 +211,14 @@ fn an_address_is_https_unless_on_this_machine_and_names_z_x_and_y() {
 #[test]
 fn passes_the_tiles_suite() {
     let service = Service::start(|_| tile("max-age=60"));
-    let dir = scratch("suite");
+    let dir = Folder::new("xyz-suite");
     suites::tiles(&open(&service.address, &dir)).assert_ok();
 }
 
 #[test]
 fn every_request_carries_the_one_user_agent_and_nothing_of_who_asked() {
     let service = Service::start(|_| tile("max-age=0"));
-    let dir = scratch("agent");
+    let dir = Folder::new("xyz-agent");
     let xyz = open(&service.address, &dir);
     xyz.tile(1, 1, 0).expect("a tile");
     xyz.tile(1, 1, 0).expect("asked again");
@@ -264,7 +256,7 @@ fn every_request_carries_the_one_user_agent_and_nothing_of_who_asked() {
 #[test]
 fn coordinates_outside_the_zooms_are_refused_before_any_request() {
     let service = Service::start(|_| tile("max-age=60"));
-    let dir = scratch("coordinates");
+    let dir = Folder::new("xyz-coordinates");
     let xyz = Xyz::try_from(XyzConfig {
         min_zoom: 2,
         max_zoom: 5,
@@ -283,7 +275,7 @@ fn coordinates_outside_the_zooms_are_refused_before_any_request() {
 #[test]
 fn a_tile_is_kept_as_long_as_the_service_says_even_across_a_restart() {
     let service = Service::start(|_| tile("public, max-age=3600"));
-    let dir = scratch("kept");
+    let dir = Folder::new("xyz-kept");
     let xyz = open(&service.address, &dir);
     let first = xyz.fresh_tile(3, 1, 2).expect("a tile");
     assert_eq!(first.image.bytes.as_ref(), png(16).as_slice());
@@ -310,7 +302,7 @@ fn a_tile_the_service_says_nothing_of_is_kept_a_week() {
             png(16),
         )
     });
-    let dir = scratch("week");
+    let dir = Folder::new("xyz-week");
     let xyz = open(&service.address, &dir);
     let fresh = xyz
         .fresh_tile(0, 0, 0)
@@ -347,7 +339,7 @@ fn a_tile_past_its_time_is_asked_again_by_its_etag_and_date() {
             )
         }
     });
-    let dir = scratch("etag");
+    let dir = Folder::new("xyz-etag");
     let xyz = open(&service.address, &dir);
     let first = xyz.fresh_tile(2, 1, 1).expect("a tile");
     assert_eq!(first.fresh_s, Some(0));
@@ -372,7 +364,7 @@ fn a_tile_asked_by_many_at_once_is_fetched_once() {
         thread::sleep(Duration::from_millis(300));
         tile("max-age=60")
     });
-    let dir = scratch("once");
+    let dir = Folder::new("xyz-once");
     let xyz = open(&service.address, &dir);
     let askers: Vec<_> = (0..8)
         .map(|_| {
@@ -401,7 +393,7 @@ fn at_most_two_requests_go_at_once() {
         counted.lock().expect("count").0 -= 1;
         tile("max-age=60")
     });
-    let dir = scratch("at-once");
+    let dir = Folder::new("xyz-at-once");
     let xyz = open(&service.address, &dir);
     let askers: Vec<_> = (0..6u32)
         .map(|x| {
@@ -419,7 +411,7 @@ fn at_most_two_requests_go_at_once() {
 #[test]
 fn a_tile_past_its_time_is_answered_while_the_service_cannot_be_reached() {
     let service = Service::start(|_| tile("max-age=0"));
-    let dir = scratch("unreachable");
+    let dir = Folder::new("xyz-unreachable");
     let kept = open(&service.address, &dir).tile(1, 0, 1).expect("a tile");
     // The same folder, the service gone: nobody listens on port 9.
     let gone = open("http://127.0.0.1:9/{z}/{x}/{y}.png", &dir);
@@ -430,7 +422,7 @@ fn a_tile_past_its_time_is_answered_while_the_service_cannot_be_reached() {
 
 #[test]
 fn a_service_that_cannot_be_reached_is_left_alone_for_a_moment() {
-    let dir = scratch("left-alone");
+    let dir = Folder::new("xyz-left-alone");
     let config = config("http://127.0.0.1:9/{z}/{x}/{y}.png", &dir);
     let gone = Xyz::open(config, Duration::from_millis(300)).expect("a tile set");
     // Not "there is none", but "could not ask".
@@ -451,7 +443,7 @@ fn tiles_waiting_their_turn_are_not_asked_once_the_service_refuses() {
         thread::sleep(Duration::from_millis(150));
         (403, Vec::new(), Vec::new())
     });
-    let dir = scratch("refused-waiting");
+    let dir = Folder::new("xyz-refused-waiting");
     let xyz = open(&service.address, &dir);
     let askers: Vec<_> = (0..8u32)
         .map(|x| {
@@ -473,7 +465,7 @@ fn tiles_waiting_their_turn_are_not_asked_once_the_service_refuses() {
 fn a_refusal_is_waited_out_longer_each_time_with_one_line_a_pause() {
     for status in [429u16, 403] {
         let service = Service::start(move |_| (status, Vec::new(), Vec::new()));
-        let dir = scratch(&format!("refused-{status}"));
+        let dir = Folder::new(&format!("xyz-refused-{status}"));
         let xyz = Xyz::open(config(&service.address, &dir), Duration::from_millis(300))
             .expect("a tile set");
         let e = xyz.tile(2, 0, 0).expect_err("refused");
@@ -501,7 +493,7 @@ fn a_refusal_is_waited_out_longer_each_time_with_one_line_a_pause() {
 #[test]
 fn a_service_asking_for_longer_is_waited_for_as_long() {
     let service = Service::start(|_| (429, vec![("Retry-After", "120".to_string())], Vec::new()));
-    let dir = scratch("retry-after");
+    let dir = Folder::new("xyz-retry-after");
     let xyz = open(&service.address, &dir);
     xyz.tile(0, 0, 0).expect_err("refused");
     assert!(xyz.paused_for().expect("paused") > Duration::from_secs(100));
@@ -520,7 +512,7 @@ fn kept_tiles_stay_under_their_limit_the_longest_unused_going_first() {
             png(big),
         )
     });
-    let dir = scratch("limit");
+    let dir = Folder::new("xyz-limit");
     let xyz = Xyz::try_from(XyzConfig {
         kept_mb: 1,
         ..config(&service.address, &dir)
@@ -584,7 +576,7 @@ fn an_answer_that_is_no_picture_or_too_large_is_refused_and_not_kept() {
             )
         }
     });
-    let dir = scratch("no-picture");
+    let dir = Folder::new("xyz-no-picture");
     let xyz = open(&service.address, &dir);
     for (z, x, y) in [(1, 0, 0), (1, 1, 0), (1, 0, 1)] {
         let e = xyz.tile(z, x, y).expect_err("refused");
@@ -599,7 +591,7 @@ fn an_answer_that_is_no_picture_or_too_large_is_refused_and_not_kept() {
 #[test]
 fn an_absent_tile_is_not_found() {
     let service = Service::start(|_| (404, Vec::new(), Vec::new()));
-    let dir = scratch("absent");
+    let dir = Folder::new("xyz-absent");
     let e = open(&service.address, &dir)
         .tile(0, 0, 0)
         .expect_err("none");
@@ -609,7 +601,7 @@ fn an_absent_tile_is_not_found() {
 #[test]
 fn a_tile_the_service_says_not_to_store_is_answered_and_not_kept() {
     let service = Service::start(|_| tile("no-store"));
-    let dir = scratch("no-store");
+    let dir = Folder::new("xyz-no-store");
     let xyz = open(&service.address, &dir);
     assert_eq!(xyz.fresh_tile(0, 0, 0).expect("a tile").fresh_s, Some(0));
     xyz.tile(0, 0, 0).expect("asked again");

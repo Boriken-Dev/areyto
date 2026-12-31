@@ -3,12 +3,11 @@
 extern crate alloc;
 
 use alloc::collections::BTreeMap;
-use std::path::PathBuf;
 
 use areyto_api::Geocoder;
 use areyto_api::guatiao::Status;
 use areyto_api::place::{PlaceName, Point};
-use areyto_api::testing::suites;
+use areyto_api::testing::{Folder, suites};
 use areyto_geocoder_geonames::{GeoNames, GeoNamesConfig, MAX_KM, distance_km, parse_city};
 
 /// A cities-file line: GeoNames' 19 columns, the ones read filled.
@@ -65,10 +64,8 @@ const ADMIN1: &str = "PR.127\tSan Juan\tSan Juan\t4568138\nPR.021\tBayamon\tBaya
 const COUNTRIES: &str = "#ISO\tISO3\tISO-Numeric\tfips\tCountry\tCapital\nPR\tPRI\t630\tRQ\tPuerto Rico\tSan Juan\nAR\tARG\t032\tAR\tArgentina\tBuenos Aires\n";
 
 /// The three files in a folder of this test's own.
-fn files(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("areyto-geonames-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+fn files(name: &str) -> Folder {
+    let dir = Folder::new(&format!("geonames-{name}"));
     std::fs::write(dir.join("cities15000.txt"), cities()).unwrap();
     std::fs::write(dir.join("admin1CodesASCII.txt"), ADMIN1).unwrap();
     std::fs::write(dir.join("countryInfo.txt"), COUNTRIES).unwrap();
@@ -96,7 +93,6 @@ fn at(lat: f64, lon: f64) -> Point {
 fn passes_the_geocoder_suite() {
     let dir = files("suite");
     suites::geocoder(&geocoder(&dir)).assert_ok();
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -119,7 +115,6 @@ fn reverse_names_the_nearest_city_with_its_region_and_country() {
         names[1].label.as_deref(),
         Some("Bayamón, Bayamon, Puerto Rico")
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -136,7 +131,6 @@ fn a_point_far_from_every_city_has_no_name() {
         PlaceName::default(),
         "4 km from both, past 1 km"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -146,7 +140,6 @@ fn the_nearest_city_is_found_across_the_antimeridian() {
     let (city, km) = g.nearest(&at(0.0, -179.95)).unwrap();
     assert_eq!(city.name, "Eastside");
     assert!((km - 11.1).abs() < 0.2, "{km}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -165,12 +158,10 @@ fn search_finds_a_name_in_any_spelling_most_populous_first() {
     );
     assert_eq!(g.search("SJU").unwrap().len(), 1, "an alternate name");
     assert!(g.search("  ").unwrap().is_empty());
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn without_the_name_files_the_country_is_its_code() {
-    let dir = files("bare");
     let g = GeoNames::from_text(&cities(), BTreeMap::new(), BTreeMap::new(), MAX_KM).unwrap();
     let name = &g.reverse(vec![at(18.4655, -66.1057)]).unwrap()[0];
     assert_eq!(
@@ -178,7 +169,6 @@ fn without_the_name_files_the_country_is_its_code() {
         (Some("PR"), None)
     );
     assert_eq!(name.label.as_deref(), Some("San Juan, PR"));
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

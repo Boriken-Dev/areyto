@@ -52,33 +52,23 @@ fn a_source_without_attributes_answers_unsupported() {
 #[cfg(unix)]
 mod on_unix {
     use std::fs;
-    use std::path::PathBuf;
 
-    use areyto_api::testing::suites;
+    use areyto_api::testing::{Folder, suites};
     use areyto_source_fs::Fs;
 
     use super::*;
 
-    struct Scratch(PathBuf);
+    struct Scratch(Folder);
 
     impl Scratch {
         fn new(name: &str) -> Scratch {
-            let path =
-                std::env::temp_dir().join(format!("areyto-xattr-{name}-{}", std::process::id()));
-            let _ = fs::remove_dir_all(&path);
-            fs::create_dir_all(&path).expect("a scratch folder");
+            let path = Folder::new(&format!("xattr-{name}"));
             fs::write(path.join("film.mkv"), b"x").expect("a file");
             Scratch(path)
         }
 
         fn lent(&self) -> Lent<Fs> {
             Lent(Fs::new(&self.0).expect("a source"))
-        }
-    }
-
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
         }
     }
 

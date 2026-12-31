@@ -1,21 +1,19 @@
 //! The file-system source against its contract suite and the walk it promises.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use areyto_api::kinds::source::Entry;
-use areyto_api::testing::{read_all, suites};
+use areyto_api::testing::{Folder, read_all, suites};
 use areyto_api::{Source, names};
 use areyto_source_fs::{Fs, FsConfig, check};
 
 /// A folder under the system's temporary folder, removed when dropped.
-struct Scratch(PathBuf);
+struct Scratch(Folder);
 
 impl Scratch {
     fn new(name: &str) -> Scratch {
-        let path = std::env::temp_dir().join(format!("areyto-fs-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&path);
-        fs::create_dir_all(&path).expect("a scratch folder");
+        let path = Folder::new(&format!("fs-{name}"));
         Scratch(path)
     }
 
@@ -23,12 +21,6 @@ impl Scratch {
         let path = self.0.join(key);
         fs::create_dir_all(path.parent().expect("a parent")).expect("folders");
         fs::write(path, bytes).expect("a file");
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 
