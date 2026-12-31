@@ -1,5 +1,5 @@
 {
-  "cargoLockSha256": "062fa5eb8ceeea36f2c6005ad30a2d5b06f44f6d1dd44b08a0a783355b8c5786",
+  "cargoLockSha256": "48bd75a1b5a2b872f6f748678b094eb576f4fb7eacc571b377fc0957b150f6fa",
   "crates": 460,
   "format": 1,
   "gitSources": 12,
@@ -13,8 +13,8 @@
         "doc": 708,
         "docs": 9,
         "elf executable": 220,
-        "example": 2517,
-        "test": 6159,
+        "example": 2619,
+        "test": 6226,
         "unrecognised binary": 100,
         "zip": 2
       },
@@ -1336,28 +1336,28 @@
         "mode": "checkout",
         "package": "caney",
         "path": ".",
-        "ref": "6287f21dad14b54fbc913a91d9e632575b04a07b",
+        "ref": "34736ce728f811bf97375229805b53ac3dc1c5a4",
         "url": "https://github.com/Boriken-Dev/caney.git"
       },
       {
         "mode": "checkout",
         "package": "caney_access",
         "path": "packages/caney_access",
-        "ref": "6287f21dad14b54fbc913a91d9e632575b04a07b",
+        "ref": "34736ce728f811bf97375229805b53ac3dc1c5a4",
         "url": "https://github.com/Boriken-Dev/caney.git"
       },
       {
         "mode": "checkout",
         "package": "caney_core",
         "path": "packages/caney_core",
-        "ref": "6287f21dad14b54fbc913a91d9e632575b04a07b",
+        "ref": "34736ce728f811bf97375229805b53ac3dc1c5a4",
         "url": "https://github.com/Boriken-Dev/caney.git"
       },
       {
         "mode": "checkout",
         "package": "caney_player",
         "path": "packages/caney_player",
-        "ref": "6287f21dad14b54fbc913a91d9e632575b04a07b",
+        "ref": "34736ce728f811bf97375229805b53ac3dc1c5a4",
         "url": "https://github.com/Boriken-Dev/caney.git"
       },
       {
@@ -1515,6 +1515,7 @@
       "test_api-0.7.15",
       "test_api-0.7.16",
       "test_core-0.6.21",
+      "toml-0.18.0",
       "typed_data-1.4.0",
       "unicode-1.1.9",
       "unified_analytics-8.4.0",
@@ -1554,5 +1555,5 @@
     "require": [],
     "systemPackages": []
   },
-  "sourceCommit": "70c87f7d5cd0c836ba8226bbd22ab91943dc437a"
+  "sourceCommit": "2c2f53c18b37227e1db44ed0e656f169b70a1824"
 }
