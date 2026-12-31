@@ -284,7 +284,6 @@ class AppStrings {
     'metadata.auto_accept' => 'Accept a match without asking from (0 to 100)',
     'settings' => 'Scanning',
     'settings.write_metadata' => 'Write changes back to the files',
-    'settings.grace_s' => 'Keep the items of missing files for (seconds)',
     'settings.scan_every_s' => 'Scan again every (seconds, 0 for never)',
     _ => null,
   };

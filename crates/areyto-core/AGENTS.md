@@ -421,7 +421,7 @@ impl Providers {
 pub struct Library { pub id: String, pub name: String, pub sources: Vec<String>, pub content_types: Vec<String>,
                      pub metadata: MetadataProfile, pub settings: LibrarySettings }
 impl Library { pub fn new(id: &str, sources: &[&str]) -> Library; pub fn enables(&self, id: &str) -> bool; }
-pub struct LibrarySettings { pub write_metadata: bool /* false */, pub grace_s: u64 /* a week */,
+pub struct LibrarySettings { pub write_metadata: bool /* false */,
                              pub scan_every_s: u64 /* a day; 0: never; LEAST_SCAN_EVERY_S, 300, or more */ }
 pub struct MetadataProfile { pub name: String, pub order: Vec<String>, pub auto_accept: u8 /* 80 */ }
 pub struct ComputeProfile { pub name: String, pub devices: Vec<DeviceLimit>, pub idle_hours: Vec<u8>,
@@ -911,4 +911,5 @@ and `core::error::Error`; `Result<T>` is `Result<T, Error>`.
 - `NE` matches items with no value for the facet as well.
 - Times and buckets are UTC; a time zone in a `TimeValue` is kept but not applied.
 - An item's id is built from its library, source and key: moving an entry to another key makes another item.
-- Thumbnails, artwork, derived parts and purging gone items after `grace_s` are not done yet.
+- An item whose file is gone stays: only `forget`, for its library or its source, removes it. Derived parts are not done
+  yet.

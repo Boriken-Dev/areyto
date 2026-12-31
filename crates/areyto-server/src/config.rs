@@ -81,16 +81,6 @@ impl Default for Convert {
     }
 }
 
-impl Convert {
-    /// [`Convert::at_once`], or its default on this machine.
-    pub fn at_once(&self) -> usize {
-        let processors = std::thread::available_parallelism().map_or(1, usize::from);
-        self.at_once
-            .map_or(processors / 4, |most| most as usize)
-            .max(1)
-    }
-}
-
 /// `[access]`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
 #[map(crate = ::areyto_api::guatiao, deny_unknown_fields, default)]

@@ -893,6 +893,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Removed
 
+- **Breaking:** a library's `grace_s`, which nothing read: an item whose file is gone stays in the catalog.
 - **Breaking:** what earlier builds left. A sign-in made before sign-ins were sessions, and a ticket of version 1, are
   refused: sign in again. `[convert] device` and `[[convert.sizes]]` in `areyto.cfg` are unknown keys, which the server
   does not start with: set `device` and `sizes` in the settings of the video and audio outputs. The `segments` folder
