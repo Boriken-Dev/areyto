@@ -245,7 +245,7 @@ class ElsewhereHost extends ChangeNotifier implements Devices, PlayerPages {
   /// The session [takeUp] holds, for the device it connects to.
   TargetSession? _resumed;
 
-  DeviceLink<String> _connect(PlayDevice device) {
+  DeviceLink<String> _connect(PlayDevice device, String item) {
     final (target, destination) = _where[device.id]!;
     final resumed = _resumed;
     _resumed = null;
@@ -266,7 +266,8 @@ class ElsewhereHost extends ChangeNotifier implements Devices, PlayerPages {
     if (resumed != null) unawaited(_read());
     return DeviceLink(
       player: node.player,
-      load: (ref, place) {
+      // The node takes the device over whatever plays there: who uses it is said, and asked about, before.
+      load: (ref, place, {required replace}) {
         final sent = Future.sync(() => node.load(ref, place));
         _sending.add(sent);
         sent.whenComplete(() => _sending.remove(sent));

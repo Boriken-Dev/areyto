@@ -379,11 +379,16 @@ class _PlayerPageState extends State<PlayerPage> {
     );
     final host = _host;
     if (host == null) return _framed(context, surface, null);
-    return ElsewherePlace<String>(
-      elsewhere: host.elsewhere,
-      item: _item.ref,
-      picture: ItemArt(item: _item, api: widget.api, roles: ArtUse.square, iconSize: 96),
-      builder: (context, away) => _framed(context, surface, away),
+    final window = MediaQuery.of(context);
+    // What it lays over a picture that stays comes below the bar at the top, not over its buttons.
+    return MediaQuery(
+      data: window.copyWith(padding: window.padding + const EdgeInsets.only(top: _topHeight)),
+      child: ElsewherePlace<String>(
+        elsewhere: host.elsewhere,
+        item: _item.ref,
+        picture: ItemArt(item: _item, api: widget.api, roles: ArtUse.square, iconSize: 96),
+        builder: (context, away) => MediaQuery(data: window, child: _framed(context, surface, away)),
+      ),
     );
   }
 
@@ -432,6 +437,9 @@ class _PlayerPageState extends State<PlayerPage> {
       ),
     ),
   );
+
+  /// The bar at the top: a button and the space around it.
+  static const double _topHeight = 56;
 
   Widget _top(BuildContext context) => Padding(
     padding: const EdgeInsets.symmetric(vertical: 4),

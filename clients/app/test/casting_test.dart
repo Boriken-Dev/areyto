@@ -208,8 +208,10 @@ void main() {
     await tester.tap(find.text('Living room'));
     await pass(tester, 1);
     expect(find.textContaining('Starting on Living room'), findsOneWidget);
-    await openList(tester);
-    await tester.tap(find.widgetWithText(FilledButton, 'Cancel'));
+    // Over the picture, clear of the bar at the top.
+    final cancel = find.text('Cancel the move');
+    expect(tester.getTopLeft(cancel).dy, greaterThan(tester.getBottomLeft(find.byType(ElsewhereButton<String>)).dy));
+    await tester.tap(cancel);
     await pass(tester);
     api.sending!.complete();
     await pass(tester);
