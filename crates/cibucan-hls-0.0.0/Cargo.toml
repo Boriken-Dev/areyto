@@ -1,4 +1,4 @@
-# cibucan/crates/cibucan-hls at a5450aeb1bbd18a7d79919de65e3d482de0a46d4, with what it inherits written out.
+# cibucan/crates/cibucan-hls at 4ccc1ec9cbde40cf4a155d65eb17b80bc44a3bcd, with what it inherits written out.
 [package]
 name = "cibucan-hls"
 description = "An HLS outlet for cibucan: the playlists of an item whose pieces the host makes and sends"

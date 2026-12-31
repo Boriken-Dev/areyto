@@ -1,4 +1,4 @@
-# cibucan/crates/cibucan-media at a5450aeb1bbd18a7d79919de65e3d482de0a46d4, with what it inherits written out.
+# cibucan/crates/cibucan-media at 4ccc1ec9cbde40cf4a155d65eb17b80bc44a3bcd, with what it inherits written out.
 test = [{ name = "suite", required-features = ["testing"] }]
 [package]
 name = "cibucan-media"
@@ -23,12 +23,12 @@ testing = []
 path = "crates/cibucan"
 [dependencies.guatiao]
 git = "https://github.com/Boriken-Dev/guatiao"
-rev = "59714ff29dde2e8a1213852ddb50d562cb200518"
+rev = "0f8ef9acf2ef1baa42c2e353cda02d13a5797597"
 features = ["provider"]
 [dev-dependencies]
 [dev-dependencies.guatiao-serde]
 git = "https://github.com/Boriken-Dev/guatiao"
-rev = "59714ff29dde2e8a1213852ddb50d562cb200518"
+rev = "0f8ef9acf2ef1baa42c2e353cda02d13a5797597"
 [lints]
 [lints.rust]
 unsafe_code = "forbid"
