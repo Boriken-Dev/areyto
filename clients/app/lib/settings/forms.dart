@@ -80,6 +80,11 @@ Map<String, Object?> valueOf(FormModel draft) =>
     (draft.value(placeholder: hidden) as Map<Object?, Object?>).cast<String, Object?>();
 
 /// The node's refusal, at the field it names, else over the form.
-Map<String, String> refusedAt(FormModel draft, ApiRefusal refusal) => {
-  draft.fieldNamedIn(refusal.message) ?? '': refusal.message,
-};
+Map<String, String> refusedAt(FormModel draft, ApiRefusal refusal) {
+  final path = draft.fieldNamedIn(refusal.message);
+  if (path == null) return {'': refusal.message};
+  // At its field, what is said before and with the field's name says nothing more.
+  final said = '`${path.split('.').last}`: ';
+  final at = refusal.message.indexOf(said);
+  return {path: at < 0 ? refusal.message : refusal.message.substring(at + said.length)};
+}

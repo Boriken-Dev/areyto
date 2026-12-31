@@ -111,6 +111,7 @@ class AppStrings {
   String get turnedOff => 'Off';
   String get cannotRunHere => 'Cannot run on this server';
   String get noSettings => 'It has nothing to set.';
+  String get setPerFolder => 'Each folder has its own settings. Change them under Libraries.';
   String extensionKind(String kind) => switch (kind) {
     'areyto_source' => 'Reads files',
     'areyto_content_type' => 'Kinds of item',

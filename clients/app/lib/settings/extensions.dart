@@ -8,6 +8,7 @@ import '../api/api.dart';
 import '../strings.dart';
 import 'forms.dart';
 import 'node.dart';
+import 'source_form.dart' show sourceKind;
 
 class ExtensionsSettings extends StatefulWidget {
   const ExtensionsSettings({super.key, required this.node, required this.chosen, required this.onChoose});
@@ -109,10 +110,13 @@ class _ExtensionPageState extends State<_ExtensionPage> {
   bool _answered = false;
   String? _failed;
 
+  /// Whether it only reads files: what it is told is each folder's own then.
+  bool get _perFolder => widget.plugin.kinds.length == 1 && widget.plugin.kinds.contains(sourceKind);
+
   @override
   void initState() {
     super.initState();
-    _read();
+    if (!_perFolder) _read();
   }
 
   @override
@@ -160,7 +164,9 @@ class _ExtensionPageState extends State<_ExtensionPage> {
         Text(_state(plugin), key: const ValueKey('extension-state')),
         if (why != null) Text(why, key: const ValueKey('extension-why')),
         const SizedBox(height: 16),
-        if (_failed case final failed?) ...[
+        if (_perFolder)
+          Text(strings.setPerFolder)
+        else if (_failed case final failed?) ...[
           Text(failed),
           TextButton(onPressed: _read, child: Text(strings.tryAgain)),
         ] else if (_draft case final draft?)
