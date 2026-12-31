@@ -14,30 +14,23 @@ mod apps;
 extern crate alloc;
 
 use alloc::collections::{BTreeMap, BTreeSet};
-use alloc::sync::Arc;
 use core::net::{IpAddr, SocketAddr};
-use core::sync::atomic::{AtomicU64, Ordering};
-use std::io::Read;
 
 use areyto_api::facets::{Entity, FacetDef, FacetValue, Part, Relation, Selector, Sensitivity};
 use areyto_api::guatiao::library::ProviderError;
 use areyto_api::guatiao::{FromValue, List, Map, Provider, Schema, ToValue, Value};
 use areyto_api::kinds::enricher::{Applies, EnrichInput, Enricher, EnricherInfo, Enrichment, Job};
 use areyto_api::models::{Notice, OwnRows, RecordDecl};
-use areyto_api::{ByteStream, error, names};
-use areyto_kit::capture::flow::{self, FlowKey};
-use areyto_kit::capture::{self as walk, Stop, kind};
-use areyto_kit::{Reader, network};
+use areyto_api::{error, names};
+use areyto_kit::capture::flow::{self, FlowKey, MAX_FLOWS};
+use areyto_kit::capture::{self as walk, job, kind};
+use areyto_kit::network;
 use etherparse::{LaxLinkExtSlice, LaxNetSlice, TransportSlice};
 
 pub use apps::{Seen, inspect};
 
 /// The enricher's id.
 pub const ID: &str = "pcap-dissect";
-
-/// The most flows and hosts followed in one capture; past it frames are still classified, and
-/// the flows not followed are counted.
-pub const MAX_FLOWS: usize = 100_000;
 
 /// The facets it fills.
 pub mod facet {
@@ -295,29 +288,6 @@ impl Dissection {
     }
 }
 
-/// Counts the bytes read, for progress; the count is shared with the walk's visitor.
-struct Counted<R> {
-    inner: R,
-    read: Arc<AtomicU64>,
-}
-
-impl<R: Read> Read for Counted<R> {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        let n = self.inner.read(buf)?;
-        self.read.fetch_add(n as u64, Ordering::Relaxed);
-        Ok(n)
-    }
-}
-
-fn stop_error(stop: &Stop) -> ProviderError {
-    match stop {
-        Stop::NotCapture => error::bad_value("not a capture"),
-        Stop::TooLarge => error::refused(&format!("a block larger than {} bytes", walk::BUFFER)),
-        Stop::Malformed(what) => error::bad_value(&format!("malformed: {what}")),
-        Stop::Read => error::internal("the capture could not be read"),
-    }
-}
-
 fn text_value(facet: &str, value: &str, source: &str) -> FacetValue {
     FacetValue {
         facet: facet.to_string(),
@@ -423,56 +393,9 @@ impl Enricher for Dissect {
         })
     }
 
-    fn enrich(&self, job: Job, input: &mut dyn EnrichInput) -> Result<Enrichment, ProviderError> {
-        let _ = job;
-        let mut stream = input.open(0)?;
-        let total = ByteStream::size(&mut *stream)
-            .ok()
-            .filter(|s| *s > 0)
-            .map(|s| s as f64);
-        let read = Arc::new(AtomicU64::new(0));
-        let reader = Counted {
-            inner: Reader::new(&mut *stream),
-            read: Arc::clone(&read),
-        };
+    fn enrich(&self, _job: Job, input: &mut dyn EnrichInput) -> Result<Enrichment, ProviderError> {
         let mut found = Dissection::default();
-        let mut cancelled = false;
-        let mut failed = None;
-        let walked = walk::frames(reader, |frame| {
-            found.frame(frame);
-            if found.frames % 4096 == 0 {
-                let done =
-                    total.map_or(0.0, |t| (read.load(Ordering::Relaxed) as f64 / t).min(1.0));
-                match input.progress(done) {
-                    Ok(true) => {}
-                    Ok(false) => cancelled = true,
-                    Err(e) => failed = Some(e),
-                }
-            }
-            !cancelled && failed.is_none()
-        });
-        if cancelled {
-            return Err(error::gone("the job was cancelled"));
-        }
-        if let Some(e) = failed {
-            return Err(e);
-        }
-        let mut notices = Vec::new();
-        if let Err(stop) = walked {
-            // What was read before the capture went bad still stands.
-            if found.frames == 0 {
-                return Err(stop_error(&stop));
-            }
-            notices.push(Notice::warning(
-                "capture",
-                format!(
-                    "the capture ends after {} frames: {}",
-                    found.frames,
-                    stop_error(&stop).message()
-                ),
-            ));
-        }
-        let _ = input.progress(1.0);
+        let notices = job::walk(input, |frame| found.frame(frame))?;
         enrichment(found, notices)
     }
 }

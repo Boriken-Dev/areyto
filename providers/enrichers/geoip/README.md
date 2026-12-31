@@ -57,7 +57,7 @@ assert_eq!(db.via(), "geoip:dbip-lite@2026-12");
 | `GeoIpConfig` | its settings: `database`, `date` |
 | `Database`, `Location` | the database: `read`, `open`, `find`, `via`, `ranges`, `skipped`, `date` |
 | `is_public`, `date_of` | which addresses are looked up; a file name's month |
-| `ID`, `DATABASE`, `TOP`, `UNKNOWN`, `MAX_FLOWS` | its id, the database's name, limits, DB-IP's unknown country |
+| `ID`, `DATABASE`, `TOP`, `UNKNOWN` | its id, the database's name, limits, DB-IP's unknown country |
 
 The full surface is in `AGENTS.md` beside this file.
 

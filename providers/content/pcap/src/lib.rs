@@ -134,17 +134,15 @@ fn timestamp((seconds, nanos): (i64, u32)) -> Result<Timestamp, ProviderError> {
     Timestamp::from_unix(seconds, nanos).map_err(|_| error::bad_value("a packet time out of range"))
 }
 
-/// Why a walk stopped, as a refusal.
-fn stopped(stop: walk::Stop) -> ProviderError {
+/// Why no slice was cut, as a refusal: past its own limit, or as the walk says.
+fn uncut(stop: walk::Stop) -> ProviderError {
     match stop {
-        walk::Stop::NotCapture => error::bad_value("not a pcap or pcapng capture"),
         walk::Stop::TooLarge => error::refused(&format!(
-            "a capture block larger than {} KiB or past the end of the file, or a slice larger than {} MiB",
-            walk::BUFFER / 1024,
-            slice::MAX_SLICE >> 20
+            "a slice larger than {} MiB, or a capture block larger than {} KiB or past the end of the file",
+            slice::MAX_SLICE >> 20,
+            walk::BUFFER / 1024
         )),
-        walk::Stop::Malformed(what) => error::bad_value(&format!("a malformed capture: {what}")),
-        walk::Stop::Read => error::internal("the capture could not be read"),
+        stop => stop.into(),
     }
 }
 
@@ -298,19 +296,19 @@ impl ContentType for Pcap {
         let selector = self.check_selector(item_kind, selector)?;
         let mut slice = slice::Slice::parse(&selector)?;
         let origin = if matches!(slice, slice::Slice::Time(_)) {
-            let found = walk::walk(Reader::new(&mut *input)).map_err(stopped)?;
+            let found = walk::walk(Reader::new(&mut *input))?;
             input.seek(0)?;
             found.first
         } else {
             None
         };
         let mut out = Vec::new();
-        slice::cut(Reader::new(&mut *input), &mut slice, origin, &mut out).map_err(stopped)?;
+        slice::cut(Reader::new(&mut *input), &mut slice, origin, &mut out).map_err(uncut)?;
         Ok(Memory::new(out).into_object())
     }
 
     fn probe(&self, stream: &mut dyn ByteStream) -> Result<Probed, ProviderError> {
-        let found = walk::walk(Reader::new(stream)).map_err(stopped)?;
+        let found = walk::walk(Reader::new(stream))?;
         let source = source();
         let links: BTreeSet<String> = found
             .interfaces

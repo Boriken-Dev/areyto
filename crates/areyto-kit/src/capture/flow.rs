@@ -11,6 +11,9 @@ use etherparse::{EtherType, LaxNetSlice, LaxSlicedPacket, TransportSlice};
 
 use super::{Stop, frames};
 
+/// The most flows, and the most hosts, followed in one capture.
+pub const MAX_FLOWS: usize = 100_000;
+
 /// A frame's layers as far as they parse, by its link type; `None` for a link type this does not
 /// slice (802.11 among them) or a frame too short for its link header.
 pub fn slice(link: i32, data: &[u8]) -> Option<LaxSlicedPacket<'_>> {

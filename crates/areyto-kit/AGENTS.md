@@ -151,6 +151,7 @@ pub fn time(units: u64, resolution: u64, offset: i64) -> (i64, u32);   // second
 pub struct Walk { format: &'static str, interfaces: Vec<Interface>, packets: u64, first, last: Option<(i64, u32)> }
 pub struct Interface { link: i32, resolution: u64, offset: i64, packets: u64 }
 pub enum Stop { NotCapture, TooLarge, Malformed(String), Read }
+impl From<Stop> for ProviderError;   // bad_value, refused, bad_value, internal
 ```
 
 - A legacy capture has one interface, its resolution micro- or nanoseconds by its magic; its `thiszone` is ignored,
@@ -170,6 +171,7 @@ impl FlowKey { pub fn new(transport: &'static str, a: SocketAddr, b: SocketAddr)
 impl Display for FlowKey;      // "tcp 10.0.0.1:80 10.0.0.2:49152", IPv6 as "[2001:db8::1]:443"
 impl FromStr for FlowKey { type Err = NotAKey; }
 pub struct NotAKey;            // std::error::Error
+pub const MAX_FLOWS: usize = 100_000;   // the most flows, and hosts, an enricher follows in one capture
 pub fn slice(link: i32, data: &[u8]) -> Option<etherparse::LaxSlicedPacket<'_>>;
 pub fn addresses(packet: &LaxSlicedPacket<'_>) -> Option<(IpAddr, IpAddr)>;              // source, destination
 pub fn endpoints(packet: &LaxSlicedPacket<'_>) -> Option<(&'static str, SocketAddr, SocketAddr)>;
@@ -191,6 +193,16 @@ pub fn select(reader: impl Read + Send, flow: &FlowKey) -> Result<Vec<u64>, Stop
   the end facing a port below 1024 from a higher one, else the frame's source.
 - `select` walks the whole capture and answers the indexes, as `Frame::index` counts them, of the frames whose `key`
   is the flow's.
+
+### `capture::job`
+
+```rust
+pub fn walk(input: &mut dyn EnrichInput, visit: impl FnMut(Frame<'_>)) -> Result<Vec<Notice>, ProviderError>;
+```
+
+An enricher's walk over the capture its job is for: progress told every 4096 frames and 1 at the end. A cancelled job is
+`gone`; a capture that breaks partway keeps what was read, with a warning notice `capture`; one that gives no frame
+before it breaks is the walk's error.
 
 ### `capture::pace`
 

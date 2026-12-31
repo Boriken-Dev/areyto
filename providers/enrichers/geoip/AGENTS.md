@@ -15,7 +15,6 @@ pub const ID: &str = "geoip";
 pub const DATABASE: &str = "dbip-lite";
 pub const UNKNOWN: &str = "ZZ";
 pub const TOP: usize = 10;
-pub const MAX_FLOWS: usize = 100_000;
 
 pub fn is_public(ip: IpAddr) -> bool;
 pub fn date_of(path: &Path) -> Option<String>;        // "dbip-city-lite-2026-12.csv.gz" → "2026-12"
@@ -82,7 +81,8 @@ impl GeoIp {
   Every place is a point with `name` from `Location::name`, `via` the database's, `entity` the address's text (the
   host entity's id, as the pcap dissector writes it), `accuracy_m` none. Progress by bytes read every 4096 frames;
   a cancel is `gone`. A capture that goes bad after its first frame keeps what was read, with a warning; before it,
-  the walk's error. Past `MAX_FLOWS` hosts or flows, the rest are not counted, with a warning for flows.
+  the walk's error. Past the kit's `flow::MAX_FLOWS` (100 000) hosts or flows, the rest are not counted, with a
+  warning for flows.
 
 ## Gotchas
 

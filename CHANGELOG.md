@@ -23,7 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - What the export, Wireshark and replay targets did each in its own way is in `areyto-kit`: `feeding`, and
   `capture::pace` with `Timing` and `Pacer`, which leave `areyto-target-replay`.
 - A capture's flow keys, its item kinds and the services file's names are `areyto-kit`'s `capture::flow`, `capture::kind`
-  and `network`; `flow` leaves `areyto-content-pcap` and `parse_services` leaves `areyto-vocabulary-basic`. No provider
+  and `network`, and an enricher's walk over a capture is its `capture::job`. `flow` leaves `areyto-content-pcap`,
+  `parse_services` leaves `areyto-vocabulary-basic`, and `MAX_FLOWS` leaves the two capture enrichers. No provider
   depends on another.
 - **Breaking:** a play target's `fit` answers what its destination takes, an `OutputAsk`, in place of `direct` and
   `needs_format`; `PlayRequest` and `SessionState` say more. Rebuild play target and output plugins with this version.

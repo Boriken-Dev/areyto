@@ -12,7 +12,6 @@ No Cargo features. MSRV: Rust 1.100. Depends on `areyto-api`, `areyto-kit` (its 
 
 ```rust
 pub const ID: &str = "pcap-dissect";
-pub const MAX_FLOWS: usize = 100_000;
 pub mod facet { PROTOCOL = "protocol", APPLICATION = "application", SERVICE = "service",
                 SERVER_NAME = "server_name", CREDENTIALS = "credentials" }
 
@@ -75,4 +74,5 @@ pub fn declarations() -> Result<Vec<RecordDecl>, ProviderError>;   // `protocol`
 - Applications are told from one payload at a time; nothing is reassembled. A ClientHello split across segments, or
   HTTP headers past the first segment, are missed. DNS over TCP is read after its two-byte length, in one segment.
 - FTP is only looked for on port 21; DNS on ports 53 and 5353.
-- Past `MAX_FLOWS` flows or hosts, frames are still classified but new flows and hosts are not followed.
+- Past the kit's `flow::MAX_FLOWS` (100 000) flows or hosts, frames are still classified but new flows and hosts are
+  not followed.

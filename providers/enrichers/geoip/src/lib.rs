@@ -24,10 +24,9 @@ use areyto_api::guatiao::{FromValue, Provider, Schema, ToValue};
 use areyto_api::kinds::enricher::{Applies, EnrichInput, Enricher, EnricherInfo, Enrichment, Job};
 use areyto_api::models::Notice;
 use areyto_api::place::{Geometry, PlaceName, PlaceValue, Point};
-use areyto_api::{ByteStream, error, names};
-use areyto_kit::Reader;
-use areyto_kit::capture::flow::{self, FlowKey};
-use areyto_kit::capture::{self as walk, Stop};
+use areyto_api::{error, names};
+use areyto_kit::capture::flow::{self, FlowKey, MAX_FLOWS};
+use areyto_kit::capture::{self as walk, job};
 
 /// The enricher's id.
 pub const ID: &str = "geoip";
@@ -42,9 +41,6 @@ pub const UNKNOWN: &str = "ZZ";
 /// The most hosts the capture is given `source` or `destination` places for, each; every located
 /// host still gets its own `host` place.
 pub const TOP: usize = 10;
-
-/// The most flows and hosts followed in one capture.
-pub const MAX_FLOWS: usize = 100_000;
 
 /// Whether an address is one a database can place: not private, loopback, link-local, shared,
 /// multicast, documentation, benchmarking or otherwise reserved. An IPv6 address is public only in
@@ -375,7 +371,6 @@ impl GeoIp {
 /// What a walk over a capture found: bytes by host, and each flow's client, server and bytes.
 #[derive(Debug, Default)]
 struct Traffic {
-    frames: u64,
     hosts: BTreeMap<IpAddr, u64>,
     flows: BTreeMap<FlowKey, (IpAddr, IpAddr, u64)>,
     unfollowed: u64,
@@ -383,7 +378,6 @@ struct Traffic {
 
 impl Traffic {
     fn frame(&mut self, frame: &walk::Frame<'_>) {
-        self.frames += 1;
         let Some(packet) = flow::slice(frame.link, frame.data) else {
             return;
         };
@@ -408,29 +402,6 @@ impl Traffic {
         } else {
             self.unfollowed += 1;
         }
-    }
-}
-
-/// Counts the bytes read, for progress; the count is shared with the walk's visitor.
-struct Counted<R> {
-    inner: R,
-    read: Arc<AtomicU64>,
-}
-
-impl<R: Read> Read for Counted<R> {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        let n = self.inner.read(buf)?;
-        self.read.fetch_add(n as u64, Ordering::Relaxed);
-        Ok(n)
-    }
-}
-
-fn stop_error(stop: &Stop) -> ProviderError {
-    match stop {
-        Stop::NotCapture => error::bad_value("not a capture"),
-        Stop::TooLarge => error::refused(&format!("a block larger than {} bytes", walk::BUFFER)),
-        Stop::Malformed(what) => error::bad_value(&format!("malformed: {what}")),
-        Stop::Read => error::internal("the capture could not be read"),
     }
 }
 
@@ -535,55 +506,9 @@ impl Enricher for GeoIp {
         })
     }
 
-    fn enrich(&self, job: Job, input: &mut dyn EnrichInput) -> Result<Enrichment, ProviderError> {
-        let _ = job;
-        let mut stream = input.open(0)?;
-        let total = ByteStream::size(&mut *stream)
-            .ok()
-            .filter(|s| *s > 0)
-            .map(|s| s as f64);
-        let read = Arc::new(AtomicU64::new(0));
-        let reader = Counted {
-            inner: Reader::new(&mut *stream),
-            read: Arc::clone(&read),
-        };
+    fn enrich(&self, _job: Job, input: &mut dyn EnrichInput) -> Result<Enrichment, ProviderError> {
         let mut traffic = Traffic::default();
-        let mut cancelled = false;
-        let mut failed = None;
-        let walked = walk::frames(reader, |frame| {
-            traffic.frame(&frame);
-            if traffic.frames.is_multiple_of(4096) {
-                let done =
-                    total.map_or(0.0, |t| (read.load(Ordering::Relaxed) as f64 / t).min(1.0));
-                match input.progress(done) {
-                    Ok(true) => {}
-                    Ok(false) => cancelled = true,
-                    Err(e) => failed = Some(e),
-                }
-            }
-            !cancelled && failed.is_none()
-        });
-        if cancelled {
-            return Err(error::gone("the job was cancelled"));
-        }
-        if let Some(e) = failed {
-            return Err(e);
-        }
-        let mut notices = Vec::new();
-        if let Err(stop) = walked {
-            if traffic.frames == 0 {
-                return Err(stop_error(&stop));
-            }
-            notices.push(Notice::warning(
-                "capture",
-                format!(
-                    "the capture ends after {} frames: {}",
-                    traffic.frames,
-                    stop_error(&stop).message()
-                ),
-            ));
-        }
-        let _ = input.progress(1.0);
+        let notices = job::walk(input, |frame| traffic.frame(&frame))?;
         Ok(self.enrichment(traffic, notices))
     }
 }

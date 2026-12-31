@@ -6,9 +6,12 @@
 use std::io::Read;
 
 pub mod flow;
+pub mod job;
 pub mod pace;
 pub mod write;
 
+use areyto_api::error;
+use areyto_api::guatiao::library::ProviderError;
 use pcap_parser::pcapng::Block;
 use pcap_parser::traits::PcapNGPacketBlock;
 use pcap_parser::{PcapBlockOwned, PcapError, create_reader};
@@ -68,6 +71,20 @@ pub enum Stop {
     Malformed(String),
     /// The reader failed.
     Read,
+}
+
+impl From<Stop> for ProviderError {
+    fn from(stop: Stop) -> ProviderError {
+        match stop {
+            Stop::NotCapture => error::bad_value("not a pcap or pcapng capture"),
+            Stop::TooLarge => error::refused(&format!(
+                "a capture block larger than {} KiB or past the end of the file",
+                BUFFER / 1024
+            )),
+            Stop::Malformed(what) => error::bad_value(&format!("a malformed capture: {what}")),
+            Stop::Read => error::internal("the capture could not be read"),
+        }
+    }
 }
 
 /// One packet as the walk meets it.
