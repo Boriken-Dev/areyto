@@ -37,6 +37,14 @@ const Map<String, Object?> libraryForm = {
   'required': ['id', 'sources'],
 };
 
+const Map<String, Object?> mapperForm = {
+  'type': 'object',
+  'properties': {
+    'enabled': {'type': 'boolean', 'title': 'Use it', 'default': false},
+    'address': {'type': 'string', 'title': 'Address'},
+  },
+};
+
 Map<String, Object?> _copy(Object? value) => {
   if (value case final Map<Object?, Object?> map)
     for (final MapEntry(:key, :value) in map.entries) '$key': value,
@@ -59,6 +67,9 @@ class SettingsNodeFake {
   /// The looks at a library's scan still to find it running.
   final Map<String, int> _running = {};
   final Map<String, Map<String, Object?>> _last = {};
+
+  /// What the extension that starts turned off is set to.
+  Map<String, Object?> mapper = {};
 
   /// The bodies of the sources put, in order.
   final List<Map<String, Object?>> put = [];
@@ -120,10 +131,25 @@ class SettingsNodeFake {
               'name': 'Shelves',
               'kinds': ['areyto_source'],
             },
+            {
+              'id': 'mapper',
+              'name': 'Mapper',
+              'kinds': ['areyto_tiles'],
+              'off': ?(mapper['enabled'] == true ? null : 'set `enabled` to use it'),
+            },
           ],
         };
       case ('GET', ['providers', 'shelf', 'form']):
         return {'schema': folderForm};
+      case ('GET', ['providers', 'mapper', 'form']):
+        return {'schema': mapperForm, 'settings': _copy(mapper)};
+      case ('PUT', ['providers', 'mapper', 'settings']):
+        final settings = _copy(body);
+        if (settings['address'] == 'nowhere') {
+          throw const ApiRefusal(400, 'mapper: `address`: this is no address', code: 'bad_request');
+        }
+        mapper = settings;
+        return null;
       case ('GET', ['forms', 'library']):
         return {'schema': libraryForm};
       default:

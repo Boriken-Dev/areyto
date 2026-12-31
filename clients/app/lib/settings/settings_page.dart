@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../api/api.dart';
 import '../routes.dart';
 import '../strings.dart';
+import 'extensions.dart';
 import 'forms.dart';
 import 'libraries.dart';
 import 'node.dart';
@@ -39,13 +40,22 @@ class _SettingsPageState extends State<SettingsPage> {
   late final SettingsNode _node = SettingsNode(widget.api);
   late Future<void> _forms = formsReady();
 
-  static const Map<String, IconData> _icons = {SettingsRoute.libraries: Icons.inventory_2_outlined};
+  static const Map<String, IconData> _icons = {
+    SettingsRoute.libraries: Icons.inventory_2_outlined,
+    SettingsRoute.extensions: Icons.extension_outlined,
+  };
 
   String _title(String section) => switch (section) {
+    SettingsRoute.extensions => strings.extensions,
     _ => strings.libraries,
   };
 
   Widget _section(String section) => switch (section) {
+    SettingsRoute.extensions => ExtensionsSettings(
+      node: _node,
+      chosen: widget.route.id,
+      onChoose: (id) => widget.onRoute(SettingsRoute(SettingsRoute.extensions, id)),
+    ),
     _ => LibrariesSettings(
       node: _node,
       chosen: widget.route.id,

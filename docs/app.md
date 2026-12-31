@@ -69,6 +69,9 @@ library asks its name and where its files are, then scans it. A library's page (
 folders (added, changed and removed there), Scan now and Scan everything again, what the last scan reported, its name
 and settings, and Remove library, which says first how many items go; the files stay.
 
+**Extensions** (`/settings/extensions`) lists what the server has loaded, each with what it is for and whether it is on.
+An extension's page (`/settings/extensions/<id>`) says why when it is not, and has its own settings.
+
 The forms are drawn from the schemas the node answers, so what an extension asks for needs nothing in the app. A secret
 is shown as set, never its value, and stays as it was unless typed again. What the node refuses is said at its field.
 

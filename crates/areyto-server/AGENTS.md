@@ -593,7 +593,7 @@ is a `Refusal` `{"error", "code"}` in the negotiated format; every answer has `X
 
 | Route | Answer |
 | --- | --- |
-| `GET /api/v1/plugins` [manage] | `{scan, providers, notices}` |
+| `GET /api/v1/plugins` [manage] | `{scan, providers, notices}`; a provider is `{id, name, library, kinds, unavailable, off, configured}`, `unavailable` why it cannot run here and `off` why it is not in use although it can |
 | `PUT /api/v1/providers/{id}/settings` [manage] | 204, checked like a source's; the providers are rebuilt. A secret sent back as it was shown (`"[redacted]"`) keeps the stored one; 400 naming it when where it is sent to changed |
 | `GET /api/v1/providers/{id}/form` [manage] | `{form, schema, layout, settings}`; `form` null when it takes none; the secrets in `settings` are `"[redacted]"` |
 | `GET /api/v1/forms/{library,source,play_profile}` [manage] | `{form, schema, layout}` |

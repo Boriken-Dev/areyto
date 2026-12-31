@@ -11,8 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - The app sets the server up: an account with `manage` has Settings in its menu (`/settings`). Libraries are listed
   with their item counts and last scan, added by a name and where their files are, their folders added, changed and
-  removed, scanned, set up and removed. Forms are drawn from the node's schemas, secrets never shown. The web build
+  removed, scanned, set up and removed. Extensions are listed, each on or off and why, and set up by their own
+  forms. Forms are drawn from the node's schemas, secrets never shown. The web build
   needs the forms' module (`dart run guatiao_intake:web`).
+- `GET /api/v1/plugins` names each provider and says why one is off.
 - `GET /api/v1/libraries/{id}/scans`: whether a scan of the library runs, and what the last one reported.
 - A chapter's picture can be set from a time of the item and taken back (`PUT`, `DELETE
   /api/v1/items/{ref}/artwork/thumb?chapter=N`, `edit_metadata`), and a metadata provider can name chapter pictures

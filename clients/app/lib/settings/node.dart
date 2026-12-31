@@ -61,33 +61,42 @@ class Source {
 
 /// A provider the node loaded.
 class Plugin {
-  const Plugin({required this.id, required this.name, this.kinds = const [], this.unavailable});
+  const Plugin({required this.id, required this.name, this.kinds = const [], this.unavailable, this.off});
 
   factory Plugin.of(Object? value) {
     final f = Fields.of(value);
     return Plugin(
       id: f.text('id'),
-      name: f.text('name', f.text('id')),
+      name: f.maybeText('name') ?? f.text('id'),
       kinds: f.texts('kinds'),
       unavailable: f.maybeText('unavailable'),
+      off: f.maybeText('off'),
     );
   }
 
   final String id, name;
   final List<String> kinds;
+
+  /// Why it cannot run on this server.
   final String? unavailable;
+
+  /// Why it is not in use although it can run.
+  final String? off;
 }
 
 /// A settings form as the node answers it: the schema and the form drawn over it, none where nothing is set.
 class FormAnswer {
-  const FormAnswer({this.schema, this.form});
+  const FormAnswer({this.schema, this.form, this.settings});
 
   factory FormAnswer.of(Object? value) {
     final f = Fields.of(value);
-    return FormAnswer(schema: f.maybe('schema')?.map, form: f.maybe('form')?.map);
+    return FormAnswer(schema: f.maybe('schema')?.map, form: f.maybe('form')?.map, settings: f.map['settings']);
   }
 
   final Map<String, Object?>? schema, form;
+
+  /// The values it holds now, where the node answers them beside the form.
+  final Object? settings;
 }
 
 class SettingsNode {
@@ -143,6 +152,9 @@ class SettingsNode {
   Future<void> removeSource(String id) => api.send('DELETE', '/api/v1/sources/${_segment(id)}');
 
   Future<List<Plugin>> plugins() async => (await _get('/api/v1/plugins')).list('providers', Plugin.of);
+
+  Future<void> putProvider(String id, Object? settings) =>
+      api.send('PUT', '/api/v1/providers/${_segment(id)}/settings', body: settings);
 
   Future<FormAnswer> familyForm(String family) async => FormAnswer.of(await api.send('GET', '/api/v1/forms/$family'));
 

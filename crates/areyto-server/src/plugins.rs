@@ -59,12 +59,16 @@ pub struct ScanSummary {
 pub struct PluginProvider {
     /// Its id, unique across every provider loaded.
     pub id: String,
+    /// Its name for a person; empty when it gives none.
+    pub name: String,
     /// The library offering it.
     pub library: String,
     /// The kinds it serves.
     pub kinds: Vec<String>,
     /// Why it cannot run here; absent when it can.
     pub unavailable: Option<String>,
+    /// Why it is not in use although it can run here: its settings turn it off, or it could not be built from them.
+    pub off: Option<String>,
     /// Whether it is built from settings (its schema is its form).
     pub configured: bool,
 }
@@ -112,8 +116,9 @@ pub struct Assembled {
     pub outlets: Vec<(OutletInfo, Arc<dyn Outlet>)>,
     /// One line per provider left out, `<id>: <why>`, and the core's notices.
     pub notices: Vec<String>,
-    /// The providers left out because their settings turn them off ([`PluginError::Off`]), by id: no notice.
-    pub off: Vec<String>,
+    /// The providers left out because their settings turn them off ([`PluginError::Off`]), each id with what it says
+    /// turns it on: no notice.
+    pub off: BTreeMap<String, String>,
 }
 
 /// A converter engine as built.
@@ -213,9 +218,11 @@ impl PluginHost {
             .iter()
             .map(|p| PluginProvider {
                 id: p.id().to_string(),
+                name: p.display_name().to_string(),
                 library: p.library().to_string(),
                 kinds: p.kinds().to_vec(),
                 unavailable: p.available().err().map(str::to_string),
+                off: None,
                 configured: self.configured(p.id()),
             })
             .collect()
@@ -472,10 +479,8 @@ impl PluginHost {
                 };
                 match built {
                     Ok(()) => {}
-                    Err(Why::Off) => {
-                        if !out.off.iter().any(|o| o == id) {
-                            out.off.push(id.to_string());
-                        }
+                    Err(Why::Off(why)) => {
+                        out.off.insert(id.to_string(), why);
                     }
                     Err(Why::Failed(why)) => out.notices.push(format!("{id}: {why}")),
                 }
@@ -488,8 +493,8 @@ impl PluginHost {
 
 /// Why a provider was left out of what was assembled.
 enum Why {
-    /// Its settings turn it off.
-    Off,
+    /// Its settings turn it off, and this is what it says turns it on.
+    Off(String),
     /// It failed, in these words.
     Failed(String),
 }
@@ -497,7 +502,11 @@ enum Why {
 impl From<PluginError> for Why {
     fn from(e: PluginError) -> Why {
         match e {
-            PluginError::Off(_) => Why::Off,
+            PluginError::Off(said) => Why::Off(
+                said.split_once(areyto_api::error::OFF)
+                    .map_or(said.as_str(), |(_, how)| how)
+                    .to_string(),
+            ),
             other => Why::Failed(other.to_string()),
         }
     }

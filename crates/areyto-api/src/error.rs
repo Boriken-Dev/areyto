@@ -38,7 +38,7 @@ pub fn refused(message: &str) -> ProviderError {
 }
 
 /// The words that start an [`off`] message.
-const OFF: &str = "off: ";
+pub const OFF: &str = "off: ";
 
 /// Turned off by its settings (`enabled = false`): a provider refusing to be built this way is left out without a
 /// notice, and the settings are taken as they are. `message` says how to turn it on.

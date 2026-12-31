@@ -57,6 +57,7 @@ void main() {
       SettingsRoute(),
       SettingsRoute(SettingsRoute.libraries),
       SettingsRoute(SettingsRoute.libraries, 'a b/c'),
+      SettingsRoute(SettingsRoute.extensions, 'areyto_tiles'),
     ];
     for (final route in routes) {
       expect(AppRoute.parse(Uri.parse(route.address.toString())), route, reason: '${route.address}');
@@ -142,6 +143,31 @@ void main() {
     expect((node.put.last['settings'] as Map)['password'], redacted);
     expect((node.sources['films']?['settings'] as Map)['password'], 'open sesame');
     expect((node.sources['films']?['settings'] as Map)['root'], '/srv/movies');
+  });
+
+  testWidgets('an extension says why it is off, and its own form turns it on', (tester) async {
+    size(tester, const Size(1400, 900));
+    final node = SettingsNodeFake();
+    final address = TestPageAddress('/settings/extensions');
+    await tester.pumpWidget(catalogApp(api: node.api, address: address));
+    await settle(tester);
+    await press(tester, 'extension-mapper');
+    expect(address.route, '/settings/extensions/mapper');
+    expect(find.text('set `enabled` to use it'), findsOneWidget);
+
+    await tester.enterText(field('address'), 'nowhere');
+    await tester.tap(button(strings.save));
+    await settle(tester);
+    expect(tester.widget<TextField>(field('address')).decoration?.errorText, contains('this is no address'));
+
+    await tester.enterText(field('address'), 'maps.example');
+    await tester.tap(find.byType(Switch));
+    await tester.pumpAndSettle();
+    await tester.tap(button(strings.save));
+    await settle(tester);
+    expect(node.mapper, {'enabled': true, 'address': 'maps.example'});
+    expect(find.text('set `enabled` to use it'), findsNothing);
+    expect(tester.widget<Text>(find.byKey(const ValueKey('extension-state'))).data, strings.turnedOn);
   });
 
   testWidgets('without the right to manage there is no settings entry, and the address says why', (tester) async {

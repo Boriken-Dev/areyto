@@ -489,9 +489,21 @@ async fn plugins(State(node): State<Shared>, person: Person) -> Answer {
     let built = node.built();
     let mut notices = built.assembled.notices.clone();
     notices.extend(built.notices.iter().cloned());
+    let mut providers = node.host().providers();
+    for provider in &mut providers {
+        let prefix = format!("{}: ", provider.id);
+        provider.off = built.assembled.off.get(&provider.id).cloned().or_else(|| {
+            built
+                .assembled
+                .notices
+                .iter()
+                .find_map(|notice| notice.strip_prefix(&prefix))
+                .map(str::to_string)
+        });
+    }
     Ok(answer(Plugins {
         scan: node.host().summary().clone(),
-        providers: node.host().providers(),
+        providers,
         notices,
     }))
 }

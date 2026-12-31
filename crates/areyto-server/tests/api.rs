@@ -206,6 +206,20 @@ fn plugins_lists_what_loaded() {
             .any(|p| p["id"] == "areyto_target_replay"),
         "{body}"
     );
+    // Each by its name, and one its settings leave off says how to turn it on.
+    let tmdb = body["providers"]
+        .as_array()
+        .expect("providers")
+        .iter()
+        .find(|p| p["id"] == "areyto_metadata_tmdb")
+        .expect("the film database");
+    assert_eq!(tmdb["name"], "TMDB", "{tmdb}");
+    assert!(
+        tmdb["off"]
+            .as_str()
+            .is_some_and(|why| why.starts_with("set `key_file`")),
+        "{tmdb}"
+    );
 }
 
 #[test]
