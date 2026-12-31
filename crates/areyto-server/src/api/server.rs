@@ -19,6 +19,9 @@ use crate::node::Node;
 /// The failed jobs listed, at most; the count says how many there are.
 const LISTED: usize = 100;
 
+/// The jobs queued again in one write: between two, whoever waits for the catalog has it.
+const QUEUED_AT_ONCE: usize = 500;
+
 /// The routes, merged into the API's.
 pub(super) fn routes() -> axum::Router<Shared> {
     use axum::routing::{get, post};
@@ -136,7 +139,7 @@ fn said(node: &Node) -> Result<Server, ApiError> {
         jobs.insert(state.to_string(), store.job_count(state)?);
     }
     let mut failed = Vec::new();
-    for job in store.jobs(Some(state::FAILED))?.into_iter().take(LISTED) {
+    for job in store.first_jobs(state::FAILED, LISTED)? {
         failed.push(Failed {
             id: job.id,
             title: store.item(&job.item)?.and_then(|item| item.title),
@@ -198,27 +201,28 @@ async fn retry(
     person.needs(rights::MANAGE)?;
     let Model(retry) = body?;
     blocking(move || {
-        let mut store = node.store();
-        let jobs = match retry.id {
+        let mut jobs = match retry.id {
             Some(id) => vec![
-                store
+                node.store()
                     .job(id)?
                     .filter(|job| job.state == state::FAILED)
                     .ok_or_else(|| ApiError::NotFound(format!("failed job {id}")))?,
             ],
-            None => store.jobs(Some(state::FAILED))?,
+            None => node.store().jobs(Some(state::FAILED))?,
         };
-        let mut queued = 0;
-        for mut job in jobs {
+        for job in &mut jobs {
             job.state = state::QUEUED.to_string();
             job.reason = None;
             job.node = None;
             job.lease_until = None;
             job.not_before = None;
-            store.put_job(&job)?;
-            queued += 1;
         }
-        Ok(answer(Queued { queued }))
+        for some in jobs.chunks(QUEUED_AT_ONCE) {
+            node.store().put_jobs(some)?;
+        }
+        Ok(answer(Queued {
+            queued: jobs.len() as u64,
+        }))
     })
     .await
 }

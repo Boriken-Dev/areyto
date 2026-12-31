@@ -68,7 +68,9 @@ pub trait Store: Send {
     fn set_stale(&mut self, item: &str, source: &str, stale: bool) -> Result<()>;
     fn stale(&self, item: &str) -> Result<Vec<String>>;
     fn put_job(&mut self, job: &Job) -> Result<i64>;
+    fn put_jobs(&mut self, jobs: &[Job]) -> Result<()>;                             // each as put_job, in one write
     fn jobs(&self, state: Option<&str>) -> Result<Vec<Job>>;
+    fn first_jobs(&self, state: &str, most: usize) -> Result<Vec<Job>>;              // the first of them, in that order
     fn job(&self, id: i64) -> Result<Option<Job>>;
     fn job_count(&self, state: &str) -> Result<u64>;                             // none read
     fn job_needs(&self, state: &str, idle: bool) -> Result<Vec<Needs>>;          // each once, by the queue's index

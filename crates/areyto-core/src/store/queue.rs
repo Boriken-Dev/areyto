@@ -175,6 +175,20 @@ pub(crate) fn finish_in(tx: &mut RecordTx<'_>, t: &Tables, job: &Job, node: &str
 /// longer, as its state says.
 pub(crate) fn put_in(tx: &mut RecordTx<'_>, t: &Tables, job: &Job) -> Result<i64> {
     tx.hold(&[&t.jobs])?;
+    put_held(tx, t, job)
+}
+
+/// Stores each of `jobs` as [`put_in`] does.
+pub(crate) fn put_all(tx: &mut RecordTx<'_>, t: &Tables, jobs: &[Job]) -> Result<()> {
+    tx.hold(&[&t.jobs])?;
+    for job in jobs {
+        put_held(tx, t, job)?;
+    }
+    Ok(())
+}
+
+/// [`put_in`] in a transaction that holds the jobs already.
+fn put_held(tx: &mut RecordTx<'_>, t: &Tables, job: &Job) -> Result<i64> {
     let mut row = JobRow::of(job)?;
     let others: Vec<JobRow> = of_item(tx, t, &row.item)?
         .into_iter()

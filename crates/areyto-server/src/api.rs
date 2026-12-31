@@ -1045,7 +1045,8 @@ fn run_scan(node: &Node, library: &Library, options: &ScanOptions) -> Result<Val
             ..LastScan::default()
         })?,
     };
-    node.store().put_setting(family::REPORT, &library.id, &kept)?;
+    node.store()
+        .put_setting(family::REPORT, &library.id, &kept)?;
     outcome.map(|(answer, _)| answer)
 }
 

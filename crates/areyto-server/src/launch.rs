@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use areyto_api::guatiao::schema::{inline_refs, redact, read::SchemaRef};
+use areyto_api::guatiao::schema::{inline_refs, read::SchemaRef, redact};
 use areyto_api::guatiao::{FromValue as _, Map, Schema, ToValue as _, Value};
 use areyto_core::store::Location;
 use coqui_access_ldap::LdapAccountsConfig;
@@ -94,8 +94,10 @@ fn hidden(said: &Value, host: &PluginHost) -> Result<Value, String> {
     // Each source's settings are its provider's to mark.
     let section = |of: &Map, name: &str| of.get(name).and_then(|v| map(v.clone()).ok());
     if let Some(mut node) = section(&shown, "node")
-        && let Some(sources) = section(&map(said.clone())?, "node")
-            .and_then(|node| node.get("sources").and_then(|s| Vec::<Value>::from_value(s).ok()))
+        && let Some(sources) = section(&map(said.clone())?, "node").and_then(|node| {
+            node.get("sources")
+                .and_then(|s| Vec::<Value>::from_value(s).ok())
+        })
     {
         let mut each = Vec::new();
         for source in sources {
@@ -105,7 +107,9 @@ fn hidden(said: &Value, host: &PluginHost) -> Result<Value, String> {
                 .and_then(|p| String::from_value(p).ok())
                 .unwrap_or_default();
             if let Some(settings) = source.get("settings").cloned() {
-                let schema = host.provider_schema(&provider).and_then(|(schema, _)| schema);
+                let schema = host
+                    .provider_schema(&provider)
+                    .and_then(|(schema, _)| schema);
                 let shape = Shape::of(schema.as_ref()).map_err(|e| e.to_string())?;
                 let settings = shape.shown(&settings).map_err(|e| e.to_string())?;
                 source.set("settings", settings);

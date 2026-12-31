@@ -6,9 +6,7 @@ use axum::extract::Path;
 use axum::http::StatusCode;
 use axum::response::IntoResponse as _;
 
-use super::{
-    Answer, ApiError, Model, Person, Shared, State, answer, answer_with, blocking,
-};
+use super::{Answer, ApiError, Model, Person, Shared, State, answer, answer_with, blocking};
 use crate::access::{Access, AccessError, Account, Change, Grant, Who, kinds, rights};
 use crate::node::Node;
 

@@ -363,8 +363,14 @@ pub trait Store: Send {
     /// its task wait while it is one of those, and are queued again once none is, in the same write.
     fn put_job(&mut self, job: &Job) -> Result<i64>;
 
+    /// Stores each of `jobs` as [`put_job`](Self::put_job) does, in one write.
+    fn put_jobs(&mut self, jobs: &[Job]) -> Result<()>;
+
     /// The jobs in `state`, or all, highest priority first, then oldest.
     fn jobs(&self, state: Option<&str>) -> Result<Vec<Job>>;
+
+    /// The first `most` jobs in `state`, in the order of [`jobs`](Self::jobs).
+    fn first_jobs(&self, state: &str, most: usize) -> Result<Vec<Job>>;
 
     /// The job `id`, when there is one.
     fn job(&self, id: i64) -> Result<Option<Job>>;

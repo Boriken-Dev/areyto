@@ -40,7 +40,10 @@ fn the_server_says_what_its_file_says_with_the_secrets_hidden() {
     let answer = lab.get("/api/v1/server");
     assert_eq!(answer.status, 200, "{}", answer.text());
     let text = answer.text();
-    assert!(!text.contains("hunter2") && !text.contains("s3cret"), "{text}");
+    assert!(
+        !text.contains("hunter2") && !text.contains("s3cret"),
+        "{text}"
+    );
     let body = answer.json();
     assert_eq!(body["version"], env!("CARGO_PKG_VERSION"));
     assert_eq!(body["config"]["says"]["server"]["listen"], "127.0.0.1:0");
@@ -91,6 +94,25 @@ fn a_failed_job_is_listed_with_why_and_queued_again() {
     assert_eq!((job.state.as_str(), job.reason), (state::QUEUED, None));
     let again = lab.post("/api/v1/jobs/retry", &json!({ "id": id }));
     assert_eq!(again.status, 404, "{}", again.text());
+    // More than one write's worth, all at once.
+    let many: Vec<Job> = (0..1200)
+        .map(|n| Job {
+            item: format!("gone-{n}"),
+            task: "enricher:nobody".to_string(),
+            state: state::FAILED.to_string(),
+            priority: priority::IDLE,
+            ..Job::default()
+        })
+        .collect();
+    lab.node.store().put_jobs(&many).expect("the jobs");
+    let shown = lab.get("/api/v1/server").json();
+    assert_eq!(shown["failed"].as_array().map(Vec::len), Some(100));
     let all = lab.post("/api/v1/jobs/retry", &json!({}));
     assert_eq!(all.status, 200, "{}", all.text());
+    assert!(
+        all.json()["queued"].as_u64() >= Some(1200),
+        "{}",
+        all.text()
+    );
+    assert_eq!(lab.node.store().job_count(state::FAILED).expect("read"), 0);
 }

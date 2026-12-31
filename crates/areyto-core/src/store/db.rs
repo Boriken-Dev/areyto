@@ -2152,6 +2152,11 @@ impl Store for DbStore {
         self.records.write(|tx| queue::put_in(tx, t, job))
     }
 
+    fn put_jobs(&mut self, jobs: &[Job]) -> Result<()> {
+        let t = &self.tables;
+        self.records.write(|tx| queue::put_all(tx, t, jobs))
+    }
+
     fn jobs(&self, state: Option<&str>) -> Result<Vec<Job>> {
         let t = &self.tables;
         let filter = state.map_or_else(Filter::all, |state| Filter::eq("state", state));
@@ -2160,6 +2165,21 @@ impl Store for DbStore {
                 .into_iter()
                 .map(|stored| stored.row.job())
                 .collect()
+        })
+    }
+
+    fn first_jobs(&self, state: &str, most: usize) -> Result<Vec<Job>> {
+        let t = &self.tables;
+        self.records.read(|tx| {
+            tx.find(
+                &t.jobs,
+                &Filter::eq("state", state),
+                &queue::by_priority(),
+                most,
+            )?
+            .into_iter()
+            .map(|stored| stored.row.job())
+            .collect()
         })
     }
 
