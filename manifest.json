@@ -1,6 +1,6 @@
 {
-  "cargoLockSha256": "4d83c948485c208f43df6d4a94c15c86a825c4e824805c63d7b8452c3faf9f15",
-  "crates": 460,
+  "cargoLockSha256": "f3abd34a2ef149c0b5ef1142b00cfc8a6656627943e241f7480b3f13a21b2e03",
+  "crates": 463,
   "format": 1,
   "gitSources": 12,
   "pub": {
@@ -14,7 +14,7 @@
         "docs": 9,
         "elf executable": 220,
         "example": 2619,
-        "test": 6236,
+        "test": 6307,
         "unrecognised binary": 100,
         "zip": 2
       },
@@ -1355,6 +1355,13 @@
       },
       {
         "mode": "checkout",
+        "package": "caney_forms",
+        "path": "packages/caney_forms",
+        "ref": "8e4519f0b8b27cf52d97ebe4be9fa44cd61cde53",
+        "url": "https://github.com/Boriken-Dev/caney.git"
+      },
+      {
+        "mode": "checkout",
         "package": "caney_player",
         "path": "packages/caney_player",
         "ref": "8e4519f0b8b27cf52d97ebe4be9fa44cd61cde53",
@@ -1371,6 +1378,20 @@
         "mode": "checkout",
         "package": "guatiao",
         "path": "bindings/dart/guatiao",
+        "ref": "0f8ef9acf2ef1baa42c2e353cda02d13a5797597",
+        "url": "https://github.com/Boriken-Dev/guatiao.git"
+      },
+      {
+        "mode": "checkout",
+        "package": "guatiao_flutter",
+        "path": "bindings/dart/guatiao_flutter",
+        "ref": "0f8ef9acf2ef1baa42c2e353cda02d13a5797597",
+        "url": "https://github.com/Boriken-Dev/guatiao.git"
+      },
+      {
+        "mode": "checkout",
+        "package": "guatiao_intake",
+        "path": "bindings/dart/guatiao_intake",
         "ref": "0f8ef9acf2ef1baa42c2e353cda02d13a5797597",
         "url": "https://github.com/Boriken-Dev/guatiao.git"
       }
@@ -1555,5 +1576,5 @@
     "require": [],
     "systemPackages": []
   },
-  "sourceCommit": "aef1dc04f61f4dd6b61f554f6420d4d0d49d0b96"
+  "sourceCommit": "055cbfb30f6023fc79324c4bf969df3e455a2126"
 }
