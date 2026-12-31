@@ -100,6 +100,19 @@ class AppStrings {
   // Settings, the person's own and the server's.
   String get settings => 'Settings';
   String get thisServer => 'This server';
+  String get you => 'You';
+  String get whatYouMayDo => 'What you may do';
+  String get mayNothing => 'Nothing yet.';
+  String get changePassword => 'Change password';
+  String get presentPassword => 'Password now';
+  String get yourPasswordChanged => 'Your password is changed. Your other sign-ins ended.';
+  String get passwordInDirectory => 'It is kept in the directory. Change it there.';
+  String get certificates => 'Your certificates';
+  String get noCertificates => 'No certificate signs you in.';
+  String get certificatePresented => 'This browser sent it just now';
+  String get removeCertificate => 'Remove certificate';
+  String get removeCertificateAsk => 'Remove this certificate?';
+  String get removeCertificateBody => 'It no longer signs you in, and sign-ins made with it end.';
   String get onlyManagers => 'Only someone who may manage this server can open its settings.';
   String get goHome => 'Go home';
   String get chooseSection => 'Choose what to set up.';

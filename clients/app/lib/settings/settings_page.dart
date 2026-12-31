@@ -14,6 +14,7 @@ import 'libraries.dart';
 import 'node.dart';
 import 'people.dart';
 import 'server.dart';
+import 'you.dart';
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({
@@ -52,6 +53,7 @@ class _SettingsPageState extends State<SettingsPage> {
   late Future<void> _forms = formsReady();
 
   static const Map<String, IconData> _icons = {
+    SettingsRoute.you: Icons.person_outline,
     SettingsRoute.devices: Icons.devices,
     SettingsRoute.libraries: Icons.inventory_2_outlined,
     SettingsRoute.extensions: Icons.extension_outlined,
@@ -60,6 +62,7 @@ class _SettingsPageState extends State<SettingsPage> {
   };
 
   String _title(String section) => switch (section) {
+    SettingsRoute.you => strings.you,
     SettingsRoute.devices => strings.devices,
     SettingsRoute.extensions => strings.extensions,
     SettingsRoute.people => strings.people,
@@ -94,6 +97,7 @@ class _SettingsPageState extends State<SettingsPage> {
   );
 
   Widget _section(String section) => switch (section) {
+    SettingsRoute.you => YouSettings(api: widget.api),
     SettingsRoute.devices => DevicesSettings(api: widget.api, onSignOut: widget.onSignOut, now: widget.now),
     SettingsRoute.server => ServerSettings(node: _node, now: widget.now),
     SettingsRoute.people => PeopleSettings(

@@ -3,28 +3,40 @@
 //! answer renews the cookie, so it never ends before its sign-in does.
 //!
 //! Where the account is signed in: each of its sign-ins, listed, and ended one by one.
+//!
+//! What a person changes of their own account: the password kept here, and the key.
 
 use core::time::Duration;
 
-use areyto_api::guatiao::ToValue;
+use areyto_api::guatiao::{FromValue, ToValue};
 use axum::extract::Path;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::IntoResponse as _;
 
-use super::{Answer, ApiError, Asked, Person, Shared, State, answer, blocking, cookie, identified};
+use super::sign_in::{tried, unasked};
+use super::{
+    Answer, ApiError, Asked, Model, Person, Shared, State, answer, blocking, cookie, identified,
+};
+use crate::access::{Access, Change, Who, kinds};
+use crate::caller::Caller;
 use crate::node::{Node, SignIn};
 
 /// The routes, merged into the API's.
 pub(super) fn routes() -> axum::Router<Shared> {
-    use axum::routing::{delete, get};
+    use axum::routing::{delete, get, post, put};
     axum::Router::new()
         .route("/api/v1/account", get(asking))
+        .route("/api/v1/account/password", put(password))
+        .route("/api/v1/account/key", post(key))
         .route("/api/v1/account/sessions", get(sessions))
         .route("/api/v1/account/sessions/{id}", delete(end))
 }
 
 /// How a key proved who it is: no sign-in, it lasts until it is removed.
 const KEY: &str = "key";
+
+/// Where an account the directory holds is kept.
+const DIRECTORY: &str = "directory";
 
 /// `GET /api/v1/account`.
 #[derive(Debug, ToValue)]
@@ -34,6 +46,12 @@ struct Asking {
     name: String,
     /// Every right it holds.
     rights: Vec<String>,
+    /// What each of those rights allows, in words.
+    may: Vec<String>,
+    /// The groups it is in.
+    groups: Vec<String>,
+    /// Where it is kept: `password` or `key` here, or `directory`.
+    kind: String,
     /// `password` or `certificate`, what the sign-in was made with; `key` for a key.
     by: String,
     /// The seconds the sign-in has left from now unless used again; none for a key.
@@ -44,8 +62,16 @@ async fn asking(State(node): State<Shared>, asked: Asked) -> Answer {
     blocking(move || {
         let (person, signed, cookie) = renewed(&node, &asked)?;
         let by = signed.as_ref().map_or(KEY, |signed| signed.proof.method());
+        let kind = kind_of(&node, &person.who)?;
+        let may = Access::rights_said()
+            .filter(|(right, _)| person.rights.iter().any(|held| held == right))
+            .map(|(_, about)| about.to_owned())
+            .collect();
         let response = answer(Asking {
             name: person.who.name,
+            may,
+            groups: person.who.groups,
+            kind: kind.to_owned(),
             rights: person.rights,
             by: by.to_owned(),
             seconds: signed.map(|signed| signed.left.as_secs()),
@@ -54,6 +80,104 @@ async fn asking(State(node): State<Shared>, asked: Asked) -> Answer {
             Some(set) => with_cookie(response, set),
             None => response,
         })
+    })
+    .await
+}
+
+/// Where the account `who` is kept: [`kinds::PASSWORD`] or [`kinds::KEY`] here, else the directory.
+fn kind_of(node: &Node, who: &Who) -> Result<&'static str, ApiError> {
+    let kept = node
+        .access
+        .account_kept(&who.name)
+        .map_err(|e| unasked(&e))?;
+    Ok(match kept {
+        Some((kind, id)) if id == who.person => kind,
+        _ => DIRECTORY,
+    })
+}
+
+/// `PUT /api/v1/account/password`. No `Debug`: it holds passwords.
+#[derive(FromValue)]
+#[map(crate = ::areyto_api::guatiao, deny_unknown_fields)]
+struct NewPassword {
+    /// The password held now.
+    password: String,
+    new_password: String,
+}
+
+/// Changes the caller's password, kept here, once the present one is given; their other sign-ins end.
+async fn password(
+    State(node): State<Shared>,
+    person: Person,
+    caller: Caller,
+    body: Result<Model<NewPassword>, ApiError>,
+) -> Answer {
+    let Model(NewPassword {
+        password,
+        new_password,
+    }) = body?;
+    if new_password.is_empty() {
+        return Err(ApiError::BadRequest(
+            "`new_password`: type a password".into(),
+        ));
+    }
+    let gate = node.gate();
+    let name = person.who.name.clone();
+    let judge = {
+        let (node, who) = (node.clone(), person.who.clone());
+        move || {
+            if kind_of(&node, &who)? != kinds::PASSWORD {
+                return Err(ApiError::Conflict(
+                    "this account has no password kept here".into(),
+                ));
+            }
+            Ok(node
+                .access
+                .by_password(&who.name, &password)
+                .map_err(|e| unasked(&e))?
+                .filter(|found| found.person == who.person))
+        }
+    };
+    let refused = ApiError::BadRequest("`password`: that is not your password".into());
+    tried(&gate, caller.address, Some(&name), None, refused, judge).await?;
+    blocking(move || {
+        let change = Change {
+            password: Some(&new_password),
+            ..Change::default()
+        };
+        node.access
+            .change(&person.who.name, &change)
+            .map_err(|e| ApiError::BadRequest(format!("`new_password`: {e}")))?;
+        let this = person
+            .sign_in
+            .as_ref()
+            .map(|signed| signed.session.as_str());
+        node.sign_ins.end_all(&person.who.person, this)?;
+        Ok(StatusCode::NO_CONTENT.into_response())
+    })
+    .await
+}
+
+/// `POST /api/v1/account/key`: the caller's new key, answered once. No `Debug`: it holds the key.
+#[derive(ToValue)]
+#[map(crate = ::areyto_api::guatiao)]
+struct NewKey {
+    key: String,
+}
+
+async fn key(State(node): State<Shared>, person: Person) -> Answer {
+    blocking(move || {
+        if kind_of(&node, &person.who)? != kinds::KEY {
+            return Err(ApiError::Conflict(
+                "this account does not sign in with a key".into(),
+            ));
+        }
+        let key = node
+            .access
+            .rotate_key(&person.who.name)
+            .map_err(|e| ApiError::Internal(e.to_string()))?
+            .ok_or_else(|| ApiError::NotFound(format!("key `{}`", person.who.name)))?;
+        Ok(answer(NewKey { key }))
     })
     .await
 }

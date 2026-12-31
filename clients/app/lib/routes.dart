@@ -203,6 +203,7 @@ final class SearchRoute extends AppRoute {
 final class SettingsRoute extends AppRoute {
   const SettingsRoute([this.section, this.id]);
 
+  static const String you = 'you';
   static const String devices = 'devices';
   static const String libraries = 'libraries';
   static const String extensions = 'extensions';
@@ -210,7 +211,7 @@ final class SettingsRoute extends AppRoute {
   static const String server = 'server';
 
   /// The person's own sections, then the server's, for whoever may manage it.
-  static const List<String> own = [devices];
+  static const List<String> own = [you, devices];
   static const List<String> ofServer = [libraries, extensions, people, server];
   static const List<String> sections = [...own, ...ofServer];
 

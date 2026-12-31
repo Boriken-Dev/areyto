@@ -13,11 +13,11 @@ import 'package:caney/shell.dart'
         confirmRemoval,
         showShellDialog,
         ShellDialog;
-import 'package:caney/window_files.dart' show copyText;
 import 'package:material_ui/material_ui.dart';
 
 import '../api/api.dart';
 import '../strings.dart';
+import 'new_key.dart';
 import 'node.dart';
 
 /// Groups as a person types them, apart by commas or spaces.
@@ -79,35 +79,11 @@ class _PeopleSettingsState extends State<PeopleSettings> {
     return done;
   }
 
-  Future<void> _showKey(String key) => showShellDialog<void>(
-    context,
-    builder: (dialog) => ShellDialog(
-      title: strings.keyMade,
-      body: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(strings.keyShownOnce),
-          const SizedBox(height: 12),
-          SelectableText(key, key: const ValueKey('new-key')),
-        ],
-      ),
-      actions: [
-        TextButton(onPressed: () => copyText(dialog, key), child: Text(strings.copy)),
-        FilledButton(
-          key: const ValueKey('key-done'),
-          onPressed: () => Navigator.of(dialog).pop(),
-          child: Text(strings.done),
-        ),
-      ],
-    ),
-  );
-
   Future<void> _add() async {
     final made = await showShellDialog<NewAccount>(context, builder: (_) => _AccountDialog(node: _node));
     if (made == null || !mounted) return;
     await _read();
-    if (made.key case final key? when mounted) await _showKey(key);
+    if (made.key case final key? when mounted) await showNewKey(context, key);
     if (mounted) widget.onChoose(made.name);
   }
 
@@ -286,7 +262,7 @@ class _PeopleSettingsState extends State<PeopleSettings> {
     if (!await confirmAction(context, title: strings.newKeyAsk, action: strings.newKey) || !mounted) return;
     String? key;
     await _do(() async => key = await _node.rotateKey(account.name));
-    if (key case final made? when mounted) await _showKey(made);
+    if (key case final made? when mounted) await showNewKey(context, made);
   }
 
   Future<void> _endSignIns(NodeAccount account) async {

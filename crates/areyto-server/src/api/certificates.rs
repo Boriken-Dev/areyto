@@ -25,6 +25,8 @@ pub(super) fn routes() -> axum::Router<Shared> {
 #[derive(Debug, ToValue)]
 #[map(crate = ::areyto_api::guatiao)]
 struct Own {
+    /// Whether a certificate signs anybody in from where the caller is.
+    taken: bool,
     certificates: Vec<Certificate>,
 }
 
@@ -81,6 +83,13 @@ async fn own(State(node): State<Shared>, person: Person, caller: Caller) -> Answ
         Forwarded::Certificate(presented) => Some(presented.fingerprint()),
         Forwarded::Absent | Forwarded::Unreadable => None,
     };
+    let taken = offers(
+        &node.gate(),
+        purposes::SIGN_IN,
+        methods::CERTIFICATE,
+        caller.address,
+    )
+    .is_ok();
     blocking(move || {
         let certificates = node
             .access
@@ -92,7 +101,10 @@ async fn own(State(node): State<Shared>, person: Person, caller: Caller) -> Answ
                 fingerprint,
             })
             .collect();
-        Ok(answer(Own { certificates }))
+        Ok(answer(Own {
+            taken,
+            certificates,
+        }))
     })
     .await
 }

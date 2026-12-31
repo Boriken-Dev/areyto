@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - Everybody signed in has Settings in the app's account menu (`/settings`): their own sections first, then the server's
   for an account with `manage`. Signed-in devices is one of them, at `/settings/devices`.
+- Settings' You: your name, groups and what you may do; your password changed, or a new key made; your certificates
+  removed. `PUT /api/v1/account/password` and `POST /api/v1/account/key` are a person's own; `GET /api/v1/account`
+  says `may`, `groups` and `kind` too, and `GET /api/v1/account/certificates` says `taken`.
 - The app sets the server up, under Settings. Libraries are listed
   with their item counts and last scan, added by a name and where their files are, their folders added, changed and
   removed, scanned, set up and removed. Extensions are listed, each on or off and why, and set up by their own

@@ -65,6 +65,11 @@ with the `manage` right, the server's under a heading of their own. Without that
 listed, and their addresses say why. A wide window shows the sections beside the one chosen, a narrow one the list and
 then the page.
 
+**You** (`/settings/you`) says your name, your groups and what you may do. An account with a password kept by the server
+changes it there, giving the present one; your other sign-ins end. An account that signs in with a key makes a new one,
+shown once, and the old one stops working. For an account of the directory the password is changed in the directory.
+Where the server takes certificates, the ones pinned to you are listed and can be removed.
+
 ### The server's
 
 **Libraries** (`/settings/libraries`) lists each library with how many items it has and how its last scan went. Add

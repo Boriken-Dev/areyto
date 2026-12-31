@@ -270,12 +270,18 @@ fn a_certificate_pinned_inside_signs_in_from_outside() {
         401,
         "no_certificate",
     );
-    assert_eq!(me.get(route).json(), json!({ "certificates": [] }));
+    assert_eq!(
+        me.get(route).json(),
+        json!({ "taken": true, "certificates": [] })
+    );
     let pinned = me.send("PUT", route, &again);
     assert_eq!(pinned.status, 200, "{}", pinned.text());
     let own = json!({ "fingerprint": fingerprint, "presented": true });
     assert_eq!(pinned.json(), own);
-    assert_eq!(me.get(route).json(), json!({ "certificates": [own] }));
+    assert_eq!(
+        me.get(route).json(),
+        json!({ "taken": true, "certificates": [own] })
+    );
     let waiting = inside.by(&admin).get("/api/v1/certificates/waiting").json();
     assert_eq!(waiting, json!({ "waiting": [] }));
 

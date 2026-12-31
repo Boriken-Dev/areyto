@@ -99,7 +99,7 @@ class HttpAreytoApi implements AreytoApi {
 
   /// The node's address, with no trailing slash.
   final Uri base;
-  final String? _token;
+  String? _token;
   final http.Client _client;
 
   /// Called when the node answers 401: the key was removed, or the sign-in lapsed or was ended.
@@ -353,6 +353,14 @@ class HttpAreytoApi implements AreytoApi {
 
   @override
   Future<AccountInfo> account() async => AccountInfo.of(await send('GET', '/api/v1/account'));
+
+  @override
+  Future<String> newKey() async {
+    final key = Fields.of(await send('POST', '/api/v1/account/key')).text('key');
+    // A key starts `ck_`; a sign-in's token is not replaced by one.
+    if (_token?.startsWith('ck_') ?? false) _token = key;
+    return key;
+  }
 
   @override
   Future<void> signOut({bool everywhere = false, Future<void>? cancel}) async => everywhere

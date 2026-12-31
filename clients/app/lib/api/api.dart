@@ -167,6 +167,10 @@ abstract interface class AreytoApi {
   /// longer takes.
   Future<AccountInfo> account();
 
+  /// Gives the asking account a new key in place of its own (`POST /api/v1/account/key`), answered once; a client that
+  /// signs in with the old one goes on with the new one.
+  Future<String> newKey();
+
   /// Sends one request of a sign-in, with no bearer, and answers the status and what the node said as plain data, a
   /// refusal too whatever its status. A node that cannot be reached throws an [ApiRefusal]. A response without wire
   /// data has a null answer. [cookie] asks the node to set the browser's cookie. [givenUp] aborts the request.

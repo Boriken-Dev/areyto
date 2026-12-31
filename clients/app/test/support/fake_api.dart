@@ -519,6 +519,15 @@ class FakeApi implements AreytoApi {
     return accountAnswer ?? (throw const ApiRefusal(401, 'unauthorized', code: 'unauthorized'));
   }
 
+  /// The key [newKey] answers.
+  String nextKey = 'ck_the-new-one';
+
+  @override
+  Future<String> newKey() async {
+    asked.add('new-key');
+    return nextKey;
+  }
+
   @override
   Future<void> signOut({bool everywhere = false, Future<void>? cancel}) async =>
       asked.add(everywhere ? 'sign-out everywhere' : 'sign-out');

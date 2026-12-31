@@ -1286,16 +1286,28 @@ class LibraryInfo {
   String get query => 'library:$id';
 }
 
-/// Who the node takes a request for (`GET /api/v1/account`): the account's name and rights, what it proved itself with
-/// (`password`, `certificate`, `key`), and the seconds its sign-in has left; none for a key.
+/// Who the node takes a request for (`GET /api/v1/account`): the account's name, rights and groups, where it is kept
+/// (`password` or `key` on the node, or `directory`), what it proved itself with (`password`, `certificate`, `key`), and
+/// the seconds its sign-in has left; none for a key.
 class AccountInfo {
-  const AccountInfo({required this.name, this.rights = const [], this.by = 'password', this.seconds});
+  const AccountInfo({
+    required this.name,
+    this.rights = const [],
+    this.may = const [],
+    this.groups = const [],
+    this.kind = 'password',
+    this.by = 'password',
+    this.seconds,
+  });
 
   factory AccountInfo.of(Object? value) {
     final f = Fields.of(value);
     return AccountInfo(
       name: f.text('name'),
       rights: f.texts('rights'),
+      may: f.texts('may'),
+      groups: f.texts('groups'),
+      kind: f.text('kind', 'password'),
       by: f.text('by'),
       seconds: f.map['seconds'] == null ? null : f.integer('seconds'),
     );
@@ -1303,6 +1315,11 @@ class AccountInfo {
 
   final String name;
   final List<String> rights;
+
+  /// What the rights allow, each in words.
+  final List<String> may;
+  final List<String> groups;
+  final String kind;
   final String by;
   final int? seconds;
 
