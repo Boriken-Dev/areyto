@@ -53,7 +53,15 @@ fn a_full_scan_reads_every_entry_again_and_the_next_reads_none() {
 
     let full = lab.scan_posting(&json, br#"{"full": true}"#);
     assert_eq!(count(&full, "unchanged"), 0, "{full}");
-    assert_eq!(count(&full, "changed"), 2, "{full}");
+    // The conversations of a capture are its parts, and count with it.
+    let changed = full["changed"].as_array().expect("the changed items");
+    for capture in ["lab:lab:lab/one.pcap", "lab:lab:lab/two.pcap"] {
+        assert!(
+            changed.contains(&json!(support::item_ref(capture))),
+            "{full}"
+        );
+    }
+    assert_eq!(changed.len(), 5, "{full}");
 
     let after = lab.scan();
     assert_eq!(count(&after, "unchanged"), 2, "{after}");
