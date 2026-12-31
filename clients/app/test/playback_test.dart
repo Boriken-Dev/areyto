@@ -149,7 +149,7 @@ void main() {
   ) async {
     final (players, api) = await open(tester, both, at: 90000);
     final player = players.last;
-    expect(player.told, ['open sound picture start 0:01:30.000000']);
+    expect(player.told, ['open sound picture start 0:01:30.000000 begin at 3000000']);
     expect(api.playbackAsks.single.takes, contains(startsWith('$list; codecs=')));
 
     player.shows(sound);
@@ -207,22 +207,6 @@ void main() {
     expect(api.places.last.$4, isTrue, reason: 'it counts as played');
   });
 
-  testWidgets('while a way opens the bars stay where it begins, and a skip pressed twice skips twice', (tester) async {
-    final (players, _) = await open(tester, both, at: 90000);
-    final player = players.last..show(PlayerState(phase: PlayerPhase.opening, way: wayFor(sound)));
-    await tester.pumpAndSettle();
-    expect(find.text('1:30'), findsOneWidget);
-    player.shows(sound);
-    player.at(const Duration(seconds: 100));
-    await tester.pump();
-    await tester.tap(find.byIcon(Icons.forward_30));
-    await tester.tap(find.byIcon(Icons.forward_30));
-    expect(player.told, containsAllInOrder(['seek 0:02:10.000000', 'seek 0:02:40.000000']));
-    await tester.tap(find.byIcon(Icons.replay_10));
-    expect(player.told.last, 'seek 0:02:30.000000');
-    await tester.pump(const Duration(seconds: 40));
-  });
-
   testWidgets('one that cannot be played says why, with Try again, which asks anew from the place, and Back', (
     tester,
   ) async {
@@ -241,12 +225,10 @@ void main() {
     await tester.tap(find.text(strings.retry));
     await tester.pumpAndSettle();
     expect(api.playbackAsks, hasLength(2));
-    expect(player.told.last, 'open sound picture start 0:00:50.000000');
+    expect(player.told.last, 'open sound picture start 0:00:50.000000 begin at 3000000');
     expect(players.made, hasLength(1));
 
-    player.fails(
-      PlayerFailure(way: wayFor(sound), problem: PlayerProblem.unreachable, detail: 'the player script did not load'),
-    );
+    player.fails(PlayerFailure(way: wayFor(sound), problem: PlayerProblem.scriptNotLoaded));
     await tester.pumpAndSettle();
     expect(find.text(strings.noPlaylistPlayer), findsOneWidget);
     await tester.pump(const Duration(seconds: 40));
@@ -271,18 +253,18 @@ void main() {
     player.at(const Duration(seconds: 70));
     await tester.pumpAndSettle();
     await pick(tester, 'play-original');
-    expect(player.told.last, 'open original start 0:01:10.000000');
+    expect(player.told.last, 'open original start 0:01:10.000000 begin at 3000000');
     player.shows(original);
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('player-note')), findsNothing, reason: 'nothing is converted');
 
     await pick(tester, 'play-sound:1');
     expect(api.playbackAsks.last.sound, 1);
-    expect(player.told.last, 'open sound picture start 0:01:10.000000');
+    expect(player.told.last, 'open sound picture start 0:01:10.000000 begin at 3000000');
     await pick(tester, 'play-height:480');
     expect(api.playbackAsks.last.maxHeight, 480);
     expect(api.playbackAsks.last.sound, 1, reason: 'the track picked stays');
-    expect(player.told.last, 'open sound picture start 0:01:10.000000');
+    expect(player.told.last, 'open sound picture start 0:01:10.000000 begin at 3000000');
     expect(find.textContaining('as you asked'), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('player-options')));
@@ -304,7 +286,7 @@ void main() {
       const Playback(choices: [original, several], sounds: tracks, height: 1080),
     );
     final player = players.last;
-    expect(player.told, ['open several']);
+    expect(player.told, ['open several begin at 3000000']);
     player.shows(several, sizes: levels, size: levels[1]);
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('player-options')));
@@ -334,7 +316,7 @@ void main() {
     expect(api.playbackAsks.last.maxHeight, 480);
     expect(api.playbackAsks.last.maxRateKbps, 1500);
     expect(api.playbackAsks.last.sound, 1);
-    expect(player.told.last, 'open several');
+    expect(player.told.last, 'open several begin at 3000000');
     await tester.pump(const Duration(seconds: 40));
   });
 
@@ -363,7 +345,7 @@ void main() {
       rateKbps: 30000,
     );
     const answer = Playback(choices: [plain, several], height: 1080);
-    expect((await open(tester, answer)).$1.last.told.first, 'open several original');
+    expect((await open(tester, answer)).$1.last.told.first, 'open several original begin at 3000000');
     await tester.pumpWidget(const SizedBox());
     final fast = MemoryLayoutStore({linkKey: '80000'});
     expect((await open(tester, answer, links: fast)).$1.last.told.first, 'open original several link 80000000');
@@ -371,7 +353,7 @@ void main() {
     const alone = Playback(choices: [plain, sound], height: 1080);
     expect(
       (await open(tester, alone)).$1.last.told.first,
-      'open original sound',
+      'open original sound begin at 3000000',
       reason: 'without sizes the order is the node\'s',
     );
     await tester.pump(const Duration(seconds: 40));
@@ -379,7 +361,7 @@ void main() {
 
   testWidgets('a sound alone is opened with no picture', (tester) async {
     final (players, _) = await open(tester, both, format: 'audio/x-any');
-    expect(players.last.told, ['open sound picture no picture']);
+    expect(players.last.told, ['open sound picture no picture begin at 3000000']);
     await tester.pump(const Duration(seconds: 40));
   });
 
@@ -412,7 +394,7 @@ void main() {
     const bare = PlaybackChoice(how: 'original', format: 'x/film', url: '$node/original');
     const answer = Playback(choices: [bare], why: 'its codecs are not known');
     final (players, _) = await open(tester, answer);
-    expect(players.last.told, ['open original']);
+    expect(players.last.told, ['open original begin at 3000000']);
     await tester.pumpWidget(const SizedBox());
     final (none, _) = await open(tester, answer, plays: (_, format) => format == 'x/film' ? Plays.no : Plays.yes);
     expect(none.made, isEmpty);

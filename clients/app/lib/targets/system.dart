@@ -21,6 +21,9 @@ const String linkKey = 'link';
 /// How long a choice is given to show: a node may be long over its first piece, and a slow disk over a file.
 const Duration choicePatience = Duration(seconds: 60);
 
+/// The size a player begins with while nothing is known of the link.
+const int _beginAt = 3000000;
+
 /// The shared player (output `platform`): over the item as it is where this device plays it, else over what the node
 /// converts it to as it is watched.
 class SystemTarget implements RenderTarget {
@@ -201,8 +204,7 @@ class _SystemPlayerState extends State<SystemPlayer> {
 
   void _open(List<PlaybackChoice> choices, {required bool asSaid}) {
     final player = _player ??= _make();
-    widget.desk?.take(player, hear: player.hear);
-    widget.desk?.opening(_at);
+    widget.desk?.take(player);
     final kbps = _linkKbps;
     setState(() {
       _failed = null;
@@ -217,6 +219,7 @@ class _SystemPlayerState extends State<SystemPlayer> {
         start: _at == Duration.zero ? null : _at,
         hasPicture: !(widget.item.format ?? '').toLowerCase().startsWith('audio/'),
         linkBitsPerSecond: kbps == null ? null : kbps * 1000,
+        beginAtBitsPerSecond: kbps == null ? _beginAt : null,
       ),
     );
     _busy = false;
@@ -245,13 +248,10 @@ class _SystemPlayerState extends State<SystemPlayer> {
     return (_ways.where((w) => w.$2 == way).firstOrNull ?? _ways.firstOrNull)?.$1;
   }
 
-  String _whyNot(List<PlayerFailure> failures) {
-    final last = failures.lastOrNull;
-    // The player says a library that did not load only in its words.
-    return last != null && last.way?.packaging == Packaging.hls && last.detail.contains('script did not load')
-        ? strings.noPlaylistPlayer
-        : strings.playFailed;
-  }
+  String _whyNot(List<PlayerFailure> failures) => switch (failures.lastOrNull?.problem) {
+    PlayerProblem.scriptNotLoaded => strings.noPlaylistPlayer,
+    _ => strings.playFailed,
+  };
 
   void _told() {
     if (_busy) return;
@@ -271,16 +271,8 @@ class _SystemPlayerState extends State<SystemPlayer> {
     if (state.silenced && !_hushed) unawaited(player.pause());
     _hushed = state.silenced;
     if (state.phase != before && (state.phase == PlayerPhase.paused || state.phase == PlayerPhase.ended)) _moved();
-    unawaited(_picture(player));
-  }
-
-  Future<void> _picture(AppPlayer player) async {
-    final phase = player.state.value.phase;
-    if (phase == PlayerPhase.opening || phase == PlayerPhase.idle) return;
-    final size = (await player.details())[PlayerDetail.pictureSize]?.split('x');
-    if (!mounted || size == null || size.length != 2) return;
-    final width = int.tryParse(size[0]), height = int.tryParse(size[1]);
-    if (width != null && height != null) widget.desk?.picture = Size(width.toDouble(), height.toDouble());
+    // Kept while the next way opens, which knows none yet.
+    if (state.pictureSize case final size?) widget.desk?.picture = size;
   }
 
   void _moved() {

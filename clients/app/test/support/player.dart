@@ -2,6 +2,7 @@ import 'package:areyto_app/api/models.dart';
 import 'package:areyto_app/targets/system.dart';
 import 'package:caney_player/caney_player.dart';
 import 'package:caney_player/testing.dart';
+import 'package:flutter/painting.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// The players the app made under a test, each a stand-in the test drives; the newest last.
@@ -30,11 +31,8 @@ Players standInPlayers({Plays Function(Packaging, String?)? plays, bool lists = 
 }
 
 extension Driven on StandInPlayer {
-  /// What was asked of it, but for what is asked about its picture.
-  List<String> get told => [
-    for (final ask in asked)
-      if (ask != 'details') ask,
-  ];
+  /// What was asked of it.
+  List<String> get told => asked;
 
   /// Shows [choice] in [phase], offering what a player would there.
   void shows(
@@ -43,6 +41,7 @@ extension Driven on StandInPlayer {
     Duration? length = const Duration(minutes: 100),
     List<PlayerSize> sizes = const [],
     PlayerSize? size,
+    Size? picture,
     bool silenced = false,
   }) {
     reaches(length == null ? null : PlayerStretch(Duration.zero, length));
@@ -53,6 +52,7 @@ extension Driven on StandInPlayer {
         length: length,
         sizes: sizes,
         size: size,
+        pictureSize: picture,
         silenced: silenced,
         can: {
           if (phase != PlayerPhase.playing) PlayerAction.play,

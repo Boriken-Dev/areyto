@@ -4,6 +4,7 @@ import 'package:caney/caney.dart' show PlayingInfo, PlayingPicture, WindowFullsc
 import 'package:caney/measures.dart' show clockText;
 import 'package:caney/shell.dart'
     show PictureEdge, PictureFrame, PictureLayers, PictureList, ShellReach, ShellReachScope, Steering;
+import 'package:caney_player/caney_player.dart' show AppPlayer;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -101,7 +102,7 @@ class _PlayerPageState extends State<PlayerPage> {
   int _opened = 0;
   WindowFullscreen? _fullscreen;
 
-  /// Whether this page asked for the full screen, and so gives it back when it goes.
+  /// Whether this page asked for the window's full screen, and so gives it back when it goes.
   bool _filled = false;
 
   late final LayoutStore _layout = widget.layout ?? LayoutStore.lasting();
@@ -244,18 +245,26 @@ class _PlayerPageState extends State<PlayerPage> {
     window.request(_filled);
   }
 
-  /// The button that fills the screen, where the window can.
+  /// The button that fills the screen, where the window can, or the player by itself can.
   Widget? _fillButton() {
     final window = _fullscreen;
-    if (window == null) return null;
-    return ValueListenableBuilder(
-      valueListenable: window,
-      builder: (context, on, _) => IconButton(
-        key: const ValueKey('player-fullscreen'),
-        tooltip: on ? strings.leaveFullScreen : strings.fullScreen,
-        icon: Icon(on ? Icons.fullscreen_exit : Icons.fullscreen),
-        onPressed: () => _fill(window),
-      ),
+    final player = switch (_desk.controls) {
+      final AppPlayer player => player,
+      _ => null,
+    };
+    if (window == null && player == null) return null;
+    return ListenableBuilder(
+      listenable: Listenable.merge([window, player?.pictureFullscreen]),
+      builder: (context, _) {
+        final on = window?.value ?? player?.pictureFullscreen.value;
+        if (on == null) return const SizedBox.shrink();
+        return IconButton(
+          key: const ValueKey('player-fullscreen'),
+          tooltip: on ? strings.leaveFullScreen : strings.fullScreen,
+          icon: Icon(on ? Icons.fullscreen_exit : Icons.fullscreen),
+          onPressed: () => window != null ? _fill(window) : player!.requestPictureFullscreen(!on),
+        );
+      },
     );
   }
 

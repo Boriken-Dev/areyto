@@ -343,8 +343,11 @@ void main() {
 
     system.keys!.skip!(system.keys!.skipForward);
     expect(film.told, ['seek 0:00:31.000000']);
+    film.at(const Duration(seconds: 31));
     expect(system.told.last, 'plays 31 of 6000');
     system.keys!.seek!(const Duration(minutes: 50));
+    expect(film.told.last, 'seek 0:50:00.000000');
+    film.at(const Duration(minutes: 50));
     expect(system.told.last, 'plays 3000 of 6000');
 
     system.keys!.pause!();
@@ -419,6 +422,8 @@ void main() {
     await tester.tap(byKey('chapter-row:2'));
     await tester.pumpAndSettle();
     expect(film.told, ['seek 0:50:00.000000']);
+    film.at(const Duration(minutes: 50));
+    await tester.pump();
     expect(byKey('chapter-row:2'), findsNothing);
     expect(find.text('End'), findsOneWidget);
   });
@@ -670,6 +675,22 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await play(tester);
     expect(byKey('player-fullscreen'), findsNothing);
+  });
+
+  testWidgets('where the window has no full screen the button asks the player for its own, where it offers one', (
+    tester,
+  ) async {
+    final film = await play(tester);
+    expect(byKey('player-fullscreen'), findsNothing);
+    film.player.fullscreened(false);
+    await tester.pumpAndSettle();
+    await tester.tap(byKey('player-fullscreen'));
+    expect(film.told.last, 'requestPictureFullscreen true');
+    film.player.fullscreened(true);
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.fullscreen_exit), findsOneWidget);
+    await tester.tap(byKey('player-fullscreen'));
+    expect(film.told.last, 'requestPictureFullscreen false');
   });
 
   testWidgets('a tap on the scrubber seeks to where it falls', (tester) async {

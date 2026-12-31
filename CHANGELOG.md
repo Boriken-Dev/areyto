@@ -63,6 +63,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   where a shorter time would tell of other people's tries.
 - A sign-out that did not succeed is said to have failed, with Try again, and that the browser is still signed in; the
   app went on to the sign-in screen as if it had.
+- The app's player begins a film it has no measure of the link for at the size 3 Mbit/s carries, and no longer at the
+  smallest. Where a browser gives the full screen to the picture alone, as on an iPhone, the player's full screen button
+  asks for that one.
 - In the app a dialog, a sheet or a menu closes at Back before the page does, the browser's Back included. Choosing a
   section the browser's history already shows goes back to it, and adds no entry.
 - The app uses Caney's shared sign-in backend for offers, refusals, and waits. When the flow gives up an attempt,

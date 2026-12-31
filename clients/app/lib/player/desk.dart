@@ -62,11 +62,6 @@ class PlayPick {
 /// player is made for it, and what the menu offers beyond them. It notifies when the player's state or place does.
 class PlayerDesk extends ChangeNotifier {
   PlayerControls? _controls;
-  VoidCallback? _hear;
-
-  /// The controls know no place or length while a way opens, and no new place until the next tick after a seek.
-  Duration? _from, _length, _sought;
-
   bool _stopped = false;
   bool _gone = false;
   PlayOptions? _options;
@@ -100,11 +95,9 @@ class PlayerDesk extends ChangeNotifier {
 
   PlayerState? get state => _controls?.state.value;
 
-  bool get _opening => state?.phase == PlayerPhase.opening;
+  Duration get position => _controls?.position.value ?? Duration.zero;
 
-  Duration get position => _sought ?? (_opening ? _from : null) ?? _controls?.position.value ?? Duration.zero;
-
-  Duration? get length => state?.length ?? (_opening ? _length : null);
+  Duration? get length => state?.length;
 
   bool get playing => switch (state?.phase) {
     PlayerPhase.playing || PlayerPhase.waiting => true,
@@ -112,24 +105,17 @@ class PlayerDesk extends ChangeNotifier {
   };
 
   /// Where the player is at this instant, for what follows it more closely than [position] tells.
-  Duration get now => _opening || _sought != null ? position : _controls?.positionNow ?? position;
+  Duration get now => _controls?.positionNow ?? position;
 
-  /// The player made for the item open. [hear] gives back the sound a browser withheld, which [PlayerControls] cannot.
-  void take(PlayerControls controls, {VoidCallback? hear}) {
+  /// What plays the item open from now on.
+  void take(PlayerControls controls) {
     if (identical(controls, _controls)) return;
     _leave();
     _controls = controls;
-    _hear = hear;
     _stopped = false;
-    controls.state.addListener(_told);
-    controls.position.addListener(_moved);
+    controls.state.addListener(notifyListeners);
+    controls.position.addListener(notifyListeners);
     notifyListeners();
-  }
-
-  /// The next way opens from [from]: it is where the player is until it shows.
-  void opening(Duration? from) {
-    _from = from;
-    _sought = null;
   }
 
   /// Nothing plays, and what would says why in its place.
@@ -151,26 +137,14 @@ class PlayerDesk extends ChangeNotifier {
   }
 
   void _leave() {
-    _controls?.state.removeListener(_told);
-    _controls?.position.removeListener(_moved);
+    _controls?.state.removeListener(notifyListeners);
+    _controls?.position.removeListener(notifyListeners);
     _controls = null;
-    _hear = null;
-    _from = _length = _sought = null;
-  }
-
-  void _told() {
-    _length = state?.length ?? _length;
-    notifyListeners();
-  }
-
-  void _moved() {
-    _sought = null;
-    notifyListeners();
   }
 
   /// Call it in the press itself, where the browser gives the sound back.
   void play() {
-    if (state?.silenced ?? false) _hear?.call();
+    if (state?.silenced ?? false) _controls?.hear();
     _controls?.play();
   }
 
@@ -181,10 +155,7 @@ class PlayerDesk extends ChangeNotifier {
   void seek(Duration to) {
     final controls = _controls, end = length;
     if (controls == null) return;
-    final at = to < Duration.zero ? Duration.zero : (end != null && to > end ? end : to);
-    _sought = at;
-    notifyListeners();
-    controls.seek(at);
+    controls.seek(to < Duration.zero ? Duration.zero : (end != null && to > end ? end : to));
   }
 
   @override

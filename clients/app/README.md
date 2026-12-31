@@ -158,8 +158,11 @@ asks the node for choices and gives the player those it takes, in order, as the 
 next is tried from the same place, and a converted one is given 60 s to show. hls.js is an asset of the package
 (`assets/packages/caney_player/assets/hls/hls.min.js` in a web build), fetched when a playlist is first played. Of a
 choice of several sizes it begins by what the link carried last (kept in the browser's local storage under
-`areyto.layout.link`) and moves by itself; the menu holds one through `PlayerControls.hold`. A browser with neither
-`MediaSource` nor `ManagedMediaSource` (an iPhone before iOS 17.1) plays files only.
+`areyto.layout.link`), or by what 3 Mbit/s carries where it has no measure, and moves by itself; the menu holds one
+through `PlayerControls.hold`. A browser with neither
+`MediaSource` nor `ManagedMediaSource` (an iPhone before iOS 17.1) plays files only. The full screen button asks the
+window where it can (`WindowFullscreen`), else the picture itself where the browser offers that alone
+(`AppPlayer.pictureFullscreen`, an iPhone).
 
 ## Subtitles
 

@@ -58,15 +58,17 @@ class Screen {
   /// How often a way was opened.
   int get made => player.told.where((ask) => ask.startsWith('open')).length;
 
+  bool _shown = false;
+
   /// The player shows its picture, as it does once made.
   void start() {
-    player.knows = {PlayerDetail.pictureSize: '${picture.width.toInt()}x${picture.height.toInt()}'};
+    _shown = true;
     tell();
   }
 
   void tell() {
     player.at(at);
-    player.shows(film, phase: playing ? PlayerPhase.playing : PlayerPhase.paused);
+    player.shows(film, phase: playing ? PlayerPhase.playing : PlayerPhase.paused, picture: _shown ? picture : null);
   }
 }
 

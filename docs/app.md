@@ -148,7 +148,7 @@ whole by a screen reader.
 
 Play opens the item over the whole window. In a browser the app's own controls drive the media element: play and
 pause, back 10 and forward 30 seconds, a scrubber with each chapter's start marked on it, and the list of chapters
-with their pictures;
+with their pictures; the full screen button, which on an iPhone gives the picture the screen;
 a tap in the middle hides and shows them, and they hide by themselves only over a moving picture. A picture opens in
 the still view with the next and previous of the set it was opened from.
 
@@ -170,7 +170,7 @@ it.
 
 Where the node is set up with [several sizes](deploying.md#films-and-sound-converted-as-they-are-watched), "Automatic"
 moves between them as the link allows, and says which plays now. It begins by what the link carried when last measured,
-and small when nothing is known. Picking a size stays in it, without starting the film again. "Automatic"
+and by what 3 Mbit/s carries when nothing is known. Picking a size stays in it, without starting the film again. "Automatic"
 prefers these sizes to a file the browser plays as it is, unless the link last carried that file's rate with room to
 spare. Where the playlist holds one size, the menu has heights to make the picture smaller to.
 
